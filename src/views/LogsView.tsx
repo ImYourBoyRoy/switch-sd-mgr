@@ -1,3 +1,5 @@
+// ./src/views/LogsView.tsx
+/** Dense terminal-style runtime log view and progress display. */
 import type { RefObject } from "react";
 import { EmptyStateCard, PageHeader } from "../components/ui";
 import type { LogEntry } from "../app-types";

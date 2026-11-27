@@ -1,7 +1,17 @@
 // src/hooks/useConfigs.ts
+// ./src/hooks/useConfigs.ts
+/** Owns configuration loading, editing, backup, and guided creation state. */
 import { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import type { SwitchIni, ConfigSchema, ConfigCreationOptions, ConfigCreateMode, RawConfigPayload, ConfigPayload } from "../app-types";
+import type {
+  SwitchIni,
+  ConfigSchema,
+  ConfigCreationOptions,
+  ConfigCreateMode,
+  RawConfigPayload,
+  ConfigPayload,
+  StructuredConfigChange,
+} from "../app-types";
 
 export function useConfigs(
   addLog: (message: string, type?: "info" | "warn" | "error" | "success") => void,
@@ -64,7 +74,7 @@ export function useConfigs(
     }
   };
 
-  const saveStructuredConfig = async (structuredConfigChanges: any[]) => {
+  const saveStructuredConfig = async (structuredConfigChanges: StructuredConfigChange[]) => {
     if (!selectedConfigId || !structuredConfigChanges.length) {
       addLog("No structured config changes to save.", "warn");
       return;

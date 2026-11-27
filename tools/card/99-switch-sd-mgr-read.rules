@@ -1,0 +1,15 @@
+# ./tools/card/99-switch-sd-mgr-read.rules
+# Read-only raw access to USB-attached disks for one user, so switch-sd-mgr can read a
+# partition-based emuMMC (nand-info --disk) and image it without running as root.
+#
+#  - read-only: the ACL grants "r" only, never write
+#  - USB only: internal drives are never matched
+#  - applies to the whole disk and its partitions, and is re-applied every time the card is
+#    plugged in (the device name changes between plugs)
+#
+# Install (replace v1x0r with your user name if different):
+#   sudo cp tools/card/99-switch-sd-mgr-read.rules /etc/udev/rules.d/
+#   sudo udevadm control --reload && sudo udevadm trigger --subsystem-match=block --action=change
+# Remove:
+#   sudo rm /etc/udev/rules.d/99-switch-sd-mgr-read.rules && sudo udevadm control --reload
+ACTION=="add|change", SUBSYSTEM=="block", ENV{DEVTYPE}=="disk|partition", ENV{ID_BUS}=="usb", RUN+="/usr/bin/setfacl -m u:v1x0r:r $env{DEVNAME}"

@@ -1,7 +1,7 @@
 [package]
 name = "switch-sd-mgr"
 version = "7.0.0"
-description = "Switch SD Updater"
+description = "Switch SD Manager"
 authors = ["Roy Dawson IV"]
 edition = "2024"
 
@@ -10,35 +10,45 @@ name = "switch_sd_mgr_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]
-tauri-build = { version = "2.5.6", features = [] }
+tauri-build = { version = "2.7.6", features = [] }
 
 [dependencies]
-tauri = { version = "2.10.3", features = [] }
-tauri-plugin-opener = "2.5.3"
-tauri-plugin-log = "2.8.0"
-tauri-plugin-shell = "2.3.5"
-tauri-plugin-fs = "2.4.5"
-serde = { version = "1.0.228", features = ["derive"] }
-serde_json = "1.0.149"
-tokio = { version = "1.50.0", features = ["full"] }
-reqwest = { version = "0.12.12", features = ["json", "stream", "native-tls"] }
-scraper = "0.26.0"
-clap = { version = "4.6.0", features = ["derive"] }
-zip = "8.4.0"
-sha2 = "0.11.0"
-chrono = { version = "0.4.44", features = ["serde"] }
+tauri = { version = "2.12.7", features = [] }
+tauri-plugin-opener = "2.7.3"
+tauri-plugin-log = "2.10.2"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+tokio = { version = "1.54.1", features = ["full"] }
+reqwest = { version = "0.13.5", default-features = false, features = [
+    "rustls",        # TLS via rustls + rustls-platform-verifier (native cert store, no OpenSSL)
+    "json",          # serde_json request/response body helpers
+    "stream",        # async streaming body support
+    "http2",         # HTTP/2 support
+    "system-proxy",  # respect system proxy settings
+] }
+scraper = "0.29.0"
+clap = { version = "4.6.10", features = ["derive"] }
+zip = "9.8.2"
+sha2 = "0.11.2"
+chrono = { version = "0.4.45", features = ["serde"] }
 tracing = "0.1.44"
-tracing-subscriber = "0.3.23"
-futures-util = "0.3.32"
-walkdir = "2.5.0"
-anyhow = "1.0.102"
-thiserror = "2.0.18"
+futures-util = "0.3.34"
+walkdir = "2.5.1"
+anyhow = "1.0.105"
+thiserror = "2.0.21"
 hex = "0.4.3"
 urlencoding = "2.1.3"
-wildmatch = "2.6.1"
-url = "2.5.8"
-tauri-plugin-dialog = "2.6.0"
-md5 = "0.7.0"
+wildmatch = "2.7.0"
+url = "2.5.9"
+tauri-plugin-dialog = "2.8.4"
+md5 = "0.8.1"
+semver = "1.0.28"
+aes = "0.9.4"
+ctr = "0.10.1"
+xts-mode = "0.6.0"
+fatfs = "0.3.6"
+crc32fast = "1"
+zstd = "0.14.5"
 
 [profile.release]
 opt-level = "z"
@@ -48,8 +58,25 @@ strip = "symbols"
 panic = "abort"
 
 [target.'cfg(target_os = "macos")'.dependencies]
-ssh2 = { version = "0.9.5", features = ["vendored-openssl"] }
+ssh2 = { version = "0.9.6", features = ["vendored-openssl"] }
 
 [target.'cfg(not(target_os = "macos"))'.dependencies]
-ssh2 = { version = "0.9.5" }
+ssh2 = { version = "0.9.6" }
 
+# Raw card access (src/platform): libc for fsync/fadvise/seteuid/O_DIRECT on unix, windows-sys for the
+# Win32 disk and elevation APIs. Both are target-gated, so no platform pulls the other's crate.
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Storage_FileSystem",
+    "Win32_System_IO",
+    "Win32_System_Ioctl",
+    "Win32_System_Registry",
+    "Win32_System_Threading",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }

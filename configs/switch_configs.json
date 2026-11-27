@@ -6,7 +6,7 @@
     "description": "Security and debug settings for the bootloader",
     "requires_package": "atmosphere",
     "template_path": "sd/atmosphere/config_templates/exosphere.ini",
-    "destination": "sd/atmosphere/exosphere.ini",
+    "destination": "sd/exosphere.ini",
     "section": "exosphere",
     "settings": {
       "debugmode": {
@@ -44,6 +44,15 @@
           1
         ],
         "description": "Allow userland PMU access"
+      },
+      "enable_mem_mode": {
+        "type": "int",
+        "default": 0,
+        "options": [
+          0,
+          1
+        ],
+        "description": "Honor boot-config memory mode on retail units (capped to 4GB)"
       },
       "blank_prodinfo_sysmmc": {
         "type": "int",
@@ -321,9 +330,12 @@
       "CFW - sysMMC": {
         "display_name": "CFW - sysMMC",
         "settings": {
-          "fss0": {
+          "pkg3": {
             "type": "string",
-            "default": "atmosphere/package3"
+            "default": "atmosphere/package3",
+            "legacy_keys": [
+              "fss0"
+            ]
           },
           "atmosphere": {
             "type": "int",
@@ -355,9 +367,12 @@
       "CFW - emuMMC": {
         "display_name": "CFW - emuMMC",
         "settings": {
-          "fss0": {
+          "pkg3": {
             "type": "string",
-            "default": "atmosphere/package3"
+            "default": "atmosphere/package3",
+            "legacy_keys": [
+              "fss0"
+            ]
           },
           "emummcforce": {
             "type": "int",
@@ -376,9 +391,12 @@
       "Stock - sysMMC": {
         "display_name": "Stock - sysMMC",
         "settings": {
-          "fss0": {
+          "pkg3": {
             "type": "string",
-            "default": "atmosphere/package3"
+            "default": "atmosphere/package3",
+            "legacy_keys": [
+              "fss0"
+            ]
           },
           "emummc_force_disable": {
             "type": "int",

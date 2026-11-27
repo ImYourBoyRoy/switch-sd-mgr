@@ -1,4 +1,6 @@
-// src-tauri/src/core/storage.rs
+// ./src-tauri/src/core/storage.rs
+//! Cross-platform removable-storage discovery and safe OS integration helpers.
+//! Operational Notes: callers must validate user-provided paths before invoking these helpers.
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 use std::process::Command;
@@ -71,18 +73,24 @@ pub fn eject_storage_target(path: &str) -> Result<(), String> {
     #[cfg(target_os = "windows")]
     {
         let drive = path.trim_end_matches('\\').trim_end_matches('/');
+        let drive = drive.replace('\'', "''");
         let script = format!(
-            "$shell = New-Object -ComObject Shell.Application; $drive = '{}'; $item = $shell.Namespace(17).ParseName($drive); if ($null -eq $item) {{ exit 1 }}; $item.InvokeVerb('Eject')",
+            "$shell = New-Object -ComObject Shell.Application; $drive = '{}'; $item = $shell.Namespace(17).ParseName($drive); if ($null -ne $item) {{ $item.InvokeVerb('Eject'); for ($i = 0; $i -lt 20; $i++) {{ Start-Sleep -Milliseconds 100; $check = $shell.Namespace(17).ParseName($drive); if ($null -eq $check) {{ break; }} }} }} else {{ exit 1 }}",
             drive
         );
         let mut command = Command::new("powershell");
-        command
-            .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &script]);
+        command.args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &script]);
         hide_windows_command(&mut command);
         command
             .status()
             .map_err(|e| format!("Failed to eject {}: {}", path, e))
-            .and_then(|status| if status.success() { Ok(()) } else { Err(format!("Failed to eject {}", path)) })?;
+            .and_then(|status| {
+                if status.success() {
+                    Ok(())
+                } else {
+                    Err(format!("Failed to eject {}", path))
+                }
+            })?;
         Ok(())
     }
     #[cfg(target_os = "macos")]
@@ -91,14 +99,18 @@ pub fn eject_storage_target(path: &str) -> Result<(), String> {
             .args(["eject", path])
             .status()
             .map_err(|e| format!("Failed to eject {}: {}", path, e))
-            .and_then(|status| if status.success() { Ok(()) } else { Err(format!("Failed to eject {}", path)) })?;
+            .and_then(|status| {
+                if status.success() {
+                    Ok(())
+                } else {
+                    Err(format!("Failed to eject {}", path))
+                }
+            })?;
         Ok(())
     }
     #[cfg(target_os = "linux")]
     {
-        let status = Command::new("gio")
-            .args(["mount", "-u", path])
-            .status();
+        let status = Command::new("gio").args(["mount", "-u", path]).status();
         match status {
             Ok(ok) if ok.success() => Ok(()),
             Ok(_) | Err(_) => Err(format!("Eject is not available for {}", path)),

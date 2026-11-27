@@ -1,0 +1,102 @@
+// ./src/components/kit/PlanReview.tsx
+/** The "say before" screen: one plain sentence, what changes, space, good-to-know notes, then one primary button. */
+import { useState } from "react";
+import type { ReactNode } from "react";
+import { CheckCircle2, ChevronDown, ChevronRight, ShieldCheck } from "lucide-react";
+import { t } from "../../i18n";
+import type { StringKey } from "../../i18n";
+import { formatBytes } from "../../api/format";
+import type { Plan } from "../../api/types";
+import { GameArt } from "./basics";
+
+export function Disclosure({ label, children }: { label?: string; children: ReactNode }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="disclosure">
+      <button type="button" className="disclosure-toggle" aria-expanded={open} onClick={() => setOpen(!open)}>
+        {open ? <ChevronDown size={16} aria-hidden="true" /> : <ChevronRight size={16} aria-hidden="true" />}
+        {open ? t("common.hideDetails") : (label ?? t("common.details"))}
+      </button>
+      {open ? children : null}
+    </div>
+  );
+}
+
+export function planHeadline(plan: Plan): string {
+  const names = plan.items.map((i) => i.gameName);
+  const games = names.length === 0 ? t("plan.games", { count: 0 }) : names.length <= 2 ? names.join(" and ") : t("plan.games", { count: names.length });
+  const size = formatBytes(plan.kind === "remove" ? plan.bytesFreed : plan.bytesAdded);
+  return t(`plan.summary.${plan.kind}` as StringKey, { games, size });
+}
+
+export function PlanReview({ plan, confirmLabel, onConfirm, onBack, busy }: { plan: Plan; confirmLabel?: string; onConfirm: () => void; onBack?: () => void; busy?: boolean }) {
+  const blocked = plan.refusals.length > 0;
+  const nothing = plan.items.length === 0;
+  const refusalText = (r: Plan["refusals"][number]) => t(`plan.refusal.${r.code}` as StringKey, { game: r.gameName ?? "" });
+  const warningText = (w: Plan["warnings"][number]) => t(`plan.warning.${w.code}` as StringKey, { game: w.gameName ?? "" });
+  return (
+    <section className="plan-review" aria-labelledby="plan-headline">
+      <h2 className="plan-headline" id="plan-headline">
+        {nothing ? t("plan.nothing") : planHeadline(plan)}
+      </h2>
+      {plan.items.length > 0 ? (
+        <ul className="plan-items">
+          {plan.items.map((item, i) => (
+            <li className="plan-item" key={`${item.gameName}-${i}`}>
+              <GameArt url={item.iconUrl} name={item.gameName} size="sm" />
+              <span>
+                <span className="plan-item-name">{item.gameName}</span>
+                <br />
+                <span className="plan-item-what">{item.what}</span>
+              </span>
+              <span>{formatBytes(item.sizeBytes)}</span>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      {plan.freeAfterBytes >= 0 && !blocked && !nothing ? <p>{t("plan.space.after", { size: formatBytes(plan.freeAfterBytes) })}</p> : null}
+      {blocked ? (
+        <div className="plan-notes" data-tone="danger" role="alert">
+          <h3>{t("plan.blocked.title")}</h3>
+          <ul>
+            {plan.refusals.map((r, i) => (
+              <li key={i}>{refusalText(r)}</li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+      {plan.warnings.length > 0 ? (
+        <div className="plan-notes" data-tone="warn">
+          <h3>{t("plan.warnings.title")}</h3>
+          <ul>
+            {plan.warnings.map((w, i) => (
+              <li key={i}>{warningText(w)}</li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+      {!blocked && !nothing && plan.changesCard ? (
+        <p className="plan-reassure">
+          <ShieldCheck size={18} aria-hidden="true" /> {t("plan.safe")}
+        </p>
+      ) : null}
+      {plan.needsHelper ? <p className="job-note">{t("plan.helper")}</p> : null}
+      <Disclosure>
+        <pre className="details-box">{plan.details.join("\n")}</pre>
+      </Disclosure>
+      <div className="wizard-footer">
+        {onBack ? (
+          <button type="button" className="btn-secondary" onClick={onBack} disabled={busy}>
+            {t("plan.back")}
+          </button>
+        ) : (
+          <span />
+        )}
+        <button type="button" className="btn-primary" onClick={onConfirm} disabled={blocked || nothing || busy}>
+          <CheckCircle2 size={18} aria-hidden="true" />
+          {confirmLabel ?? t("plan.confirm")}
+        </button>
+      </div>
+    </section>
+  );
+}

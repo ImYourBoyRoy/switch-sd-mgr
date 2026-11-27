@@ -4,26 +4,96 @@
 pub mod models;
 pub use models::*;
 
-use anyhow::{anyhow, Result};
+use anyhow::{Result, anyhow};
 use chrono::{DateTime, Duration, Utc};
 use futures_util::StreamExt;
 use reqwest::Client;
 use scraper::{Html, Selector};
+use sha2::Digest;
+use std::collections::HashMap;
 use std::env;
 use std::path::Path;
-use sha2::Digest;
-use tokio::fs::{self as tfs, File};
+use tokio::fs as tfs;
 use tokio::io::AsyncWriteExt;
 use tracing::{info, warn};
+
+use super::utils;
+use super::utils::compare_versions;
 
 pub struct Downloader {
     client: Client,
     _user_agent: String,
+    retry_attempts: u32,
+    backoff_factor_seconds: f64,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct DownloaderOptions {
+    pub timeout_seconds: u64,
+    pub retry_attempts: u32,
+    pub backoff_factor_seconds: f64,
+}
+
+impl Default for DownloaderOptions {
+    fn default() -> Self {
+        Self {
+            timeout_seconds: 30,
+            retry_attempts: 3,
+            backoff_factor_seconds: 0.5,
+        }
+    }
+}
+
+/// The tag in a release page URL such as `https://github.com/o/r/releases/tag/v1.2%2B3?x=1`.
+pub(crate) fn tag_from_release_url(url: &str) -> Option<String> {
+    let rest = url.split_once("/releases/tag/")?.1;
+    let raw = rest.split(['?', '#']).next()?.trim_end_matches('/');
+    if raw.is_empty() {
+        return None;
+    }
+    Some(
+        urlencoding::decode(raw)
+            .map(|d| d.into_owned())
+            .unwrap_or_else(|_| raw.to_string()),
+    )
 }
 
 impl Downloader {
-    pub fn new(user_agent: Option<&str>) -> Self {
-        let ua = user_agent.unwrap_or("SD_Updater/7.0").to_string();
+    pub fn new(user_agent: Option<&str>) -> Result<Self> {
+        Self::new_with_options(user_agent, DownloaderOptions::default())
+    }
+
+    pub fn from_network_config(
+        user_agent: Option<&str>,
+        network: &HashMap<String, serde_json::Value>,
+    ) -> Result<Self> {
+        let defaults = DownloaderOptions::default();
+        let options = DownloaderOptions {
+            timeout_seconds: network
+                .get("timeout")
+                .and_then(serde_json::Value::as_u64)
+                .unwrap_or(defaults.timeout_seconds)
+                .clamp(5, 600),
+            retry_attempts: network
+                .get("retries")
+                .and_then(serde_json::Value::as_u64)
+                .and_then(|value| u32::try_from(value).ok())
+                .unwrap_or(defaults.retry_attempts)
+                .clamp(1, 10),
+            backoff_factor_seconds: network
+                .get("backoff_factor")
+                .and_then(serde_json::Value::as_f64)
+                .filter(|value| value.is_finite() && *value >= 0.0)
+                .unwrap_or(defaults.backoff_factor_seconds)
+                .min(30.0),
+        };
+        Self::new_with_options(user_agent, options)
+    }
+
+    pub fn new_with_options(user_agent: Option<&str>, options: DownloaderOptions) -> Result<Self> {
+        let ua = user_agent
+            .unwrap_or("Switch-SD-Manager/7.0")
+            .replace(['\r', '\n'], " ");
         let mut headers = reqwest::header::HeaderMap::new();
 
         if let Ok(token) = env::var("GITHUB_TOKEN")
@@ -32,14 +102,57 @@ impl Downloader {
             headers.insert(reqwest::header::AUTHORIZATION, val);
         }
 
-        Self {
-            client: Client::builder()
-                .user_agent(&ua)
-                .default_headers(headers)
-                .build()
-                .unwrap(),
+        let client = Client::builder()
+            .user_agent(&ua)
+            .default_headers(headers)
+            .connect_timeout(std::time::Duration::from_secs(
+                options.timeout_seconds.min(60),
+            ))
+            // A total timeout would also cut off the response body, so any download longer than
+            // the limit (firmware is hundreds of MB) always failed. The read timeout instead
+            // aborts when no data has arrived for that long.
+            .read_timeout(std::time::Duration::from_secs(options.timeout_seconds))
+            .redirect(reqwest::redirect::Policy::custom(|attempt| {
+                if is_allowed_network_url(attempt.url()) {
+                    attempt.follow()
+                } else {
+                    attempt.stop()
+                }
+            }))
+            .build()
+            .map_err(|error| anyhow!("Unable to construct HTTP client: {error}"))?;
+
+        Ok(Self {
+            client,
             _user_agent: ua,
+            retry_attempts: options.retry_attempts,
+            backoff_factor_seconds: options.backoff_factor_seconds,
+        })
+    }
+
+    async fn get_with_retry(&self, url: &str) -> Result<reqwest::Response> {
+        let mut last_error = None;
+        for attempt in 0..self.retry_attempts {
+            match self.client.get(url).send().await {
+                Ok(response)
+                    if !response.status().is_server_error()
+                        && response.status() != reqwest::StatusCode::TOO_MANY_REQUESTS =>
+                {
+                    return Ok(response);
+                }
+                Ok(response) => {
+                    last_error = Some(anyhow!("HTTP status {}", response.status()));
+                }
+                Err(error) => {
+                    last_error = Some(anyhow!("HTTP request failed: {error}"));
+                }
+            }
+            if attempt + 1 < self.retry_attempts {
+                let delay = self.backoff_factor_seconds * 2f64.powi(attempt as i32);
+                tokio::time::sleep(std::time::Duration::from_secs_f64(delay)).await;
+            }
         }
+        Err(last_error.unwrap_or_else(|| anyhow!("HTTP request failed")))
     }
 
     pub async fn get_release_metadata(
@@ -61,7 +174,7 @@ impl Downloader {
             None
         };
 
-        // 3. Selection Logic (Parity with v6.0 Python)
+        // 3. Selection Logic (date-aware fallback with numeric version ordering)
         match (primary, alt) {
             (Some(p), Some(a)) => Ok(self.compare_metadata(p, a)),
             (Some(p), None) => Ok(p),
@@ -76,13 +189,14 @@ impl Downloader {
         }
     }
 
-    async fn fetch_source(
+    pub async fn fetch_source(
         &self,
         repo: &str,
         s_type: &str,
         prerelease: bool,
     ) -> Result<ReleaseMetadata> {
-        match s_type {
+        validate_repo(repo)?;
+        let fetched = match s_type {
             "github_release" => match self.fetch_api(repo, prerelease).await {
                 Ok(meta) => Ok(meta),
                 Err(e) => {
@@ -93,30 +207,27 @@ impl Downloader {
                     self.scrape_github(repo, prerelease).await
                 }
             },
-            "codeberg_release" => self.fetch_codeberg_api(repo).await,
-            "tinfoil_scrape" => self.fetch_tinfoil_metadata().await,
+            "codeberg_release" => self.fetch_codeberg_api(repo, prerelease).await,
             _ => Err(anyhow!("Unsupported source type: {}", s_type)),
-        }
-    }
-
-    pub async fn fetch_tinfoil_metadata(&self) -> Result<ReleaseMetadata> {
-        use super::tinfoil::TinfoilConnector;
-        let connector = TinfoilConnector::new(self.client.clone());
-        connector.get_latest_metadata().await
+        };
+        fetched.map(|mut meta| {
+            meta.repo = Some(repo.to_string());
+            meta
+        })
     }
 
     fn compare_metadata(&self, primary: ReleaseMetadata, alt: ReleaseMetadata) -> ReleaseMetadata {
         let p_date = primary.published_at.unwrap_or(DateTime::<Utc>::MIN_UTC);
         let a_date = alt.published_at.unwrap_or(DateTime::<Utc>::MIN_UTC);
 
-        // Case B/A: Version Comparison (Simplified string-based for now, same as Python reference)
-        if alt.tag_name > primary.tag_name {
+        if compare_versions(&alt.tag_name, &primary.tag_name) == std::cmp::Ordering::Greater {
             info!(
                 "   [ALT] Selected Alt Source: Fork Upgrade ({} > {})",
                 alt.tag_name, primary.tag_name
             );
             alt
-        } else if primary.tag_name > alt.tag_name {
+        } else if compare_versions(&primary.tag_name, &alt.tag_name) == std::cmp::Ordering::Greater
+        {
             // Case D: Regression Fix Check
             // "alt_source.date > (source.date + 7 days)"
             if a_date > (p_date + Duration::days(7)) {
@@ -135,21 +246,106 @@ impl Downloader {
         }
     }
 
+    /// Stable (non-draft, non-prerelease) releases of a GitHub repository, newest first as
+    /// GitHub returns them. Used for catalogs such as firmware packages.
+    pub async fn list_releases(&self, repo: &str, per_page: u8) -> Result<Vec<ReleaseMetadata>> {
+        let valid_repo = repo.split_once('/').is_some_and(|(owner, name)| {
+            !owner.is_empty()
+                && !name.is_empty()
+                && !name.contains('/')
+                && repo
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '/' | '-' | '_' | '.'))
+        });
+        if !valid_repo {
+            return Err(anyhow!("Invalid repository {repo:?}"));
+        }
+        let url = format!(
+            "https://api.github.com/repos/{repo}/releases?per_page={}",
+            per_page.clamp(1, 100)
+        );
+        let res = self.get_with_retry(&url).await?;
+        if !res.status().is_success() {
+            return Err(anyhow!("API Status: {}", res.status()));
+        }
+        let releases: Vec<serde_json::Value> = res.json().await?;
+        releases
+            .iter()
+            .filter(|release| {
+                !release["draft"].as_bool().unwrap_or(false)
+                    && !release["prerelease"].as_bool().unwrap_or(false)
+            })
+            .map(|release| self.parse_api_json(release))
+            .collect()
+    }
+
+    /// Tag and body text of the newest stable releases, for quoting release notes.
+    pub async fn recent_release_notes(
+        &self,
+        repo: &str,
+        count: u8,
+    ) -> Result<Vec<(String, String, Option<String>)>> {
+        if repo.split('/').count() != 2
+            || !repo
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '/' | '-' | '_' | '.'))
+        {
+            return Err(anyhow!("Invalid repository {repo:?}"));
+        }
+        let url = format!(
+            "https://api.github.com/repos/{repo}/releases?per_page={}",
+            count.clamp(1, 20)
+        );
+        let res = self.get_with_retry(&url).await?;
+        if !res.status().is_success() {
+            return Err(anyhow!("API Status: {}", res.status()));
+        }
+        let releases: Vec<serde_json::Value> = res.json().await?;
+        Ok(releases
+            .iter()
+            .filter(|release| !release["draft"].as_bool().unwrap_or(false))
+            .map(|release| {
+                (
+                    release["tag_name"].as_str().unwrap_or("").to_string(),
+                    release["body"].as_str().unwrap_or("").to_string(),
+                    release["published_at"]
+                        .as_str()
+                        .map(|date| date.chars().take(10).collect()),
+                )
+            })
+            .collect())
+    }
+
     async fn fetch_api(&self, repo: &str, prerelease: bool) -> Result<ReleaseMetadata> {
         let url = if prerelease {
-            format!("https://api.github.com/repos/{}/releases?per_page=1", repo)
+            format!(
+                "https://api.github.com/repos/{}/releases?per_page=100",
+                repo
+            )
         } else {
             format!("https://api.github.com/repos/{}/releases/latest", repo)
         };
 
-        let res = self.client.get(&url).send().await?;
+        let res = self.get_with_retry(&url).await?;
         if !res.status().is_success() {
             return Err(anyhow!("API Status: {}", res.status()));
         }
 
         if prerelease {
             let releases: Vec<serde_json::Value> = res.json().await?;
-            let latest = releases.first().ok_or(anyhow!("No releases found"))?;
+            let latest = releases
+                .iter()
+                .filter(|release| !release["draft"].as_bool().unwrap_or(false))
+                .max_by(|left, right| {
+                    let left_tag = left["tag_name"].as_str().unwrap_or_default();
+                    let right_tag = right["tag_name"].as_str().unwrap_or_default();
+                    compare_versions(left_tag, right_tag).then_with(|| {
+                        left["published_at"]
+                            .as_str()
+                            .cmp(&right["published_at"].as_str())
+                    })
+                })
+                .ok_or(anyhow!("No releases found"))?;
             self.parse_api_json(latest)
         } else {
             let release: serde_json::Value = res.json().await?;
@@ -185,12 +381,17 @@ impl Downloader {
                             .as_str()
                             .unwrap_or("")
                             .to_string(),
+                        sha256: a["digest"]
+                            .as_str()
+                            .and_then(|digest| digest.strip_prefix("sha256:"))
+                            .map(str::to_owned),
                     });
                 }
             }
         }
 
         Ok(ReleaseMetadata {
+            repo: None,
             tag_name,
             assets,
             published_at: pub_at,
@@ -205,9 +406,26 @@ impl Downloader {
             format!("{}/releases/latest", base_url)
         };
 
-        let res_text = self.client.get(&target_url).send().await?.text().await?;
+        let res = self.get_with_retry(&target_url).await?;
+        if !res.status().is_success() {
+            return Err(anyhow!(
+                "GitHub scrape failed with status: {} for {}",
+                res.status(),
+                repo
+            ));
+        }
 
-        let (tag_name, published_at, mut assets, mut seen_urls, fragments, _) = {
+        let final_url = res.url().to_string();
+        if !prerelease && final_url.ends_with("/releases") {
+            return Err(anyhow!(
+                "No releases found for {} (redirected to /releases)",
+                repo
+            ));
+        }
+
+        let res_text = res.text().await?;
+
+        let (page_title, published_at, mut assets, mut seen_urls, fragments, pinned_tag) = {
             let document = Html::parse_document(&res_text);
 
             let tag_selector = Selector::parse("h1.d-inline").unwrap();
@@ -215,6 +433,8 @@ impl Downloader {
             let link_selector = Selector::parse("a[href*='/releases/download/']").unwrap();
             let fragment_selector = Selector::parse("include-fragment").unwrap();
 
+            // The heading shows the release TITLE, which is free text (for example "Add Support to
+            // Firmware 23.0.0"); it is only a last resort for the tag.
             let mut tag_name = String::from("unknown");
             if let Some(el) = document.select(&tag_selector).next() {
                 tag_name = el.text().collect::<String>().trim().to_string();
@@ -249,12 +469,17 @@ impl Downloader {
                         continue; // Skip assets from other releases on same page
                     }
 
-                    let full_url = format!("https://github.com{}", href);
+                    let full_url = if href.starts_with("http://") || href.starts_with("https://") {
+                        href.to_string()
+                    } else {
+                        format!("https://github.com{}", href)
+                    };
                     let name = href.split('/').next_back().unwrap_or("unknown").to_string();
                     if seen_urls.insert(full_url.clone()) {
                         assets.push(Asset {
                             name,
                             browser_download_url: full_url,
+                            sha256: None,
                         });
                     }
                 }
@@ -264,7 +489,13 @@ impl Downloader {
                 .select(&fragment_selector)
                 .filter_map(|frag| frag.value().attr("src"))
                 .filter(|src| src.contains("/releases/expanded_assets/"))
-                .map(|src| format!("https://github.com{}", src))
+                .map(|src| {
+                    if src.starts_with("http://") || src.starts_with("https://") {
+                        src.to_string()
+                    } else {
+                        format!("https://github.com{}", src)
+                    }
+                })
                 .collect();
 
             (
@@ -277,13 +508,19 @@ impl Downloader {
             )
         };
 
+        // The tag is in the URL GitHub redirected to, or in the asset download links; the page
+        // heading is the release title and can be arbitrary text that compares as a wrong version.
+        let tag_name = tag_from_release_url(&final_url)
+            .or(pinned_tag.map(|t| urlencoding::decode(&t).map(|d| d.into_owned()).unwrap_or(t)))
+            .unwrap_or(page_title);
+
         // 2. Fragment Logic (Expanded Assets)
         if assets.is_empty() {
             for frag_url in fragments {
                 // Deep Parity: Retry Logic for Fragments
                 let mut success = false;
                 for attempt in 0..3 {
-                    if let Ok(fr_res) = self.client.get(&frag_url).send().await {
+                    if let Ok(fr_res) = self.get_with_retry(&frag_url).await {
                         if !fr_res.status().is_success() {
                             warn!(
                                 "   [Scrape] Fragment attempt {} failed: {}",
@@ -319,9 +556,18 @@ impl Downloader {
                                             continue;
                                         }
 
-                                        let full_url = format!("https://github.com{}", href);
-                                        let name =
-                                            href.split('/').next_back().unwrap_or("unknown").to_string();
+                                        let full_url = if href.starts_with("http://")
+                                            || href.starts_with("https://")
+                                        {
+                                            href.to_string()
+                                        } else {
+                                            format!("https://github.com{}", href)
+                                        };
+                                        let name = href
+                                            .split('/')
+                                            .next_back()
+                                            .unwrap_or("unknown")
+                                            .to_string();
                                         extracted.push((full_url, name));
                                     }
                                 }
@@ -333,6 +579,7 @@ impl Downloader {
                                     assets.push(Asset {
                                         name,
                                         browser_download_url: full_url,
+                                        sha256: None,
                                     });
                                 }
                             }
@@ -361,26 +608,41 @@ impl Downloader {
                 .unwrap_or(&tag_name)
                 .to_string()
         } else {
-            tag_name
+            return Err(anyhow!(
+                "Could not parse tag name from GitHub releases page for {}",
+                repo
+            ));
         };
 
         Ok(ReleaseMetadata {
+            repo: None,
             tag_name: final_tag,
             assets,
             published_at,
         })
     }
 
-    async fn fetch_codeberg_api(&self, repo: &str) -> Result<ReleaseMetadata> {
+    async fn fetch_codeberg_api(&self, repo: &str, prerelease: bool) -> Result<ReleaseMetadata> {
         let url = format!("https://codeberg.org/api/v1/repos/{}/releases", repo);
-        let res = self.client.get(&url).send().await?;
+        let res = self.get_with_retry(&url).await?;
         if !res.status().is_success() {
             return Err(anyhow!("Codeberg API Status: {}", res.status()));
         }
 
         let releases: Vec<serde_json::Value> = res.json().await?;
         let latest = releases
-            .first()
+            .iter()
+            .filter(|release| !release["draft"].as_bool().unwrap_or(false))
+            .filter(|release| prerelease || !release["prerelease"].as_bool().unwrap_or(false))
+            .max_by(|left, right| {
+                let left_tag = left["tag_name"].as_str().unwrap_or_default();
+                let right_tag = right["tag_name"].as_str().unwrap_or_default();
+                compare_versions(left_tag, right_tag).then_with(|| {
+                    left["published_at"]
+                        .as_str()
+                        .cmp(&right["published_at"].as_str())
+                })
+            })
             .ok_or(anyhow!("No releases found on Codeberg"))?;
 
         let raw_tag = latest["tag_name"]
@@ -410,12 +672,17 @@ impl Downloader {
                             .as_str()
                             .unwrap_or("")
                             .to_string(),
+                        sha256: a["digest"]
+                            .as_str()
+                            .and_then(|digest| digest.strip_prefix("sha256:"))
+                            .map(str::to_owned),
                     });
                 }
             }
         }
 
         Ok(ReleaseMetadata {
+            repo: None,
             tag_name,
             assets,
             published_at: pub_at,
@@ -423,7 +690,8 @@ impl Downloader {
     }
 
     pub async fn download_file(&self, url: &str, dest: &Path) -> Result<String> {
-        let res = self.client.get(url).send().await?;
+        validate_download_url(url)?;
+        let res = self.get_with_retry(url).await?;
         if !res.status().is_success() {
             return Err(anyhow!("Download failed: {}", res.status()));
         }
@@ -445,25 +713,221 @@ impl Downloader {
             }
         }
 
+        const MAX_DOWNLOAD_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+        if let Some(length) = res.content_length()
+            && length > MAX_DOWNLOAD_BYTES
+        {
+            return Err(anyhow!(
+                "Download exceeds the 2 GiB safety limit: {} bytes",
+                length
+            ));
+        }
+
         if let Some(parent) = dest.parent() {
             tfs::create_dir_all(parent).await?;
         }
 
-        let mut file = File::create(dest).await?;
-        let mut hasher = sha2::Sha256::new();
-        let mut stream = res.bytes_stream();
+        let file_name = dest
+            .file_name()
+            .and_then(|name| name.to_str())
+            .ok_or_else(|| anyhow!("Download destination has no valid filename"))?;
+        utils::safe_file_name(file_name)?;
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_err(|error| anyhow!("Unable to create download transaction ID: {error}"))?
+            .as_nanos();
+        let partial = dest.with_file_name(format!(".{file_name}.part-{nonce}"));
+        let _ = tfs::remove_file(&partial).await;
+        let result = async {
+            let mut file = tfs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&partial)
+                .await?;
+            let mut hasher = sha2::Sha256::new();
+            let mut stream = res.bytes_stream();
+            let mut downloaded = 0u64;
 
-        while let Some(chunk) = stream.next().await {
-            let chunk = chunk.map_err(|e| anyhow!("Stream error: {}", e))?;
-            file.write_all(&chunk)
-                .await
-                .map_err(|e| anyhow!("File write error: {}", e))?;
-            sha2::Digest::update(&mut hasher, &chunk);
+            while let Some(chunk) = stream.next().await {
+                let chunk = chunk.map_err(|e| anyhow!("Stream error: {}", e))?;
+                downloaded = downloaded
+                    .checked_add(chunk.len() as u64)
+                    .ok_or_else(|| anyhow!("Download size overflow"))?;
+                if downloaded > MAX_DOWNLOAD_BYTES {
+                    return Err(anyhow!("Download exceeds the 2 GiB safety limit"));
+                }
+                file.write_all(&chunk)
+                    .await
+                    .map_err(|e| anyhow!("File write error: {}", e))?;
+                sha2::Digest::update(&mut hasher, &chunk);
+            }
+
+            file.flush().await?;
+            file.sync_all().await?;
+            drop(file);
+            replace_download_file(&partial, dest, nonce).await?;
+            Ok(hex::encode(sha2::Digest::finalize(hasher)))
         }
+        .await;
 
-        // Parity: Race-Condition Protection (Wait for AV and Flush)
-        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        if result.is_err()
+            && let Err(cleanup_error) = tfs::remove_file(&partial).await
+            && cleanup_error.kind() != std::io::ErrorKind::NotFound
+        {
+            warn!(path = %partial.display(), error = %cleanup_error, "Failed to clean up partial download");
+        }
+        result
+    }
+}
 
-        Ok(hex::encode(sha2::Digest::finalize(hasher)))
+async fn replace_download_file(partial: &Path, destination: &Path, nonce: u128) -> Result<()> {
+    let file_name = destination
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or_else(|| anyhow!("Download destination has no valid filename"))?;
+    let previous = destination.with_file_name(format!(".{file_name}.previous-{nonce}"));
+    let had_previous = tfs::try_exists(destination).await?;
+
+    if had_previous {
+        tfs::rename(destination, &previous)
+            .await
+            .map_err(|error| anyhow!("Unable to stage the previous download: {error}"))?;
+    }
+
+    if let Err(error) = tfs::rename(partial, destination).await {
+        let restore = if had_previous {
+            tfs::rename(&previous, destination).await.err()
+        } else {
+            None
+        };
+        return Err(match restore {
+            Some(restore_error) => anyhow!(
+                "Unable to finalize download: {error}; restoring the previous file also failed: {restore_error}"
+            ),
+            None => anyhow!("Unable to finalize download: {error}"),
+        });
+    }
+
+    if had_previous {
+        tfs::remove_file(&previous).await.map_err(|error| {
+            anyhow!("Download completed, but the previous file could not be removed: {error}")
+        })?;
+    }
+    Ok(())
+}
+
+fn validate_download_url(raw: &str) -> Result<()> {
+    let url = url::Url::parse(raw).map_err(|e| anyhow!("Invalid download URL: {e}"))?;
+    if url.scheme() != "https" {
+        return Err(anyhow!("Only HTTPS download URLs are allowed"));
+    }
+    let host = url
+        .host_str()
+        .ok_or_else(|| anyhow!("Download URL has no hostname"))?;
+    if !is_allowed_network_host(host) {
+        return Err(anyhow!("Download host is not approved: {host}"));
+    }
+    if url.username() != "" || url.password().is_some() {
+        return Err(anyhow!("Download URLs may not contain credentials"));
+    }
+    Ok(())
+}
+
+fn is_allowed_network_url(url: &url::Url) -> bool {
+    url.scheme() == "https"
+        && url.host_str().is_some_and(is_allowed_network_host)
+        && url.username().is_empty()
+        && url.password().is_none()
+}
+
+fn is_allowed_network_host(host: &str) -> bool {
+    let host = host.to_lowercase();
+    let approved = [
+        "api.github.com",
+        "github.com",
+        "www.github.com",
+        "objects.githubusercontent.com",
+        "githubusercontent.com",
+        "raw.githubusercontent.com",
+        "codeberg.org",
+        "www.codeberg.org",
+        "archive.org",
+        "www.archive.org",
+    ];
+    approved
+        .iter()
+        .any(|allowed| host == *allowed || host.ends_with(&format!(".{allowed}")))
+}
+
+fn validate_repo(repo: &str) -> Result<()> {
+    let parts: Vec<&str> = repo.trim_matches('/').split('/').collect();
+    if parts.len() != 2
+        || parts.iter().any(|part| {
+            part.is_empty()
+                || part.chars().any(|character| {
+                    !(character.is_ascii_alphanumeric() || matches!(character, '-' | '_' | '.'))
+                })
+        })
+    {
+        return Err(anyhow!(
+            "Repository must use a safe owner/name format: {repo}"
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{tag_from_release_url, validate_download_url};
+    use crate::core::utils::compare_versions;
+
+    #[test]
+    fn download_urls_require_https_and_a_host() {
+        assert!(
+            validate_download_url(
+                "https://github.com/example/repo/releases/download/v1/package.zip"
+            )
+            .is_ok()
+        );
+        assert!(validate_download_url("https://example.com/package.zip").is_err());
+        assert!(validate_download_url("http://github.com/example/repo/package.zip").is_err());
+        assert!(validate_download_url("file:///C:/package.zip").is_err());
+    }
+
+    #[test]
+    fn semantic_versions_sort_releases_and_prereleases() {
+        assert_eq!(
+            compare_versions("v1.10.0", "1.9.9"),
+            std::cmp::Ordering::Greater
+        );
+        assert_eq!(
+            compare_versions("1.0.0", "1.0.0-beta.2"),
+            std::cmp::Ordering::Greater
+        );
+        assert_eq!(
+            compare_versions("1.0.0-beta.10", "1.0.0-beta.2"),
+            std::cmp::Ordering::Greater
+        );
+    }
+
+    #[test]
+    fn the_tag_comes_from_the_release_url_not_the_page_title() {
+        assert_eq!(
+            tag_from_release_url("https://github.com/o/r/releases/tag/v2.0.1").as_deref(),
+            Some("v2.0.1")
+        );
+        assert_eq!(
+            tag_from_release_url("https://github.com/o/r/releases/tag/v1.2%2B3?expanded=true")
+                .as_deref(),
+            Some("v1.2+3")
+        );
+        assert_eq!(
+            tag_from_release_url("https://github.com/o/r/releases"),
+            None
+        );
+        assert_eq!(
+            tag_from_release_url("https://github.com/o/r/releases/tag/"),
+            None
+        );
     }
 }

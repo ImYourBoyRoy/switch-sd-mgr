@@ -1,154 +1,122 @@
 # ./scripts/Sync-Dependencies.ps1
 <#
-Purpose: Maintenance script to find and optionally update Cargo.toml dependencies 
-based on the latest resolved (or registry) versions.
-How to run: powershell -File ./scripts/Sync-Dependencies.ps1 [-Fix] [-CheckLatest] [-DryRun]
+Purpose: Report direct Cargo dependency versions and optionally refresh only compatible lockfile entries.
+How to run: powershell -File ./scripts/Sync-Dependencies.ps1 [-CheckLatest] [-Fix] [-DryRun] [-Exclude name,...]
+Inputs: the workspace Cargo manifest plus optional registry lookup and package exclusions.
+Outputs: a reviewable dependency table; -Fix updates Cargo.lock only and never rewrites Cargo.toml versions.
+Operational notes: run from any working directory; registry failures are reported, and no dependency mutation is
+performed unless -Fix is supplied. Use a dedicated reviewed change for direct-version or feature migrations.
 #>
 
-Param(
+[CmdletBinding()]
+param(
     [switch]$Fix,
     [switch]$DryRun,
     [switch]$CheckLatest,
-    [string[]]$Exclude = @("reqwest"), # Exclude reqwest by default for Android compatibility
+    [string[]]$Exclude = @(),
     [switch]$ExcludeBeta
 )
 
 $ErrorActionPreference = 'Stop'
+$repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+$manifestPath = Join-Path $repoRoot 'src-tauri\Cargo.toml'
 
-Write-Host "--- SD Updater Dependency Sync ---" -ForegroundColor Cyan
+function Assert-LastExitCode {
+    param([Parameter(Mandatory = $true)][string]$Message)
+    if ($LASTEXITCODE -ne 0) {
+        throw "$Message (Exit Code: $LASTEXITCODE)"
+    }
+}
 
-# 1. Collect Target Versions
-$TargetVersions = @{}
-$MetadataKeysToSkip = @(
-    "name", "version", "edition", "license", "resolver", "authors", 
-    "description", "homepage", "repository", "documentation", 
-    "keywords", "categories", "readme", "publish", "default-run"
-)
-
-$WorkspaceRoot = Resolve-Path "$PSScriptRoot\.."
-
-if ($CheckLatest) {
-    Write-Host "Fetching latest registry versions from crates.io..." -ForegroundColor Gray
-    
-    # Discovery Pass: Find all unique dependencies
-    $AllTomlFiles = Get-ChildItem -Path $WorkspaceRoot -Filter "Cargo.toml" -Recurse -Exclude "Reference"
-    $UniqueDependencyNames = @{}
-    
-    foreach ($TomlFile in $AllTomlFiles) {
-        $RawTomlContent = Get-Content $TomlFile.FullName -Raw
-        $DependencyIdentRegex = '(?m)^(\s*)([a-zA-Z0-9_-]+)\s*=\s*(?:\"([0-9.]+)\"|\{\s*version\s*=\s*\"([0-9.]+)\")'
-        $DiscoveryMatchesResult = [regex]::Matches($RawTomlContent, $DependencyIdentRegex)
-        foreach ($DiscMatchObj in $DiscoveryMatchesResult) { 
-            $FoundNameVarStr = $DiscMatchObj.Groups[2].Value
-            if ($FoundNameVarStr -notin $MetadataKeysToSkip) { 
-                $UniqueDependencyNames[$FoundNameVarStr] = $true 
+function Get-DirectDependencies {
+    $metadata = cargo metadata --format-version 1 --manifest-path $manifestPath | ConvertFrom-Json
+    Assert-LastExitCode -Message 'cargo metadata failed.'
+    $rootId = $metadata.resolve.root
+    if (-not $rootId) {
+        throw 'Cargo metadata did not expose a workspace root package.'
+    }
+    $packagesById = @{}
+    foreach ($package in $metadata.packages) {
+        $packagesById[$package.id] = $package
+    }
+    $rootNode = $metadata.resolve.nodes | Where-Object id -eq $rootId | Select-Object -First 1
+    if (-not $rootNode) {
+        throw 'Cargo metadata did not expose the root dependency graph node.'
+    }
+    $direct = foreach ($dependency in $rootNode.deps) {
+        $package = $packagesById[$dependency.pkg]
+        if ($package -and $package.source) {
+            [pscustomobject]@{
+                Name = $package.name
+                Resolved = $package.version
+                Source = $package.source
             }
         }
     }
+    $direct | Sort-Object Name -Unique
+}
 
-    # Registry Query Pass
-    $CurrentDepTrackerIndex = 0
-    foreach ($NameReqItem in $UniqueDependencyNames.Keys) {
-        $CurrentDepTrackerIndex++
-        Write-Progress -Activity "Fetching registry versions" -Status "Checking $NameReqItem" -PercentComplete (($CurrentDepTrackerIndex / $UniqueDependencyNames.Count) * 100)
-        
-        $RawSearchOutputLines = (cargo search $NameReqItem --limit 1 2>$null) | Out-String
-        if ($RawSearchOutputLines -match "^$([regex]::Escape($NameReqItem)) = `"([^`"]+)`"") {
-            $TargetVersions[$NameReqItem] = $Matches[1].Split('+')[0]
-        }
+function Get-LatestRegistryVersion {
+    param([Parameter(Mandatory = $true)][string]$Name)
+    $line = cargo search $Name --limit 1 2>$null | Select-Object -First 1
+    Assert-LastExitCode -Message "cargo search failed for $Name."
+    if ($line -match '^\s*' + [regex]::Escape($Name) + '\s*=\s*"([^"]+)"') {
+        return $Matches[1]
     }
-    Write-Progress -Activity "Fetching registry versions" -Completed
-} else {
-    Write-Host "Fetching local resolved versions from cargo metadata..." -ForegroundColor Gray
-    $RawMetadataJsonObj = cargo metadata --format-version 1 --no-deps --manifest-path (Join-Path $WorkspaceRoot "src-tauri/Cargo.toml") | ConvertFrom-Json
-    foreach ($PackageInfoItem in $RawMetadataJsonObj.packages) {
-        if ($null -ne $PackageInfoItem.source) {
-            $TargetVersions[$PackageInfoItem.name] = $PackageInfoItem.version.Split('+')[0]
+    return $null
+}
+
+Write-Host '--- Switch SD Manager Cargo Dependency Report ---' -ForegroundColor Cyan
+$dependencies = @(Get-DirectDependencies)
+if ($dependencies.Count -eq 0) {
+    throw 'No direct registry dependencies were found.'
+}
+
+$rows = foreach ($dependency in $dependencies) {
+    $excluded = $Exclude -contains $dependency.Name
+    $latest = $null
+    $lookupStatus = 'not requested'
+    if ($CheckLatest -and -not $excluded) {
+        try {
+            $latest = Get-LatestRegistryVersion -Name $dependency.Name
+            $lookupStatus = if ($latest) { 'ok' } else { 'not found' }
+        } catch {
+            $lookupStatus = "failed: $($_.Exception.Message)"
         }
+    } elseif ($excluded) {
+        $lookupStatus = 'excluded'
+    }
+    [pscustomobject]@{
+        Name = $dependency.Name
+        Resolved = $dependency.Resolved
+        Latest = if ($latest) { $latest } else { '-' }
+        Lookup = $lookupStatus
     }
 }
 
-# 2. Update Pass
-$TomlFilesToProcessLoop = Get-ChildItem -Path $WorkspaceRoot -Filter "Cargo.toml" -Recurse -Exclude "Reference"
-$TotalUpdatesFoundAcrossAllFiles = 0
-$TotalFilesUpdated = 0
+$rows | Format-Table -AutoSize
 
-foreach ($TargetFileProcessItem in $TomlFilesToProcessLoop) {
-    $DisplayPathString = $TargetFileProcessItem.FullName.Replace($WorkspaceRoot.Path, ".")
-    Write-Host "`nChecking: $DisplayPathString" -ForegroundColor Yellow
-    
-    $OriginalFileContentRawStr = Get-Content $TargetFileProcessItem.FullName -Raw
-    $UpdatedContentResultStr = $OriginalFileContentRawStr
-    $FileLevelUpdateCountTracker = 0
-
-    $FetchPatternsListArray = @(
-        '(?m)^(\s*)([a-zA-Z0-9_-]+)\s*=\s*\"([0-9.]+)\"',
-        '(?m)^(\s*)([a-zA-Z0-9_-]+)\s*=\s*\{\s*version\s*=\s*\"([0-9.]+)\"'
-    )
-
-    foreach ($PatternStrItemValue in $FetchPatternsListArray) {
-        $UpdateMatchesFoundInFileResult = [regex]::Matches($OriginalFileContentRawStr, $PatternStrItemValue)
-        foreach ($UpdMatchObject in $UpdateMatchesFoundInFileResult) {
-            $KeyNameFoundStr = $UpdMatchObject.Groups[2].Value
-            $DeclVerFoundStr = $UpdMatchObject.Groups[3].Value
-
-            if ($KeyNameFoundStr -notin $MetadataKeysToSkip -and $TargetVersions.ContainsKey($KeyNameFoundStr)) {
-                $NewerVerFoundInMapStr = $TargetVersions[$KeyNameFoundStr]
-                
-                # Apply Filters
-                if ($Exclude -and ($KeyNameFoundStr -in $Exclude)) {
-                    continue
-                }
-                if ($ExcludeBeta -and ($NewerVerFoundInMapStr -match "beta|alpha|rc|preview")) {
-                    continue
-                }
-
-                if ($DeclVerFoundStr -ne $NewerVerFoundInMapStr -and $DeclVerFoundStr -notlike "*workspace*") {
-                    Write-Host "  [UPDATE] $KeyNameFoundStr : $DeclVerFoundStr -> $NewerVerFoundInMapStr" -ForegroundColor Green
-                    $TotalUpdatesFoundAcrossAllFiles++
-                    $FileLevelUpdateCountTracker++
-
-                    if ($Fix) {
-                        $MatchLineTextStr = $UpdMatchObject.Value
-                        $NewLineTextResolvedStr = $MatchLineTextStr.Replace($DeclVerFoundStr, $NewerVerFoundInMapStr)
-                        $UpdatedContentResultStr = $UpdatedContentResultStr.Replace($MatchLineTextStr, $NewLineTextResolvedStr)
-                    }
-                }
+if ($Fix) {
+    $candidates = @($rows | Where-Object {
+        $_.Lookup -eq 'ok' -and $_.Latest -ne $_.Resolved -and
+        ($Exclude -notcontains $_.Name) -and
+        (-not $ExcludeBeta -or $_.Latest -notmatch '(?i)(alpha|beta|rc|preview)')
+    })
+    if ($candidates.Count -eq 0) {
+        Write-Host 'No compatible direct lockfile updates selected.' -ForegroundColor Green
+    } else {
+        foreach ($candidate in $candidates) {
+            if ($DryRun) {
+                Write-Host "[DRY RUN] Would refresh compatible lockfile entries for $($candidate.Name) ($($candidate.Resolved) -> $($candidate.Latest))." -ForegroundColor Yellow
+                continue
             }
+            Write-Host "Refreshing compatible lockfile entries for $($candidate.Name)..." -ForegroundColor Cyan
+            cargo update --manifest-path $manifestPath --package $candidate.Name
+            Assert-LastExitCode -Message "cargo update failed for $($candidate.Name)."
         }
     }
-
-    if ($FileLevelUpdateCountTracker -eq 0) {
-        Write-Host "  No updates required." -ForegroundColor Gray
-    } elseif ($Fix) {
-        if ($DryRun) {
-            Write-Host "  [DRY RUN] Would update $DisplayPathString" -ForegroundColor Magenta
-        } else {
-            Write-Host "  Updating $DisplayPathString..." -ForegroundColor Cyan
-            $UpdatedContentResultStr | Set-Content $TargetFileProcessItem.FullName
-            $TotalFilesUpdated++
-        }
-    }
-}
-
-Write-Host "`n--- Summary ---" -ForegroundColor Cyan
-if ($TotalUpdatesFoundAcrossAllFiles -eq 0) {
-    Write-Host "All dependencies are current." -ForegroundColor Green
+} elseif ($CheckLatest) {
+    Write-Host 'Report only. Supply -Fix for compatible Cargo.lock refreshes; direct Cargo.toml upgrades require review.' -ForegroundColor Gray
 } else {
-    Write-Host "Found $TotalUpdatesFoundAcrossAllFiles pending updates." -ForegroundColor Yellow
-    if ($Fix -and -not $DryRun) {
-        Write-Host "Refreshing Cargo.lock..." -ForegroundColor Gray
-        cargo update --manifest-path (Join-Path $WorkspaceRoot "src-tauri/Cargo.toml")
-        Write-Host "Applied $TotalUpdatesFoundAcrossAllFiles updates." -ForegroundColor Green
-    } elseif (-not $Fix) {
-        Write-Host "Run with -Fix to apply these changes." -ForegroundColor Gray
-    }
+    Write-Host 'Resolved versions shown from the current Cargo.lock graph. Supply -CheckLatest for registry comparisons.' -ForegroundColor Gray
 }
-
-# Optional npm update
-if ($Fix -and -not $DryRun) {
-    Write-Host "`nSyncing NPM dependencies..." -ForegroundColor Cyan
-    npm update
-}
-
-Write-Host "--- Done ---" -ForegroundColor Cyan

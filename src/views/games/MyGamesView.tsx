@@ -1,0 +1,154 @@
+// ./src/views/games/MyGamesView.tsx
+/** My Games: pictures or a list of everything on the selected card, with search, filters, favourites and a detail panel. */
+import { useMemo, useState } from "react";
+import { Plus } from "lucide-react";
+import { t } from "../../i18n";
+import type { StringKey } from "../../i18n";
+import { formatBytes } from "../../api/format";
+import { useGamesApi } from "../../api/gamesApi";
+import type { Game, GamePart } from "../../api/types";
+import { PageHeader } from "../../components/ui";
+import { Badge, Drawer, EmptyState, ErrorPanel, FilterChips, GameArt, GameGrid, SearchBox, Skeleton, SortSelect, StorageChip, ViewToggle } from "../../components/kit";
+import { ActionFlow } from "./ActionFlow";
+import type { ActionRequest } from "./ActionFlow";
+import { useCardData, useGames, usePersistentSet } from "./GamesContext";
+import { filterCounts, filterGames, sortGames } from "./gameFilters";
+import type { FilterId, SortId } from "./gameFilters";
+
+const FILTER_IDS: FilterId[] = ["console", "card", "update", "extra", "problem", "favourite"];
+
+function partLabel(part: GamePart): string {
+  if (part.kind === "update") return t("drawer.update", { version: part.displayVersion ?? "" });
+  if (part.kind === "extra") return part.name ?? t("drawer.part.extra");
+  return t("drawer.game");
+}
+
+function GameDrawer({ game, writable, onClose, onAction }: { game: Game; writable: boolean; onClose: () => void; onAction: (request: ActionRequest) => void }) {
+  const extras = game.parts.filter((p) => p.kind === "extra");
+  const hasUpdate = game.parts.some((p) => p.kind === "update");
+  const onCard = game.storage === "card" || game.storage === "both";
+  return (
+    <Drawer label={game.name} onClose={onClose}>
+      <div className="drawer-head">
+        <GameArt url={game.iconUrl} name={game.name} size="lg" />
+        <div>
+          <h2>{game.name}</h2>
+          <p className="drawer-sub">{t("drawer.publisher", { name: game.publisher })}</p>
+          <p className="drawer-sub">{t("games.version", { version: game.displayVersion })}</p>
+          <StorageChip storage={game.storage} />
+        </div>
+      </div>
+      {game.problems.length > 0 ? (
+        <div className="plan-notes" data-tone="warn">
+          {game.problems.map((p) => (
+            <span key={p.code}>{t(`problem.${p.code}` as StringKey)}</span>
+          ))}
+        </div>
+      ) : null}
+      <section className="drawer-section">
+        <h3>{t("drawer.what")}</h3>
+        <ul className="part-list">
+          {game.parts.map((p) => (
+            <li className="part-item" key={p.titleId}>
+              <span>{partLabel(p)}</span>
+              <span>{formatBytes(p.sizeBytes)}</span>
+            </li>
+          ))}
+          {game.parts.length === 0 ? <li className="part-item">{t("drawer.size", { size: formatBytes(game.sizeBytes) })}</li> : null}
+        </ul>
+        {extras.length > 0 ? <Badge tone="neutral">{t("drawer.extra.count", { count: extras.length })}</Badge> : null}
+      </section>
+      {writable ? (
+        <section className="drawer-section">
+          <h3>{t("drawer.actions")}</h3>
+          <div className="drawer-actions">
+            {game.update ? (
+              <button type="button" className="btn-primary" onClick={() => onAction({ kind: "update", game })}>
+                {t("drawer.action.update")} ({game.update.toVersion})
+              </button>
+            ) : null}
+            <button type="button" className="btn-secondary" onClick={() => onAction({ kind: "move", game, to: onCard ? "console" : "card" })}>
+              {onCard ? t("drawer.action.moveToConsole") : t("drawer.action.moveToCard")}
+            </button>
+            {extras.length > 0 ? (
+              <button type="button" className="btn-secondary" onClick={() => onAction({ kind: "remove", game, parts: "extras" })}>
+                {t("drawer.action.removeExtras")}
+              </button>
+            ) : null}
+            {hasUpdate ? (
+              <button type="button" className="btn-secondary" onClick={() => onAction({ kind: "remove", game, parts: "update" })}>
+                {t("drawer.action.removeUpdate")}
+              </button>
+            ) : null}
+            <button type="button" className="btn-danger" onClick={() => onAction({ kind: "remove", game, parts: "everything" })}>
+              {t("drawer.action.removeAll")}
+            </button>
+          </div>
+          <p className="drawer-note">{t("drawer.moveNote")}</p>
+          <p className="drawer-note">{t("drawer.action.safe")}</p>
+        </section>
+      ) : null}
+    </Drawer>
+  );
+}
+
+export function MyGamesView({ openAdd }: { openAdd: () => void }) {
+  const api = useGamesApi();
+  const { card } = useGames();
+  const { data, loading, error, reload } = useCardData((id) => api.listGames(id));
+  const [query, setQuery] = useState("");
+  const [filters, setFilters] = useState<ReadonlySet<FilterId>>(new Set());
+  const [sort, setSort] = useState<SortId>("name");
+  const [mode, setMode] = useState<"grid" | "list">("grid");
+  const [favourites, toggleFavourite] = usePersistentSet("ssm.favourites");
+  const [open, setOpen] = useState<Game | null>(null);
+  const [action, setAction] = useState<ActionRequest | null>(null);
+
+  const games = useMemo(() => data ?? [], [data]);
+  const counts = useMemo(() => filterCounts(games, favourites), [games, favourites]);
+  const shown = useMemo(() => sortGames(filterGames(games, query, filters, favourites), sort, favourites), [games, query, filters, favourites, sort]);
+  const toggleFilter = (id: FilterId) =>
+    setFilters((current) => {
+      const next = new Set(current);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+
+  return (
+    <div className="view games-view">
+      <PageHeader
+        title={t("games.title")}
+        subtitle={t("games.subtitle")}
+        actions={
+          <button type="button" className="btn-primary" onClick={openAdd} disabled={!card?.writable}>
+            <Plus size={18} aria-hidden="true" /> {t("nav.add")}
+          </button>
+        }
+      />
+      {error ? <ErrorPanel error={error} onRetry={reload} /> : null}
+      {loading && !data ? <Skeleton height={320} /> : null}
+      {data && games.length === 0 ? <EmptyState title={t("games.empty.title")} body={t("games.empty.body")} action={<button type="button" className="btn-primary" onClick={openAdd}>{t("games.empty.action")}</button>} /> : null}
+      {games.length > 0 ? (
+        <>
+          <div className="search-row">
+            <SearchBox value={query} onChange={setQuery} />
+            <SortSelect<SortId> label={t("games.sort.label")} value={sort} onChange={setSort} options={[{ id: "name", label: t("games.sort.name") }, { id: "size", label: t("games.sort.size") }, { id: "recent", label: t("games.sort.recent") }]} />
+            <ViewToggle mode={mode} onChange={setMode} />
+          </div>
+          <FilterChips<FilterId> label={t("games.filter.label")} active={filters} onToggle={toggleFilter} options={FILTER_IDS.filter((id) => counts[id] > 0 || filters.has(id)).map((id) => ({ id, label: t(`games.filter.${id}` as StringKey), count: counts[id] }))} />
+          <p className="subtitle" aria-live="polite">
+            {t("games.count", { count: shown.length })}
+          </p>
+          {shown.length === 0 ? (
+            <EmptyState title={t("games.noMatch.title")} body={t("games.noMatch.body")} action={<button type="button" className="btn-secondary" onClick={() => { setQuery(""); setFilters(new Set()); }}>{t("games.noMatch.action")}</button>} />
+          ) : (
+            <GameGrid games={shown} mode={mode} favourites={favourites} onOpen={setOpen} onToggleFavourite={(g) => toggleFavourite(g.id)} />
+          )}
+        </>
+      ) : null}
+      {open && !action ? <GameDrawer game={open} writable={card?.writable ?? false} onClose={() => setOpen(null)} onAction={setAction} /> : null}
+      {action ? <ActionFlow request={action} onClose={() => { setAction(null); setOpen(null); }} /> : null}
+    </div>
+  );
+}

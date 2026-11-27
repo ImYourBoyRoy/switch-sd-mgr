@@ -8,7 +8,10 @@
 node_modules/
 dist/
 dist-ssr/
+.vite/
+/coverage/
 *.local
+
 
 # ===========================
 # Logs
@@ -61,6 +64,8 @@ gdrive.token
 # Personal build output, themes, payloads, and configs.
 # ===========================
 /build/
+# Packaging reads the reviewed configs/ allowlist. Never unignore
+# build/ to repair CI: this directory contains personal data, not release inputs.
 /build_portable/
 /Reference/
 /RCMLoader/
@@ -75,8 +80,8 @@ gdrive.token
 # ===========================
 # PRIVATE: Local Config & User Settings
 # ===========================
-/configs/config.json
-/configs/sources.json
+# Shared config.json, sources.json and sources.defaults.json are public inputs.
+# Keep credentials and machine-specific workspace settings out of these files.
 /configs/manifest.lock
 /configs/custom_manifest.lock
 /configs/nro_cache.json
@@ -89,6 +94,7 @@ portable_settings.json
 # Development Scratch Files
 # Refactoring backups, temp files, etc.
 # ===========================
+/scratch/
 *.tmp
 *.bak
 *.temp_*

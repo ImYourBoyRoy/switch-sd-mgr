@@ -1,5 +1,10 @@
-import { Download, Folder, RefreshCcw, Search, Settings, ShieldCheck, Sparkles, Wrench, Copy, FolderOpen } from "lucide-react";
-import { EmptyStateCard, PathValue, StatCard } from "../components/ui";
+// ./src/views/DashboardView.tsx
+/**
+ * Dashboard view for target selection, workspace status, update planning, and
+ * post-install actions. Receives domain operations from the root shell.
+ */
+import { Download, Folder, RefreshCcw, Search, Settings, ShieldCheck, Sparkles, Wrench, Copy, FolderOpen, Check, Layers, CheckCircle2 } from "lucide-react";
+import { EmptyStateCard, PathValue, StatCard, ProgressPanel } from "../components/ui";
 import type {
   DetectedStorageTarget,
   InstallPlanResponse,
@@ -13,8 +18,8 @@ import type {
 interface DashboardViewProps {
   storageTargets: DetectedStorageTarget[];
   loadStorageTargets: () => void;
-  useDetectedTarget: (path: string) => void;
-  useDetectedRcmTarget: (path: string) => void;
+  selectDetectedTarget: (path: string) => void;
+  selectDetectedRcmTarget: (path: string) => void;
   openDetectedTarget: (path: string) => void;
   ejectDetectedTarget: (path: string) => void;
   showSafeEjectReminder: boolean;
@@ -23,6 +28,7 @@ interface DashboardViewProps {
   uiSettings: UiSettings;
   stats: {
     total: number;
+    totalSources: number;
     installed: number;
     updateCount: number;
     notInstalled: number;
@@ -44,13 +50,20 @@ interface DashboardViewProps {
   lastPostInstallSummary: PostInstallSummary | null;
   copyToClipboard: (value: string, label: string) => void;
   openPathInManager: (value: string) => void;
+  progress: {
+    stage: string;
+    message: string;
+    source_id?: string;
+    current?: number;
+    total?: number;
+  } | null;
 }
 
 export function DashboardView({
   storageTargets,
   loadStorageTargets,
-  useDetectedTarget,
-  useDetectedRcmTarget,
+  selectDetectedTarget,
+  selectDetectedRcmTarget,
   openDetectedTarget,
   ejectDetectedTarget,
   showSafeEjectReminder,
@@ -75,11 +88,36 @@ export function DashboardView({
   lastPostInstallSummary,
   copyToClipboard,
   openPathInManager,
+  progress,
 }: DashboardViewProps) {
   const highlightMode = stats.installed === 0 && stats.total > 0 ? "all" : stats.updateCount > 0 ? "updates" : "scan";
 
+  const isSelectedSd = (targetPath: string) => {
+    if (!pathConfig?.sd_root) return false;
+    const p1 = targetPath.toLowerCase().replace(/[\\/]+$/, "");
+    const p2 = pathConfig.sd_root.toLowerCase().replace(/[\\/]+$/, "");
+    return p1 === p2;
+  };
+
+  const isSelectedRcm = (targetPath: string) => {
+    if (!pathConfig?.rcm_root) return false;
+    const p1 = targetPath.toLowerCase().replace(/[\\/]+$/, "");
+    const p2 = pathConfig.rcm_root.toLowerCase().replace(/[\\/]+$/, "");
+    return p1 === p2;
+  };
+
+  const getTargetItemClass = (targetPath: string) => {
+    const isSd = isSelectedSd(targetPath);
+    const isRcm = isSelectedRcm(targetPath);
+    if (isSd && isRcm) return "detected-target-item selected-both";
+    if (isSd) return "detected-target-item selected-sd";
+    if (isRcm) return "detected-target-item selected-rcm";
+    return "detected-target-item";
+  };
+
   return (
     <section className="view fade-in">
+      <ProgressPanel progress={progress} isUpdating={isUpdating} isSearching={isSearching} />
       {!!storageTargets.length && (
         <section className="detected-targets-card elevated-card">
           <div className="panel-header">
@@ -93,39 +131,80 @@ export function DashboardView({
             </button>
           </div>
           <div className="detected-target-list">
-            {storageTargets.map((target) => (
-              <article key={target.path} className="detected-target-item">
-                <div>
-                  <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-                    <strong>{target.label}</strong>
-                    {target.kind === "rcm_loader" && (
-                      <span className="badge badge-success" style={{ fontSize: "11px", padding: "2px 6px", borderRadius: "4px" }}>
-                        RCM Loader
-                      </span>
+            {storageTargets.map((target) => {
+              const isSd = isSelectedSd(target.path);
+              const isRcm = isSelectedRcm(target.path);
+              return (
+                <article key={target.path} className={getTargetItemClass(target.path)}>
+                  <div>
+                    <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+                      <strong style={{ fontSize: "15px" }}>{target.label}</strong>
+                      {isSd && (
+                        <span className="target-badge badge-sd" title="Active SD Card Target">
+                          <FolderOpen size={11} />
+                          Active SD
+                        </span>
+                      )}
+                      {isRcm && (
+                        <span className="target-badge badge-rcm" title="Active Boot Bin Target">
+                          <ShieldCheck size={11} />
+                          Active Boot Bin
+                        </span>
+                      )}
+                      {target.kind === "rcm_loader" && (
+                        <span className="target-badge badge-detected" title="RCM Loader Dongle layout detected">
+                          <Layers size={11} />
+                          RCM Loader Drive
+                        </span>
+                      )}
+                    </div>
+                    <small style={{ marginTop: "4px", display: "block", color: "var(--muted)" }}>
+                      {target.reason} · <code style={{ color: "var(--accent-strong)", background: "rgba(255,255,255,0.03)", padding: "2px 4px", borderRadius: "4px" }}>{target.path}</code>
+                    </small>
+                  </div>
+                  <div className="button-row compact-row">
+                    <button
+                      className={isSd ? "btn-primary" : "btn-secondary"}
+                      onClick={() => selectDetectedTarget(target.path)}
+                      title="Use as your Switch SD card target path"
+                      style={{ padding: "8px 12px", borderRadius: "12px", fontSize: "13px" }}
+                    >
+                      {isSd ? (
+                        <>
+                          <Check size={14} />
+                          Active SD
+                        </>
+                      ) : (
+                        "Use as SD target"
+                      )}
+                    </button>
+                    <button
+                      className={isRcm ? "btn-success" : "btn-secondary"}
+                      onClick={() => selectDetectedRcmTarget(target.path)}
+                      title="Use as your Boot Bin / RCMLoader target path"
+                      style={{ padding: "8px 12px", borderRadius: "12px", fontSize: "13px" }}
+                    >
+                      {isRcm ? (
+                        <>
+                          <Check size={14} />
+                          Active Boot Bin
+                        </>
+                      ) : (
+                        "Use as Boot Bin target"
+                      )}
+                    </button>
+                    <button className="btn-ghost" onClick={() => openDetectedTarget(target.path)} style={{ padding: "8px 12px", borderRadius: "12px", fontSize: "13px" }}>
+                      Open
+                    </button>
+                    {target.can_eject && (
+                      <button className="btn-ghost" onClick={() => ejectDetectedTarget(target.path)} style={{ padding: "8px 12px", borderRadius: "12px", fontSize: "13px" }}>
+                        Eject
+                      </button>
                     )}
                   </div>
-                  <small>
-                    {target.reason} · {target.path}
-                  </small>
-                </div>
-                <div className="button-row compact-row">
-                  <button className="btn-secondary" onClick={() => useDetectedTarget(target.path)} title="Use as your Switch SD card target path">
-                    Use as SD target
-                  </button>
-                  <button className="btn-secondary" onClick={() => useDetectedRcmTarget(target.path)} title="Use as your Boot Bin / RCMLoader target path">
-                    Use as Boot Bin target
-                  </button>
-                  <button className="btn-ghost" onClick={() => openDetectedTarget(target.path)}>
-                    Open
-                  </button>
-                  {target.can_eject && (
-                    <button className="btn-ghost" onClick={() => ejectDetectedTarget(target.path)}>
-                      Eject
-                    </button>
-                  )}
-                </div>
-              </article>
-            ))}
+                </article>
+              );
+            })}
           </div>
         </section>
       )}
@@ -233,7 +312,7 @@ export function DashboardView({
       </section>
 
       <div className="stats-grid compact-stats-grid">
-        <StatCard label="Sources" value={stats.total} hint="Tracked release definitions" />
+        <StatCard label="Sources" value={stats.totalSources} hint="Tracked release definitions" />
         <StatCard label="Installed" value={stats.installed} hint="Confirmed on active target" />
         <StatCard label="Updates" value={stats.updateCount} hint="Ready to apply now" />
         <StatCard label="Not Installed" value={stats.notInstalled} hint="Available but not deployed" />
@@ -271,7 +350,7 @@ export function DashboardView({
         ))}
       </div>
 
-      {stats.total === 0 ? (
+      {stats.totalSources === 0 ? (
         <EmptyStateCard
           title="No sources yet"
           description="Choose a starter path, import an existing JSON file, or add sources one by one before you run the first scan."
@@ -345,34 +424,69 @@ export function DashboardView({
               </div>
             </div>
             <div className="phase-plan">
-              {(installPlanAll?.phase_summary || []).map((phase) => (
-                <div key={phase.phase} className="phase-chip">
-                  <span>{phase.label}</span>
-                  <strong>{phase.count}</strong>
+              {isSearching ? (
+                <div className="empty-inline-spinner" style={{ display: "flex", alignItems: "center", gap: "8px", color: "var(--muted)" }}>
+                  <div className="spinner theme-color" style={{ width: "16px", height: "16px" }} />
+                  <span style={{ fontSize: "0.85rem" }}>Scanning active target...</span>
                 </div>
-              ))}
-              {!installPlanAll?.phase_summary.length && <p className="empty-inline">Everything is already installed and current.</p>}
+              ) : (
+                <>
+                  {(installPlanAll?.phase_summary || []).map((phase) => (
+                    <div key={phase.phase} className="phase-chip">
+                      <span>{phase.label}</span>
+                      <strong>{phase.count}</strong>
+                    </div>
+                  ))}
+                  {!installPlanAll?.phase_summary.length && (
+                    <p className="empty-inline">Everything is already installed and current.</p>
+                  )}
+                </>
+              )}
             </div>
             <div className="plan-preview-list compact compact-plan-list">
-              {(installPlanAll?.entries || []).slice(0, 5).map((entry, index) => (
-                <div key={entry.id} className="plan-preview-item">
-                  <span>{index + 1}</span>
-                  <div>
-                    <strong>{entry.name}</strong>
-                    <small>
-                      {entry.phase_label} · {entry.status.replace(/_/g, " ")}
-                    </small>
-                  </div>
+              {isSearching ? (
+                <div style={{ padding: "16px 0", textAlign: "center", color: "var(--muted-strong)", fontSize: "0.85rem" }}>
+                  Determining recommended install sequence...
                 </div>
-              ))}
+              ) : (
+                (installPlanAll?.entries || []).slice(0, 5).map((entry, index) => (
+                  <div key={entry.id} className="plan-preview-item">
+                    <span>{index + 1}</span>
+                    <div>
+                      <strong>{entry.name}</strong>
+                      <small>
+                        {entry.phase_label} · {entry.status.replace(/_/g, " ")}
+                      </small>
+                    </div>
+                  </div>
+                ))
+              )}
             </div>
             {lastPostInstallSummary && (
-              <div className="post-install-summary">
-                <strong>Last post-install pass</strong>
-                <small>
+              <div className="post-install-summary" style={{ marginTop: "1rem" }}>
+                <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+                  <CheckCircle2 size={16} style={{ color: "#2ecc71" }} />
+                  <strong style={{ fontSize: "0.9rem" }}>Post-install actions complete!</strong>
+                </div>
+                <small style={{ color: "var(--muted)", display: "block", marginTop: "2px" }}>
                   {lastPostInstallSummary.defaults_enforced} config target(s) updated ·{" "}
                   {lastPostInstallSummary.override_files_applied} override file(s) applied
                 </small>
+
+                {lastPostInstallSummary.applied_files && lastPostInstallSummary.applied_files.length > 0 && (
+                  <details style={{ marginTop: "10px", width: "100%" }}>
+                    <summary style={{ fontSize: "0.78rem", color: "var(--accent)", cursor: "pointer", userSelect: "none", outline: "none" }}>
+                      View applied overrides ({lastPostInstallSummary.applied_files.length})
+                    </summary>
+                    <div style={{ maxHeight: "150px", overflowY: "auto", marginTop: "6px", display: "flex", flexDirection: "column", gap: "4px" }}>
+                      {lastPostInstallSummary.applied_files.map((file, idx) => (
+                        <div key={idx} style={{ fontSize: "0.72rem", fontFamily: "var(--font-mono)", color: "var(--text-strong)", padding: "4px 8px", background: "rgba(255,255,255,0.03)", borderRadius: "6px", border: "1px solid rgba(255,255,255,0.04)" }}>
+                          {file}
+                        </div>
+                      ))}
+                    </div>
+                  </details>
+                )}
               </div>
             )}
           </section>

@@ -1,0 +1,134 @@
+/* ./src/styles/tokens.css */
+/* Shared design tokens for the React desktop UI. Components must reference these variables. */
+:root {
+  font-family:
+    Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --radius-sm: 14px;
+  --radius-md: 20px;
+  --radius-lg: 28px;
+  --shadow-soft: 0 14px 40px rgba(0, 0, 0, 0.18);
+  --shadow-glow: 0 0 0 1px rgba(255, 255, 255, 0.05), 0 20px 60px rgba(37, 99, 235, 0.18);
+  --transition-standard: 180ms ease;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #07101d;
+  --bg-accent: radial-gradient(circle at top, rgba(68, 114, 255, 0.18), transparent 36%);
+  --sidebar: rgba(7, 13, 26, 0.88);
+  --surface: rgba(14, 23, 39, 0.82);
+  --surface-2: rgba(19, 30, 50, 0.84);
+  --surface-3: rgba(10, 18, 32, 0.92);
+  --text: #f4f7ff;
+  --muted: #9caecc;
+  --muted-strong: #cad7ee;
+  --border: rgba(147, 174, 220, 0.14);
+  --accent: #4f8cff;
+  --accent-strong: #7ea6ff;
+  --accent-soft: rgba(79, 140, 255, 0.14);
+  --success: #6fd6a3;
+  --warn: #ffcc74;
+  --danger: #ff8a8a;
+  --input: rgba(255, 255, 255, 0.05);
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+  --bg: #eef4ff;
+  --bg-accent: radial-gradient(circle at top, rgba(79, 140, 255, 0.15), transparent 34%);
+  --sidebar: rgba(255, 255, 255, 0.92);
+  --surface: rgba(255, 255, 255, 0.85);
+  --surface-2: rgba(246, 250, 255, 0.95);
+  --surface-3: rgba(235, 242, 253, 0.98);
+  --text: #11203b;
+  --muted: #607291;
+  --muted-strong: #334666;
+  --border: rgba(68, 94, 138, 0.14);
+  --accent: #2f6bff;
+  --accent-strong: #1e54da;
+  --accent-soft: rgba(47, 107, 255, 0.12);
+  --success: #17885a;
+  --warn: #b77911;
+  --danger: #cf4a4a;
+  --input: rgba(16, 32, 59, 0.04);
+}
+
+/* ---- Design system v2: spacing, type, elevation, motion, status roles (kit components use only these) ---- */
+:root {
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+  --space-7: 48px;
+  --radius-xs: 8px;
+  --radius-pill: 999px;
+  --text-xs: 0.78rem;
+  --text-sm: 0.88rem;
+  --text-md: 1rem;
+  --text-lg: 1.2rem;
+  --text-xl: 1.6rem;
+  --text-hero: 2.1rem;
+  --leading-tight: 1.2;
+  --leading-body: 1.5;
+  --weight-regular: 450;
+  --weight-strong: 650;
+  --weight-heavy: 800;
+  --elev-1: 0 2px 10px rgba(0, 0, 0, 0.14);
+  --elev-2: 0 12px 34px rgba(0, 0, 0, 0.22);
+  --elev-3: 0 24px 70px rgba(0, 0, 0, 0.34);
+  --motion-fast: 120ms;
+  --motion-base: 200ms;
+  --motion-slow: 360ms;
+  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --focus-ring: 0 0 0 3px color-mix(in srgb, var(--accent) 55%, transparent);
+  --target-min: 44px;
+  --art-size: 148px;
+}
+
+:root[data-theme="dark"] {
+  --good: #6fd6a3;
+  --good-soft: rgba(111, 214, 163, 0.14);
+  --info: #7ea6ff;
+  --info-soft: rgba(126, 166, 255, 0.16);
+  --attention: #ffcc74;
+  --attention-soft: rgba(255, 204, 116, 0.15);
+  --problem: #ff8a8a;
+  --problem-soft: rgba(255, 138, 138, 0.15);
+  --art-bg: rgba(255, 255, 255, 0.05);
+}
+
+:root[data-theme="light"] {
+  --good: #17885a;
+  --good-soft: rgba(23, 136, 90, 0.12);
+  --info: #1e54da;
+  --info-soft: rgba(47, 107, 255, 0.12);
+  --attention: #8a5a00;
+  --attention-soft: rgba(183, 121, 17, 0.14);
+  --problem: #b83a3a;
+  --problem-soft: rgba(207, 74, 74, 0.12);
+  --art-bg: rgba(16, 32, 59, 0.05);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --motion-fast: 0ms;
+    --motion-base: 0ms;
+    --motion-slow: 0ms;
+    --transition-standard: 0ms;
+  }
+
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}

@@ -1,10 +1,17 @@
-// src/App.tsx
-import { useEffect, useMemo, useRef, useState } from "react";
+// ./src/App.tsx
+/**
+ * Root React shell for Switch SD Manager.
+ * Run through Vite/Tauri; owns navigation composition, initialization ordering,
+ * global progress/log subscriptions, and coordination between domain hooks.
+ */
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import {
   CircleHelp,
   Coffee,
+  ChevronDown,
+  ChevronRight,
   Cpu,
   Database,
   Download,
@@ -17,10 +24,13 @@ import {
   Palette,
   Settings,
   ShieldCheck,
+  ShoppingBag,
   Terminal,
   Wifi,
 } from "lucide-react";
 import { ThemeToggle } from "./components/ui";
+import { GAME_NAV, GamesCardHeader, GamesRoutes, isGameTab } from "./views/games/GamesShell";
+import { t } from "./i18n";
 import { SourceEditorModal } from "./components/SourceEditorModal";
 import { StarterSourcesModal } from "./components/StarterSourcesModal";
 import { WalkthroughModal } from "./components/WalkthroughModal";
@@ -45,6 +55,7 @@ import { HelpView } from "./views/HelpView";
 import { ConfigView } from "./views/ConfigView";
 import { FirmwareView } from "./views/FirmwareView";
 import { AppsView } from "./views/AppsView";
+import { CatalogView } from "./views/CatalogView";
 import { RemoteView } from "./views/RemoteView";
 import { LogsView } from "./views/LogsView";
 import { UtilitiesView } from "./views/UtilitiesView";
@@ -60,26 +71,29 @@ import { useSsh } from "./hooks/useSsh";
 
 import "./App.css";
 
-const navItems = [
+/** Existing power tools, kept intact and reachable under "Homebrew and tools". */
+const toolNavItems = [
   { id: "dashboard", icon: LayoutDashboard, label: "Dashboard" },
   { id: "updates", icon: Download, label: "Updates" },
   { id: "sources", icon: Database, label: "Sources" },
   { id: "config", icon: FileCode, label: "Config" },
-  { id: "firmware", icon: Cpu, label: "Firmware" },
   { id: "apps", icon: Gamepad2, label: "Apps" },
+  { id: "catalog", icon: ShoppingBag, label: "App Store" },
   { id: "remote", icon: Wifi, label: "SSH" },
   { id: "utilities", icon: ShieldCheck, label: "Utilities" },
   { id: "settings", icon: Settings, label: "Settings" },
   { id: "logs", icon: Terminal, label: "Logs" },
-  { id: "help", icon: CircleHelp, label: "Help" },
 ] as const;
 
 function App() {
-  const [activeTab, setActiveTab] = useState<ActiveTab>("dashboard");
+  const [activeTab, setActiveTab] = useState<ActiveTab>("mygames");
   const [logs, setLogs] = useState<LogEntry[]>([]);
+  const [toolsOpen, setToolsOpen] = useState(false);
   const [globalBlacklist, setGlobalBlacklist] = useState("");
   const [initComplete, setInitComplete] = useState(false);
+  const [progress, setProgress] = useState<ProgressPayload | null>(null);
   const logRef = useRef<HTMLDivElement>(null);
+  const initializationStarted = useRef(false);
 
   const addLog = (message: string, type: LogType = "info") => {
     setLogs((prev) =>
@@ -89,13 +103,16 @@ function App() {
 
   // 1. Core Domain Custom Hooks
   const uiSettingsHook = useUiSettings(addLog);
-  const { theme, uiSettings, setUiSettings, saveUiSettings, saveTheme, showWalkthrough, setShowWalkthrough, walkthroughStep, setWalkthroughStep } = uiSettingsHook;
+  const { theme, uiSettings, setUiSettings, saveUiSettings, saveTheme, showWalkthrough, setShowWalkthrough, walkthroughStep, setWalkthroughStep, loadUiSettings } = uiSettingsHook;
 
   const workspaceHook = useWorkspace(addLog);
   const { pathConfig, workspaceValidation, storageTargets, loadPaths, loadWorkspaceValidation, loadStorageTargets, choosePath, savePaths, wipeTargets } = workspaceHook;
 
   const [homebrew, setHomebrew] = useState<Record<string, HomebrewMeta>>({});
-  const loadHomebrew = async () => setHomebrew(await invoke("cmd_get_installed_homebrew"));
+  const loadHomebrew = useCallback(
+    async () => setHomebrew(await invoke("cmd_get_installed_homebrew")),
+    [],
+  );
 
   const sourcesHook = useSources(addLog, async () => {
     await updatesHook.loadInstallPlans();
@@ -130,7 +147,7 @@ function App() {
     bulkDeleteSources,
   } = sourcesHook;
 
-  const updatesHook = useUpdates(addLog, loadSources, loadWorkspaceValidation, loadHomebrew);
+  const updatesHook = useUpdates(addLog, loadSources, loadWorkspaceValidation, loadHomebrew, setProgress);
   const {
     updateQuery,
     setUpdateQuery,
@@ -142,6 +159,7 @@ function App() {
     setShowSafeEjectReminder,
     lastPostInstallSummary,
     stats,
+    updates,
     filteredUpdates,
     groupedUpdates,
     fetchUpdates,
@@ -182,6 +200,8 @@ function App() {
     setSshUser,
     sshPass,
     setSshPass,
+    trustNewHost,
+    setTrustNewHost,
     isSshConnected,
     remoteRoot,
     setRemoteRoot,
@@ -252,12 +272,20 @@ function App() {
   ] as const;
 
   // 4. Initialization and Subscriptions
-  const loadGlobalBlacklist = async () =>
-    setGlobalBlacklist((await invoke<string[]>("cmd_get_global_blacklist")).join("\n"));
+  const loadGlobalBlacklist = useCallback(
+    async () => {
+      setGlobalBlacklist((await invoke<string[]>("cmd_get_global_blacklist")).join("\n"));
+    },
+    [],
+  );
 
-  const init = async () => {
+  const init = useCallback(async () => {
+    if (initializationStarted.current) {
+      return;
+    }
+    initializationStarted.current = true;
     try {
-      await uiSettingsHook.loadUiSettings();
+      await loadUiSettings();
       await loadPaths();
       await loadWorkspaceValidation();
       await loadSources();
@@ -269,11 +297,21 @@ function App() {
     } finally {
       setInitComplete(true);
     }
-  };
+  }, [
+    fetchUpdates,
+    loadConfigs,
+    loadGlobalBlacklist,
+    loadHomebrew,
+    loadPaths,
+    loadSources,
+    loadStorageTargets,
+    loadWorkspaceValidation,
+    loadUiSettings,
+  ]);
 
   useEffect(() => {
     void init();
-  }, []);
+  }, [init]);
 
   useEffect(() => {
     const handleContextMenu = (event: MouseEvent) => {
@@ -298,13 +336,20 @@ function App() {
       setShowStarterSourcesModal(true);
       starterChoicePrompted.current = true;
     }
-  }, [initComplete, sources.length, showWalkthrough]);
+  }, [initComplete, setShowStarterSourcesModal, sources.length, showWalkthrough, starterChoicePrompted]);
 
   useEffect(() => {
     let unlisten: (() => void) | undefined;
-    void listen<ProgressPayload>("sd-updater://progress", (event) =>
-      addLog(event.payload.message, event.payload.stage === "update" ? "info" : "warn"),
-    ).then((fn) => {
+    void listen<ProgressPayload>("sd-updater://progress", (event) => {
+      const msgLower = event.payload.message.toLowerCase();
+      let logType: LogType = "info";
+      if (event.payload.stage === "error" || msgLower.includes("error") || msgLower.includes("failed")) {
+        logType = "error";
+      } else if (msgLower.includes("warn") || msgLower.includes("skip")) {
+        logType = "warn";
+      }
+      addLog(event.payload.message, logType);
+    }).then((fn) => {
       unlisten = fn;
     });
     return () => {
@@ -489,17 +534,58 @@ function App() {
           <ThemeToggle theme={theme} onChange={saveTheme} />
         </div>
 
-        <nav className="nav-list">
-          {navItems.map(({ id, icon: Icon, label }) => (
+        <nav className="nav-list" aria-label={t("nav.main")}>
+          {GAME_NAV.map(({ id, icon: Icon, label }) => (
             <button
               key={id}
               className={`nav-item ${activeTab === id ? "active" : ""}`}
+              aria-current={activeTab === id ? "page" : undefined}
               onClick={() => setActiveTab(id)}
             >
               <Icon size={18} />
-              <span>{id === "updates" && stats.updateCount ? `${label} (${stats.updateCount})` : label}</span>
+              <span>{id === "updategames" && stats.updateCount ? `${t(label)} (${stats.updateCount})` : t(label)}</span>
             </button>
           ))}
+          <button
+            className={`nav-item ${activeTab === "firmware" ? "active" : ""}`}
+            aria-current={activeTab === "firmware" ? "page" : undefined}
+            onClick={() => setActiveTab("firmware")}
+          >
+            <Cpu size={18} />
+            <span>{t("nav.system")}</span>
+          </button>
+          <button
+            className={`nav-item nav-group-toggle ${toolsOpen || toolNavItems.some((i) => i.id === activeTab) ? "open" : ""}`}
+            aria-expanded={toolsOpen || toolNavItems.some((i) => i.id === activeTab)}
+            aria-controls="nav-tools-group"
+            onClick={() => setToolsOpen(!toolsOpen)}
+          >
+            {toolsOpen || toolNavItems.some((i) => i.id === activeTab) ? <ChevronDown size={18} /> : <ChevronRight size={18} />}
+            <span>{t("nav.tools")}</span>
+          </button>
+          {toolsOpen || toolNavItems.some((i) => i.id === activeTab) ? (
+            <div id="nav-tools-group" className="nav-subgroup" role="group" aria-label={t("nav.toolsGroup")}>
+              {toolNavItems.map(({ id, icon: Icon, label }) => (
+                <button
+                  key={id}
+                  className={`nav-item nav-sub ${activeTab === id ? "active" : ""}`}
+                  aria-current={activeTab === id ? "page" : undefined}
+                  onClick={() => setActiveTab(id)}
+                >
+                  <Icon size={16} />
+                  <span>{id === "updates" && stats.updateCount ? `${label} (${stats.updateCount})` : label}</span>
+                </button>
+              ))}
+            </div>
+          ) : null}
+          <button
+            className={`nav-item ${activeTab === "help" ? "active" : ""}`}
+            aria-current={activeTab === "help" ? "page" : undefined}
+            onClick={() => setActiveTab("help")}
+          >
+            <CircleHelp size={18} />
+            <span>{t("nav.help")}</span>
+          </button>
         </nav>
 
         <div className="sidebar-footer">
@@ -519,19 +605,26 @@ function App() {
 
       <main className="main-content">
         <div className="content-frame">
+          <a className="skip-link" href="#main-view">
+            {t("a11y.skip")}
+          </a>
+          {isGameTab(activeTab) ? <GamesCardHeader /> : null}
+          <div id="main-view" tabIndex={-1} />
+          {isGameTab(activeTab) ? <GamesRoutes tab={activeTab} setTab={setActiveTab} /> : null}
           {activeTab === "dashboard" && (
             <DashboardView
+              progress={progress}
               storageTargets={storageTargets}
               loadStorageTargets={loadStorageTargets}
-              useDetectedTarget={useDetectedTarget}
-              useDetectedRcmTarget={useDetectedRcmTarget}
+              selectDetectedTarget={useDetectedTarget}
+              selectDetectedRcmTarget={useDetectedRcmTarget}
               openDetectedTarget={openDetectedTarget}
               ejectDetectedTarget={ejectDetectedTarget}
               showSafeEjectReminder={showSafeEjectReminder}
               dismissSafeEjectReminder={() => setShowSafeEjectReminder(false)}
               pathConfig={pathConfig}
               uiSettings={uiSettings}
-              stats={stats}
+              stats={{ ...stats, totalSources: sources.length }}
               summaryCards={summaryCards}
               isSearching={isSearching}
               isUpdating={isUpdating}
@@ -566,6 +659,8 @@ function App() {
               runUpdate={runUpdate}
               fetchUpdates={fetchUpdates}
               openSources={() => setActiveTab("sources")}
+              progress={progress}
+              homebrew={homebrew}
             />
           )}
 
@@ -613,6 +708,7 @@ function App() {
               openSettings={() => setActiveTab("settings")}
               openUpdates={() => setActiveTab("updates")}
               sdRoot={pathConfig?.sd_root || ""}
+              allSources={sources}
             />
           )}
 
@@ -625,14 +721,32 @@ function App() {
             />
           )}
 
+          {activeTab === "catalog" && (
+            <CatalogView
+              updates={updates}
+              sources={sources}
+              homebrew={homebrew}
+              isSearching={isSearching}
+              isUpdating={isUpdating}
+              runUpdate={(ids) => void runUpdate(ids)}
+              fetchUpdates={() => void fetchUpdates()}
+              progress={progress}
+            />
+          )}
+
           {activeTab === "remote" && (
             <RemoteView
+              sdRoot={pathConfig?.sd_root || ""}
               sshHost={sshHost}
               setSshHost={setSshHost}
               sshUser={sshUser}
               setSshUser={setSshUser}
               sshPass={sshPass}
               setSshPass={setSshPass}
+              trustNewHost={trustNewHost}
+              setTrustNewHost={setTrustNewHost}
+              allowUnrestrictedRemotePaths={sshHook.allowUnrestrictedRemotePaths}
+              setAllowUnrestrictedRemotePaths={sshHook.setAllowUnrestrictedRemotePaths}
               isSshConnected={isSshConnected}
               connectSsh={() => void connectSsh()}
               remoteRoot={remoteRoot}
@@ -647,7 +761,6 @@ function App() {
               writeRemote={() => void writeRemote()}
               remoteConfig={remoteConfig}
               setRemoteConfig={setRemoteConfig}
-              openUpdates={() => setActiveTab("updates")}
             />
           )}
 

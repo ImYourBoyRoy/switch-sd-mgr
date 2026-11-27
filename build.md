@@ -1,137 +1,103 @@
 # ./build.md
 # Standalone Compilation & Developer Operations Guide
 
-This guide provides step-by-step instructions on how to set up your local development environment and compile the **Switch SD Manager** application from scratch on Windows, macOS, and Linux systems.
+This document is the operational companion to [README.md](README.md). It describes the reproducible Node, Rust, Tauri, and portable packaging workflow for Switch SD Manager.
 
----
+## Prerequisites
 
-## 🛠️ Prerequisites
+- Node.js `>=24` and npm. The repository uses `npm ci` for reproducible installs.
+- Rust `1.98.1` with `rustfmt` and `clippy`; `rust-toolchain.toml` pins the channel.
+- Tauri desktop prerequisites for the host platform. On Debian/Ubuntu, install the WebKitGTK/GTK development packages documented by the current Tauri guide before building.
 
-Before you begin, ensure you have the following developer tools installed on your host system:
+Linux example:
 
-1. **Rust Toolchain**: Install the standard stable toolchain from [rustup.rs](https://rustup.rs/).
-2. **Node.js (v24 or higher)**: Install the latest LTS version of Node from [nodejs.org](https://nodejs.org/).
-3. **System Dependencies (Linux only)**:
-   If compiling on Linux (Ubuntu/Debian), run:
-   ```bash
-   sudo apt-get update
-   sudo apt-get install -y \
-     libgtk-3-dev \
-     libwebkit2gtk-4.1-dev \
-     libappindicator3-dev \
-     librsvg2-dev \
-     patchelf
-   ```
+```bash
+sudo apt-get update
+sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
+```
 
----
+## Local development
 
-## 💻 Developer Operations
-
-Follow these steps to launch the local hot-reloading development environment:
-
-### 1. Install Node Dependencies
-Run the clean-install command from the project root:
 ```bash
 npm ci
-```
-
-### 2. Launch hot-reloading desktop window
-Start the Vite frontend dev server and compile the Tauri backend in hot-reload mode:
-```bash
 npm run tauri dev
 ```
-*This will open the Switch SD Manager desktop window immediately. Any edits to React code in `src/` or Rust code in `src-tauri/` will automatically refresh the application live!*
 
-### 3. Run Test Suites
-Verify codebase integrity before compiling:
-```bash
-# Windows (PowerShell)
-powershell -ExecutionPolicy Bypass -File .\scripts\Run-Tests.ps1
+The frontend-only build is `npm run build`. Do not treat it as a release check; it does not compile or package the Rust desktop application.
 
-# Cross-Platform (Rust only)
-cargo test --lib --manifest-path src-tauri/Cargo.toml
-```
+## Quality gate
 
----
+Run the full Windows gate from the repository root:
 
-## 📦 Standalone Building & Automation Pipeline
-
-The repository provides automated scripts that bundle all compiled assets into a clean, standalone, portable release directory.
-
-### Windows (PowerShell Builder)
-Compile, package, and structure the portable Windows release:
 ```powershell
-# Standard Release Build
-powershell -ExecutionPolicy Bypass -File .\scripts\build.ps1
-
-# Clean Release Build (clears intermediate build caches)
-powershell -ExecutionPolicy Bypass -File .\scripts\build.ps1 -Mode Clean
-
-# Full Production Build + Verification Smoke Test
-powershell -ExecutionPolicy Bypass -File .\scripts\build.ps1 -Mode Smoke
+powershell -ExecutionPolicy Bypass -File .\scripts\Run-Tests.ps1
 ```
 
-### macOS & Linux (Unix Bash Sibling)
-Compile and bundle the portable distribution on macOS (Apple Silicon or Intel) or Linux:
+For a clean dependency/cache run:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\Run-Tests.ps1 -FullClean
+```
+
+The gate runs Rust formatting/check/Clippy/tests, frontend typecheck/lint/tests/build, stylesheet checks, npm/Cargo audits, metadata consistency, and the production portable smoke build. `cargo audit` can report non-fatal upstream GTK/GLib maintenance advisories from Tauri's native dependency graph; review the output rather than treating it as zero advisories.
+
+## Portable release pipeline
+
+All release paths use `scripts/package-portable.mjs` as the single assembler. It receives an exact compiled target binary, reads only the six reviewed JSON inputs in `configs/`, creates empty workspace directories, and generates an empty `configs/manifest.lock`. It never copies private build seeds, custom content or installed state. Existing output is refused, not deleted; move old `build_portable/` aside explicitly before rebuilding.
+
+### Windows
+
+```powershell
+.\scripts\build.ps1
+.\scripts\build.ps1 -Mode Clean
+.\scripts\build.ps1 -Mode Smoke
+```
+
+### macOS/Linux
+
 ```bash
-# 1. Allow execution permissions
 chmod +x ./scripts/build.sh
-
-# 2. Standard portable compilation
 ./scripts/build.sh
-
-# 3. Clean mode compilation
 ./scripts/build.sh --mode clean
-
-# 4. Production build + verification smoke test
 ./scripts/build.sh --mode smoke
 ```
 
----
+`Smoke` launches the packaged executable from the OS temporary directory with `--help`, `--version`, and `doctor --json`, then checks the fresh workspace layout. The Windows CI artifact is a ZIP; macOS/Linux artifacts are tarballs. Installer bundles remain disabled by design.
 
-## 📊 Verified Build Outputs
+### Direct packaging and verification
 
-When you run the build pipeline in `-Mode Smoke` / `--mode smoke`, the scripts will output confirmation matching the validated logs below:
-
-### Windows `build.ps1 -Mode Smoke` Output
-```text
-> switch-sd-mgr@7.0.0 build
-> tsc && vite build
-
-vite v8.0.14 building client environment for production...
-transforming...✓ 1770 modules transformed.
-dist/assets/index-CWkbXhWS.css   28.76 kB │ gzip:  6.03 kB
-dist/assets/index-CoArwf7O.js   325.06 kB │ gzip: 93.87 kB
-✓ built in 1.02s
-
-   Compiling switch-sd-mgr v7.0.0 (C:\Users\Roy\Desktop\SD\06_SD_Updater_3-26-2026\src-tauri)
-    Finished `release` profile [optimized] target(s) in 51.72s
-       Built application at: C:\Users\Roy\Desktop\SD\06_SD_Updater_3-26-2026\src-tauri\target\release\switch-sd-mgr.exe
-[SUCCESS] Portable workspace created at C:\Users\Roy\Desktop\SD\06_SD_Updater_3-26-2026\build_portable
---- Portable smoke test ---
-[SUCCESS] Portable smoke test passed.
+```powershell
+node .\scripts\package-portable.mjs --binary .\src-tauri\target\release\switch-sd-mgr.exe --build-dir .\build_portable
+node .\scripts\verify-portable.mjs --build-dir .\build_portable
 ```
 
-### macOS / Linux `build.sh --mode smoke` Output
-```text
---- Syncing branding icon assets ---
---- Cleaning build outputs ---
---- Building portable SD Manager workspace ---
-npm run build
-npm run tauri build
-[SUCCESS] Portable workspace created at /Users/Roy/Desktop/SD/06_SD_Updater_3-26-2026/build_portable
---- Running portable smoke test ---
-[SUCCESS] Portable smoke test passed successfully.
+The binary name is `switch-sd-mgr.exe` on Windows and `switch-sd-mgr` on Unix before packaging; the portable names are `Switch_SD_Manager.exe` and `Switch_SD_Manager`.
+
+## CI/release contract
+
+`.github/workflows/release.yml` runs dependency audits, metadata checks, frontend checks, Rust checks, Tauri builds, canonical packaging, artifact verification, and then uploads exactly one artifact per platform. `--verify-tag` prevents a release job from publishing an artifact under an unexpected tag. `.github/dependabot.yml` keeps GitHub Action references current; action updates are reviewed under `.github/workflows/README.md`.
+
+## CLI smoke testing
+
+The packaged CLI is intentionally tested outside the repository working directory. For a manual run:
+
+```powershell
+Push-Location $env:TEMP
+try { & 'C:\path\to\build_portable\Switch_SD_Manager.exe' doctor --json }
+finally { Pop-Location }
 ```
 
----
+Use `--workspace <PATH>` when the executable is not beside the portable workspace. See the CLI table in [README.md](README.md) for commands, JSON behavior, and exit codes.
 
-## 💻 CLI Commands & Arguments
+## Testing against a fake SD card
 
-The compiled backend Rust executable also supports headless command-line arguments for scripts and automation tasks:
+Never test card-level features on a real console card. `node scripts/make-fake-sd.mjs` builds three throwaway cards (`virgin`, `ready`, `messy`) in the OS temp folder, each with a `.fake-sd.json` marker that supplies the filesystem and size the preflight would otherwise read from the OS. Scan one with `cargo run --manifest-path src-tauri/Cargo.toml -- preflight --path <folder>`, or point Settings > SD Target at it and open Utilities > SD Preflight. The scan is read-only, and `node scripts/make-fake-sd.mjs --clean` removes the fake cards. The Rust unit tests in `src-tauri/src/core/preflight.rs` build their own fake disks and inject the volume probe, so `cargo test` never touches a real card.
 
-| Command | Action / Responsibility |
-| :--- | :--- |
-| `cargo run -- check` | Scan active SD target configurations and fetch latest online update catalog. |
-| `cargo run -- update --all` | Immediately download, verify, and extract all updates onto the active SD target. |
-| `cargo run -- sync` | Synchronize your custom configurations inside `Custom_stuff/` to your target. |
+## Verified deterministic output
+
+```text
+node .\scripts\check-release-metadata.mjs
+{"status":"ok","version":"7.0.0"}
+```
+
+The exact portable smoke JSON includes the machine-specific absolute build path, so the verifier is the source of truth for that path while the final `status`, executable, seed directories, and required files are stable.

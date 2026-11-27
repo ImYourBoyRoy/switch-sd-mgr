@@ -1,0 +1,57 @@
+{
+  "paths": {
+    "manifest_lock": "configs/manifest.lock",
+    "sources_json": "configs/sources.json",
+    "custom_dir": "Custom_stuff",
+    "temp_dir": "tmp",
+    "sd_root": "sd",
+    "rcm_root": "RCMLoader"
+  },
+  "archive_rules": {
+    "valid_tops": [
+      "switch",
+      "atmosphere",
+      "bootloader",
+      "config",
+      ".overlays",
+      "SaltySD"
+    ],
+    "allowed_root_exts": [
+      ".nro",
+      ".ovl",
+      ".bin",
+      ".kip"
+    ],
+    "skip_root_stems": [
+      "readme",
+      "license"
+    ],
+    "global_blacklist": [
+      "version.txt",
+      "Debug_files.zip",
+      "Debug.zip",
+      "*.elf",
+      "*.nsp",
+      "*.debug",
+      "*.pdb",
+      "*8GB.bin"
+    ]
+  },
+  "smart_paths": {
+    ".nro": "sd/switch",
+    ".ovl": "sd/switch/.overlays",
+    ".bin": "sd/bootloader/payloads",
+    ".kip": "sd/atmosphere/kips"
+  },
+  "network": {
+    "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36",
+    "timeout": 30,
+    "retries": 3,
+    "backoff_factor": 0.5,
+    "allow_prerelease": true
+  },
+  "tinfoil": {
+    "base_url": "https://tinfoil.media",
+    "download_page": "/Download"
+  }
+}

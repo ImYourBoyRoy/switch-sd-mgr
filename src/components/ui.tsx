@@ -1,3 +1,5 @@
+// ./src/components/ui.tsx
+/** Shared visual primitives used by the desktop dashboard and feature views. */
 import type { ReactNode } from "react";
 import { Moon, Sun } from "lucide-react";
 import type { ThemeMode } from "../app-types";
@@ -118,5 +120,58 @@ export function PathValue({
     <code className={`path-value ${subtle ? "subtle" : ""}`} title={path}>
       {compactPath(path)}
     </code>
+  );
+}
+
+export function ProgressPanel({
+  isUpdating,
+  isSearching,
+  progress,
+}: {
+  isUpdating: boolean;
+  isSearching: boolean;
+  progress: {
+    stage: string;
+    message: string;
+    source_id?: string;
+    current?: number;
+    total?: number;
+  } | null;
+}) {
+  if (!isUpdating && !isSearching) return null;
+
+  const current = progress?.current ?? 0;
+  const total = progress?.total ?? 0;
+  const percent = total > 0 ? Math.round((current / total) * 100) : 0;
+  const stageLabel = progress?.stage === "post_install"
+    ? "Running Post-Install Customizations"
+    : isUpdating
+    ? "Installing & Updating SD Packages"
+    : "Scanning Sources & Feeds";
+  const statusMessage = progress?.message || (isUpdating ? "Preparing installation queue..." : "Initializing scan...");
+
+  return (
+    <div className="progress-panel-card elevated-card shadow-glow-premium bounce-in">
+      <div className="progress-panel-header">
+        <div className="progress-panel-title-stack">
+          <div className="progress-panel-indicator-row">
+            <span className="spinner-glow" />
+            <h3>{stageLabel}</h3>
+          </div>
+          <small>{statusMessage}</small>
+        </div>
+        {total > 0 && (
+          <div className="progress-panel-counter">
+            <span>{current} / {total}</span>
+            <strong>{percent}%</strong>
+          </div>
+        )}
+      </div>
+      {total > 0 && (
+        <div className="progress-bar-container">
+          <div className="progress-bar-fill" style={{ width: `${percent}%` }} />
+        </div>
+      )}
+    </div>
   );
 }

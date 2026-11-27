@@ -1,4 +1,8 @@
-// src/utils/diff.ts
+// ./src/utils/diff.ts
+/**
+ * Provides deterministic text and structured diff helpers for configuration review.
+ * Import from frontend views or tests; returns display-ready diff rows without side effects.
+ */
 import type { SwitchIni, StructuredConfigChange, RawDiffLine } from "../app-types";
 
 export function buildStructuredConfigChanges(

@@ -1,5 +1,11 @@
-pub mod core;
+// ./src-tauri/src/lib.rs
+//! Tauri application state, update orchestration, and shared command services.
+//! Operational Notes: the desktop entry point resolves a portable workspace beside the
+//! executable while CLI callers construct the same state from an explicit workspace path.
+#![allow(clippy::pedantic)]
 pub mod commands;
+pub mod core;
+pub mod platform;
 
 use crate::core::downloader::Source;
 use crate::core::ssh::SshManager;
@@ -39,11 +45,21 @@ struct ProgressPayload {
 }
 
 pub struct AppState {
+    pub operation: tokio::sync::Mutex<()>,
     pub ssh_session: Mutex<Option<SshManager>>,
     pub downloader: Mutex<crate::core::downloader::Downloader>,
     pub config_mgr: Mutex<crate::core::config::ConfigManager>,
     pub app_config: Mutex<crate::core::config::AppConfig>,
     pub portable_settings_path: PathBuf,
+    pub cached_updates: Mutex<Option<Vec<Value>>>,
+}
+
+/// Invalidate all derived update/install-plan state after any workspace,
+/// source, manifest, or target mutation.
+pub fn invalidate_updates_cache(state: &AppState) {
+    if let Ok(mut cache) = state.cached_updates.lock() {
+        *cache = None;
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -128,7 +144,9 @@ fn default_payload_naming_template() -> String {
 }
 
 fn active_target_mode(paths: &crate::core::config::WorkspacePaths) -> &'static str {
-    if paths.sd_root.starts_with(&paths.workspace_root) && paths.rcm_root.starts_with(&paths.workspace_root) {
+    if paths.sd_root.starts_with(&paths.workspace_root)
+        && paths.rcm_root.starts_with(&paths.workspace_root)
+    {
         "portable"
     } else {
         "mounted"
@@ -136,11 +154,14 @@ fn active_target_mode(paths: &crate::core::config::WorkspacePaths) -> &'static s
 }
 
 fn install_phase_for_source(source: &Source) -> String {
-    source.install_phase.clone().unwrap_or_else(|| match source.id.as_str() {
-        "atmosphere" => "core_cfw".to_string(),
-        "hekate" => "bootloader".to_string(),
-        _ => "standard".to_string(),
-    })
+    source
+        .install_phase
+        .clone()
+        .unwrap_or_else(|| match source.id.as_str() {
+            "atmosphere" => "core_cfw".to_string(),
+            "hekate" => "bootloader".to_string(),
+            _ => "standard".to_string(),
+        })
 }
 
 fn install_priority_for_source(source: &Source) -> i32 {
@@ -169,19 +190,213 @@ fn install_phase_label(phase: &str) -> &'static str {
     }
 }
 
-fn emit_progress(app: Option<&tauri::AppHandle>, stage: &str, message: impl Into<String>, source_id: Option<String>, current: Option<usize>, total: Option<usize>) {
+fn emit_progress(
+    app: Option<&tauri::AppHandle>,
+    stage: &str,
+    message: impl Into<String>,
+    source_id: Option<String>,
+    current: Option<usize>,
+    total: Option<usize>,
+) {
     if let Some(handle) = app {
-        let _ = handle.emit("sd-updater://progress", ProgressPayload { stage: stage.to_string(), message: message.into(), source_id, current, total });
+        let _ = handle.emit(
+            "sd-updater://progress",
+            ProgressPayload {
+                stage: stage.to_string(),
+                message: message.into(),
+                source_id,
+                current,
+                total,
+            },
+        );
     }
 }
 
-fn clean_source_id(name: &str) -> String {
-    name.trim().trim_matches('/').split('/').next_back().unwrap_or(name).chars().map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '_' }).collect::<String>().trim_matches('_').to_string()
+fn update_cache_on_success(state: &AppState, id: &str, tag_name: &str) {
+    if let Ok(mut cache_lock) = state.cached_updates.lock()
+        && let Some(ref mut results) = *cache_lock
+        && let Some(item) = results
+            .iter_mut()
+            .find(|val| val["id"].as_str() == Some(id))
+        && let Some(obj) = item.as_object_mut()
+    {
+        obj.insert(
+            "local_version".to_string(),
+            serde_json::Value::String(tag_name.to_string()),
+        );
+        obj.insert("installed".to_string(), serde_json::Value::Bool(true));
+        obj.insert(
+            "status".to_string(),
+            serde_json::Value::String("up_to_date".to_string()),
+        );
+        obj.insert("has_update".to_string(), serde_json::Value::Bool(false));
+    }
 }
 
-fn source_paths(cm: &crate::core::config::ConfigManager, app_config: &crate::core::config::AppConfig) -> (PathBuf, PathBuf) {
-    let sources_path = cm.resolve_data_file(app_config.paths.get("sources_json").map(|s| s.as_str()), "sources.json");
-    let manifest_path = cm.resolve_data_file(app_config.paths.get("manifest_lock").map(|s| s.as_str()), "manifest.lock");
+fn logical_manifest_paths(
+    files: &[PathBuf],
+    sd_root: &Path,
+    rcm_root: &Path,
+) -> Result<Vec<PathBuf>, String> {
+    files
+        .iter()
+        .map(|file| {
+            let (prefix, relative) = if let Ok(relative) = file.strip_prefix(sd_root) {
+                ("sd", relative)
+            } else if let Ok(relative) = file.strip_prefix(rcm_root) {
+                ("rcmloader", relative)
+            } else {
+                return Err(format!(
+                    "Installed file is outside configured targets: {}",
+                    file.display()
+                ));
+            };
+            let relative = crate::core::utils::safe_relative_path(&relative.to_string_lossy())
+                .map_err(|e| e.to_string())?;
+            Ok(PathBuf::from(prefix).join(relative))
+        })
+        .collect()
+}
+
+struct ExtraAssetContext<'a> {
+    temp_dir: &'a Path,
+    nonce: u128,
+    smart_paths: &'a HashMap<String, String>,
+    sd_root: &'a Path,
+    stage_sd_root: &'a Path,
+    archive_handler: &'a crate::core::archive::ArchiveHandler,
+}
+
+/// Downloads each extra release asset (for example Atmosphere's fusee.bin), verifies it
+/// and places it in the staging tree by file extension, exactly like a single-file source.
+async fn stage_extra_assets(
+    state: &AppState,
+    downloader: &crate::core::downloader::Downloader,
+    extras: Vec<&crate::core::downloader::Asset>,
+    context: ExtraAssetContext<'_>,
+    app: Option<&tauri::AppHandle>,
+) -> Result<Vec<PathBuf>, String> {
+    let mut staged = Vec::new();
+    for extra in extras {
+        let name = crate::core::utils::safe_file_name(&extra.name).map_err(|e| e.to_string())?;
+        let extension = format!(".{}", name.rsplit('.').next().unwrap_or(""));
+        let install_to = match context.smart_paths.get(&extension) {
+            Some(path) => state
+                .config_mgr
+                .lock()
+                .unwrap()
+                .resolve_target_path_checked(path)
+                .map_err(|e| e.to_string())?,
+            None => context.sd_root.to_path_buf(),
+        };
+        let relative_dir = install_to
+            .strip_prefix(context.sd_root)
+            .map_err(|_| format!("Install path for {name} is outside the SD target"))?;
+        let destination_dir = if relative_dir.as_os_str().is_empty() {
+            context.stage_sd_root.to_path_buf()
+        } else {
+            let relative = crate::core::utils::safe_relative_path(&relative_dir.to_string_lossy())
+                .map_err(|e| e.to_string())?;
+            crate::core::utils::safe_join(context.stage_sd_root, &relative)
+                .map_err(|e| e.to_string())?
+        };
+        let download_path = crate::core::utils::safe_join(
+            context.temp_dir,
+            &crate::core::utils::safe_relative_path(&format!(
+                ".switch-sd-mgr-download-{}-extra-{name}",
+                context.nonce
+            ))
+            .map_err(|e| e.to_string())?,
+        )
+        .map_err(|e| e.to_string())?;
+        emit_progress(
+            app,
+            "update",
+            format!("Downloading {name}"),
+            None,
+            None,
+            None,
+        );
+        let hash = downloader
+            .download_file(&extra.browser_download_url, &download_path)
+            .await
+            .map_err(|e| e.to_string())?;
+        let result = verify_asset_hash(extra, &hash, &download_path).and_then(|()| {
+            context
+                .archive_handler
+                .install_single_file(&download_path, &destination_dir, Some(&name))
+                .map_err(|e| e.to_string())
+        });
+        let _ = std::fs::remove_file(&download_path);
+        staged.push(result?);
+    }
+    Ok(staged)
+}
+
+fn verify_asset_hash(
+    asset: &crate::core::downloader::Asset,
+    actual_hash: &str,
+    downloaded_path: &Path,
+) -> Result<(), String> {
+    let Some(expected) = asset.sha256.as_deref() else {
+        return Ok(());
+    };
+    let expected = expected
+        .trim()
+        .strip_prefix("sha256:")
+        .unwrap_or(expected)
+        .to_ascii_lowercase();
+    if expected.len() != 64
+        || !expected
+            .chars()
+            .all(|character| character.is_ascii_hexdigit())
+    {
+        return Err(format!(
+            "Release provided an invalid SHA-256 digest for {}",
+            asset.name
+        ));
+    }
+    if expected != actual_hash.to_ascii_lowercase() {
+        let _ = std::fs::remove_file(downloaded_path);
+        return Err(format!(
+            "SHA-256 verification failed for {} (expected {}, received {})",
+            asset.name, expected, actual_hash
+        ));
+    }
+    Ok(())
+}
+
+fn clean_source_id(name: &str) -> String {
+    name.trim()
+        .trim_matches('/')
+        .split('/')
+        .next_back()
+        .unwrap_or(name)
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() {
+                c.to_ascii_lowercase()
+            } else {
+                '_'
+            }
+        })
+        .collect::<String>()
+        .trim_matches('_')
+        .to_string()
+}
+
+fn source_paths(
+    cm: &crate::core::config::ConfigManager,
+    app_config: &crate::core::config::AppConfig,
+) -> (PathBuf, PathBuf) {
+    let sources_path = cm.resolve_data_file(
+        app_config.paths.get("sources_json").map(|s| s.as_str()),
+        "sources.json",
+    );
+    let manifest_path = cm.resolve_data_file(
+        app_config.paths.get("manifest_lock").map(|s| s.as_str()),
+        "manifest.lock",
+    );
     (sources_path, manifest_path)
 }
 
@@ -190,7 +405,10 @@ fn default_sources_path(cm: &crate::core::config::ConfigManager) -> PathBuf {
     if packaged_defaults.exists() {
         return packaged_defaults;
     }
-    cm.workspace_root.join("build").join("configs").join("sources.json")
+    cm.workspace_root
+        .join("build")
+        .join("configs")
+        .join("sources.json")
 }
 
 fn hosts_defaults_path(cm: &crate::core::config::ConfigManager) -> PathBuf {
@@ -198,20 +416,36 @@ fn hosts_defaults_path(cm: &crate::core::config::ConfigManager) -> PathBuf {
     if packaged_defaults.exists() {
         return packaged_defaults;
     }
-    cm.workspace_root.join("build").join("configs").join("hosts_config.json")
+    cm.workspace_root
+        .join("build")
+        .join("configs")
+        .join("hosts_config.json")
 }
 
 fn load_sources_file(path: &Path) -> Result<Vec<Source>, String> {
+    const MAX_SOURCE_FILE_BYTES: u64 = 4 * 1024 * 1024;
+    let metadata = std::fs::metadata(path).map_err(|e| e.to_string())?;
+    if !metadata.is_file() {
+        return Err(format!(
+            "Sources path is not a regular file: {}",
+            path.display()
+        ));
+    }
+    if metadata.len() > MAX_SOURCE_FILE_BYTES {
+        return Err(format!(
+            "Sources file exceeds the {} MiB safety limit",
+            MAX_SOURCE_FILE_BYTES / (1024 * 1024)
+        ));
+    }
     let sources_json = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
-    serde_json::from_str(&sources_json).map_err(|e| e.to_string())
+    let sources: Vec<Source> = serde_json::from_str(&sources_json).map_err(|e| e.to_string())?;
+    crate::core::downloader::validate_sources(&sources)?;
+    Ok(sources)
 }
 
 fn save_sources_file(path: &Path, sources: &[Source]) -> Result<(), String> {
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-    }
     let content = serde_json::to_string_pretty(sources).map_err(|e| e.to_string())?;
-    std::fs::write(path, content).map_err(|e| e.to_string())
+    crate::core::utils::atomic_write(path, content.as_bytes()).map_err(|e| e.to_string())
 }
 
 fn managed_text_content_for_config(
@@ -234,16 +468,28 @@ fn config_creation_options(
     id: &str,
     schema: &crate::core::config::ConfigSchema,
 ) -> ConfigCreationOptions {
-    let path = cm.resolve_target_path(&schema.destination).to_string_lossy().to_string();
+    let path = cm
+        .resolve_target_path_checked(&schema.destination)
+        .map(|path| path.to_string_lossy().to_string())
+        .unwrap_or_else(|_| "[invalid target path]".to_string());
     let template_available = schema
         .template_path
         .as_ref()
-        .map(|template| cm.resolve_target_path(template).exists())
+        .and_then(|template| cm.resolve_target_path_checked(template).ok())
+        .map(|template| template.exists())
         .unwrap_or(false);
     let managed_text_content = managed_text_content_for_config(cm, id);
     let managed_content_available = managed_text_content.is_some()
-        || schema.settings.as_ref().map(|settings| !settings.is_empty()).unwrap_or(false)
-        || schema.sections.as_ref().map(|sections| !sections.is_empty()).unwrap_or(false);
+        || schema
+            .settings
+            .as_ref()
+            .map(|settings| !settings.is_empty())
+            .unwrap_or(false)
+        || schema
+            .sections
+            .as_ref()
+            .map(|sections| !sections.is_empty())
+            .unwrap_or(false);
 
     let (recommended_mode, recommended_label, helper_text, managed_content_label) =
         if template_available {
@@ -251,10 +497,15 @@ fn config_creation_options(
                 "template".to_string(),
                 "Create from template".to_string(),
                 "Use the packaged template, then fine-tune values in the editor.".to_string(),
-                Some("Managed defaults remain available after the template is created.".to_string()),
+                Some(
+                    "Managed defaults remain available after the template is created.".to_string(),
+                ),
             )
         } else if let Some(content) = managed_text_content {
-            let line_count = content.lines().filter(|line| !line.trim().is_empty()).count();
+            let line_count = content
+                .lines()
+                .filter(|line| !line.trim().is_empty())
+                .count();
             (
                 "managed".to_string(),
                 "Create with managed rules".to_string(),
@@ -308,7 +559,9 @@ fn parse_source_url_impl(url: &str) -> Option<Value> {
         "codeberg.org" | "www.codeberg.org" => "codeberg_release",
         _ => return None,
     };
-    Some(serde_json::json!({ "id": clean_source_id(repo), "name": repo, "repo": format!("{}/{}", owner, repo), "type": source_type }))
+    Some(
+        serde_json::json!({ "id": clean_source_id(repo), "name": repo, "repo": format!("{}/{}", owner, repo), "type": source_type }),
+    )
 }
 
 fn current_portable_settings(state: &AppState) -> PortableSettings {
@@ -343,23 +596,26 @@ fn current_portable_settings(state: &AppState) -> PortableSettings {
 
 fn write_portable_settings(path: &Path, settings: &PortableSettings) -> Result<(), String> {
     let json = serde_json::to_string_pretty(settings).map_err(|e| e.to_string())?;
-    std::fs::write(path, json).map_err(|e| e.to_string())
+    crate::core::utils::atomic_write(path, json.as_bytes()).map_err(|e| e.to_string())
 }
 
 fn has_meaningful_setup(state: &AppState) -> bool {
     let cm = state.config_mgr.lock().unwrap();
     if let Ok(entries) = std::fs::read_dir(&cm.sd_root)
-        && entries.filter_map(|entry| entry.ok()).next().is_some() {
-            return true;
+        && entries.filter_map(|entry| entry.ok()).next().is_some()
+    {
+        return true;
     }
     if let Ok(entries) = std::fs::read_dir(&cm.custom_dir)
-        && entries.filter_map(|entry| entry.ok()).next().is_some() {
-            return true;
+        && entries.filter_map(|entry| entry.ok()).next().is_some()
+    {
+        return true;
     }
     let app_config = state.app_config.lock().unwrap();
     let (_, manifest_path) = source_paths(&cm, &app_config);
-    let manifest = crate::core::manifest::ManifestManager::new(manifest_path);
-    !manifest.data.entries.is_empty()
+    crate::core::manifest::ManifestManager::new(manifest_path)
+        .map(|manifest| !manifest.data.entries.is_empty())
+        .unwrap_or(false)
 }
 
 fn source_repo_url(source: &Source) -> Option<String> {
@@ -395,8 +651,18 @@ fn sort_sources_for_install(sources: &mut [Source]) {
     });
 }
 
-async fn install_plan_for_mode(state: &AppState, mode: &str) -> Result<InstallPlanResponse, String> {
-    let updates = check_updates_logic(state).await?;
+async fn install_plan_for_mode(
+    state: &AppState,
+    mode: &str,
+) -> Result<InstallPlanResponse, String> {
+    let cached_updates = {
+        let cache = state.cached_updates.lock().unwrap();
+        cache.as_ref().cloned()
+    };
+    let updates = match cached_updates {
+        Some(cached) => cached,
+        None => check_updates_logic(state).await?,
+    };
     let (sources_path, _) = {
         let cm = state.config_mgr.lock().unwrap();
         let app_config = state.app_config.lock().unwrap();
@@ -467,10 +733,11 @@ async fn install_plan_for_mode(state: &AppState, mode: &str) -> Result<InstallPl
     })
 }
 
-
-
-
 pub fn open_external_url(url: &str) -> Result<(), String> {
+    let parsed = url::Url::parse(url.trim()).map_err(|e| format!("Invalid external URL: {e}"))?;
+    if !matches!(parsed.scheme(), "http" | "https") || parsed.host_str().is_none() {
+        return Err("Only absolute HTTP(S) URLs may be opened".to_string());
+    }
     #[cfg(target_os = "windows")]
     let mut command = {
         let mut cmd = std::process::Command::new("explorer");
@@ -501,11 +768,454 @@ pub async fn check_updates_logic(state: &AppState) -> Result<Vec<Value>, String>
     check_updates_logic_with_progress(state, None).await
 }
 
-pub async fn check_updates_logic_with_progress(state: &AppState, app: Option<&tauri::AppHandle>) -> Result<Vec<Value>, String> {
-    use crate::core::manifest::ManifestManager;
-    use crate::core::utils::clean_version;
+/// Scan exactly one configured source for headless automation and diagnostics.
+/// A filtered scan deliberately does not replace the full update cache.
+pub async fn check_updates_logic_for_source(
+    state: &AppState,
+    source_id: &str,
+) -> Result<Vec<Value>, String> {
+    check_updates_logic_with_filter(state, None, Some(source_id)).await
+}
 
-    let (sources_path, manifest_path, user_agent) = {
+/// Config files a user is likely to have customised; a release archive that ships one of
+/// them would replace it on install, so the plan calls them out.
+const USER_EDITED_PATHS: [&str; 7] = [
+    "bootloader/hekate_ipl.ini",
+    "bootloader/nyx.ini",
+    "exosphere.ini",
+    "atmosphere/config/system_settings.ini",
+    "atmosphere/hosts/default.txt",
+    "atmosphere/hosts/emummc.txt",
+    "atmosphere/hosts/sysmmc.txt",
+];
+
+/// Dry run for `ids`: resolves each release, applies the same asset selection as a real
+/// update and, for archives, downloads them into the temp folder only to list their
+/// contents. Nothing is written to the SD or RCM roots and the manifest is not touched.
+/// Install status of a single-file asset: compares the file on the card with the release digest.
+fn single_file_status(path: &Path, expected_sha256: Option<&str>) -> &'static str {
+    if !path.is_file() {
+        return "not_installed";
+    }
+    let Some(expected) = expected_sha256 else {
+        return "installed_version_unknown";
+    };
+    let expected = expected.trim_start_matches("sha256:");
+    match crate::core::cardcompare::sha256_of(path) {
+        Ok(actual) if actual.eq_ignore_ascii_case(expected) => "current",
+        _ => "changes",
+    }
+}
+
+pub async fn plan_updates_logic(state: &AppState, ids: Vec<String>) -> Result<Vec<Value>, String> {
+    let (
+        sources_path,
+        user_agent,
+        network,
+        temp_dir,
+        sd_root,
+        rcm_root,
+        archive_rules,
+        smart_paths,
+    ) = {
+        let cm = state.config_mgr.lock().unwrap();
+        let app_config = state.app_config.lock().unwrap();
+        let (sources_path, _) = source_paths(&cm, &app_config);
+        let user_agent = app_config
+            .network
+            .get("user_agent")
+            .and_then(|v| v.as_str())
+            .map(str::to_string);
+        let temp_dir =
+            cm.resolve_data_file(app_config.paths.get("temp_dir").map(|s| s.as_str()), "temp");
+        (
+            sources_path,
+            user_agent,
+            app_config.network.clone(),
+            temp_dir,
+            cm.sd_root.clone(),
+            cm.rcm_root.clone(),
+            app_config.archive_rules.clone(),
+            app_config.smart_paths.clone(),
+        )
+    };
+    let sources = load_sources_file(&sources_path)?;
+    let downloader =
+        crate::core::downloader::Downloader::from_network_config(user_agent.as_deref(), &network)
+            .map_err(|e| e.to_string())?;
+    std::fs::create_dir_all(&temp_dir).map_err(|e| e.to_string())?;
+    let single_file_dir = |install_dir: Option<&str>, file_name: &str| -> PathBuf {
+        let cm = state.config_mgr.lock().unwrap();
+        let extension = format!(".{}", file_name.rsplit('.').next().unwrap_or(""));
+        let target = install_dir
+            .map(str::to_string)
+            .or_else(|| smart_paths.get(&extension).cloned());
+        match target.and_then(|dir| cm.resolve_target_path_checked(&dir).ok()) {
+            Some(dir) => dir,
+            None => sd_root.clone(),
+        }
+    };
+
+    let mut report = Vec::new();
+    for id in ids {
+        let source = sources
+            .iter()
+            .find(|source| source.id == id)
+            .ok_or_else(|| format!("Source {id} not found"))?;
+        let repo = source
+            .github_repo
+            .as_ref()
+            .or(source.source.as_ref().and_then(|d| d.repo.as_ref()))
+            .ok_or_else(|| format!("No repo for {id}"))?;
+        let alt = source
+            .alt_github_repo
+            .as_ref()
+            .or(source.alt_source.as_ref().and_then(|d| d.repo.as_ref()))
+            .map(String::as_str);
+        let s_type = source
+            .source
+            .as_ref()
+            .map_or("github_release", |d| d.kind.as_str());
+        let a_type = source.alt_source.as_ref().map(|d| d.kind.as_str());
+        let prerelease = source
+            .prerelease
+            .or(source.source.as_ref().and_then(|d| d.prerelease))
+            .unwrap_or(false);
+        let blacklist = source
+            .blacklist
+            .clone()
+            .or_else(|| source.source.as_ref().and_then(|d| d.blacklist.clone()))
+            .unwrap_or_default();
+        let meta = downloader
+            .get_release_metadata(repo, alt, s_type, a_type, prerelease)
+            .await
+            .map_err(|e| e.to_string())?;
+        let preferred = source.asset_pattern.clone().unwrap_or_default();
+        let main = crate::core::downloader::select_asset(&meta.assets, &blacklist, &preferred)
+            .ok_or_else(|| format!("No valid asset found for {id}"))?;
+        let extras = source
+            .extra_assets
+            .as_deref()
+            .map(|patterns| {
+                crate::core::downloader::select_extra_assets(&meta.assets, patterns, main)
+            })
+            .unwrap_or_default();
+        let mut entry = serde_json::json!({
+            "id": id,
+            "release": meta.tag_name,
+            "main_asset": main.name,
+            "extra_assets": extras.iter().map(|asset| asset.name.clone()).collect::<Vec<_>>(),
+            "rcm_payload_slot": source.payload_info.as_ref().map(|info| info.folder.clone()),
+        });
+        if main.name.to_lowercase().ends_with(".zip") {
+            let nonce = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_err(|e| e.to_string())?
+                .as_nanos();
+            let file_name = crate::core::utils::safe_file_name(&format!(".plan-{nonce}-{id}.zip"))
+                .map_err(|e| e.to_string())?;
+            let path = temp_dir.join(file_name);
+            downloader
+                .download_file(&main.browser_download_url, &path)
+                .await
+                .map_err(|e| e.to_string())?;
+            let listing = (|| -> Result<Value, String> {
+                let mut archive =
+                    zip::ZipArchive::new(std::fs::File::open(&path).map_err(|e| e.to_string())?)
+                        .map_err(|e| e.to_string())?;
+                let mut files = Vec::new();
+                for index in 0..archive.len().min(20_000) {
+                    let item = archive.by_index(index).map_err(|e| e.to_string())?;
+                    if !item.is_dir() {
+                        files.push(
+                            crate::core::utils::entry_name(&item)
+                                .as_str()
+                                .replace('\\', "/"),
+                        );
+                    }
+                }
+                let root_files: Vec<&String> =
+                    files.iter().filter(|name| !name.contains('/')).collect();
+                let mut top_dirs: Vec<String> = files
+                    .iter()
+                    .filter_map(|name| name.split_once('/').map(|(top, _)| top.to_string()))
+                    .collect();
+                top_dirs.sort();
+                top_dirs.dedup();
+                let payload_pattern = source
+                    .payload_info
+                    .as_ref()
+                    .map(|info| wildmatch::WildMatch::new(&info.pattern.to_lowercase()));
+                let payloads: Vec<&String> = files
+                    .iter()
+                    .filter(|name| {
+                        payload_pattern.as_ref().is_some_and(|pattern| {
+                            pattern.matches(&name.rsplit('/').next().unwrap_or("").to_lowercase())
+                        })
+                    })
+                    .collect();
+                let user_files: Vec<&String> = files
+                    .iter()
+                    .filter(|name| USER_EDITED_PATHS.contains(&name.to_lowercase().as_str()))
+                    .collect();
+                let wrapper =
+                    crate::core::cardcompare::wrapper_prefix(&files, &archive_rules.valid_tops);
+                let shipped: std::collections::HashSet<String> = files
+                    .iter()
+                    .map(|name| match &wrapper {
+                        Some(prefix) => name[prefix.len() + 1..].to_string(),
+                        None => name.clone(),
+                    })
+                    .collect();
+                let purge = match &source.clean_paths {
+                    Some(paths) => {
+                        let owned = crate::core::cleaninstall::expand_clean_paths(&sd_root, paths)
+                            .map_err(|e| e.to_string())?;
+                        let relative: Vec<String> = owned
+                            .iter()
+                            .filter_map(|file| file.strip_prefix(&sd_root).ok())
+                            .map(|path| path.to_string_lossy().replace('\\', "/"))
+                            .collect();
+                        let stale: Vec<&String> = relative
+                            .iter()
+                            .filter(|path| !shipped.contains(*path))
+                            .collect();
+                        Some(serde_json::json!({
+                            "backup_folder": format!("{}.bak-<timestamp>", source.id),
+                            "owned_files_on_card": relative.len(),
+                            "replaced_by_new_release": relative.len() - stale.len(),
+                            "stale_removed": stale,
+                        }))
+                    }
+                    None => None,
+                };
+                let content_title_ids: Vec<String> = {
+                    let mut ids: Vec<String> = files
+                        .iter()
+                        .filter_map(|name| {
+                            let relative = match &wrapper {
+                                Some(prefix) => &name[prefix.len() + 1..],
+                                None => name.as_str(),
+                            };
+                            let rest = relative.strip_prefix("atmosphere/contents/")?;
+                            let id = rest.split('/').next()?;
+                            (id.len() == 16 && id.chars().all(|c| c.is_ascii_hexdigit()))
+                                .then(|| id.to_uppercase())
+                        })
+                        .collect();
+                    ids.sort();
+                    ids.dedup();
+                    ids
+                };
+                Ok(serde_json::json!({
+                    "files": files.len(),
+                    "top_level_dirs": top_dirs,
+                    "root_files": root_files,
+                    "rcm_payload_candidates": payloads,
+                    "replaces_user_editable_files": user_files,
+                    "content_title_ids": content_title_ids,
+                    "purge": purge,
+                }))
+            })();
+            let source_blacklist = source
+                .blacklist
+                .clone()
+                .or_else(|| source.source.as_ref().and_then(|d| d.blacklist.clone()))
+                .unwrap_or_default();
+            let comparison = crate::core::cardcompare::compare_zip(
+                &path,
+                &sd_root,
+                &crate::core::cardcompare::ArchiveRules {
+                    valid_tops: &archive_rules.valid_tops,
+                    blacklist: &source_blacklist,
+                    global_blacklist: &archive_rules.global_blacklist,
+                    allowed_root_exts: &archive_rules.allowed_root_exts,
+                    skip_root_stems: &archive_rules.skip_root_stems,
+                },
+            );
+            // RCM loader slot: compare the payload inside the zip with <slot>/payload.bin.
+            let rcm_status = source.payload_info.as_ref().map(|info| {
+                let pattern = wildmatch::WildMatch::new(&info.pattern.to_lowercase());
+                let slot = rcm_root.join(&info.folder).join("payload.bin");
+                let archive = std::fs::File::open(&path)
+                    .ok()
+                    .and_then(|file| zip::ZipArchive::new(file).ok());
+                let wanted = archive.and_then(|mut archive| {
+                    (0..archive.len()).find_map(|index| {
+                        let item = archive.by_index(index).ok()?;
+                        let name = crate::core::utils::entry_name(&item)
+                            .as_str()
+                            .rsplit('/')
+                            .next()
+                            .unwrap_or("")
+                            .to_lowercase();
+                        (!item.is_dir() && pattern.matches(&name))
+                            .then(|| (item.size(), item.crc32()))
+                    })
+                });
+                match (slot.metadata(), wanted) {
+                    (Err(_), _) => "not_installed",
+                    (Ok(_), None) => "no_payload_in_archive",
+                    (Ok(meta), Some((size, crc))) => {
+                        if meta.len() == size
+                            && crate::core::cardcompare::crc32_of(&slot).ok() == Some(crc)
+                        {
+                            "current"
+                        } else {
+                            "changes"
+                        }
+                    }
+                }
+            });
+            // Overlays Ultrahand would flag "Incompatible on AMS v1.10+" once this release is installed.
+            let flagged_overlays: Vec<String> = std::fs::File::open(&path)
+                .ok()
+                .and_then(|file| zip::ZipArchive::new(file).ok())
+                .map(|mut archive| {
+                    let mut blobs: Vec<(String, Vec<u8>)> = Vec::new();
+                    for index in 0..archive.len() {
+                        let Ok(mut item) = archive.by_index(index) else {
+                            continue;
+                        };
+                        if item.is_dir()
+                            || !crate::core::ovlcheck::is_overlay_name(
+                                &crate::core::utils::entry_name(&item),
+                            )
+                            || item.size() > 8 * 1024 * 1024
+                        {
+                            continue;
+                        }
+                        let mut data = Vec::new();
+                        if std::io::Read::read_to_end(&mut item, &mut data).is_ok() {
+                            blobs.push((crate::core::utils::entry_name(&item).to_string(), data));
+                        }
+                    }
+                    crate::core::ovlcheck::flagged_overlays(
+                        blobs.iter().map(|(n, d)| (n.as_str(), d.as_slice())),
+                    )
+                })
+                .unwrap_or_default();
+            let _ = std::fs::remove_file(&path);
+            if !flagged_overlays.is_empty() {
+                entry["overlay_warnings"] = serde_json::json!(flagged_overlays);
+            }
+            entry["archive"] = listing?;
+            if let Ok(comparison) = comparison {
+                entry["card"] = serde_json::json!({
+                    "status": comparison.status(),
+                    "files": comparison.files,
+                    "identical": comparison.identical,
+                    "different_count": comparison.different.len(),
+                    "different": comparison.different.iter().take(12).collect::<Vec<_>>(),
+                    "missing": comparison.missing,
+                    "ignored_by_install_rules": comparison.ignored_by_install_rules,
+                    "user_config_files": comparison.user_config_files,
+                });
+            }
+            if let Some(status) = rcm_status {
+                entry["rcm_slot_status"] = serde_json::json!(status);
+            }
+        } else {
+            let dir = single_file_dir(source.install_dir.as_deref(), &main.name);
+            // Releases without a published digest are downloaded to the temp folder and hashed,
+            // so "installed version unknown" only remains when that download fails.
+            let mut digest = main.sha256.clone();
+            let is_overlay = crate::core::ovlcheck::is_overlay_name(&main.name);
+            if digest.is_none() || is_overlay {
+                let nonce = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_err(|e| e.to_string())?
+                    .as_nanos();
+                let tmp = temp_dir.join(
+                    crate::core::utils::safe_file_name(&format!(".plan-{nonce}-{id}.single"))
+                        .map_err(|e| e.to_string())?,
+                );
+                if downloader
+                    .download_file(&main.browser_download_url, &tmp)
+                    .await
+                    .is_ok()
+                {
+                    if digest.is_none() {
+                        digest = crate::core::cardcompare::sha256_of(&tmp).ok();
+                        entry["sha256_computed_locally"] = serde_json::json!(true);
+                    }
+                    if is_overlay
+                        && std::fs::read(&tmp).is_ok_and(|data| {
+                            crate::core::ovlcheck::supports_ams110(&data) == Some(false)
+                        })
+                    {
+                        entry["overlay_warnings"] = serde_json::json!([main.name.clone()]);
+                    }
+                }
+                let _ = std::fs::remove_file(&tmp);
+            }
+            entry["card"] = serde_json::json!({
+                "status": single_file_status(&dir.join(&main.name), digest.as_deref()),
+                "path": dir.join(&main.name),
+            });
+            if let Some(info) = &source.payload_info
+                && wildmatch::WildMatch::new(&info.pattern.to_lowercase())
+                    .matches(&main.name.to_lowercase())
+            {
+                entry["rcm_slot_status"] = serde_json::json!(single_file_status(
+                    &rcm_root.join(&info.folder).join("payload.bin"),
+                    digest.as_deref()
+                ));
+            }
+        }
+        if !extras.is_empty() {
+            let statuses: Vec<Value> = extras
+                .iter()
+                .map(|asset| {
+                    let dir = single_file_dir(None, &asset.name);
+                    let mut status = serde_json::json!({
+                        "name": asset.name,
+                        "card": single_file_status(&dir.join(&asset.name), asset.sha256.as_deref()),
+                    });
+                    if let Some(info) = &source.payload_info {
+                        status["rcm_slot"] = serde_json::json!(single_file_status(
+                            &rcm_root.join(&info.folder).join("payload.bin"),
+                            asset.sha256.as_deref()
+                        ));
+                    }
+                    status
+                })
+                .collect();
+            entry["extra_assets_status"] = Value::Array(statuses);
+        }
+        report.push(entry);
+    }
+    Ok(report)
+}
+
+pub async fn get_cached_updates_logic(state: &AppState) -> Result<Vec<Value>, String> {
+    let cached_updates = {
+        let cache = state.cached_updates.lock().unwrap();
+        cache.clone()
+    };
+    if let Some(c) = cached_updates {
+        Ok(c)
+    } else {
+        check_updates_logic_with_progress(state, None).await
+    }
+}
+
+pub async fn check_updates_logic_with_progress(
+    state: &AppState,
+    app: Option<&tauri::AppHandle>,
+) -> Result<Vec<Value>, String> {
+    check_updates_logic_with_filter(state, app, None).await
+}
+
+async fn check_updates_logic_with_filter(
+    state: &AppState,
+    app: Option<&tauri::AppHandle>,
+    source_filter: Option<&str>,
+) -> Result<Vec<Value>, String> {
+    use crate::core::manifest::ManifestManager;
+    use crate::core::utils::{clean_version, compare_versions};
+
+    let (sources_path, manifest_path, user_agent, network, sd_root, rcm_root) = {
         let cm = state.config_mgr.lock().unwrap();
         let app_config = state.app_config.lock().unwrap();
         let (sources_path, manifest_path) = source_paths(&cm, &app_config);
@@ -514,37 +1224,99 @@ pub async fn check_updates_logic_with_progress(state: &AppState, app: Option<&ta
             .get("user_agent")
             .and_then(|v| v.as_str())
             .map(|s| s.to_string());
-        (sources_path, manifest_path, user_agent)
+        (
+            sources_path,
+            manifest_path,
+            user_agent,
+            app_config.network.clone(),
+            cm.sd_root.clone(),
+            cm.rcm_root.clone(),
+        )
     };
     let sources = load_sources_file(&sources_path)?;
-    let manifest_mgr = ManifestManager::new(manifest_path);
-    let total = sources.len();
+    let selected_sources: Vec<&Source> = sources
+        .iter()
+        .filter(|source| source_filter.is_none_or(|wanted| source.id == wanted))
+        .collect();
+    if source_filter.is_some() && selected_sources.is_empty() {
+        return Err(format!(
+            "Requested source ID was not found: {}",
+            source_filter.unwrap_or_default()
+        ));
+    }
+    let manifest_mgr = ManifestManager::new(manifest_path).map_err(|e| e.to_string())?;
+    let total = selected_sources.len();
 
     let mut results = Vec::new();
-    for (index, source) in sources.iter().enumerate() {
-        emit_progress(app, "scan", format!("Scanning source {}/{}: {}", index + 1, total, source.name), Some(source.id.clone()), Some(index + 1), Some(total));
-        let downloader = crate::core::downloader::Downloader::new(user_agent.as_deref());
+    for (index, source) in selected_sources.iter().enumerate() {
+        emit_progress(
+            app,
+            "scan",
+            format!("Scanning source {}/{}: {}", index + 1, total, source.name),
+            Some(source.id.clone()),
+            Some(index + 1),
+            Some(total),
+        );
+        let downloader = crate::core::downloader::Downloader::from_network_config(
+            user_agent.as_deref(),
+            &network,
+        )
+        .map_err(|e| e.to_string())?;
         let manifest_entry = manifest_mgr.data.entries.get(&source.id).cloned();
         let mut status = "up_to_date".to_string();
         let mut remote_ver = "unknown".to_string();
-        let mut local_ver = manifest_entry.as_ref().map(|e| clean_version(&e.version)).unwrap_or_default();
-        let tracked_exists = manifest_entry.as_ref().map(|entry| entry.files.iter().any(|f| PathBuf::from(f).exists())).unwrap_or(false);
+        let mut remote_repo: Option<String> = None;
+        let mut source_changed = false;
+        let mut local_ver = manifest_entry
+            .as_ref()
+            .map(|e| clean_version(&e.version))
+            .unwrap_or_default();
+        let tracked_exists = manifest_entry
+            .as_ref()
+            .map(|entry| {
+                entry.files.iter().any(|f| {
+                    crate::core::utils::resolve_manifest_path(f, &sd_root, Some(&rcm_root))
+                        .map(|resolved| resolved.exists())
+                        .unwrap_or(false)
+                })
+            })
+            .unwrap_or(false);
         let installed = manifest_entry.is_some() && tracked_exists;
-        let prerelease = source.prerelease.or(source.source.as_ref().and_then(|sd| sd.prerelease)).unwrap_or(false);
-        let repo = source.github_repo.as_ref().or(source.source.as_ref().and_then(|sd| sd.repo.as_ref())).map(|s| s.as_str());
+        let prerelease = source
+            .prerelease
+            .or(source.source.as_ref().and_then(|sd| sd.prerelease))
+            .unwrap_or(false);
+        let repo = source
+            .github_repo
+            .as_ref()
+            .or(source.source.as_ref().and_then(|sd| sd.repo.as_ref()))
+            .map(|s| s.as_str());
         if let Some(r) = repo {
-            let alt = source.alt_github_repo.as_ref().or(source.alt_source.as_ref().and_then(|sd| sd.repo.as_ref())).map(|s| s.as_str());
-            let s_type = source.source.as_ref().map(|sd| sd.kind.as_str()).unwrap_or("github_release");
+            let alt = source
+                .alt_github_repo
+                .as_ref()
+                .or(source.alt_source.as_ref().and_then(|sd| sd.repo.as_ref()))
+                .map(|s| s.as_str());
+            let s_type = source
+                .source
+                .as_ref()
+                .map(|sd| sd.kind.as_str())
+                .unwrap_or("github_release");
             let a_type = source.alt_source.as_ref().map(|sd| sd.kind.as_str());
-            if let Ok(meta) = downloader.get_release_metadata(r, alt, s_type, a_type, prerelease).await {
+            if let Ok(meta) = downloader
+                .get_release_metadata(r, alt, s_type, a_type, prerelease)
+                .await
+            {
                 remote_ver = clean_version(&meta.tag_name);
-                emit_progress(app, "scan", format!("Resolved release metadata for {}", source.name), Some(source.id.clone()), Some(index + 1), Some(total));
-            } else {
-                status = "error".to_string();
-            }
-        } else if source.tinfoil.unwrap_or(false) || source.source.as_ref().map(|sd| sd.kind == "tinfoil_scrape").unwrap_or(false) {
-            if let Ok(meta) = downloader.fetch_tinfoil_metadata().await {
-                remote_ver = clean_version(&meta.tag_name);
+                remote_repo = meta.repo.clone();
+                emit_progress(
+                    app,
+                    "scan",
+                    format!("Resolved release metadata for {}", source.name),
+                    Some(source.id.clone()),
+                    Some(index + 1),
+                    Some(total),
+                );
             } else {
                 status = "error".to_string();
             }
@@ -554,8 +1326,24 @@ pub async fn check_updates_logic_with_progress(state: &AppState, app: Option<&ta
             if status != "error" {
                 status = "not_installed".to_string();
             }
-        } else if status != "error" && !remote_ver.is_empty() && remote_ver != "unknown" && remote_ver != local_ver {
-            status = "update_available".to_string();
+        } else if status != "error" && !remote_ver.is_empty() && remote_ver != "unknown" {
+            status = match compare_versions(&remote_ver, &local_ver) {
+                std::cmp::Ordering::Greater => "update_available",
+                std::cmp::Ordering::Less => "ahead_of_remote",
+                std::cmp::Ordering::Equal => "up_to_date",
+            }
+            .to_string();
+            // Same version, different source: the installed files came from another repository
+            // than the one the catalog now selects (for example a fork's rebuild of the same tag).
+            let installed_from = manifest_entry
+                .as_ref()
+                .and_then(|e| e.source_repo.as_deref());
+            if status == "up_to_date"
+                && matches!((installed_from, remote_repo.as_deref()), (Some(a), Some(b)) if !a.eq_ignore_ascii_case(b))
+            {
+                status = "update_available".to_string();
+                source_changed = true;
+            }
         }
         let phase = install_phase_for_source(source);
         results.push(serde_json::json!({
@@ -565,35 +1353,600 @@ pub async fn check_updates_logic_with_progress(state: &AppState, app: Option<&ta
             "remote_version": remote_ver,
             "status": status,
             "has_update": status == "update_available",
+            "source_changed": source_changed,
             "installed": installed,
             "install_phase": phase,
             "install_priority": install_priority_for_source(source),
             "phase_label": install_phase_label(&install_phase_for_source(source)),
         }));
     }
-    results.sort_by(|a, b| a["name"].as_str().unwrap_or("").cmp(b["name"].as_str().unwrap_or("")));
+    results.sort_by(|a, b| {
+        a["name"]
+            .as_str()
+            .unwrap_or("")
+            .cmp(b["name"].as_str().unwrap_or(""))
+    });
+    if source_filter.is_none() {
+        let mut cache = state.cached_updates.lock().unwrap();
+        *cache = Some(results.clone());
+    }
     Ok(results)
 }
-
 
 pub async fn run_update_logic(state: &AppState, ids: Vec<String>) -> Result<String, String> {
     run_update_logic_with_progress(state, ids, None).await
 }
 
-pub async fn run_update_logic_with_progress(state: &AppState, ids: Vec<String>, app: Option<&tauri::AppHandle>) -> Result<String, String> {
+#[allow(clippy::too_many_arguments)]
+async fn install_single_source(
+    state: &AppState,
+    source: &Source,
+    index: usize,
+    total: usize,
+    user_agent: Option<&str>,
+    network: &HashMap<String, Value>,
+    temp_dir: &std::path::Path,
+    sd_root: &std::path::Path,
+    smart_paths: &HashMap<String, String>,
+    archive_handler: &crate::core::archive::ArchiveHandler,
+    payload_mgr: &crate::core::payload::PayloadManager,
+    manifest_mgr: &mut crate::core::manifest::ManifestManager,
+    app: Option<&tauri::AppHandle>,
+) -> Result<(), String> {
+    std::fs::create_dir_all(sd_root).map_err(|e| e.to_string())?;
+    let sd_root = sd_root.canonicalize().map_err(|e| e.to_string())?;
+    let id = source.id.clone();
+    let downloader = crate::core::downloader::Downloader::from_network_config(user_agent, network)
+        .map_err(|e| e.to_string())?;
+    emit_progress(
+        app,
+        "update",
+        format!(
+            "Resolving release for {}/{}: {}",
+            index + 1,
+            total,
+            source.name
+        ),
+        Some(id.clone()),
+        Some(index + 1),
+        Some(total),
+    );
+    let prerelease = source
+        .prerelease
+        .or(source.source.as_ref().and_then(|sd| sd.prerelease))
+        .unwrap_or(false);
+    let blacklist = source
+        .blacklist
+        .clone()
+        .or_else(|| source.source.as_ref().and_then(|sd| sd.blacklist.clone()))
+        .unwrap_or_default();
+
+    let repo = source
+        .github_repo
+        .as_ref()
+        .or(source.source.as_ref().and_then(|sd| sd.repo.as_ref()))
+        .ok_or_else(|| format!("No repo for {}", id))?;
+    let alt = source
+        .alt_github_repo
+        .as_ref()
+        .or(source.alt_source.as_ref().and_then(|sd| sd.repo.as_ref()))
+        .map(|s| s.as_str());
+    let s_type = source
+        .source
+        .as_ref()
+        .map(|sd| sd.kind.as_str())
+        .unwrap_or("github_release");
+    let a_type = source.alt_source.as_ref().map(|sd| sd.kind.as_str());
+    let mut meta = downloader
+        .get_release_metadata(repo, alt, s_type, a_type, prerelease)
+        .await
+        .map_err(|e: anyhow::Error| e.to_string())?;
+
+    // Try finding matching asset first (explicit asset_pattern globs win over list order)
+    let preferred_assets = source.asset_pattern.clone().unwrap_or_default();
+    let mut asset_opt =
+        crate::core::downloader::select_asset(&meta.assets, &blacklist, &preferred_assets).cloned();
+
+    // Alternate Repository Fallback: if no suffix asset found, and an alt repo is specified, query it directly
+    if let (true, Some(alt)) = (
+        asset_opt.is_none(),
+        source
+            .alt_github_repo
+            .as_ref()
+            .or(source.alt_source.as_ref().and_then(|sd| sd.repo.as_ref())),
+    ) {
+        let a_type = source
+            .alt_source
+            .as_ref()
+            .map(|sd| sd.kind.as_str())
+            .unwrap_or("github_release");
+        if let Ok(alt_meta) = downloader.fetch_source(alt, a_type, prerelease).await {
+            let alt_asset = crate::core::downloader::select_asset(
+                &alt_meta.assets,
+                &blacklist,
+                &preferred_assets,
+            )
+            .cloned();
+            if alt_asset.is_some() {
+                meta = alt_meta;
+                asset_opt = alt_asset;
+            }
+        }
+    }
+
+    // Suffix Fallback: if still no asset matches our extensions, but assets is not empty, use the first one
+    let asset = match asset_opt {
+        Some(a) => a,
+        None => {
+            if let Some(first) = meta.assets.first() {
+                first.clone()
+            } else {
+                return Err(format!("No valid asset found for {}", id));
+            }
+        }
+    };
+
+    let asset_name = crate::core::utils::safe_file_name(&asset.name).map_err(|e| e.to_string())?;
+    std::fs::create_dir_all(temp_dir).map_err(|e| e.to_string())?;
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|error| format!("Unable to create install transaction ID: {error}"))?
+        .as_nanos();
+    let tmp_path = crate::core::utils::safe_join(
+        temp_dir,
+        &crate::core::utils::safe_relative_path(&format!(
+            ".switch-sd-mgr-download-{nonce}-{asset_name}"
+        ))
+        .map_err(|e| e.to_string())?,
+    )
+    .map_err(|e| e.to_string())?;
+    emit_progress(
+        app,
+        "update",
+        format!("Downloading {}", asset.name),
+        Some(id.clone()),
+        Some(index + 1),
+        Some(total),
+    );
+
+    let hash_res = downloader
+        .download_file(&asset.browser_download_url, &tmp_path)
+        .await;
+    let hash = match hash_res {
+        Ok(hash) => hash,
+        Err(error) => {
+            if tmp_path.exists()
+                && let Err(cleanup_error) = std::fs::remove_file(&tmp_path)
+            {
+                return Err(format!(
+                    "{error}; temporary download cleanup also failed: {cleanup_error}"
+                ));
+            }
+            return Err(error.to_string());
+        }
+    };
+    verify_asset_hash(&asset, &hash, &tmp_path)?;
+
+    let rcm_root = state.config_mgr.lock().unwrap().rcm_root.clone();
+    std::fs::create_dir_all(&rcm_root).map_err(|e| e.to_string())?;
+    let rcm_root = rcm_root.canonicalize().map_err(|e| e.to_string())?;
+    let mut old_files: Vec<std::path::PathBuf> = manifest_mgr
+        .get_files(&id)
+        .into_iter()
+        .map(|p| {
+            crate::core::utils::resolve_manifest_path(
+                &p.to_string_lossy(),
+                &sd_root,
+                Some(&rcm_root),
+            )
+        })
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| e.to_string())?;
+    // A file that another installed package also tracks is shared: updating this package must
+    // never delete it as obsolete.
+    let shared: std::collections::HashSet<std::path::PathBuf> = manifest_mgr
+        .data
+        .entries
+        .iter()
+        .filter(|(other, _)| other.as_str() != id.as_str())
+        .flat_map(|(_, entry)| entry.files.iter())
+        .filter_map(|file| {
+            crate::core::utils::resolve_manifest_path(file, &sd_root, Some(&rcm_root)).ok()
+        })
+        .collect();
+    old_files.retain(|file| !shared.contains(file));
+    // Files the package owns that the new release may no longer ship: purged by the install
+    // transaction, after a copy is saved to `<id>.bak-<timestamp>` on the card.
+    let clean_files = match &source.clean_paths {
+        Some(paths) => crate::core::cleaninstall::expand_clean_paths(&sd_root, paths)
+            .map_err(|e| e.to_string())?,
+        None => Vec::new(),
+    };
+    for file in &clean_files {
+        if !old_files.contains(file) {
+            old_files.push(file.clone());
+        }
+    }
+
+    let stage_root = crate::core::utils::safe_join(
+        temp_dir,
+        &crate::core::utils::safe_relative_path(&format!(
+            ".switch-sd-mgr-install-stage-{index}-{nonce}"
+        ))
+        .map_err(|e| e.to_string())?,
+    )
+    .map_err(|e| e.to_string())?;
+    if stage_root.exists() {
+        std::fs::remove_dir_all(&stage_root).map_err(|e| e.to_string())?;
+    }
+    let stage_sd_root = stage_root.join("sd");
+    let stage_rcm_root = stage_root.join("rcmloader");
+    std::fs::create_dir_all(&stage_sd_root).map_err(|e| e.to_string())?;
+    std::fs::create_dir_all(&stage_rcm_root).map_err(|e| e.to_string())?;
+    let stage_sd_root = stage_sd_root.canonicalize().map_err(|e| e.to_string())?;
+    let stage_rcm_root = stage_rcm_root.canonicalize().map_err(|e| e.to_string())?;
+
+    let mut tracked_files = Vec::new();
+    let name_lower = asset.name.to_lowercase();
+
+    let extract_res = if name_lower.ends_with(".zip") {
+        emit_progress(
+            app,
+            "update",
+            format!("Extracting {} to SD", asset.name),
+            Some(id.clone()),
+            Some(index + 1),
+            Some(total),
+        );
+        archive_handler.extract_zip(&tmp_path, &stage_sd_root, &blacklist)
+    } else {
+        let install_to = if let Some(dir) = &source.install_dir {
+            state
+                .config_mgr
+                .lock()
+                .unwrap()
+                .resolve_target_path_checked(dir)
+                .map_err(|e| e.to_string())?
+        } else {
+            let ext = format!(".{}", asset.name.split('.').next_back().unwrap_or(""));
+            smart_paths
+                .get(&ext)
+                .cloned()
+                .map(|p| {
+                    state
+                        .config_mgr
+                        .lock()
+                        .unwrap()
+                        .resolve_target_path_checked(&p)
+                        .map_err(|e| e.to_string())
+                })
+                .transpose()?
+                .unwrap_or_else(|| sd_root.to_path_buf())
+        };
+        let relative_dir = install_to
+            .strip_prefix(&sd_root)
+            .map_err(|_| format!("Install path for {} is outside the SD target", source.name))?;
+        let destination_dir = if relative_dir.as_os_str().is_empty() {
+            stage_sd_root.clone()
+        } else {
+            let relative = crate::core::utils::safe_relative_path(&relative_dir.to_string_lossy())
+                .map_err(|e| e.to_string())?;
+            crate::core::utils::safe_join(&stage_sd_root, &relative).map_err(|e| e.to_string())?
+        };
+        emit_progress(
+            app,
+            "update",
+            format!("Installing {} to {}", asset.name, install_to.display()),
+            Some(id.clone()),
+            Some(index + 1),
+            Some(total),
+        );
+        archive_handler
+            .install_single_file(&tmp_path, &destination_dir, Some(&asset_name))
+            .map(|p| vec![p])
+    };
+
+    let extracted_files = match extract_res {
+        Ok(files) => files,
+        Err(error) => {
+            if tmp_path.exists()
+                && let Err(cleanup_error) = std::fs::remove_file(&tmp_path)
+            {
+                return Err(format!(
+                    "{error}; temporary download cleanup also failed: {cleanup_error}"
+                ));
+            }
+            return Err(error.to_string());
+        }
+    };
+    tracked_files.extend(extracted_files);
+
+    if let Some(patterns) = &source.extra_assets {
+        let extras = stage_extra_assets(
+            state,
+            &downloader,
+            crate::core::downloader::select_extra_assets(&meta.assets, patterns, &asset),
+            ExtraAssetContext {
+                temp_dir,
+                nonce,
+                smart_paths,
+                sd_root: &sd_root,
+                stage_sd_root: &stage_sd_root,
+                archive_handler,
+            },
+            app,
+        )
+        .await;
+        match extras {
+            Ok(files) => tracked_files.extend(files),
+            Err(error) => {
+                let _ = std::fs::remove_file(&tmp_path);
+                return Err(error);
+            }
+        }
+    }
+
+    let stage_payload_mgr = payload_mgr.with_roots(stage_sd_root.clone(), stage_rcm_root.clone());
+    let mut mirrored_files = Vec::new();
+    for f in &tracked_files {
+        let extra = stage_payload_mgr
+            .process_file(f, source.payload_info.as_ref())
+            .map_err(|e| e.to_string())?;
+        if !extra.is_empty() {
+            emit_progress(
+                app,
+                "update",
+                format!("Mirroring boot bins for {}", source.name),
+                Some(id.clone()),
+                Some(index + 1),
+                Some(total),
+            );
+        }
+        mirrored_files.extend(extra);
+    }
+    tracked_files.extend(mirrored_files);
+    tracked_files.sort();
+    tracked_files.dedup();
+
+    // Keep the user's settings in config files the release also ships (new options still arrive).
+    let merge_notes =
+        crate::core::inimerge::merge_staged_files(&tracked_files, &stage_sd_root, &sd_root)
+            .map_err(|e| e.to_string())?;
+    for note in &merge_notes {
+        emit_progress(
+            app,
+            "update",
+            format!("Config merged: {note}"),
+            Some(id.clone()),
+            Some(index + 1),
+            Some(total),
+        );
+    }
+
+    state
+        .config_mgr
+        .lock()
+        .unwrap()
+        .apply_custom_overrides_to_staged(&tracked_files, &stage_sd_root)
+        .map_err(|e| e.to_string())?;
+
+    let mut staged_to_live = Vec::new();
+    for staged_file in &tracked_files {
+        let (stage_root_for_file, live_root) = if staged_file.starts_with(&stage_sd_root) {
+            (&stage_sd_root, sd_root.as_path())
+        } else if staged_file.starts_with(&stage_rcm_root) {
+            (&stage_rcm_root, rcm_root.as_path())
+        } else {
+            return Err(format!(
+                "Staged file is outside both staging roots: {}",
+                staged_file.display()
+            ));
+        };
+        let relative = staged_file
+            .strip_prefix(stage_root_for_file)
+            .map_err(|e| e.to_string())?;
+        let relative = crate::core::utils::safe_relative_path(&relative.to_string_lossy())
+            .map_err(|e| e.to_string())?;
+        let destination =
+            crate::core::utils::safe_join(live_root, &relative).map_err(|e| e.to_string())?;
+        staged_to_live.push((staged_file.clone(), destination));
+    }
+
+    let live_files: Vec<std::path::PathBuf> = staged_to_live
+        .iter()
+        .map(|(_, destination)| destination.clone())
+        .collect();
+    let manifest_files = logical_manifest_paths(&live_files, &sd_root, &rcm_root)?;
+    let config_paths = state
+        .config_mgr
+        .lock()
+        .unwrap()
+        .config_paths_for_package(&id)
+        .map_err(|e| e.to_string())?;
+    let upstream_notes = std::sync::Mutex::new(Vec::<String>::new());
+    // A package that previously installed a sysmodule program must install one again; deleting
+    // it as "obsolete" would silently break the sysmodule (for example sys-patch).
+    let lost = crate::core::utils::lost_sysmodule_binaries(&old_files, &live_files);
+    if !lost.is_empty() {
+        return Err(format!(
+            "Refusing to install {}: it would delete sysmodule program(s) without replacing them: {}",
+            source.name,
+            lost.iter()
+                .map(|path| path.display().to_string())
+                .collect::<Vec<_>>()
+                .join(", ")
+        ));
+    }
+    if crate::core::utils::suspicious_shrink(old_files.len(), live_files.len()) {
+        return Err(format!(
+            "Refusing to install {}: it would remove {} of its {} previously installed files while installing only {}. A different release asset was probably chosen; set asset_pattern for this source.",
+            source.name,
+            old_files.iter().filter(|f| !live_files.contains(f)).count(),
+            old_files.len(),
+            live_files.len()
+        ));
+    }
+    // Apps a package installed earlier but no longer ships are kept (and reported), not deleted.
+    let kept_apps: Vec<std::path::PathBuf> = old_files
+        .iter()
+        .filter(|file| {
+            !live_files.contains(file)
+                && file.is_file()
+                && crate::core::utils::is_homebrew_app(file)
+        })
+        .cloned()
+        .collect();
+    if !kept_apps.is_empty() {
+        old_files.retain(|file| !kept_apps.contains(file));
+        emit_progress(
+            app,
+            "update",
+            format!(
+                "Kept {} app(s) that {} no longer ships: {}",
+                kept_apps.len(),
+                source.name,
+                kept_apps
+                    .iter()
+                    .filter_map(|p| p.file_name())
+                    .map(|n| n.to_string_lossy().to_string())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+            Some(id.clone()),
+            Some(index + 1),
+            Some(total),
+        );
+    }
+    // Everything this update removes (obsolete files and clean paths) is saved first, so nothing
+    // an update deletes is unrecoverable.
+    let removed: Vec<std::path::PathBuf> = old_files
+        .iter()
+        .filter(|file| !live_files.contains(file) && file.is_file() && file.starts_with(&sd_root))
+        .cloned()
+        .collect();
+    if !removed.is_empty() {
+        let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S").to_string();
+        if let Some(folder) =
+            crate::core::cleaninstall::snapshot_files(&sd_root, &removed, &id, &stamp)
+                .map_err(|e| e.to_string())?
+        {
+            emit_progress(
+                app,
+                "update",
+                format!(
+                    "Saved {} file(s) that this update of {} removes to {}",
+                    removed.len(),
+                    source.name,
+                    folder.display()
+                ),
+                Some(id.clone()),
+                Some(index + 1),
+                Some(total),
+            );
+        }
+    }
+    crate::core::install::commit_install(
+        crate::core::install::InstallCommit {
+            staged_files: &staged_to_live,
+            obsolete_files: &old_files,
+            config_paths: &config_paths,
+            work_dir: temp_dir,
+            id: id.clone(),
+            version: meta.tag_name.clone(),
+            manifest_files,
+            hash: Some(hash),
+            source_repo: meta.repo.clone(),
+        },
+        manifest_mgr,
+        || {
+            let notes = state
+                .config_mgr
+                .lock()
+                .unwrap()
+                .enforce_config_defaults_for_package(&id)?;
+            *upstream_notes.lock().unwrap() = notes;
+            Ok(())
+        },
+    )
+    .map_err(|error| error.to_string())?;
+    for note in upstream_notes.into_inner().unwrap_or_default() {
+        emit_progress(
+            app,
+            "update",
+            note,
+            Some(id.clone()),
+            Some(index + 1),
+            Some(total),
+        );
+    }
+    if let Err(error) = std::fs::remove_dir_all(&stage_root) {
+        emit_progress(
+            app,
+            "update_warning",
+            format!(
+                "Installation succeeded, but staging cleanup failed for {}: {error}",
+                source.name
+            ),
+            Some(id.clone()),
+            Some(index + 1),
+            Some(total),
+        );
+    }
+    if let Err(error) = std::fs::remove_file(&tmp_path) {
+        emit_progress(
+            app,
+            "update_warning",
+            format!(
+                "Installation succeeded, but temporary download cleanup failed for {}: {error}",
+                source.name
+            ),
+            Some(id),
+            Some(index + 1),
+            Some(total),
+        );
+    }
+
+    Ok(())
+}
+
+pub async fn run_update_logic_with_progress(
+    state: &AppState,
+    ids: Vec<String>,
+    app: Option<&tauri::AppHandle>,
+) -> Result<String, String> {
+    let _operation = state
+        .operation
+        .try_lock()
+        .map_err(|_| "Another workspace operation is running".to_string())?;
     use crate::core::archive::ArchiveHandler;
     use crate::core::manifest::ManifestManager;
     use crate::core::payload::PayloadManager;
 
     let portable_settings = current_portable_settings(state);
-    let (sources_path, manifest_path, temp_dir, smart_paths, archive_rules, user_agent, sd_root, rcm_root, payload_settings) = {
+    let (
+        sources_path,
+        manifest_path,
+        temp_dir,
+        smart_paths,
+        archive_rules,
+        user_agent,
+        network,
+        sd_root,
+        rcm_root,
+        payload_settings,
+    ) = {
         let cm = state.config_mgr.lock().unwrap();
         let app_config = state.app_config.lock().unwrap();
         let (sources_path, manifest_path) = source_paths(&cm, &app_config);
-        let temp_dir = cm.resolve_data_file(app_config.paths.get("temp_dir").map(|s| s.as_str()), "temp");
+        let temp_dir =
+            cm.resolve_data_file(app_config.paths.get("temp_dir").map(|s| s.as_str()), "temp");
         let smart_paths = app_config.smart_paths.clone();
         let archive_rules = app_config.archive_rules.clone();
-        let user_agent = app_config.network.get("user_agent").and_then(|v| v.as_str()).map(|s| s.to_string());
+        let user_agent = app_config
+            .network
+            .get("user_agent")
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string());
         (
             sources_path,
             manifest_path,
@@ -601,6 +1954,7 @@ pub async fn run_update_logic_with_progress(state: &AppState, ids: Vec<String>, 
             smart_paths,
             archive_rules,
             user_agent,
+            app_config.network.clone(),
             cm.sd_root.clone(),
             cm.rcm_root.clone(),
             crate::core::payload::PayloadOutputSettings {
@@ -609,79 +1963,116 @@ pub async fn run_update_logic_with_progress(state: &AppState, ids: Vec<String>, 
             },
         )
     };
+    {
+        let cm = state.config_mgr.lock().unwrap();
+        for root in [&cm.sd_root, &cm.rcm_root, &cm.data_root] {
+            std::fs::create_dir_all(root).map_err(|e| e.to_string())?;
+        }
+        crate::core::transaction::FileTransaction::recover_pending(
+            &temp_dir,
+            &[&cm.sd_root, &cm.rcm_root, &cm.data_root],
+        )
+        .map_err(|e| format!("Pending install recovery failed: {e}"))?;
+    }
     let sources = load_sources_file(&sources_path)?;
-    let source_map: HashMap<String, Source> = sources.into_iter().map(|s| (s.id.clone(), s)).collect();
-    let mut manifest_mgr = ManifestManager::new(manifest_path);
-    let archive_handler = ArchiveHandler::new(archive_rules.valid_tops, archive_rules.global_blacklist, archive_rules.allowed_root_exts, archive_rules.skip_root_stems);
+    let source_map: HashMap<String, Source> =
+        sources.into_iter().map(|s| (s.id.clone(), s)).collect();
+    let mut manifest_mgr = ManifestManager::new(manifest_path).map_err(|e| e.to_string())?;
+    let archive_handler = ArchiveHandler::new(
+        archive_rules.valid_tops,
+        archive_rules.global_blacklist,
+        archive_rules.allowed_root_exts,
+        archive_rules.skip_root_stems,
+    );
     let payload_mgr = PayloadManager::new(sd_root.clone(), rcm_root.clone(), payload_settings);
     let mut planned_sources = Vec::new();
     for id in ids {
-        let source = source_map.get(&id).ok_or(format!("Source {} not found", id))?.clone();
+        let source = source_map
+            .get(&id)
+            .ok_or(format!("Source {} not found", id))?
+            .clone();
         planned_sources.push(source);
     }
     sort_sources_for_install(&mut planned_sources);
     let total = planned_sources.len();
 
+    let mut failed_installs = Vec::new();
+    let mut successful_installs = 0usize;
+
     for (index, source) in planned_sources.into_iter().enumerate() {
         let id = source.id.clone();
-        let downloader = crate::core::downloader::Downloader::new(user_agent.as_deref());
-        emit_progress(app, "update", format!("Resolving release for {}/{}: {}", index + 1, total, source.name), Some(id.clone()), Some(index + 1), Some(total));
-        let prerelease = source.prerelease.or(source.source.as_ref().and_then(|sd| sd.prerelease)).unwrap_or(false);
-        let blacklist = source.blacklist.clone().or_else(|| source.source.as_ref().and_then(|sd| sd.blacklist.clone())).unwrap_or_default();
-        let meta = if source.tinfoil.unwrap_or(false) || source.source.as_ref().map(|sd| sd.kind == "tinfoil_scrape").unwrap_or(false) {
-            downloader.fetch_tinfoil_metadata().await.map_err(|e: anyhow::Error| e.to_string())?
-        } else {
-            let repo = source.github_repo.as_ref().or(source.source.as_ref().and_then(|sd| sd.repo.as_ref())).ok_or_else(|| format!("No repo for {}", id))?;
-            let alt = source.alt_github_repo.as_ref().or(source.alt_source.as_ref().and_then(|sd| sd.repo.as_ref())).map(|s| s.as_str());
-            let s_type = source.source.as_ref().map(|sd| sd.kind.as_str()).unwrap_or("github_release");
-            let a_type = source.alt_source.as_ref().map(|sd| sd.kind.as_str());
-            downloader.get_release_metadata(repo, alt, s_type, a_type, prerelease).await.map_err(|e: anyhow::Error| e.to_string())?
-        };
-
-        let asset = meta.assets.iter().find(|a| {
-            let name = a.name.to_lowercase();
-            (name.ends_with(".zip") || name.ends_with(".nro") || name.ends_with(".ovl") || name.ends_with(".bin") || name.ends_with(".kip")) && !blacklist.iter().any(|b| wildmatch::WildMatch::new(&b.to_lowercase()).matches(&name))
-        }).ok_or(format!("No valid asset found for {}", id))?;
-
-        let tmp_path = temp_dir.join(&asset.name);
-        emit_progress(app, "update", format!("Downloading {}", asset.name), Some(id.clone()), Some(index + 1), Some(total));
-        let hash = downloader.download_file(&asset.browser_download_url, &tmp_path).await.map_err(|e| e.to_string())?;
-        let old_files = manifest_mgr.get_files(&id);
-        archive_handler.surgical_wipe(old_files);
-        let mut tracked_files = Vec::new();
-        let name_lower = asset.name.to_lowercase();
-
-        if name_lower.ends_with(".zip") {
-            emit_progress(app, "update", format!("Extracting {} to SD", asset.name), Some(id.clone()), Some(index + 1), Some(total));
-            let ext_files = archive_handler.extract_zip(&tmp_path, &sd_root, &blacklist).map_err(|e| e.to_string())?;
-            tracked_files.extend(ext_files);
-        } else {
-            let install_to = if let Some(dir) = &source.install_dir {
-                state.config_mgr.lock().unwrap().resolve_target_path(dir)
-            } else {
-                let ext = format!(".{}", asset.name.split('.').next_back().unwrap_or(""));
-                smart_paths.get(&ext).cloned().map(|p| state.config_mgr.lock().unwrap().resolve_target_path(&p)).unwrap_or_else(|| sd_root.clone())
-            };
-            emit_progress(app, "update", format!("Installing {} to {}", asset.name, install_to.display()), Some(id.clone()), Some(index + 1), Some(total));
-            let p = archive_handler.install_single_file(&tmp_path, &install_to, Some(&asset.name)).map_err(|e| e.to_string())?;
-            tracked_files.push(p);
-        }
-
-        let mut mirrored_files = Vec::new();
-        for f in &tracked_files {
-            let extra = payload_mgr.process_file(f, source.payload_info.as_ref());
-            if !extra.is_empty() {
-                emit_progress(app, "update", format!("Mirroring boot bins for {}", source.name), Some(id.clone()), Some(index + 1), Some(total));
+        if let Err(e) = install_single_source(
+            state,
+            &source,
+            index,
+            total,
+            user_agent.as_deref(),
+            &network,
+            &temp_dir,
+            &sd_root,
+            &smart_paths,
+            &archive_handler,
+            &payload_mgr,
+            &mut manifest_mgr,
+            app,
+        )
+        .await
+        {
+            let error_msg = format!("Failed to install {}: {}", source.name, e);
+            emit_progress(
+                app,
+                "update_error",
+                &error_msg,
+                Some(id.clone()),
+                Some(index + 1),
+                Some(total),
+            );
+            let requires_recovery = e.contains("recovery required");
+            failed_installs.push(error_msg);
+            if requires_recovery {
+                break;
             }
-            mirrored_files.extend(extra);
+        } else {
+            successful_installs += 1;
+            emit_progress(
+                app,
+                "update_success",
+                format!("Successfully installed {}", source.name),
+                Some(id.clone()),
+                Some(index + 1),
+                Some(total),
+            );
+            let tag_name = manifest_mgr
+                .data
+                .entries
+                .get(&id)
+                .map(|e| e.version.clone())
+                .unwrap_or_default();
+            update_cache_on_success(state, &id, &tag_name);
         }
-        tracked_files.extend(mirrored_files);
-        state.config_mgr.lock().unwrap().check_and_apply_after_update(&tracked_files, &id).map_err(|e| e.to_string())?;
-        manifest_mgr.update_entry(id.clone(), meta.tag_name.clone(), tracked_files, Some(hash));
-        let _ = std::fs::remove_file(tmp_path);
     }
-    let _ = state.config_mgr.lock().unwrap().apply_custom_stuff();
-    Ok("Batch Update Complete".into())
+    // Custom overrides for each installed package are applied in staging.
+    // A separate, explicit sync action applies unrelated overrides; never mutate
+    // a failed package after its rollback by performing an unconditional sync.
+
+    if !failed_installs.is_empty() {
+        return Err(format!(
+            "Completed {}/{} updates. Failed: {}",
+            successful_installs,
+            total,
+            failed_installs.join("; ")
+        ));
+    }
+
+    let flagged = crate::core::ovlcheck::flagged_in_sd(&sd_root);
+    if flagged.is_empty() {
+        Ok("Batch Update Complete".into())
+    } else {
+        Ok(format!(
+            "Batch Update Complete. Warning: Ultrahand will list these overlays as incompatible with Atmosphere 1.10+: {}",
+            flagged.join(", ")
+        ))
+    }
 }
 
 pub async fn run_remote_update_logic_with_progress(
@@ -690,21 +2081,41 @@ pub async fn run_remote_update_logic_with_progress(
     remote_root: String,
     app: Option<&tauri::AppHandle>,
 ) -> Result<String, String> {
+    let _operation = state
+        .operation
+        .try_lock()
+        .map_err(|_| "Another workspace operation is running".to_string())?;
     use crate::core::archive::ArchiveHandler;
 
-    let (sources_path, temp_dir, smart_paths, archive_rules, user_agent, sd_root) = {
+    let (sources_path, temp_dir, smart_paths, archive_rules, user_agent, network, sd_root) = {
         let cm = state.config_mgr.lock().unwrap();
         let app_config = state.app_config.lock().unwrap();
         let (sources_path, _) = source_paths(&cm, &app_config);
-        let temp_dir = cm.resolve_data_file(app_config.paths.get("temp_dir").map(|s| s.as_str()), "temp");
+        let temp_dir =
+            cm.resolve_data_file(app_config.paths.get("temp_dir").map(|s| s.as_str()), "temp");
         let smart_paths = app_config.smart_paths.clone();
         let archive_rules = app_config.archive_rules.clone();
-        let user_agent = app_config.network.get("user_agent").and_then(|v| v.as_str()).map(|s| s.to_string());
-        (sources_path, temp_dir, smart_paths, archive_rules, user_agent, cm.sd_root.clone())
+        let user_agent = app_config
+            .network
+            .get("user_agent")
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string());
+        (
+            sources_path,
+            temp_dir,
+            smart_paths,
+            archive_rules,
+            user_agent,
+            app_config.network.clone(),
+            cm.sd_root.clone(),
+        )
     };
 
     let sources = load_sources_file(&sources_path)?;
-    let source_map: HashMap<String, Source> = sources.into_iter().map(|source| (source.id.clone(), source)).collect();
+    let source_map: HashMap<String, Source> = sources
+        .into_iter()
+        .map(|source| (source.id.clone(), source))
+        .collect();
     let archive_handler = ArchiveHandler::new(
         archive_rules.valid_tops,
         archive_rules.global_blacklist,
@@ -735,79 +2146,108 @@ pub async fn run_remote_update_logic_with_progress(
     };
 
     for (index, source) in planned_sources.into_iter().enumerate() {
-        let downloader = crate::core::downloader::Downloader::new(user_agent.as_deref());
+        let downloader = crate::core::downloader::Downloader::from_network_config(
+            user_agent.as_deref(),
+            &network,
+        )
+        .map_err(|e| e.to_string())?;
         let source_id = source.id.clone();
         let prerelease = source
             .prerelease
-            .or(source.source.as_ref().and_then(|descriptor| descriptor.prerelease))
+            .or(source
+                .source
+                .as_ref()
+                .and_then(|descriptor| descriptor.prerelease))
             .unwrap_or(false);
         let blacklist = source
             .blacklist
             .clone()
-            .or_else(|| source.source.as_ref().and_then(|descriptor| descriptor.blacklist.clone()))
+            .or_else(|| {
+                source
+                    .source
+                    .as_ref()
+                    .and_then(|descriptor| descriptor.blacklist.clone())
+            })
             .unwrap_or_default();
         emit_progress(
             app,
             "ssh",
-            format!("Preparing SSH transfer for {}/{}: {}", index + 1, total, source.name),
+            format!(
+                "Preparing SSH transfer for {}/{}: {}",
+                index + 1,
+                total,
+                source.name
+            ),
             Some(source_id.clone()),
             Some(index + 1),
             Some(total),
         );
 
-        let metadata = if source.tinfoil.unwrap_or(false)
-            || source
+        let repo = source
+            .github_repo
+            .as_ref()
+            .or(source
                 .source
                 .as_ref()
-                .map(|descriptor| descriptor.kind == "tinfoil_scrape")
-                .unwrap_or(false)
-        {
-            downloader
-                .fetch_tinfoil_metadata()
-                .await
-                .map_err(|e: anyhow::Error| e.to_string())?
-        } else {
-            let repo = source
-                .github_repo
+                .and_then(|descriptor| descriptor.repo.as_ref()))
+            .ok_or_else(|| format!("No repo configured for {}", source_id))?;
+        let alt_repo = source
+            .alt_github_repo
+            .as_ref()
+            .or(source
+                .alt_source
                 .as_ref()
-                .or(source.source.as_ref().and_then(|descriptor| descriptor.repo.as_ref()))
-                .ok_or_else(|| format!("No repo configured for {}", source_id))?;
-            let alt_repo = source
-                .alt_github_repo
-                .as_ref()
-                .or(source.alt_source.as_ref().and_then(|descriptor| descriptor.repo.as_ref()))
-                .map(|value| value.as_str());
-            let source_type = source
-                .source
-                .as_ref()
-                .map(|descriptor| descriptor.kind.as_str())
-                .unwrap_or("github_release");
-            let alt_type = source.alt_source.as_ref().map(|descriptor| descriptor.kind.as_str());
-            downloader
-                .get_release_metadata(repo, alt_repo, source_type, alt_type, prerelease)
-                .await
-                .map_err(|e: anyhow::Error| e.to_string())?
-        };
+                .and_then(|descriptor| descriptor.repo.as_ref()))
+            .map(|value| value.as_str());
+        let source_type = source
+            .source
+            .as_ref()
+            .map(|descriptor| descriptor.kind.as_str())
+            .unwrap_or("github_release");
+        let alt_type = source
+            .alt_source
+            .as_ref()
+            .map(|descriptor| descriptor.kind.as_str());
+        let metadata = downloader
+            .get_release_metadata(repo, alt_repo, source_type, alt_type, prerelease)
+            .await
+            .map_err(|e: anyhow::Error| e.to_string())?;
 
-        let asset = metadata
-            .assets
-            .iter()
-            .find(|asset| {
-                let name = asset.name.to_lowercase();
-                (name.ends_with(".zip")
-                    || name.ends_with(".nro")
-                    || name.ends_with(".ovl")
-                    || name.ends_with(".bin")
-                    || name.ends_with(".kip"))
-                    && !blacklist.iter().any(|pattern| {
-                        wildmatch::WildMatch::new(&pattern.to_lowercase()).matches(&name)
-                    })
-            })
-            .ok_or_else(|| format!("No valid asset found for {}", source_id))?;
+        let preferred_assets = source.asset_pattern.clone().unwrap_or_default();
+        let asset =
+            crate::core::downloader::select_asset(&metadata.assets, &blacklist, &preferred_assets)
+                .ok_or_else(|| format!("No valid asset found for {}", source_id))?;
 
-        let tmp_path = temp_dir.join("ssh_downloads").join(&asset.name);
-        let stage_root = temp_dir.join("ssh_stage").join(&source_id);
-        let _ = std::fs::remove_dir_all(&stage_root);
+        let asset_name =
+            crate::core::utils::safe_file_name(&asset.name).map_err(|e| e.to_string())?;
+        std::fs::create_dir_all(&temp_dir).map_err(|e| e.to_string())?;
+        let downloads_root = crate::core::utils::safe_join(
+            &temp_dir,
+            &crate::core::utils::safe_relative_path("ssh_downloads").map_err(|e| e.to_string())?,
+        )
+        .map_err(|e| e.to_string())?;
+        let stage_base = crate::core::utils::safe_join(
+            &temp_dir,
+            &crate::core::utils::safe_relative_path("ssh_stage").map_err(|e| e.to_string())?,
+        )
+        .map_err(|e| e.to_string())?;
+        std::fs::create_dir_all(&downloads_root).map_err(|e| e.to_string())?;
+        std::fs::create_dir_all(&stage_base).map_err(|e| e.to_string())?;
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_err(|error| format!("Unable to create SSH transfer ID: {error}"))?
+            .as_nanos();
+        let tmp_path = crate::core::utils::safe_join(
+            &downloads_root,
+            &crate::core::utils::safe_relative_path(&asset_name).map_err(|e| e.to_string())?,
+        )
+        .map_err(|e| e.to_string())?;
+        let stage_root = crate::core::utils::safe_join(
+            &stage_base,
+            &crate::core::utils::safe_relative_path(&format!("{source_id}-{nonce}"))
+                .map_err(|e| e.to_string())?,
+        )
+        .map_err(|e| e.to_string())?;
         std::fs::create_dir_all(&stage_root).map_err(|e| e.to_string())?;
 
         emit_progress(
@@ -818,10 +2258,11 @@ pub async fn run_remote_update_logic_with_progress(
             Some(index + 1),
             Some(total),
         );
-        downloader
+        let hash = downloader
             .download_file(&asset.browser_download_url, &tmp_path)
             .await
             .map_err(|e| e.to_string())?;
+        verify_asset_hash(asset, &hash, &tmp_path)?;
 
         if asset.name.to_lowercase().ends_with(".zip") {
             archive_handler
@@ -829,18 +2270,35 @@ pub async fn run_remote_update_logic_with_progress(
                 .map_err(|e| e.to_string())?;
         } else {
             let install_to = if let Some(dir) = &source.install_dir {
-                state.config_mgr.lock().unwrap().resolve_target_path(dir)
+                state
+                    .config_mgr
+                    .lock()
+                    .unwrap()
+                    .resolve_target_path_checked(dir)
+                    .map_err(|e| e.to_string())?
             } else {
                 let extension = format!(".{}", asset.name.split('.').next_back().unwrap_or(""));
                 smart_paths
                     .get(&extension)
-                    .map(|path| state.config_mgr.lock().unwrap().resolve_target_path(path))
+                    .map(|path| {
+                        state
+                            .config_mgr
+                            .lock()
+                            .unwrap()
+                            .resolve_target_path_checked(path)
+                            .map_err(|e| e.to_string())
+                    })
+                    .transpose()?
                     .unwrap_or_else(|| sd_root.clone())
             };
-            let relative_dir = install_to
-                .strip_prefix(&sd_root)
-                .map_err(|_| format!("Install path for {} is outside the SD target", source.name))?;
-            let destination_dir = stage_root.join(relative_dir);
+            let relative_dir = install_to.strip_prefix(&sd_root).map_err(|_| {
+                format!("Install path for {} is outside the SD target", source.name)
+            })?;
+            let relative_dir =
+                crate::core::utils::safe_relative_path(&relative_dir.to_string_lossy())
+                    .map_err(|e| e.to_string())?;
+            let destination_dir = crate::core::utils::safe_join(&stage_root, &relative_dir)
+                .map_err(|e| e.to_string())?;
             archive_handler
                 .install_single_file(&tmp_path, &destination_dir, Some(&asset.name))
                 .map_err(|e| e.to_string())?;
@@ -866,67 +2324,53 @@ pub async fn run_remote_update_logic_with_progress(
             app,
             "ssh",
             format!("Transferred {} file(s) for {}", uploaded_count, source.name),
-            Some(source_id),
+            Some(source_id.clone()),
             Some(index + 1),
             Some(total),
         );
 
-        let _ = std::fs::remove_file(&tmp_path);
-        let _ = std::fs::remove_dir_all(&stage_root);
+        if let Err(error) = std::fs::remove_file(&tmp_path) {
+            emit_progress(
+                app,
+                "ssh_warning",
+                format!(
+                    "Remote transfer completed, but temporary download cleanup failed for {}: {error}",
+                    source.name
+                ),
+                Some(source_id.clone()),
+                Some(index + 1),
+                Some(total),
+            );
+        }
+        if let Err(error) = std::fs::remove_dir_all(&stage_root) {
+            emit_progress(
+                app,
+                "ssh_warning",
+                format!(
+                    "Remote transfer completed, but staging cleanup failed for {}: {error}",
+                    source.name
+                ),
+                Some(source_id),
+                Some(index + 1),
+                Some(total),
+            );
+        }
     }
 
     Ok("Remote transfer complete. Local manifest was not modified.".to_string())
 }
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    use crate::core::config::{AppConfig, ArchiveRules, ConfigManager};
+    use crate::core::config::{AppConfig, ArchiveRules, ConfigManager, normalize_drive_path};
     use crate::core::downloader::Downloader;
     use std::env;
 
-    let current_exe = env::current_exe().expect("Failed to get current executable path");
-    let exe_dir = current_exe.parent().expect("Failed to get exe directory").to_path_buf();
+    let exe_dir = env::current_exe()
+        .ok()
+        .and_then(|path| path.parent().map(Path::to_path_buf))
+        .or_else(|| env::current_dir().ok())
+        .unwrap_or_else(|| PathBuf::from("."));
     let legacy_settings_path = exe_dir.join("portable_settings.json");
     let p_settings_path = exe_dir.join("switch-sd-updater_settings.json");
     let mut workspace_root = exe_dir.clone();
@@ -945,48 +2389,87 @@ pub fn run() {
 
     if let Some(settings_path) = settings_to_read
         && let Ok(content) = std::fs::read_to_string(&settings_path)
-        && let Ok(settings) = serde_json::from_str::<PortableSettings>(&content) {
-            workspace_root = settings.workspace_root;
-            data_root = settings.data_root;
-            sd_root = settings.sd_root;
-            rcm_root = settings.rcm_root;
-            custom_stuff_root = settings.custom_stuff_root;
-            let _ = write_portable_settings(
-                &p_settings_path,
-                &PortableSettings {
-                    workspace_root: workspace_root.clone(),
-                    data_root: data_root.clone(),
-                    sd_root: sd_root.clone(),
-                    rcm_root: rcm_root.clone(),
-                    custom_stuff_root: custom_stuff_root.clone(),
-                    theme: settings.theme.clone(),
-                    payload_output_enabled: settings.payload_output_enabled,
-                    payload_naming_template: settings.payload_naming_template.clone(),
-                    walkthrough_completed: settings.walkthrough_completed,
-                    backup_before_config_apply: settings.backup_before_config_apply,
-                },
-            );
+        && let Ok(settings) = serde_json::from_str::<PortableSettings>(&content)
+    {
+        workspace_root = settings.workspace_root;
+        data_root = settings.data_root;
+        sd_root = normalize_drive_path(settings.sd_root);
+        rcm_root = normalize_drive_path(settings.rcm_root);
+        custom_stuff_root = settings.custom_stuff_root;
+        let _ = write_portable_settings(
+            &p_settings_path,
+            &PortableSettings {
+                workspace_root: workspace_root.clone(),
+                data_root: data_root.clone(),
+                sd_root: sd_root.clone(),
+                rcm_root: rcm_root.clone(),
+                custom_stuff_root: custom_stuff_root.clone(),
+                theme: settings.theme.clone(),
+                payload_output_enabled: settings.payload_output_enabled,
+                payload_naming_template: settings.payload_naming_template.clone(),
+                walkthrough_completed: settings.walkthrough_completed,
+                backup_before_config_apply: settings.backup_before_config_apply,
+            },
+        );
     }
 
-    let config_mgr = ConfigManager::new(workspace_root, Some(data_root), Some(sd_root), Some(rcm_root), Some(custom_stuff_root));
-    let app_config = config_mgr.load_app_config().unwrap_or_else(|_| AppConfig { paths: HashMap::new(), network: HashMap::new(), smart_paths: HashMap::new(), archive_rules: ArchiveRules { valid_tops: vec![], global_blacklist: vec![], allowed_root_exts: vec![], skip_root_stems: vec![] } });
-    let downloader = Downloader::new(app_config.network.get("user_agent").and_then(|v| v.as_str()));
+    let config_mgr = ConfigManager::new(
+        workspace_root,
+        Some(data_root),
+        Some(sd_root),
+        Some(rcm_root),
+        Some(custom_stuff_root),
+    );
+    let app_config = config_mgr.load_app_config().unwrap_or_else(|_| AppConfig {
+        paths: HashMap::new(),
+        network: HashMap::new(),
+        smart_paths: HashMap::new(),
+        archive_rules: ArchiveRules {
+            valid_tops: vec![],
+            global_blacklist: vec![],
+            allowed_root_exts: vec![],
+            skip_root_stems: vec![],
+        },
+    });
+    let downloader = match Downloader::from_network_config(
+        app_config
+            .network
+            .get("user_agent")
+            .and_then(|v| v.as_str()),
+        &app_config.network,
+    ) {
+        Ok(downloader) => downloader,
+        Err(error) => {
+            eprintln!("Unable to initialize the network client: {error}");
+            return;
+        }
+    };
 
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_log::Builder::default().build())
-        .plugin(tauri_plugin_shell::init())
-        .plugin(tauri_plugin_fs::init())
-        .manage(AppState { ssh_session: Mutex::new(None), downloader: Mutex::new(downloader), config_mgr: Mutex::new(config_mgr), app_config: Mutex::new(app_config), portable_settings_path: p_settings_path })
+        .manage(AppState {
+            operation: tokio::sync::Mutex::new(()),
+            ssh_session: Mutex::new(None),
+            downloader: Mutex::new(downloader),
+            config_mgr: Mutex::new(config_mgr),
+            app_config: Mutex::new(app_config),
+            portable_settings_path: p_settings_path,
+            cached_updates: Mutex::new(None),
+        })
         .invoke_handler(tauri::generate_handler![
             commands::paths::cmd_get_paths,
             commands::paths::cmd_set_paths,
+            commands::paths::cmd_list_local_dir,
+            commands::paths::cmd_local_delete_item,
+            commands::paths::cmd_local_create_directory,
             commands::ui::cmd_get_ui_settings,
             commands::ui::cmd_set_ui_settings,
             commands::blacklist::cmd_get_global_blacklist,
             commands::blacklist::cmd_set_global_blacklist,
             commands::updates::cmd_check_updates,
+            commands::updates::cmd_get_cached_updates,
             commands::updates::cmd_get_install_plan,
             commands::updates::cmd_run_update,
             commands::updates::cmd_run_remote_update,
@@ -999,9 +2482,31 @@ pub fn run() {
             commands::configs::cmd_get_raw_config,
             commands::configs::cmd_save_raw_config,
             commands::configs::cmd_enforce_defaults,
+            commands::games::cmd_games_cards,
+            commands::games::cmd_games_helper_status,
+            commands::games::cmd_games_operation,
+            commands::games::cmd_games_cancel,
+            commands::games::cmd_games_installed,
+            commands::games::cmd_games_title_detail,
+            commands::games::cmd_games_install_plan,
+            commands::games::cmd_games_install_build,
+            commands::games::cmd_games_uninstall_plan,
+            commands::games::cmd_games_uninstall_build,
+            commands::games::cmd_games_delta_info,
+            commands::games::cmd_games_delta_verify,
+            commands::games::cmd_games_delta_apply,
+            commands::games::cmd_games_export_nsp,
+            commands::games::cmd_games_package_inspect,
+            commands::games::cmd_games_sd_ls,
+            commands::games::cmd_games_library_config,
+            commands::games::cmd_games_library_set_config,
+            commands::games::cmd_games_library_scan,
+            commands::games::cmd_games_library_plan,
             commands::homebrew::cmd_get_installed_homebrew,
             commands::homebrew::cmd_get_icon,
             commands::homebrew::cmd_check_integrity,
+            commands::homebrew::cmd_uninstall_homebrew,
+            commands::homebrew::cmd_uninstall_homebrew_bulk,
             commands::workspace::cmd_validate_workspace,
             commands::workspace::cmd_reset_manifest,
             commands::workspace::cmd_wipe_sd,
@@ -1023,15 +2528,27 @@ pub fn run() {
             commands::ssh::ssh_connect,
             commands::ssh::ssh_read_config,
             commands::ssh::ssh_write_config,
+            commands::ssh::ssh_list_dir,
+            commands::ssh::ssh_delete_item,
+            commands::ssh::ssh_create_directory,
+            commands::ssh::ssh_upload_file,
+            commands::ssh::ssh_download_file,
             commands::configs::cmd_get_raw_config_payload,
             commands::configs::cmd_create_config_file,
             commands::firmware::cmd_get_atmosphere_version,
+            commands::firmware::cmd_get_hekate_version,
             commands::firmware::cmd_download_firmware,
             commands::utilities::cmd_write_bootlogo,
             commands::utilities::cmd_test_telemetry_blocks,
             commands::utilities::cmd_benchmark_storage,
-            commands::utilities::cmd_validate_retroarch_bios
+            commands::utilities::cmd_validate_retroarch_bios,
+            commands::utilities::cmd_preflight_scan,
+            commands::sysmodules::cmd_list_sysmodules,
+            commands::sysmodules::cmd_toggle_sysmodule,
+            commands::utilities::cmd_backup_sd,
+            commands::utilities::cmd_restore_sd,
+            commands::utilities::cmd_preview_sd_restore
         ])
         .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .unwrap_or_else(|error| eprintln!("Error while running Tauri application: {error}"));
 }

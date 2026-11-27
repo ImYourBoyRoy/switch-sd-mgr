@@ -1,0 +1,114 @@
+// ./src/views/games/UpdateGamesView.tsx
+/** Update my games: what is newer in the library, one button, and the saved update policy. */
+import { useState } from "react";
+import { RefreshCw } from "lucide-react";
+import { t } from "../../i18n";
+import { useGamesApi } from "../../api/gamesApi";
+import type { Plan } from "../../api/types";
+import { PageHeader } from "../../components/ui";
+import { EmptyState, ErrorPanel, JobProgress, PlanReview, Skeleton, UndoBar, useToast } from "../../components/kit";
+import { useCardData, useGames, useJob } from "./GamesContext";
+
+const POLICY_KEY = "ssm.updatePolicy";
+
+interface Policy {
+  extras: boolean;
+  skipBig: boolean;
+  auto: boolean;
+}
+
+function loadPolicy(): Policy {
+  try {
+    const raw = window.localStorage.getItem(POLICY_KEY);
+    if (raw) return { extras: true, skipBig: true, auto: false, ...(JSON.parse(raw) as Partial<Policy>) };
+  } catch {
+    /* default policy */
+  }
+  return { extras: true, skipBig: true, auto: false };
+}
+
+export function UpdateGamesView() {
+  const api = useGamesApi();
+  const { card } = useGames();
+  const toast = useToast();
+  const job = useJob();
+  const { data, loading, error, reload } = useCardData((id) => api.planUpdates(id));
+  const [policy, setPolicy] = useState<Policy>(loadPolicy);
+  const [undoId, setUndoId] = useState<string | null>(null);
+  const plan: Plan | undefined = data?.plan;
+
+  const setFlag = (key: keyof Policy) => {
+    const next = { ...policy, [key]: !policy[key] };
+    setPolicy(next);
+    try {
+      window.localStorage.setItem(POLICY_KEY, JSON.stringify(next));
+    } catch {
+      /* not remembered */
+    }
+  };
+
+  const run = async () => {
+    if (!card || !plan) return;
+    const outcome = await job.run((onProgress) => api.runPlan(card.id, plan.id, onProgress));
+    if (outcome) {
+      setUndoId(outcome.undoId ?? null);
+      toast.push({ tone: "good", text: t("update.done") });
+    }
+  };
+
+  const undo = async () => {
+    if (!card || !undoId) return;
+    const outcome = await job.run((onProgress) => api.undo(card.id, undoId, onProgress));
+    if (outcome) {
+      setUndoId(null);
+      toast.push({ tone: "good", text: t("backups.done") });
+    }
+  };
+
+  return (
+    <div className="view update-view">
+      <PageHeader
+        title={t("update.title")}
+        subtitle={t("update.subtitle")}
+        actions={
+          <button type="button" className="btn-ghost" onClick={reload}>
+            <RefreshCw size={16} aria-hidden="true" /> {t("update.check")}
+          </button>
+        }
+      />
+      {error ? <ErrorPanel error={error} onRetry={reload} /> : null}
+      {loading && !data ? <Skeleton height={220} /> : null}
+      {job.state === "running" ? <JobProgress title={t("update.running")} progress={job.progress} onCancel={job.cancel} /> : null}
+      {job.state === "error" && job.error ? <ErrorPanel error={job.error} onRetry={() => { job.reset(); void run(); }} /> : null}
+      {job.state === "done" ? (
+        <>
+          <h2>{t("update.done")}</h2>
+          {undoId ? <UndoBar message={t("run.undoHint")} onUndo={() => void undo()} onDismiss={() => setUndoId(null)} /> : null}
+        </>
+      ) : null}
+      {data && job.state === "idle" ? (
+        plan && plan.items.length > 0 ? (
+          <div className="elevated-card add-body">
+            <p className="subtitle">{t("update.found", { count: plan.items.length })}</p>
+            <PlanReview plan={plan} confirmLabel={t("update.run")} onConfirm={() => void run()} />
+          </div>
+        ) : (
+          <EmptyState title={t("update.none.title")} body={t("update.none.body")} />
+        )
+      ) : null}
+      <section className="elevated-card add-body">
+        <h2>{t("update.policy.title")}</h2>
+        <label className="switch-row">
+          <input type="checkbox" checked={policy.extras} onChange={() => setFlag("extras")} /> {t("update.policy.extras")}
+        </label>
+        <label className="switch-row">
+          <input type="checkbox" checked={policy.skipBig} onChange={() => setFlag("skipBig")} /> {t("update.policy.skipBig")}
+        </label>
+        <label className="switch-row">
+          <input type="checkbox" checked={policy.auto} onChange={() => setFlag("auto")} /> {t("update.policy.auto")}
+        </label>
+        <p className="drawer-note">{t("update.policy.autoHint")}</p>
+      </section>
+    </div>
+  );
+}

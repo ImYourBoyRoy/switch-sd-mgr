@@ -1,3 +1,5 @@
+// ./src/views/SettingsView.tsx
+/** Workspace, theme, payload, and backup preference settings view. */
 import type { Dispatch, SetStateAction } from "react";
 import { Copy, FolderOpen, LifeBuoy, Save, Wrench } from "lucide-react";
 import { PageHeader, PathValue, ThemeToggle } from "../components/ui";

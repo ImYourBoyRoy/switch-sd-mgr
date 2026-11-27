@@ -1,3 +1,5 @@
+// ./src/source-utils.ts
+/** Pure source-list normalization helpers shared by source views and hooks. */
 import type { SourceRecord } from "./app-types";
 
 export const emptySource = (): SourceRecord => ({

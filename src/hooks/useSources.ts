@@ -1,4 +1,6 @@
 // src/hooks/useSources.ts
+// ./src/hooks/useSources.ts
+/** Owns source CRUD, import, ordering, and starter-catalog state. */
 import { useState, useMemo, useRef } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";

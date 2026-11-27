@@ -1,0 +1,896 @@
+# Formats learned from real hardware
+
+Each item was derived from a real before/after pair and checked byte for byte; the implementation is
+named so the claim can be re-run.
+
+**emuMMC (partition-based) layout.** Partition start `S`; `emummc.ini` sector = `S + 0x8000`; BOOT0 at
+that sector, BOOT1 at `+0x2000`, GPP (a GPT) at `+0x4000` (`nand::emummc_gpp_offset`). GPP partitions:
+PRODINFO, PRODINFOF, BCPKG2-1..6, SAFE, SYSTEM, USER. SYSTEM and USER are FAT32 under AES-XTS (BIS
+key 2, 0x4000-byte blocks, big-endian tweak). BCPKG2 partitions are not encrypted.
+
+**Boot partitions.** `BCPKG2-1/2` (normal) hold 0x4000 zero bytes then the boot image package's
+`nx/package2`; `BCPKG2-3/4` (safe) the same with the safe package; a real install writes only that
+region. BOOT0 holds the normal `nx/package1` at +0x100000 and +0x140000; BOOT1 the safe-mode one at +0x0
+and +0x40000. Hekate reads package1 from the emuMMC's BOOT0 to pick keys, so a new package2 with an old
+package1 fails with "pkg1/pkg2 mismatch". BOOT0's four BCT slots hold console-specific signing data that
+cannot be generated offline; they are not used when booting an emuMMC (`core/bootimages.rs`).
+
+**Content ids and NCA layout.** A content id is the first 16 bytes of the NCA's SHA-256, so a genuine NCA
+hashes to its own name. Registered NCAs are directories `<id>.nca/` with the archive attribute set,
+holding part `00`; the FAT library cannot set that bit, so `core/fatraw.rs` patches it. Under
+`Contents/registered` the hash-split folder is `sha256(content id)[0]` printed as `%08X`. NCAs stored on
+an SD card carry an extra console-specific encryption layer: their headers do not decrypt with the normal
+header key and a hash-equals-name test is meaningless there.
+
+**Content meta database** (`/save/8000000000000120` system, `…121` user, in a `DISF` save, file
+`/meta/imkvdb.arc`): an `IMKV` header (magic, 0, count) then `IMEN` entries (key size, value size, key,
+value). Key: title id (u64), version (u32), meta type, install type, padding. Value: u16 extended-header
+size, u16 content count, u16 meta count, attributes, padding, the extended header, one 24-byte record per
+content (id, 6-byte size, type, id offset; the meta NCA first), then meta infos, then extended data for
+system updates. Install rule: replace every entry whose title id is in the package, keep all others, in
+numeric (title, version) order (`core/ncmdb.rs`).
+
+**Save container** (`core/savefs.rs`): header and a second copy at +0x4000 (SHA-256 of 0x3d00 bytes at
+0x300; AES-CMAC with the console's `save_mac_key` over 0x100..0x300), remap, duplex (A/B copies chosen
+by bitmaps; commit writes the standby copy and flips `duplex_index`), journal (virtual to physical block
+map; a commit allocates the lowest free physical block and frees the old one), an IVFC tree (SHA-256 of
+`HMAC(label, salt seed) || block` with the top bit of the last byte set; master hash A is current, B the
+previous), then an allocation-table file system. Horizon replaces a file by creating the new entry, then
+deleting the old one.
+
+**Firmware package.** The community zips are complete (about 238 NCAs). `Contents/registered` gains the
+new NCAs and loses the replaced ones; the database, BCPKG2 and BOOT0/BOOT1 package1 change; about 35 other
+system saves are rewritten by Horizon at first boot and are not part of the install.
+
+**NSP install** (not yet implemented; semantics read from the open-source installers Awoo and Goldleaf,
+both GPL-3.0, so only the call sequence is recorded here and no code is copied). An NSP is a PFS0 holding
+`<rights id>.tik`, `.cert`, the NCAs, a `.cnmt.nca` and a `.cnmt.xml`. An installer makes these calls, and
+each one is a database write that an offline install must reproduce:
+
+1. For every NCA: `ncm` WritePlaceHolder, then Register (placeholder to content id), so the file moves
+   from `Contents/placehld` to `Contents/registered`.
+2. Read the CNMT from the `.cnmt.nca`, build the install content meta (the cnmt NCA's own record first,
+   then the cnmt's content records, as in the system database), then `ncmContentMetaDatabaseSet` and
+   `ncmContentMetaDatabaseCommit` on the destination storage's database (user: `/save/8000000000000121`).
+   Some installers rewrite the required system version here; the plain cnmt is stored otherwise.
+3. `esImportTicket(tik, cert)`: ticket and certificate go into the ES databases (system saves around
+   `…00e0`; layout unmapped).
+4. `nsPushApplicationRecord(base title id, Installed, {meta key, storage id})`: the Home menu's application
+   record. For an update the base title id is the patch id with the 0x800 bit cleared, so the patch is
+   appended to the base game's record rather than creating a new one (layout unmapped).
+
+Steps 3 and 4 are internal Horizon formats that the homebrew sources do not contain, so they are derived
+from a before/after diff of a real install (`nand-file-map`, `nand-map-diff`), base game first and the
+update in a second round.
+
+**What a real NSP install wrote (lab result, base game, NAND/System memory install, emuMMC on a test card).**
+Diffing file maps of SYSTEM and USER before and after, then searching the changed saves for the title's
+identifiers (`scratch/nsp-lab`, `nand-file-map`, `nand-map-diff`):
+
+- USER partition: exactly the NSP's NCAs were added, each as `Contents/registered/<%08X of sha256(id)[0]>/<id>.nca/00`
+  (the usual archive-bit directory); `PRF2SAFE.RCV` also changes. No file was added to SYSTEM.
+- `/save/8000000000000121` (user content meta database): one new record for the title; the title id and the
+  program, control, legal and cnmt content ids all appear in it (`core/ncmdb.rs` format; `core/savefs.rs`
+  can already rewrite files of this size class).
+- `/save/80000000000000e1` (ES ticket store): the 704-byte `.tik` is stored whole, and the rights id also
+  appears in a second table in the same save. `/save/80000000000000e0`: the certificate (a slice of the
+  NSP's `.cert` matches once; the framing is not yet mapped).
+- `/save/8000000000000180` and `/save/8000000000000045`: tables of 16-byte records keyed by title id
+  (small counters and flags; a new record appears for the title). `/save/8000000000000040` (136 MB) and
+  `/save/8000000000000041` (270 MB) also contain the title id once or twice; these are the large
+  application-record / control-data stores and are the hardest part, because their files span many blocks
+  and their integrity trees have several levels.
+- About 25 other saves changed too; those are Horizon's routine boot-time rewrites (the same ones that
+  change during a firmware update) and are not part of an install.
+
+Open items before an offline NSP install can be written: multi-block in-place edits in `core/savefs.rs`
+(the current writer replaces single-block files), the exact record layouts of `…0040`, `…0041`, `…0045`,
+`…0180`, `…00e0` and `…00e1`, and a before copy of each save for round-trip tests. Plan: round 2 installs
+the update with the current card as the "before" (saves already copied under `scratch/nsp-lab/saves-after`),
+which gives a true logical before/after pair for every one of these saves.
+
+**Lab round 2 (the update NSP, installed on top of the base) - logical diff with `save-diff`.** With a true
+before copy of each save (the round-1 copies), only these saves changed at the file level besides Horizon's
+routine rewrites:
+
+- `…0121 /meta/imkvdb.arc` grew: one more record (the patch, type 0x81).
+- `…00e1 /ticket.bin` (311 bytes in five ranges) and `/ticket_list.bin` (56 bytes in one range): the new
+  ticket and its list entry. `…00e0` (certificates) did not change at all: the certificate chain was already
+  present.
+- `…0040` (an application-record key-value store: `/index` plus `/kvs/<title id as little-endian hex>.val`,
+  one value per application): the base game's value changed length, which is the patch appended to the
+  base's record (the installer sources do exactly that: the update is pushed under the base title id).
+- `…0045 /req_version_db` (1 byte) and `…0180 /version_list_db` (1 MiB table, sorted, so most of it shifts
+  when an entry is inserted) with a 24-byte `/version_list_header` whose 2-byte count changed.
+- `…0041` is an LRU icon and control-data cache (`/cache0`, `/cache1`, `/cache2`); entries appear for a new
+  title. It is regenerated on demand, so an offline install may be able to leave it alone.
+- `…004b`, `…00e4` and `…0210` show no logical change between the rounds.
+
+Reader limits found along the way and now handled: directory and file tables that span several blocks
+(large saves), version 0x50000 saves whose FAT has a separate hash tree (read-only), and empty files with
+no allocation chain. Writing is still limited to single-block tables on older saves.
+
+**Overlay compatibility with Atmosphere 1.10+ (Ultrahand's "Incompatible on AMS v1.10+").** Read from
+Ultrahand's open source and confirmed against a real card: an NRO is treated as compatible only when the
+`MOD0` block (at the text segment's file offset plus the MOD0 offset stored at 0x4) has `LNY2` at +52 and a
+non-zero version at +56. Builds made with an older libnx lack it and are flagged, whatever their version
+number: two builds of "DNS-MITM Manager 0.2.0" differ (the original is flagged, sthetix's rebuild is ready),
+and the catalog's pad-macro 2.0.1 is flagged while a 2.0.2 pre-release is ready. `core/ovlcheck.rs`,
+`overlay-check`. Ultrahand also has a per-overlay "Force AMS110+ Support" toggle that bypasses the check;
+it does not change the binary.
+
+**Lab round 4: one game, three installs (Pokemon Quest, 233 MB base, 43 MB update, two 0.1 MB DLC).**
+Snapshots (`nand-snapshot`) before and after each step, plus all 107 saves extracted after each step
+(`scratch/nsp-lab/pq/`). Every step wrote only NCAs to USER (`Contents/registered/...`) and changed saves in
+SYSTEM; nothing was added to SYSTEM.
+
+| Step | USER NCAs added | Content DB `0121` imkvdb.arc | ES `00e1` | Other saves |
+| --- | --- | --- | --- | --- |
+| Base | 4 | grows | ticket list/ticket data change | `0040` kvs, `0041` cache, `0045`, `0180` |
+| Update | 4 | 1268 -> 1424 bytes (+156) | ticket data +311 changed bytes | `0045` one byte, `0040` index and kvs, `0041` new cache entries for the title, `0180` version list rewritten |
+| DLC (Expedition Pack) | 2 | 1424 -> 1524 bytes (+100) | `ticket.bin` 311 changed bytes, `ticket_list.bin` 56 | `0040` the title's kvs value grows 568 -> 592 bytes (one more 24-byte record), `0041` the title's two cached `.val` files are dropped and `lru_list.dat` rewritten, `0180` version list rewritten |
+
+Observations: a DLC install needs a ticket (the NSP carries a `.tik`), so the ES saves are part of every DLC
+install; the Home menu's cached application records (`0041` cache) are invalidated and rebuilt by the
+console, so an offline installer can delete the title's cache entries instead of generating them.
+Dreamlight Valley's 36 MB "base" is a stub: the playable content is the 4.9 GB update, so a base alone
+shows "needs download". Still to decode from these pairs: `0040` record layout, `0045` flag, `0180`
+version list entries, `ticket_list.bin` entries.
+
+## Installed-title records (decoded from the Pokemon Quest and Cafe Mix installs)
+
+Implemented read-only in `core/titles.rs` (`installed-titles`); every field below was confirmed by diffing real
+installs and by cross-checking all 50 applications and 231 tickets of a real emuMMC.
+
+**`8000000000000040` (ns application records).** `/kvs/<application id, little-endian bytes as hex>.val`
+(for `01005d100807a000` the name is `00a00708105d0001`). A value is a fixed 0x208-byte header followed by
+`count` content storage records of 0x18 bytes, so its length is `0x208 + 0x18 * count` (the reader refuses any
+other length).
+
+- Header: u32 `count` at 0; u32 unix time at 0x68 (registration; set on the first install of the application
+  and unchanged by update and DLC installs); a byte at 0x72 that was 1 after the base install and 2 after the
+  update (a revision counter; DLC leaves it unchanged; meaning not fully mapped); play statistics (first and
+  last played, play time, launch count) appear at 0x10 to 0x48 only after the game has been started.
+- Record: `title id u64`, `version u32`, `meta type u8` (0x80 application, 0x81 patch, 0x82 add-on), `install
+  type u8` (0), 2 bytes padding, `storage id u8` (4 built-in user, 5 SD card), 7 bytes padding.
+- Install appends a record (base, then update, then each DLC) and increments `count`; the file grows by 24
+  bytes per record. `/index` (196624 bytes): u64 change counter at 0 (it rose by 8 for the update and by 8 for
+  the DLC), u64 entry count at 8, then 0x18-byte entries `{ application id, flags, change counter }` starting at 0x10
+  (the new application is appended; entry order is not sorted).
+
+**`8000000000000180` (version list) and `8000000000000045` (required versions).** Both use a 24-byte
+`VMDB` header: `u32 1`, `"VMDB"`, `u32 time` (version list only; updated by every install), 4 bytes, `u32
+record count` at 16, `u32 capacity` at 20 (version list 0x10000, required versions 0x4000, records of 16 bytes).
+Version list: records `{ application id u64, version u32, version u32 }` sorted by application id, led by a
+sentinel record `{ 0, 0xdead0000, 0xdead0000 }`; an update install sets both versions of the application's
+record to the update version. Required versions: `{ application id u64, version u32, 4 bytes padding }` in
+install order (a new application is appended at the end with version 0; an update sets its version). Bytes of
+the files beyond the records are stale garbage from earlier use and must be ignored (the first 0x4000 bytes
+and later regions differ between snapshots without meaning).
+
+**`80000000000000e1` (ES tickets).** `ticket_list.bin` is 16000 slots of 32 bytes `{ rights id (16), 16 bytes
+(zero for common tickets) }` followed by an end marker slot (28 bytes of 0xff and 4 zero bytes); everything after the
+marker is stale garbage. `ticket.bin` is 16000 slots of 1024 bytes and slot *n* holds the ticket of list slot *n*
+(the ticket bytes from the `.tik` of the NSP, padded to 1024). Installing a title with a ticket appends to both
+arrays and moves the end marker; the rights id has the title id (big-endian, of the base, update or DLC) in its
+first 8 bytes and the master key revision in its last byte. Tickets seen: all RSA-2048 SHA-256 signed (type
+0x10004), issuer `Root-CA00000003-XS00000020`, common key type; the 0xff signature of a fake-signed ticket is
+accepted by the console. Certificates (`00e0`) did not change in any install.
+
+**`8000000000000041` (ns application view cache).** `/cache0`, `/cache1` hold one `.val` per application and
+language, `lru_list.dat` and `cache.dat` index them. An update or DLC install deletes that application's cached
+`.val` files; the console rebuilds them, so an installer can delete them instead of generating them
+(lru list and cache index handling is not decoded yet).
+
+**Content storage.** Content stored on the SD card is listed in the SD card's own content database
+(`Nintendo/save/8000000000000124`), which is encrypted with the console's SD seed (not decoded yet); this is
+why `installed-titles` reports SD-stored titles without cross-checking their content.
+
+**NSP, XCI and ticket layouts (verified against 530 real packages, `nsp-inspect`, `package-survey`).**
+
+- NSP is a PFS0: magic, entry count, string table size, then 0x18-byte entries (data offset relative to the end of
+  the string table, size, name offset). Real NSPs hold `<id>.nca`, `<id>.cnmt.nca`, `<rights id>.tik`,
+  `<rights id>.cert` and often `<id>.cnmt.xml` (plus `.jpg`, `.nacp.xml`, `.programinfo.xml`, `.legalinfo.xml` for a
+  base game). Names follow `<32 hex>.<ext>` in every sample. NSZ/XCZ replace an NCA with `<id>.ncz`; the meta NCA
+  stays a normal `.cnmt.nca`, so the meta can still be read.
+- XCI: `HEAD` at 0x100; the root HFS0 address is the u64 at **0x130** (0xF000 in the samples; its size is at 0x138),
+  not 0x138. The root HFS0 (entries 0x40 bytes: offset, size, name offset, hashed size, reserved, hash) lists the
+  partitions `update`, `normal`, `secure` and sometimes `logo`; each is an HFS0 whose entry offsets are relative to its
+  own data start. Game NCAs and their meta NCAs are in `secure`; an XCI carries no tickets (its NCAs use standard
+  crypto) and the `update` partition holds firmware, which an installer must ignore. A partition can hold several
+  titles: Super Smash Bros. Ultimate holds 101 meta NCAs (base, update and 99 DLC).
+- Ticket: u32 signature type (0x10000-0x10005; 0x10004 RSA-2048/SHA-256 is the only one seen), the signature and padding
+  (the whole block is 0x140 bytes for RSA-2048), then a 0x180-byte body: issuer at 0, the 0x100-byte title key block
+  at 0x40, format version 0x140, key type 0x141 (0 common, 1 personalized), master key revision 0x145, ticket id
+  0x150, device id 0x158, rights id 0x160, account id 0x170. The last byte of the rights id is the master key
+  generation; the byte at 0x145 disagrees with it in 158 of 510 real tickets, so use the rights id.
+- CNMT extended header by type: Application (patch id u64, required system version u32, required application
+  version u32), Patch (application id, required system version, extended data size), AddOnContent (application id,
+  required application version), Delta (application id, extended data size). The system version packs
+  major<<26 | minor<<20 | micro<<16.
+- A Patch's meta lists DeltaFragment contents (type 6) that are never present in the NSP; they are not required.
+- Survey result (519 NSP, 1 NSZ, 9 XCI, 1 XCZ): 530 AddOnContent, 57 Application and 52 Patch metas; every ticket is
+  common key and RSA-2048/SHA-256; no personalized tickets, no other signature types; every NCA header was NCA3 and
+  readable with the console's keys; 509 packages have title-key NCAs and all of those carry a ticket.
+
+## Exporting an installed title as an NSP (`nsp-export`)
+
+Implemented in `core/nspwrite.rs`; read-only on the card. For each record of an application on the NAND USER
+partition it writes `<rights id>.cert`, `<rights id>.tik`, the content NCAs and the meta NCA as
+`<id>.cnmt.nca`, in a PFS0 container. NCAs are streamed from
+`Contents/registered/<%08X of sha256(content id)[0]>/<content id>.nca/00` and hashed on the way (the first
+16 bytes of the SHA-256 must equal the content id; a mismatch is an error). The ticket is the first
+`offset + 0x180` bytes of its 1024-byte `ticket.bin` slot (0x2C0 for RSA-2048). The certificate chain comes
+from the ES certificate save `80000000000000e0` (`/certificate/CA00000003` 1024 bytes and
+`/certificate/XS00000020` 768 bytes).
+
+**PFS0 header rule (matches the library's NSPs):** `PFS0`, entry count, string table size, 0; 24-byte entries
+`{ offset, size, name offset, 0 }` with files back to back (no alignment between files); the string table holds
+the NUL-terminated names and is padded with zeros so that the header ends on a 16-byte boundary (header sizes
+0x1d0, 0x150, 0x110 for 7, 5 and 4 entries were reproduced exactly).
+
+**Proof (Pokemon Quest base, update, Expedition Pack; Pokemon Cafe Mix base and update; all exported from the
+TESTSD emuMMC, compared by SHA-256 per file with the library's original NSPs):**
+
+| Item | Result |
+| --- | --- |
+| Every content NCA and every meta NCA (21 files, up to 232 MB) | byte-identical to the originals |
+| `.cnmt.xml` (and other `.xml`, `.jpg`) | not in the export: NSP builders add them; the console does not store them, and installers do not need them |
+| Base and DLC certificate chains | identical |
+| Update certificate chains (Quest, Cafe Mix) | same two certificates in the opposite order (the originals are XS then CA; real NSPs use either order, an importer reads the chain back to back) |
+| Quest base ticket | two bytes differ at ticket offsets 0x285 and 0x286 (body 0x145/0x146): the installed copy has the master key revision at 0x145 and zero properties, the original has 0 and 4. The ES copy normalises the revision into the field the rights id agrees with |
+| Quest and Cafe Mix update tickets | the original carries Nintendo's real RSA signature; the installed copy has a 0xff-filled (fake) signature; every other byte is identical |
+| Cafe Mix base ticket and the DLC ticket | byte-identical |
+
+So the ES copy of a ticket is what the installing tool left there (here DBI): exporting it gives a working
+fake-signed common ticket, not the original signature. The original signature cannot be recovered from the card.
+
+**What an installer going the other way must mirror:** the ticket is stored unmodified in `ticket.bin` slot *n*
+and its rights id in `ticket_list.bin` slot *n*; the master key revision for decisions is the rights id's last
+byte, not the ticket field at 0x145 (they disagree in about a third of real tickets); the certificate chain
+order in a package is not significant; the stored NCA is the package NCA byte for byte (USER partition), so
+installing is a verbatim copy plus the records.
+
+**Limits:** SD-stored titles are refused (their NCAs carry the SD-seed encryption layer and their content
+database is encrypted; see `core/sdstorage.rs`); personalized tickets, unknown signature types and
+unknown certificate issuers are refused; a title without an ES ticket is exported without `.tik`/`.cert`.
+
+## XCI, NSZ, XCZ and NCZ (compressed sources)
+
+Implemented in `core/ncz.rs` (`NczReader`, `verify_package`) and checked by `package-verify` on real files.
+
+**XCI needs no decompression.** An XCI is a game-card image: a `HEAD` header at 0x100, the root HFS0 offset at
+0x130, and HFS0 partitions `update`, `normal`, `secure` and `logo`. The installable NCAs, tickets-free, are the
+plain files of the `secure` partition (`<content id>.nca`, `.cnmt.nca`); an installer reads them straight from
+their offsets. Partitions other than `secure` hold the system update and logo and are not installed as games.
+
+**NSZ and XCZ are NSP and XCI with `.ncz` instead of `.nca`.** `.cnmt.nca` files and tickets stay as they
+were. An XCZ keeps the original (uncompressed) sizes in its root partition table, so its `secure` partition
+"extends past the end of the file"; the file entries inside the partition are laid out as stored and are the
+ones to trust (`verify_package` ignores that partition-size complaint for compressed containers only).
+
+**NCZ layout** (little endian; from the open source `nsz` project, nicoboss/nsz `Decompressor.py`,
+`BlockDecompressorReader.py`, `Header.py`; this is an independent implementation):
+
+| Offset | Content |
+| --- | --- |
+| 0x0000 | The first 0x4000 bytes of the NCA, unchanged (still encrypted with the header key). |
+| 0x4000 | `NCZSECTN`, `u64 section count`, then per section 64 bytes: `u64 offset` (absolute in the NCA), `u64 size`, `u64 crypto type`, `u64 padding`, `16 bytes key`, `16 bytes counter`. |
+| then | Either one zstd stream (solid), or `NCZBLOCK`: `u8 version` (2), `u8 type` (1 = zstd), `u8 unused`, `u8 block size exponent` (14 to 32), `u32 block count`, `u64 decoded size`, `u32` compressed size per block, then the blocks. |
+
+- The decoded body is the NCA from byte 0x4000 on **decrypted**. Sections of crypto type 3 (AES-CTR) and 4
+  (AES-CTR-EX) are re-encrypted with AES-128-CTR: counter block = first 8 bytes of the section counter, then the
+  big-endian u64 `offset >> 4` of the position (it keeps counting through the section). Other types are
+  stored as they were.
+- If the first listed section starts after 0x4000, the gap is part of the body, stored unencrypted.
+  Sections are contiguous; the NCA size is `0x4000 + sum of section sizes`.
+- In block form every block holds `1 << exponent` decoded bytes (the last one the remainder); a block whose
+  stored size equals its decoded size is stored raw, a smaller one is a zstd frame. Blocks decode
+  independently, which allows random access.
+- The result is bit-identical to the original NCA, so `first 16 bytes of SHA-256(NCA) == content id` (the
+  file name) verifies every NCA and every decompression with no other reference. This is also how plain
+  NCAs in NSP and XCI are verified.
+
+**Is there a shortcut that avoids decompressing?** No. The installed NCA must be the original bytes (its
+hash is its name, and the console reads it back), and the body of an NCZ exists only as compressed,
+decrypted data, so every body byte must be decoded and re-encrypted. What is avoidable is the cost:
+decoding streams (nothing is written to a temporary file and memory is the zstd window plus a 1 MiB buffer),
+the blocks of NCZBLOCK files are independent, and the headers, tickets and meta NCAs (which are never
+compressed) can be read without decoding anything. XCI needs no decoding at all.
+
+**Measured on real files (`package-verify`, optimized build, library on a network share).** Every NCA matched its
+content id: two plain NSPs (233 MB and 43 MB), one XCI (823 MB), the NSZ of Pokemon Legends Z-A (3.8 GB packed,
+one solid NCZ of 4.3 GB decoded, 8 MB zstd window) at 13.1 MB/s and the XCZ of Demon Slayer Hinokami Chronicles 2
+(12.5 GB packed, one NCZ of 13.8 GB decoded) at 13.3 MB/s; both were limited by the share, not the CPU. On a
+local copy the decode plus AES-CTR plus SHA-256 pipeline used 3.6 s of CPU per 688 MB (about 190 MB/s) with
+libzstd; the pure Rust `ruzstd` decoder needed 7.9 s for the same data, so the `zstd` crate (C libzstd, already
+compiled for `zip`) is used. Both real NCZ files are in solid form; block form is covered by synthetic tests.
+
+
+## Content database registration of a package (checked against real installs)
+
+For an installed title the content meta database (`0121`, key = title id, version, meta type) lists the
+meta NCA plus every content of the package except delta fragments: a patch package that lists five
+`DeltaFragment` contents it does not ship (Pokemon Cafe Mix update) registers only its meta NCA and the
+non-delta content (five NCAs). Checked on all six NAND-installed titles of a real emuMMC. The installer must
+therefore ignore absent delta fragments (the planner does) and never expect them in the package.
+
+## Ticket normalization (found by exporting installed games)
+
+The console's stored copy of a ticket is byte-identical to the package's, except that some tickets are
+normalized on install. 158 of the 510 tickets in the library have the master key revision byte (body offset
+0x145) at 0 and the generation in the properties field (0x146); the installed copy of such a ticket has the
+generation in 0x145 and 0 in 0x146 (Pokemon Quest base: the NSP has 0x145=0, 0x146=4, the card has 0x145=4,
+0x146=0). The installer applies the same normalization (`titles::normalize_ticket`, only for that exact
+pattern) and otherwise copies tickets unchanged (signature included). Updates' tickets on the card carry a
+0xff-filled signature where the original NSP has Nintendo's real one; the console accepts either, so the
+installer keeps the package's signature. Certificate chain order inside a package (XS then CA or CA then XS)
+does not matter. Absent `.cnmt.xml` files are not stored by the console.
+
+## Save container write semantics (`SaveEdit`, `save-edit`)
+
+`core/savefs/edit.rs` extends the proven single-file `replace_file` into a full editor: `SaveContainer::edit()`
+returns a `SaveEdit` with `write_at` (in-place partial writes), `set_file` (create, replace or resize to any
+length), `delete_file`, `create_dir`, `delete_dir` and `commit`, which writes everything as ONE commit.
+`apply_ops` applies a list of `EditOp`s and proves the result before returning it: re-parse, file system
+structure check, full verify (header hash, header CMAC, every hash of every block in use, the FAT tree of
+version 0x50000 saves), every touched file compared with the intended content and every untouched file
+compared with its hash from before. `save-edit` is the CLI for it (copies only: `--out` must not exist).
+
+Proven on copies of real emuMMC saves (`scratch/nsp-lab/pq`): the content database grown by 100 bytes and by 500 KB
+and shrunk back; ns records deleted, recreated, added and resized (544 -> 568 bytes); `/index` patched in
+place; and the real update and DLC installs of Pokemon Quest reproduced operation by operation on the ES
+ticket save (`e1`), the content database (`0121`), required versions (`0045`), version list (`0180`, version
+0x50000) and ns records (`0040`) with every file byte-identical to what the console wrote; every one of the 107
+real saves passes the structure check and the allocation-aware verify. Journal, duplex and commit-id bytes
+legitimately differ from the console's own commit.
+
+What was learned about the layout:
+
+- **Tables.** Entry 0 of the directory and the file table is `{ high-water mark u32, capacity u32 }` with the head
+  of the free entry list at +0x5c; entry 1 holds the head of the used list at +0x5c. New entries come from the
+  free list first, then from the high-water mark. A full table grows by one whole block appended to its
+  allocation chain (capacity = bytes / 0x60, entries may straddle blocks). Invariant checked after every edit:
+  used + free + 2 = high-water mark. A directory entry is `{ parent u32, name[0x40], next sibling +0x44, first
+  child directory +0x48, first file +0x4c, next in list +0x5c }`; a file entry is `{ parent, name, next sibling
+  +0x44, start block +0x48, length u64 +0x4c, next in list +0x5c }`. Names are at most 0x40 bytes.
+- **Allocation table.** Entry *e* is data block *e - 1*; entry 0 `next` is the head of the free list. A node is
+  one entry, or a range: the start has the high bit in `next`, its second entry holds `flag | start` in `prev`
+  and the last entry index in `next`. The first node of a chain has `prev = flag`; later nodes point back at the
+  START of the previous node. Free chains and file chains use the same encoding, free lists keep ranges, and a
+  range at the head is split by taking its first entries (the new head then has `prev = flag`). The editor
+  rebuilds a chain from a node list, merging adjacent runs into ranges as the console does.
+- **Journal.** Every changed data block moves to the lowest free physical block. The free bitmap is longer than
+  the physical journal region (for example 4096 bits for 160 real blocks): only bits below the size of the
+  remap segment that holds the journal data are real. A commit therefore needs at least as many free physical
+  blocks as changed data blocks and refuses clearly otherwise (`spare_journal_blocks`).
+- **Integrity tree.** Changed data block hashes go into level 2, and each changed block's hash is propagated up
+  to level 0 and the master hash for any number of blocks per level (the older commit assumed one).
+- **Version 0x50000.** The FAT has its own tree: an IVFC header at 0xAD8 with three levels (two hash levels and
+  the FAT itself) and its own salt source at 0xB78. Block hashes use the same labels as the main tree (level 0 =
+  master, 1, 2). Its master hash is at the main master hash offset + 0x40 (0xC60); the slot after it (0xC80)
+  did not change across several commits of a real save and is left untouched.
+- **Preallocated files.** The tail of a large preallocated file (the 1 MiB version list, the ticket arrays) holds
+  stale bytes that differ between snapshots without meaning; blocks that are free keep stale hashes, which is why
+  `verify` now reports `invalid_allocated` separately (`all_ok` ignores free blocks, `all_ok_strict` does not).
+
+Empty files own no block: real saves store `start block = 0x80000000` with length 0 (seen in `mark`,
+`valid.bin`, `na_required`), and the editor does the same. Limits that remain: the top hash level must be one block; the FAT
+master hash slot after the current one is not rotated; a commit larger than the save's spare journal blocks
+must be split into several commits by the caller; the SD card's own saves (`Nintendo/save/*`) are wrapped in
+the console-specific NAX0 layer and must be unwrapped first.
+
+## SD-card storage (NAX0), decoded and verified on real cards
+
+Implemented in `core/sdstorage.rs` (`sd-ls`, and `installed-titles --sd` for SD-stored titles). Everything the
+console keeps under `Nintendo/` on the SD card (content NCAs and the SD saves) is wrapped in a NAX0 container.
+The derivation follows Switchbrew's NAX0 page and hactool's NAX0 support (SciresM/hactool, ISC licence);
+the implementation is independent and was confirmed against real files (see "Proof" below).
+
+**Container.** Header of 0x4000 bytes (only the first 0x80 are used; the rest is unused): `0x00` HMAC (32), `0x20`
+magic `NAX0` (8 bytes; `NAX1` on newer consoles has 0x10 zero bytes at +0x10), `0x28` two wrapped AES-128 keys
+(2 x 16), `0x48` content size (u64, relative to 0x4000), `0x50` padding. The body starts at 0x4000 and is AES-128-XTS
+with 0x4000-byte sectors and a big-endian sector-number tweak (sector 0 is the first body sector); the file is padded
+to whole sectors. A file over 0xFFFF0000 bytes is split into chunk files `00`, `01`, ... (FAT32 file limit). On a real
+console every NCA is a folder `<content id>.nca/` holding the chunk files, even a 19 KB one.
+
+**Key derivation.**
+1. SD seed = bytes 0x10..0x20 of `/private` in NAND save `8000000000000043`. Bytes 0..0x10 of that file are a token
+   that must equal `Nintendo/Contents/private` on the card (the console refuses a card whose token differs). The seed
+   is not on the card.
+2. `sd_kek = generate_kek(sd_card_kek_source, master_key_00, aes_kek_generation_source, aes_key_generation_source)` where
+   `generate_kek`: `kek = AES-ECB-dec(master, kek_seed)`, `src_kek = AES-ECB-dec(kek, source)`, `out = AES-ECB-dec(src_kek, key_seed)`.
+   The same chain with `header_kek_source` reproduces `header_key` (a self-check).
+3. For each of `sd_card_save_key_source` (saves) and `sd_card_nca_key_source` (content), 32 bytes: XOR byte i with
+   `seed[i & 15]`, then AES-128-ECB-decrypt both blocks with `sd_kek`. Result: the 32-byte SD key K (K[0..16] derives
+   a file's keys, K[16..32] authenticates its header).
+4. Per file: `wrap = HMAC-SHA256(key = K[0..16], data = path)` (32 bytes); the two header keys are AES-128-ECB-decrypted
+   with `wrap[0..16]` and `wrap[16..32]` and form the XTS key pair.
+5. Header check: `HMAC-SHA256(key = header[0x20..0x80] with the decrypted keys, data = K[16..32])` must equal the header's
+   first 32 bytes. (The roles of key and data are easy to swap; with the swap nothing validates.)
+
+**Path used in step 4.** Relative to the folder of the file's kind, forward slashes, leading `/`: a save
+`Nintendo/save/8000000000000124` uses `/8000000000000124`; an NCA `Nintendo/Contents/registered/3D/<id>.nca` uses
+`/registered/<folder>/<id>.nca`. (The MAC rejects any other choice, which is how this was pinned down: a full-path search
+over 8 candidate paths per file, 16 master key generations and both seed roles found exactly one hit.)
+
+**Proof (real cards).** Main card emuMMC (a running console's data): all 6 saves decrypt to valid save containers and
+re-encrypt (same key pair) to byte-identical header and sectors; the SD content database (`/meta/imkvdb.arc` of save
+`8000000000000124`, 121876 bytes) parses as 228 `IMKV` entries and every one of the 228 SD-stored application records of
+`installed-titles` is found in it; 670 of 674 NCA headers validate (the other 4 are empty or damaged folders from the
+earlier FAT corruption); for the 16 smallest NCAs the NCA header decrypts with the console's header key and its recorded
+size equals the decrypted size in all 16, and 8 hash to their content id (the other 8 are NCAs whose id is not their hash,
+installed by tools that modify content). Test card: both saves validate; its content database save is an empty container
+(no `/meta/imkvdb.arc`), so `installed-titles` reports no SD content.
+
+**SD layout (observed).** `Nintendo/Contents/registered/<%08X of sha256(content id)[0]>/<content id>.nca/` (a folder of
+chunk files; the hash rule matched all 674 real NCAs), `Nintendo/Contents/placehld/` (empty at rest; install-time files),
+`Nintendo/Contents/private` (16-byte token), `private1` (32 bytes), `Nintendo/save/8000000000000124` (SD content meta
+database save: one file `/meta/imkvdb.arc` in the same `IMKV` format as the NAND databases, keys include version and type),
+`Nintendo/save/8000000000000000` and other `save/*` files, `Nintendo/Album`. All titles recorded with storage id 5 in the
+ns application record live here.
+
+**What an installer must write to put a title on the SD card.**
+1. For each NCA: the plaintext NCA wrapped as NAX0 (`encrypt_nax`, a fresh random XTS key pair per file, kind `Nca`, path
+   `/registered/<folder>/<id>.nca`), stored as folder `<id>.nca/` with chunk file `00` (and `01`... above 0xFFFF0000 bytes) and the
+   archive bit set on the folder, as the console does.
+2. A record in the SD content database: add the title's `IMKV` entry to `/meta/imkvdb.arc` inside the decrypted
+   `8000000000000124`, then re-encrypt the whole save (key pair and header from `encrypt_nax`, kind `Save`, path
+   `/8000000000000124`). A fresh card's save has no `/meta/imkvdb.arc` at all, so the installer must create the file
+   (the save writer must support creating a file, not only replacing one).
+3. The ns application record with storage id 5, the ES ticket and the version lists exactly as for NAND installs (see above).
+Never write while the card is in use; build and verify on a copy first.
+
+## Offline install and uninstall write path (`install`, `uninstall`; core/installer.rs, core/titleops.rs)
+
+Applied only to a writable regular image FILE (never a card, device, symbolic link, read-only file or a backup
+image name); a consistency check of the whole emuMMC (`installed-titles`, zero warnings) runs before and after.
+Order of writes: content NCAs into USER first (each hashed while streamed, refused and removed when
+`sha256[0..16]` is not the content id; NCAs above 0xFFFF0000 bytes are split into chunk files `00`, `01`, ...),
+archive bit on the content folders, then the saves in the order tickets (`e1`), required versions (`0045`), version
+list (`0180`), ns records and index (`0040`), content database (`0121`) last. Every save goes through the finished
+save writer (`savefs::apply_ops`, which verifies its own result) and only the changed byte ranges are written
+back into the SYSTEM FAT.
+
+Reproduced from real installs, record by record (Pokemon Cafe Mix base+update, Pokemon Quest base, update and
+Expedition Pack installed on a rehearsal image that started in the real card's pre-install state, compared with
+the real card's saves): the ns application records are byte-identical except the registration time (0x68); the
+version list and required-version entries are identical (same positions); the ES list entries and ticket slots
+are identical (same slot numbers 226 to 230) except the signature of the two update tickets (below); all five
+content database entries are identical once sanitized as below; content folder attributes match (hash folders
+0x10, NCA folders 0x30); `nsp-export` of the installed titles gives NCAs byte-identical to the original NSPs (19
+of 19).
+
+Rules learned while reproducing them:
+- **Database entry** (`/meta/imkvdb.arc`): the console stores the CNMT's extended header with the required system
+  version zeroed (Application and Patch, bytes 8..12) and, for patches, the extended-data size zeroed (bytes
+  12..16) because the extended data itself is not stored. The installer does the same by default
+  (`--keep-required-system-version` keeps the package's firmware requirement; `install-plan` warns when the
+  emuMMC firmware is older). Entries list the meta NCA plus every non-delta content.
+- **ns record**: byte 0x72 is 1 for a new application installed from its base and +1 per update install (an
+  identical reinstall does not count); an add-on changes nothing in it. Records stay in title id order.
+- **ns index**: the touched application moves to the front with change counter `header + 5`, new applications get
+  flags 1, and the header counter becomes that value plus 3.
+- **Version list**: a new application is inserted (sorted, after the zero sentinel) with version 0; an update sets
+  both version fields of the APPLICATION id; every install stamps the header time; an add-on only stamps it.
+  **Required versions**: a new application is appended with version 0, an update sets its version.
+- **Tickets**: stored zero-padded to 1024 bytes after `normalize_ticket`; the end marker slot moves down one slot.
+  The console's copy of an update ticket carries a 0xff-filled signature where the NSP has Nintendo's real one;
+  the installer keeps the package's signature (both are accepted).
+- **Cache** (`8000000000000041`): never written; it is keyed by application, version and language.
+
+Uninstall (every step still `lab_verified: false`, so `--unverified-ok` is required): removes the content database
+entries, the record (or the whole `/kvs` file and index entry), the version-list and required-version entries and
+the tickets (later slots shift down, the end marker moves up), then deletes content files no other title uses.
+Round trip on the rehearsal image (install everything, uninstall everything): the USER file map is identical to
+the original (191 files, none added, removed or changed), `0121`, `0045` and `e1` are byte-identical to the
+originals, `0040` differs only in the index counters (and stale bytes beyond the entry count, which the writer
+zeroes), `0180` only in the header time. Empty hash folders under `Contents/registered` remain after an
+uninstall. What no real console run has confirmed: that the console accepts the result (boot test), the ns
+revision byte semantics beyond 1 and 2, and every uninstall step.
+
+## Lab round 5: a base game installed to the SD card by the console (Big Pharma, 308 MB)
+
+Captured with `scratch/sd-lab/0-before` and `1-after` (all 107 SYSTEM saves, the card's `Nintendo` folder, a
+file tree). Installing to the SD card changed 31 SYSTEM saves (the same set as a NAND install, except that the
+user content database `0121` did NOT change) and the SD card:
+
+- **SD content files:** four NAX0-wrapped NCAs, `Nintendo/Contents/registered/<%08X of sha256(id)[0]>/<id>.nca/00`.
+  The `.nca` folder has attributes 0x30 (directory + archive), the `00` chunk file 0x20. Each file is
+  `0x4000 + NCA size` bytes (the 307068928-byte program NCA is 307085312 bytes). All four decrypt, hash to their
+  content ids and re-encrypt byte for byte (`sd-ls --verify`). `placehld` stays empty.
+- **SD content database:** `Nintendo/save/8000000000000124` keeps its size (21413888 bytes); decrypted, its
+  `/meta/imkvdb.arc` is a 160-byte IMKV (it did not exist on the fresh card): one entry, key
+  `{ title id, version 0, type 0x80 }`, value with 16-byte extended header and four content infos (meta NCA first,
+  then program, control, legal). Identical in structure to a NAND entry.
+- **NAND side:** `/kvs/<app>.val` with the storage record's storage id 5 (everything else as a NAND install:
+  count 1, registration time, byte 0x72 = 1); `/index` entry inserted at position 1 with flags 1, counter
+  8645 = header counter 8640 + 5, header counter 8648 (+8) and entry 0's counter set to 8648; version list and
+  required-version lists gain one record (counts 98 -> 99); ES tickets list/ticket slot 231 (the next free slot).
+  `Contents/private` unchanged; `private1` and `Nintendo/save/8000000000000000` change at every console boot, not
+  with installs.
+- Tickets: common, as in the NAND installs. Nothing was written to the USER partition.
+
+## Delta files (copy-on-write install onto a card), `core/overlay.rs`
+
+A delta is built from a copy-on-write overlay over a card or image that is only ever opened read-only: reads come
+from the base wherever the overlay holds no page, writes go to 4 KiB pages of a private spill file (an index of
+page number to slot is the only thing in memory), and the pages whose bytes differ from the base are exported.
+Pages rewritten with identical bytes are dropped; consecutive pages merge into ranges of at most 64 MiB.
+
+Layout (little endian): `"SSMDELT1"`, u64 manifest length, the manifest as JSON, zero padding to a multiple of 4096,
+then the data region with the new bytes of every range in manifest order. The manifest holds: `format` (1), `kind`
+(`install` or `undo`), `created`, `tool`, `description`, `target` (card `label`, `source` block device or image file,
+`device_size`, `mbr_signature` = disk signature bytes 0x1b8..0x1bc, `first_sector_sha256`, `base_offset` of the
+emuMMC GPP), `window` (the GPP byte range: ranges may lie only inside it), `partitions` (name, start, length, for
+review), and `ranges` (`offset`, `length`, `data_offset` relative to the data region, `old_sha256`, `new_sha256`).
+An **undo** file has the same layout: the same ranges, the old bytes as data and old/new hashes swapped, so applying
+it restores the card (apply refuses unless the card holds the delta's new bytes).
+
+Apply rules (`tools/card/apply-delta.py`): block device only; size, disk signature and first sector must match the
+target; every range inside both the delta window and the emuMMC partition passed by the wrapper; ALL old hashes
+verified before the first byte is written (a card that changed, or half-applied, is refused untouched); the undo file
+is written and re-read first; only the listed ranges are written; read back and hashed after. Findings from proving it:
+a "read-only" view of the overlay must refuse writes (the FAT library writes its info sector back on drop, which put
+the free-cluster count into the first overlay run); FAT directory entries carry wall-clock timestamps, so two
+installs of the same package differ in a few directory-entry time bytes (offsets 13, 14, 22 of an entry) even
+without an overlay.
+
+## Lab round 6: uninstall labs (captures `scratch/sd-lab/u0-before` ... , compared with `lab-diff`)
+
+**Step 1: DBI deletes the Expedition Pack DLC of Pokemon Quest (NAND).** 31 saves changed. Observed:
+- The DLC's two NCAs are deleted from USER; its entry is removed from the NAND content database `0121`.
+- ns record: the DLC's storage record is removed (`count` 3 -> 2, file 568 -> ... bytes shorter by 24); the byte at
+  0x72 went 2 -> 1 (hypothesis: it counts base/update installs minus removals); the time at 0x68 is rewritten
+  to the removal time (installs did not touch it).
+- ns `/index`: the application's entry moves to position 1 (behind the most recently launched entry), its flags
+  go 0x1 -> 0x3 (bit 0x2 set: "something was removed", seen on never-launched apps in the clone), counter =
+  header counter + 5; header counter +7.
+- **The ticket stays in ES** (the ticket list is unchanged): removing content does not remove the ticket, so the
+  uninstaller's default is to keep tickets. The version list and required-version lists did not change.
+
+## Installing to the SD card (storage id 5): write path, proven against the console
+
+`install --target sd --sd-root ROOT` (core/sdinstall.rs) reproduces what the console wrote in lab round 5 (Big
+Pharma installed to the SD by DBI). Replayed on the console's BEFORE state (`scratch/sd-lab/0-before`) and
+compared with its AFTER state:
+
+- **SD content database:** the decrypted `/meta/imkvdb.arc` is byte-identical to the console's (160 bytes, same IMKV
+  entry as a NAND install); the save keeps its size and verifies (header CMAC included). On a card that never had a
+  title installed the save has no `/meta` directory and no database file, so the writer creates the directory and
+  the file (`EditOp::Mkdir` + `Set`).
+- **SD save header key:** SD saves are signed with a different AES-CMAC key than system saves (`save_mac_key` does not
+  verify them). It is `AES-ECB-decrypt(kek, save_mac_sd_card_key_source XOR sd seed)` with
+  `kek = AES-ECB-decrypt(AES-ECB-decrypt(master_key_00, aes_kek_generation_source), save_mac_sd_card_kek_source)`
+  (the short chain, no `aes_key_generation_source` step), found by testing the variants against the real save
+  (`sdstorage::derive_sd_save_mac_key`).
+- **Content files:** each NCA is written as a folder `Contents/registered/<%08X sha256(id)[0]>/<id>.nca/` holding the
+  NAX0 file `00` (further chunks `01`, `02`... every 0xFFFF0000 bytes of the whole NAX0 file). Per file: a fresh
+  random XTS key pair, path `/registered/<hash>/<id>.nca`, header + body encrypted sector by sector (0x4000
+  sectors, big-endian sector tweak). The body is NOT padded on disk: a file is exactly `0x4000 + NCA size` bytes and
+  the last sector is partial (XTS works block by block, so encrypting the zero-padded sector and keeping the prefix
+  is its inverse). File names and sizes equal the console's four files exactly.
+- **FAT attributes** (read from the real card and reproduced on a real FAT mount): the `<id>.nca` folder has the archive
+  bit (0x30), the hash folder and `registered` are plain directories (0x10), the chunk file is 0x20. On Linux the
+  archive bit of a folder is set with the FAT ioctl (`FAT_IOCTL_SET_ATTRIBUTES`, no root needed); on a non-FAT scratch
+  folder the install reports `archive_bits_pending`.
+- **NAND records:** identical in format to a NAND install except storage id 5; `8000000000000121` (user content DB) is
+  not touched. The replayed ES save (ticket list and ticket), required versions, version list records and the
+  Big Pharma ns record equal the console's byte for byte. Differences from the console's after-state, all boot
+  effects: the version-list time stamp (+1 s), the position of the new application in `/index` (the console had
+  already re-sorted the application it launched at the next boot to the front; the new entry's flags 1 and counter
+  8645 and the header counter 8648 are identical) and the play statistics of that launched application.
+- **Order of writes:** content files, the SD content database, then ES, required versions, version list and the ns
+  records last, so a title appears only when everything it needs exists. A card whose `Contents/private` token differs
+  from the emuMMC's NAND `/private` is refused. The main card (label `SWITCH SD`) is refused.
+- **Uninstall of SD titles:** the NAND records are removed first (`installer::apply_uninstall`), then the SD
+  database entries and the NAX0 folders no other title uses (empty hash folders go too). On a scratch card the SD
+  tree returned to its original file list exactly; the database file stays as an empty IMKV (12 bytes) where the
+  card had none. Not confirmed by a console uninstall lab.
+- **Export (`nsp-export --sd ROOT`)** streams SD-stored titles through the NAX0 reader and hash-checks each NCA
+  against its content id: Big Pharma from the real card and from a scratch install, and an SD-stored DLC from the
+  main card (read-only), are byte-identical to the library originals (NCAs, ticket, certificate chain; only
+  `.cnmt.xml`, which the console never stores, is absent).
+
+**Step 2: Sphaira deletes the Pokemon Quest update (v65536, NAND)** (capture `u2-update-removed`). Observed:
+- The update's four NCAs are deleted from USER; its entry is removed from the NAND content database `0121`.
+- ns record: the patch's storage record is removed (`count` 2 -> 1); the byte at 0x72 stayed 1 (so it is not a
+  simple installs-minus-removals counter: 2 -> 1 for the DLC removal, 1 -> 1 here); the time at 0x68 is rewritten.
+- ns `/index`: entry stays at position 1, flags stay 0x3, counter = header counter - 2 after the header counter
+  moved +13 (the header counter also moves when the console runs).
+- Required versions (`0045`): the application's version 65536 -> 0. **The version list (`0180`) is unchanged**
+  (it still lists 65536 for the application).
+- **The ticket stays** in ES (ticket list unchanged), as in step 1.
+
+## Sphaira / libnx reference (what the console services are asked to do)
+
+Sources read (2026-11-26): Sphaira `sphaira/source/yati/yati.cpp` (`InstallInternal`, `RemoveInstalledNcas`,
+`RegisterNcasAndPushRecord`, `GetLatestVersion`, `ImportTickets`, `InstallCnmtNca`), `yati/nx/ns.cpp` (`PushApplicationRecord`,
+`DeleteApplicationRecord`, `SetLowestLaunchVersion`), `yati/nx/ncm.cpp` (`Register`, `DeleteKey`), `yati/nx/es.cpp`
+(`ShouldPatchTicket`, `PatchTicket`), `ui/menus/game_menu.cpp` (`DeleteMetaEntries`, `DeleteGames`, `ArchiveEntries`);
+libnx `ns.h`, `avm.h`; Switchbrew NS services (`ApplicationRecord`, `ApplicationEvent`); Awoo Installer
+`source/install/install.cpp`. Sphaira's installer drives the real ns/ncm/es/avm services, so its calls are the ground
+truth for what the console itself writes.
+
+**Install, per title (Sphaira, in this order):** write NCAs through ncm placeholders (`CreatePlaceHolder`, write,
+`Register`, deleting an existing content id first); `esImportTicket(ticket, cert)` after `PatchTicket`;
+`RemoveInstalledNcas`; register; `ncmContentMetaDatabaseSet` + `Commit`; `nsPushApplicationRecord(app id, event, one
+ContentStorageRecord{key, storage id})`; then `avmPushLaunchVersion(app id, latest)` (Horizon 6.0+).
+- *Content database value* = `ContentMetaHeader` (content count = non-delta contents + 1, storage id byte 0) + extended
+  header + the meta content info + the non-delta content infos; delta fragments are skipped, **no extended data and no
+  content-meta infos are written** (matches the console's DB entries we captured). The optional setting "lower system
+  version" zeroes `required_system_version` of applications and patches: our zeroed field in the DBI labs is such an
+  installer option, not something ncm does by itself (the offline installer should keep the package's value unless asked).
+- *Patch install* first removes **every** previously installed patch of the application, in all storages, deleting the
+  contents they own (any other type: only the same title id).
+- *Ticket*: es stores what it is given. Sphaira (like nxdumptool) rebuilds a common ticket as a fake-signed standard NSP
+  ticket only when the RSA signature does not verify: signature type 0x10004 with 0xFF signature, issuer
+  `Root-CA00000003-XS00000020`, format version 2, **master key revision := key generation of the NCAs (rights id last byte)**,
+  properties cleared, rights id kept. That is the normalisation seen on the console (158 of 510 tickets); it is done by
+  the installer, ES does not do it. Awoo and Sphaira never touch ES again after import.
+- *Application record*: `nsPushApplicationRecord` (ns cmd 16) takes `last_modified_event` (u8), the application id and an
+  array of `ContentStorageRecord`; the same call creates the record or adds/replaces the given storage records.
+  Sphaira and Awoo push event `3` (Sphaira's `ApplicationRecordType_Installed`; the other values it names: 0 Running,
+  4 Downloading, 5 GamecardMissing, 6 Downloaded, 0xA Updated, 0xB Archived). DBI pushed event `1`
+  (Switchbrew `ApplicationEvent` 1 = LocalInstalled; its table also lists 0 Launched, 2 DownloadStarted,
+  3 GameCardInserted, 4 Touched). Both launched games in our labs.
+- *Not done by Sphaira on install*: no `nsInvalidateApplicationControlCache` (defined in `ns.cpp`, unused), no
+  `nsDeleteRedundantApplicationEntity`, no `avmUpgradeLaunchRequiredVersion`, no version-list import.
+
+**Uninstall (Sphaira `DeleteMetaEntries`, the per-title delete used for an update or DLC):**
+1. `ListApplicationRecordContentMeta` (current storage records of the application).
+2. For each selected content meta: `ncm::DeleteKey` = delete every content file of the key from the storage,
+   `ncmContentMetaDatabaseRemove`, `Commit` (only for BuiltInUser and SdCard storage), then drop that record from the vector
+   (`erase_if` by title id).
+3. On scope exit, in this order: `avmPushLaunchVersion(app id, max version of the REMAINING records)` and then
+   `nsDeleteApplicationRecord(app id)` followed by `nsPushApplicationRecord(app id, event 3, remaining records)`.
+- Whole application: `nsDeleteApplicationCompletely(app id)` ("Delete"); archive: `nsDeleteApplicationEntity(app id)`
+  ("Archive", keeps the record). Their internals (tickets, save data) are not documented in the sources read: **unconfirmed**.
+- **ES tickets are never deleted by any of these calls** (no `esDeleteTicket` anywhere): consistent with lab round 6.
+
+**Mapping to our captures (lab round 6 used Sphaira's delete):**
+- `/index` entry = `nn::ns::ApplicationRecord` (Switchbrew): `{ application id u64, last_event u8, attributes u8, reserved
+  6, last_updated u64 }`. Our "flags" word is `last_event | attributes << 8`: after Sphaira's re-push the low byte is `3`
+  (the event it pushes); DBI installs left `1`; `0x10`, `0xc` etc. are events written by the console itself (launch).
+  The third field is `last_updated`, a monotonic sequence number, and entries are kept most recently updated first;
+  `DeleteApplicationRecord` + `PushApplicationRecord` is why the entry moved to the front with a new number and why the
+  time at 0x68 of the `.val` was rewritten (the record is destroyed and rebuilt, so any play statistics in its header
+  are lost for a delete+push; our partial uninstall should keep them).
+- Required versions (`0045`) = avm launch-required-version list: `avmPushLaunchVersion` *sets* (it can lower) the value to
+  the highest remaining record version: removing the DLC left 65536 (update still there), removing the update set 0.
+  Install sets it to the highest version of the application's installed content (`GetLatestVersion`: the patch version
+  for a patch, otherwise the max over the content database for the application).
+- Version list (`0180`) = avm version list (`AvmVersionListEntry { application id, version, required }`, filled by an
+  importer): Sphaira's delete does not touch it, matching "unchanged after the update removal". What wrote it during the
+  DBI install is **unconfirmed** (neither Sphaira nor Awoo call avm for it).
+
+**Unconfirmed / for a Sphaira install lab:** the ns record header byte at 0x72 and the u32 at 0x68 (0x68 changes on
+delete+push and not on install; 0x72 was 1 after base, 2 after update, 2 after DLC (DBI) and 1 after both Sphaira
+removals: not explained by any code read), the header counter rule of `/index`, whether ns or avm writes the version list.
+Installing one game with Sphaira (known call sequence) and capturing before/after would settle all three.
+
+**Validation aids in Sphaira:** its Games menu lists installed applications with their content metas per storage
+(`title::GetMetaEntries`, read through ns/ncm, so it shows what the console believes) and can export installed titles
+as NSP/NSZ (`BuildNspPath`, optional common-ticket conversion), an independent check for `installed-titles` and
+`nsp-export`; the code logs with `log_write` throughout (log location not verified).
+
+**Step 3: Sphaira deletes a whole application stored on the SD card (Big Pharma, base only)** (capture
+`u3-bigpharma-removed`, diff against `u2-update-removed`). Observed:
+- The four SD content files are deleted; the four hash folders under `Contents/registered` stay (empty).
+- The SD content database `8000000000000124` keeps its size; decrypted, `/meta/imkvdb.arc` is an empty IMKV
+  (12 bytes: header with 0 entries).
+- The ns record file `/kvs/<app>.val` is deleted and the application's `/index` entry is removed (51 -> 50
+  entries; the other entries keep their flags and counters and move up one position); the index header counter
+  rose by 3.
+- **Not touched:** the NAND content database `0121` (SD title), the **ticket** (ES list still holds 232 tickets,
+  the title's included), the version list `0180` (the removed application's record stays) and the required
+  versions `0045` (its entry stays at 0).
+
+**Step 4: Sphaira deletes a base-only application stored on the NAND (Pokemon Quest base)** (capture
+`u4-quest-base-removed`, diff against `u3-bigpharma-removed`). Same pattern as step 3, on the NAND: the four USER
+content files are deleted, the NAND content database `0121` loses the application's entry (7 -> 6), the ns record
+file is deleted and the `/index` entry is removed (50 -> 49; the header counter moved +9, with console activity in
+between). The ticket stays in ES, and the version list `0180` and required versions `0045` are untouched. So
+removing a whole application never touches tickets, `0180` or `0045`; removing a patch or add-on lowers `0045` to
+the highest remaining patch version.
+
+## Uninstall semantics implemented (replayed against labs 1 to 4)
+
+`core/installer.rs` (`uninstall_edits`), `core/titleops.rs` and `core/uninstallplan.rs` now mirror what the console did
+in the uninstall labs. Replay harness: the ignored tests `lab_replay_of_the_console_uninstall_*` in `installer.rs`
+(they need the captures under `scratch/sd-lab`: `u0-before` .. `u4-quest-base-removed`); each applies the uninstall edits
+to the before-state saves and compares every save file with the console's after-state.
+
+| Lab | Removal | Replay result |
+| --- | --- | --- |
+| 1 | DLC of a NAND game | content DB, version list, required versions, ES: identical files; the ns record is byte-identical (same time stamp); `/index` entry at the same position with the same flags and counter, header counter equal; the two USER files removed are the console's |
+| 2 | update of a NAND game | the same, required versions 65536 -> 0 identical; index entry counter and header differ by the console's own activity between captures (ours 8660/8662, console 8666/8668) |
+| 3 | base-only application on the SD card | all four saves identical, ns record file gone, `/index` equal in entries and header counter (+3); SD database an empty IMKV; SD content files equal |
+| 4 | base-only application on NAND | all four saves identical, ns record file gone, index entries equal except the launched entry's counter (the console touches it), USER files removed equal |
+| cascade | Pokemon Quest base + update + DLC removed as one cascade from `u0-before`, Big Pharma (SD) as a separate removal, compared with `u4-quest-base-removed` | content DB, version list, required versions, ES: identical files; both ns record files gone and every other ns record identical (except the launched application's play statistics, which the console changes); index: 49 entries equal in id and flags and in counter except the launched entry (ours 8648, console 8677, console activity); header ours 8668 vs 8680; the 10 USER files and the SD database and files removed equal the captures |
+
+Rules (one place, so the write path and the plan cannot drift apart):
+- **Partial removal (patch or add-on):** delete the content nothing else uses; remove the content-database entry
+  (NAND `0121`, or the SD card's `0124` for SD titles); remove the storage record from the ns record, keeping the
+  header (play statistics) but stamping the time at 0x68 and resetting the byte at 0x72 to 1; `/index`: the entry
+  moves to position 1 (stays at 0 if it is there), event byte 1 -> 3 (other flag bits kept), counter = header + 5,
+  header = counter + 2; required versions: the application's entry becomes the highest update still installed (0 when
+  none); version list `0180` untouched; tickets kept.
+- **Cascade (removing an application together with its update and add-ons, the default):** never observed as one
+  operation. It is applied as the sequence the labs captured: every add-on on its own, then every update, then the base
+  as a whole-application removal, each step with the rules below and one commit per step and save (required
+  version lowered stepwise, tickets kept, version list untouched). Each step type is lab-confirmed on NAND (add-on,
+  update, base-only) and for a base-only application on the SD card; add-ons and updates stored on the SD card are
+  not, so a cascade or partial removal that includes them stays flagged unverified.
+- **Whole application:** delete the content nothing else uses, the content-database entry, the ns record file and the
+  `/index` entry (other entries keep flags and counters; header counter +3); required versions, version list and
+  tickets untouched. On the SD card the emptied hash folders under `Contents/registered` stay, as on the console.
+- **Tickets:** kept by default (`--keep-tickets false` also removes them; unconfirmed: no lab removed a ticket).
+- **Install side:** a patch install already replaces the older update (same title id: content-database entry, ns record
+  and the old version's content are replaced) and sets the required version to the new highest version.
+
+**Byte 0x72 of the ns record is still unexplained.** Observed: base install -> 1, update install -> 2, DLC install
+unchanged, DLC removal 2 -> 1, update removal 1 -> 1, and the base-only records left by labs 3 and 4 had 1. The
+rule implemented is "reset to 1 on any partial removal" (Sphaira deletes the record and pushes it again). A decrement
+fits the same observations and differs only for counters of 3 or more. **Not confirmed.**
+
+Still unconfirmed on a real console: removing add-ons or updates stored on the SD card, ticket removal, a base
+removed in one shot while its update and add-ons are attached (the cascade is the proven sequence instead), and the
+0x72 rule above.
+
+## Title metadata: Control content, NACP and icons
+
+Implemented read-only in `core/titleinfo.rs` (`title-info`, `installed-titles --metadata`). A title's Control
+content (ncm content type 3) is an NCA whose RomFS holds `control.nacp` and `icon_<Language>.dat`.
+
+- **Which Control:** the newest installed patch's Control content overrides the base game's (as on the
+  console's menu); a patch without a Control falls back to the base. Add-on content has no Control. For a package
+  the same rule applies over its metas.
+- **NACP** (0x4000 bytes, offsets verified against Switchbrew's NACP page): 16 title entries of 0x300 bytes
+  (name 0x200 + publisher 0x100, UTF-8, NUL padded; entry order American English, British English, Japanese,
+  French, German, Latin American Spanish, Spanish, Italian, Dutch, Canadian French, Portuguese, Russian, Korean,
+  Traditional Chinese, Simplified Chinese, Brazilian Portuguese); `StartupUserAccount` at 0x3025, `AttributeFlag`
+  at 0x3028, `SupportedLanguageFlag` at 0x302C (bit *n* = entry *n*), `ParentalControlFlag` at 0x3030,
+  `PresenceGroupId` at 0x3038, `DisplayVersion` (16 bytes) at 0x3060, `AddOnContentBaseId` at 0x3070,
+  `SaveDataOwnerId` at 0x3078, user account and device save data sizes at 0x3080..0x30A0. Polish and Thai
+  entries exist only on firmware 21.0.0+ and are not in this table.
+- **Icons:** `icon_<Language>.dat` is a 256x256 JPEG (about 60 to 100 KB). The shown language is the one of the
+  best name (American English first, then British English, then the first filled entry), falling back to American
+  English and then to any icon. The icon cache names a file `<application id>-v<version>-<first 8 hex of the
+  Control content id>.jpg`: the Control content id changes whenever an update changes the artwork, so a stale icon
+  is never served. Files are mode 0600 in a 0700 folder.
+- **Crypto:** the Control NCAs of every title read so far use the key-area key (rights id zero). The reader also
+  handles a rights id: the title key is the first 16 bytes of the ticket's title key block, unwrapped with
+  `titlekek_<revision>` (revision = last byte of the rights id).
+- **Storage:** NAND titles are read through the BIS-encrypted USER partition
+  (`Contents/registered/<%08X of sha256(id)[0]>/<id>.nca/00`), SD titles through NAX0 (`core/sdstorage.rs`).
+- **Verified on real data:** the five NAND titles of the TESTSD emuMMC and Big Pharma on its SD read correctly;
+  the icons are real artwork; the icons extracted from the library NSPs (Quest update, Cafe ReMix update, Big
+  Pharma) are byte-identical to the installed ones. All 49 titles of the main card's emuMMC (48 on its SD) read
+  with names, versions and icons.
+- **Damaged records:** one meta NCA record on the main card reports 54975581392384 bytes (FAR: Lone Sails): the
+  size sums skip content above 1 TiB and warn.
+
+## Lab round 7: Move Data Between System / microSD Card (console, captures `m0-before`, `m1-bigpharma-to-nand`)
+
+**Move Big Pharma (base only, launched before) from the SD card to the internal (NAND) storage.** 28 saves changed.
+Observed:
+- The four content files are written to the USER partition (`Contents/registered/...`, same hash folders) and
+  deleted from the SD (the empty hash folders stay).
+- The NAND content database `0121` gains the application's entry (9 -> 10); the SD content database `0124` ends
+  up as an empty IMKV (12 bytes).
+- The ns record keeps everything (play statistics, registration fields); only the storage record's storage id
+  changes 5 -> 4, and the eight-byte field at header offset 0x10 (an id seen on launched applications:
+  `0x010077e00f30e800`, the application id + 0x800) is cleared to zero.
+- ns `/index`: the entry (position 0 because the application had been launched) gets flags `0x210 -> 0xf` and
+  counter = the new header counter (8730 -> 8733). Position is unchanged.
+- The ES tickets, the version list `0180` and the required versions `0045` are untouched.
+Open: the same move for an application that was never launched, with an update and DLC (Pokemon Quest, NAND ->
+SD) to see the index flags for a non-launched entry and the handling of several records.
+
+## Compressed and multi-title sources in the installer
+
+`install` and `install-plan` accept NSZ, XCZ and XCI. A compressed content file (`<id>.ncz`) is streamed through
+`ncz::NczReader` straight into the NAND (USER FAT) or SD (NAX0) write path; the ORIGINAL NCA bytes that come out
+are hashed as they pass and compared with the content id before the file is committed, so a damaged package
+installs nothing. The size used for space checks, chunking and the content database is the decoded NCA size from the
+content meta (an NCZ's own size is only the size of the file in the package). Meta NCAs, tickets and certificates are
+never compressed. An XCI also carries the console's `update` firmware and a `logo` partition: only the game's own
+`secure` partition (or `normal` on very old dumps) is installable, and every title inside it is planned. An XCZ keeps
+the original partition sizes in its root table although its files are smaller, so those root entries may extend past
+the end of the file; the inspector ignores that complaint for XCZ only and every content file is verified on its own.
+Real-data proof: a small real NSP re-packed as an NSZ (`ncz::wrap_nca_as_ncz`: valid NCZ, single plaintext section,
+not as small as a real compressor's output) installs content files byte-identical to the original NCAs (ignored test
+`real_nsp_repacked_as_an_nsz_installs_the_original_bytes`).
+A bug found with a real XCI: the content meta of an XCI is named `secure/<id>.cnmt.nca`; the installer looked it up by
+the prefixed name in a table keyed by bare file names.
+
+## Persistent install queue
+
+`core/queue.rs`: a JSON file of operations (install package, uninstall title, move placeholder) with a per-item state
+(waiting, in progress, ready to apply, done, needs attention) and atomic, owner-only writes. Ordering uses the content
+meta read when a package is added, never its file name: per application base < update < extra content for installs,
+extra content < update < base for removals. Installs for one card are prepared in ONE pass (later titles see the
+earlier ones); each removal is its own batch. Running never writes a card: a batch produces a delta (or writes an image
+file) and the queue stops at "ready to apply" unless the caller supplies the apply step. Every step is idempotent:
+a state is saved before and after each step; a step still marked "in progress" after a crash is retried; a delta already
+on the card is recognised by its bytes (`delta_state`), a delta the card has moved on from is prepared again. Tests inject
+a crash at every checkpoint of a run and require the same final card state as an uninterrupted run.
+
+## Card health, space map and advisor
+
+`core/cardhealth.rs` (`card-health`): read-only. Console storage is read through the BIS-encrypted FAT of USER (walk of
+`Contents/registered`, sizes, archive attribute, empty folders, placeholders, optional hashing of the smallest N files);
+the memory card through `sdstorage::list_registered`. A content folder with nothing inside counts as missing, not as
+content. Findings carry a three-part plain-language message; technical text is under `details`. Games recorded on "a
+memory card" whose files and database entries this card does not have are reported once, as information ("they live on
+another card"), not as a problem. A recorded content size above 1 TiB (seen on a title whose meta file was written oddly
+by its installer) is left out of totals and mentioned. Safe fixes are limited to setting archive bits and removing empty
+hash folders.
+
+### A game move left half done (lab round 7)
+
+State left by the failed console move of Pokemon Quest (NAND -> SD, installed by this tool): the base's NCAs were copied
+to the SD (NAX0) and added to the SD database, the base's ns storage record flipped 4 -> 5 and header bytes 0x11-0x17 and
+0x1a zeroed, the menu entry's flag word became 0xc, but the NAND content database still lists the base, two of the base's
+four content folders on the console storage are now EMPTY folders (the source delete had started), and the update and
+extra content never moved. `installed-titles` reports "unreferenced content meta" for it. `card-health` detects the class
+by evidence: a record on one storage that the other storage's content list still has, content present on both storages
+(or the copy only as an empty folder), parts of one game recorded in different places, and the menu flag word (0xc is also
+seen on healthy launched games, so it only supports the other evidence). Repair plans are file by file: ROLL BACK restores
+to the original storage whatever is missing there from the other copy, points the records back, makes the content list
+complete, deletes the duplicates only after an identical copy is confirmed, and restores the header field and menu flags;
+ROLL FORWARD copies what is missing to the destination, adds the content list entries, flips the records, deletes the
+source and clears the header field / sets the flag word 0xf. A plan exists only when every file exists on at least one
+storage. Plans only: nothing is applied automatically and no step of either direction is lab-verified except the
+roll-forward of a base-only card -> console move.
+
+### Move model (`move-plan`) and the open question
+
+Per record: copy content to the destination; add the destination content list entry; flip the storage id in the ns
+record; delete the source content; remove the source content list entry. Per application: clear the header field at 0x10
+(the update information) and set the menu flag word to 0xf. Confirmed on a console only for a base-only application moved
+from the memory card to the console storage (Big Pharma). The Pokemon Quest move (base + update + extra content, console
+storage -> card, installed by this tool) failed with "Corrupted data has been detected". Two hypotheses, not decided:
+- **H1**: something in this tool's NAND installs of the update or the extra content (for example a record or content
+  list detail the console checks during a move but not during normal use).
+- **H2**: moves of applications with several records fail on this emuMMC for any installer.
+A control experiment (a console-installed game with an update, Cafe Mix, moved NAND -> SD) will separate them; until then
+`move-plan` refuses every other kind of move unless `--unverified-ok` and carries the known issue.
+
+**Moves of applications with an update (captures `m2-quest-to-sd`, `m3-cafe-to-sd`, `r0-repaired`, `r1-cafe-moved`).**
+- **Failure and cause.** Moving Pokemon Quest (installed by our installer) and Pokemon Cafe ReMix (installed by DBI)
+  from the console storage to the SD card FAILED with "Corrupted data has been detected" (the console's own data check
+  then reported nothing). Cafe ReMix failed before copying anything; Quest copied its base game (4 files to the SD, SD
+  database entry, base storage record 4 -> 5, index flags `0x210 -> 0xc`, header field at 0x10 cleared) and stopped.
+  Cause: the content database entries of the two UPDATES lacked the patch's **extended data** (PatchMetaExtendedData:
+  180 bytes for the Quest update, 9780 for Cafe ReMix) although the packages carry it; native console installs keep it
+  (37 of the 44 update entries in the main card's SD database; all 44 have header size field == trailing bytes).
+  DBI and Sphaira-style installers drop it, and our installer mirrored DBI. After the entries were rewritten with the
+  extended data (`install --reinstall --package <update>` replaces the entry in place; value 9932 bytes for Cafe:
+  8 + 24 + 5 x 24 + 9780), the same move of Cafe ReMix (base + update) completed.
+- **A completed multi-title move (Cafe ReMix, base + update, NAND -> SD).** Both storage records 4 -> 5 (ns record
+  header unchanged), both NAND content database entries removed (10 -> 8) and both added to the SD database, nine
+  content files moved to `Contents/registered` on the SD and removed from USER, the index entry gets flags
+  `0xc -> 0xf` (event 0xf = move completed; 0xc = move started and interrupted) and counter = new header counter;
+  tickets, `0180` and `0045` untouched. The console leaves empty `placehld` directories behind (empty folders, not
+  unfinished downloads).
+- Rule for the installer: store a patch's extended data (size field kept, data appended); zero only the required
+  system version.
+
+**Root cause of the remaining Quest move failures: FAT directory entries written by the FAT library (found by
+`fat-dump`).** After the extended-data fix Cafe ReMix moved, but Pokemon Quest (installed by our installer) still
+failed twice (base copied, then "Corrupted data has been detected"). Differential dump of the raw 32-byte directory
+entries of a content folder `<id>.nca/` written by our installer versus ones written by the console or by DBI:
+- ours: a long-name entry before `.`, before `..` and before the part file `00` (a valid FAT directory has none for the
+  dot entries), and the part file `00` with attribute 0x00;
+- console/DBI: `.`, `..` and `00` as plain short entries, and `00` with the archive attribute (0x20).
+The console reads such folders (games launch) but reports corrupted data when it deletes or moves them (the move
+deletes the source after copying). Only the `<id>.nca` folders our installer created were affected (8 of 8 Quest
+folders; every other folder on the card was clean; the hash folders and `Contents/registered` were fine).
+Fix (`fatraw::normalize_nca_dirs`, run by every `set_archive_on_nca_dirs` caller: installs, firmware install,
+card-health): rewrite the folder's first cluster with only the short entries (no long-name, no deleted entries) and
+the archive attribute on the part files, then set the archive bit on the `.nca` folder. `repair-content-folders
+--delta-out FILE` repairs cards installed by earlier versions. After the fix a full Quest (base + update + DLC,
+installed by our installer, 10 content files) moved to the SD completely (all three storage records 4 -> 5, three
+NAND database entries removed, ten USER files moved to the SD) with no error.

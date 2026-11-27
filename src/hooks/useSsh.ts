@@ -1,4 +1,9 @@
-// src/hooks/useSsh.ts
+// ./src/hooks/useSsh.ts
+/**
+ * Owns SSH/SFTP connection state and remote filesystem actions for the desktop UI.
+ * Invokes the Tauri command layer and exposes stable callbacks plus progress/error state.
+ */
+
 import { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 
@@ -6,6 +11,8 @@ export function useSsh(addLog: (message: string, type?: "info" | "warn" | "error
   const [sshHost, setSshHost] = useState("");
   const [sshUser, setSshUser] = useState("root");
   const [sshPass, setSshPass] = useState("");
+  const [trustNewHost, setTrustNewHost] = useState(false);
+  const [allowUnrestrictedRemotePaths, setAllowUnrestrictedRemotePaths] = useState(false);
   const [isSshConnected, setIsSshConnected] = useState(false);
   const [remoteRoot, setRemoteRoot] = useState("/");
   const [remotePath, setRemotePath] = useState("/atmosphere/config/system_settings.ini");
@@ -13,7 +20,14 @@ export function useSsh(addLog: (message: string, type?: "info" | "warn" | "error
 
   const connectSsh = async () => {
     try {
-      await invoke("ssh_connect", { host: sshHost, user: sshUser, password: sshPass });
+      await invoke("ssh_connect", {
+        host: sshHost,
+        user: sshUser,
+        password: sshPass,
+        remoteRoot,
+        trustNewHost,
+        allowUnrestrictedRemotePaths,
+      });
       setIsSshConnected(true);
       addLog("SSH connected.", "success");
     } catch (error) {
@@ -46,6 +60,10 @@ export function useSsh(addLog: (message: string, type?: "info" | "warn" | "error
     setSshUser,
     sshPass,
     setSshPass,
+    trustNewHost,
+    setTrustNewHost,
+    allowUnrestrictedRemotePaths,
+    setAllowUnrestrictedRemotePaths,
     isSshConnected,
     setIsSshConnected,
     remoteRoot,

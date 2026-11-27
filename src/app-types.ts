@@ -1,14 +1,23 @@
+// ./src/app-types.ts
+/** Shared React view contracts and portable workspace data shapes. */
 import type { ComponentType } from "react";
 
 export type ThemeMode = "dark" | "light";
 export type LogType = "info" | "warn" | "error" | "success";
 export type ActiveTab =
+  | "mygames"
+  | "addgames"
+  | "updategames"
+  | "makeroom"
+  | "cardhealth"
+  | "backups"
   | "dashboard"
   | "updates"
   | "sources"
   | "config"
   | "firmware"
   | "apps"
+  | "catalog"
   | "remote"
   | "utilities"
   | "settings"
@@ -120,8 +129,18 @@ export interface SourceRecord {
   install_priority?: number;
   blacklist?: string[];
   payload_info?: PayloadInfo;
+  /** Ordered globs choosing the main release asset (e.g. Hekate's Nyx zip). */
+  asset_pattern?: string[];
+  /** Extra release assets installed alongside the main one (e.g. Atmosphere's fusee.bin). */
+  extra_assets?: string[];
+  /** SD-relative files/folders the package owns; saved to <id>.bak-<time> and purged before install. */
+  clean_paths?: string[];
+  /** Sysmodule title ids this package installs under atmosphere/contents. */
+  title_ids?: string[];
   prerelease?: boolean;
   repo_url?: string;
+  category?: string;
+  description?: string;
   _installed?: boolean;
   _installed_version?: string;
 }

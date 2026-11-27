@@ -1,0 +1,9 @@
+# Keep source scripts usable on every host, independent of core.autocrlf.
+* text=auto
+*.sh text eol=lf
+*.mjs text eol=lf
+*.rs text eol=lf
+*.toml text eol=lf
+*.lock text eol=lf
+*.json text eol=lf
+*.yml text eol=lf

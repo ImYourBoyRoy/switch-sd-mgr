@@ -1,0 +1,101 @@
+// ./src/components/kit/Dialogs.tsx
+/** Accessible modal pieces: focus trap hook, ConfirmDialog (typed-name for destructive actions) and the side Drawer. */
+import { useEffect, useId, useRef, useState } from "react";
+import type { ReactNode, RefObject } from "react";
+import { X } from "lucide-react";
+import { t } from "../../i18n";
+
+const FOCUSABLE = 'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+/** Traps Tab inside `ref`, closes on Escape, and returns focus to the opener on unmount. */
+export function useFocusTrap(ref: RefObject<HTMLElement | null>, onClose: () => void, initial?: RefObject<HTMLElement | null>) {
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
+  useEffect(() => {
+    const node = ref.current;
+    if (!node) return;
+    const opener = document.activeElement as HTMLElement | null;
+    (initial?.current ?? node.querySelector<HTMLElement>(FOCUSABLE) ?? node).focus();
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.stopPropagation();
+        closeRef.current();
+        return;
+      }
+      if (event.key !== "Tab") return;
+      const items = Array.from(node.querySelectorAll<HTMLElement>(FOCUSABLE));
+      if (items.length === 0) return;
+      const first = items[0];
+      const last = items[items.length - 1];
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+    node.addEventListener("keydown", onKey);
+    return () => {
+      node.removeEventListener("keydown", onKey);
+      opener?.focus?.();
+    };
+  }, [ref, initial]);
+}
+
+export interface ConfirmDialogProps {
+  title: string;
+  body: string;
+  confirmLabel: string;
+  cancelLabel?: string;
+  /** Destructive: the confirm button needs the exact name typed first and is never the default focus. */
+  requireText?: string;
+  onConfirm: () => void;
+  onCancel: () => void;
+}
+
+export function ConfirmDialog({ title, body, confirmLabel, cancelLabel, requireText, onConfirm, onCancel }: ConfirmDialogProps) {
+  const ref = useRef<HTMLDivElement>(null);
+  const safeRef = useRef<HTMLButtonElement>(null);
+  const [typed, setTyped] = useState("");
+  const titleId = useId();
+  useFocusTrap(ref, onCancel, safeRef);
+  const ready = requireText === undefined || typed.trim().toLowerCase() === requireText.trim().toLowerCase();
+  return (
+    <div className="kit-dialog-overlay">
+      <div className="kit-dialog" role="alertdialog" aria-modal="true" aria-labelledby={titleId} ref={ref}>
+        <h2 id={titleId}>{title}</h2>
+        <p>{body}</p>
+        {requireText !== undefined ? (
+          <label>
+            {t("remove.type")}
+            <input value={typed} onChange={(e) => setTyped(e.target.value)} placeholder={requireText} autoComplete="off" spellCheck={false} />
+          </label>
+        ) : null}
+        <div className="kit-dialog-actions">
+          <button type="button" className="btn-primary" ref={safeRef} onClick={onCancel}>
+            {cancelLabel ?? t("remove.keep")}
+          </button>
+          <button type="button" className={requireText !== undefined ? "btn-danger" : "btn-secondary"} disabled={!ready} onClick={onConfirm}>
+            {confirmLabel}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function Drawer({ label, onClose, children }: { label: string; onClose: () => void; children: ReactNode }) {
+  const ref = useRef<HTMLElement>(null);
+  useFocusTrap(ref, onClose);
+  return (
+    <div className="drawer-overlay" role="presentation" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <aside className="drawer" role="dialog" aria-modal="true" aria-label={label} ref={ref}>
+        <button type="button" className="btn-ghost drawer-close" onClick={onClose} aria-label={t("drawer.close")}>
+          <X size={18} aria-hidden="true" />
+        </button>
+        {children}
+      </aside>
+    </div>
+  );
+}

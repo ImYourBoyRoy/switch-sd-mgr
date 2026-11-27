@@ -1,3 +1,5 @@
+// ./src/views/HelpView.tsx
+/** Help, safety guidance, and support information for CFW users. */
 import { Coffee, LifeBuoy, Settings } from "lucide-react";
 import { PageHeader } from "../components/ui";
 

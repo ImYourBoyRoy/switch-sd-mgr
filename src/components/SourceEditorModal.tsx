@@ -1,3 +1,5 @@
+// ./src/components/SourceEditorModal.tsx
+/** Modal editor for validating and saving one package source descriptor. */
 import { ExternalLink, Save } from "lucide-react";
 import type { Dispatch, SetStateAction } from "react";
 import type { SourceRecord } from "../app-types";
@@ -81,7 +83,6 @@ export function SourceEditorModal({
             >
               <option value="github_release">GitHub</option>
               <option value="codeberg_release">Codeberg</option>
-              <option value="tinfoil_scrape">Tinfoil scrape</option>
             </select>
           </div>
           <div className="source-editor-preview elevated-subcard">

@@ -1,0 +1,1555 @@
+// ./src-tauri/src/core/mcp.rs
+//! A Model Context Protocol server (stdio transport) over the console-content API.
+//! Operational Notes: `switch-sd-mgr mcp` reads one JSON-RPC 2.0 message per line from stdin and
+//! writes one per line to stdout (logs go to stderr only). It implements `initialize` (with version
+//! negotiation), `ping`, `tools/list` and `tools/call`, and `notifications/progress` for long
+//! calls when the client sends a progress token. Read-only tools are always listed; the mutating
+//! tools (`install_build`, `uninstall_build`, `apply_delta`, `export_nsp`) exist only with
+//! `--allow-write`, and each demands a `confirm` value that echoes the plan hash (or the delta id)
+//! the caller got from the read-only step. Path arguments must lie inside the allowed folders; a
+//! card is always named `card:LABEL`, never by device node. Errors of a tool are tool results with
+//! `isError: true`, not protocol errors. Hand-written: no dependency beyond serde_json.
+use super::api::{
+    self, ApiError, ApiResult, BuildOutput, ErrorCode, ExportOptions, InstallOptions, NoProgress,
+    PathPolicy, Progress, ProgressEvent, TargetSpec, UninstallOptions,
+};
+use serde_json::{Value, json};
+use std::io::{BufRead, Write};
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::sync::mpsc;
+
+/// Protocol revisions this server answers to, newest first.
+pub const SUPPORTED_VERSIONS: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
+
+#[derive(Debug, Clone)]
+pub struct McpOptions {
+    pub allow_write: bool,
+    /// Folders path arguments may point into (the delta folder is added when writing is allowed).
+    pub roots: Vec<PathBuf>,
+    pub main_label: String,
+    /// prod.keys used when a call does not pass `keys`.
+    pub default_keys: Option<String>,
+}
+
+impl Default for McpOptions {
+    fn default() -> Self {
+        Self {
+            allow_write: false,
+            roots: Vec::new(),
+            main_label: api::MAIN_CARD_LABEL.to_string(),
+            default_keys: None,
+        }
+    }
+}
+
+pub struct McpServer {
+    options: McpOptions,
+    policy: PathPolicy,
+    initialized: Mutex<bool>,
+}
+
+struct Tool {
+    name: &'static str,
+    title: &'static str,
+    description: &'static str,
+    schema: Value,
+    write: bool,
+}
+
+// JSON-RPC error codes.
+const PARSE_ERROR: i64 = -32700;
+const INVALID_REQUEST: i64 = -32600;
+const METHOD_NOT_FOUND: i64 = -32601;
+const INVALID_PARAMS: i64 = -32602;
+const NOT_INITIALIZED: i64 = -32002;
+
+fn target_props() -> serde_json::Map<String, Value> {
+    let mut m = serde_json::Map::new();
+    m.insert(
+        "image".into(),
+        json!({"type": "string", "description": "The emuMMC to work on: `card:LABEL` for an attached card (for example card:SWITCHTEST) or the path of an emuMMC image file inside an allowed folder. Device nodes are never accepted."}),
+    );
+    m.insert(
+        "keys".into(),
+        json!({"type": "string", "description": "Path of prod.keys (optional when the server was started with --keys or the keys are in ~/.switch/)."}),
+    );
+    m.insert(
+        "base_offset".into(),
+        json!({"type": "integer", "description": "Byte offset of the GPP (optional: resolved from emummc.ini for a card)."}),
+    );
+    m.insert(
+        "sd_root".into(),
+        json!({"type": "string", "description": "Mount point of the card's SD side (optional: found automatically for a card)."}),
+    );
+    m
+}
+
+fn schema(props: &[(&str, Value)], required: &[&str], with_target: bool) -> Value {
+    let mut properties = if with_target {
+        target_props()
+    } else {
+        serde_json::Map::new()
+    };
+    for (k, v) in props {
+        properties.insert((*k).to_string(), v.clone());
+    }
+    let mut required: Vec<Value> = required.iter().map(|r| json!(r)).collect();
+    if with_target {
+        required.insert(0, json!("image"));
+    }
+    json!({"type": "object", "properties": properties, "required": required, "additionalProperties": false})
+}
+
+fn s(desc: &str) -> Value {
+    json!({"type": "string", "description": desc})
+}
+fn b(desc: &str) -> Value {
+    json!({"type": "boolean", "description": desc})
+}
+fn n(desc: &str) -> Value {
+    json!({"type": "integer", "description": desc})
+}
+
+fn all_tools() -> Vec<Tool> {
+    let packages = json!({"type": "array", "items": {"type": "string"}, "minItems": 1,
+        "description": "Package files (.nsp, .xci, .nsz, .xcz) inside an allowed folder. What a file is (base, update, DLC) is read from its content meta, never from its name."});
+    let install_options = [
+        (
+            "reinstall",
+            b("Allow installing the same title and version again."),
+        ),
+        (
+            "allow_downgrade",
+            b("Allow installing a patch that is not newer than the installed one."),
+        ),
+        (
+            "keep_required_system_version",
+            b(
+                "Keep each package's required firmware in the database (default: zeroed, as on a real emuMMC).",
+            ),
+        ),
+        (
+            "to_sd",
+            b("Install to the SD card instead of the emuMMC's own storage."),
+        ),
+    ];
+    let mut install_props: Vec<(&str, Value)> = vec![("packages", packages.clone())];
+    install_props.extend(install_options.iter().cloned());
+    let uninstall_options = [
+        (
+            "keep_tickets",
+            b("Keep tickets in ES (default true, as the console does)."),
+        ),
+        (
+            "cascade",
+            b("Remove an application with its update and add-ons (default true)."),
+        ),
+        (
+            "unverified_ok",
+            b("Run steps no console lab has confirmed yet."),
+        ),
+    ];
+    let mut install_build_props = install_props.clone();
+    install_build_props.push((
+        "confirm",
+        s("The plan_hash returned by install_plan for exactly this request."),
+    ));
+    install_build_props.push(("delta_out", s("Delta file to write (inside an allowed folder); defaults to a new file in ~/switch-sd-backups/deltas.")));
+    let mut uninstall_props: Vec<(&str, Value)> = vec![(
+        "title_id",
+        s("16 hex digits: an application, update or add-on id."),
+    )];
+    uninstall_props.extend(uninstall_options.iter().cloned());
+    let mut uninstall_build_props = uninstall_props.clone();
+    uninstall_build_props.push((
+        "confirm",
+        s("The plan_hash returned by uninstall_plan for exactly this request."),
+    ));
+    uninstall_build_props.push((
+        "delta_out",
+        s("Delta file to write (inside an allowed folder)."),
+    ));
+    vec![
+        Tool {
+            name: "cards",
+            title: "List attached cards",
+            description: "Lists the USB cards attached now by label and role (main card, test card, RCM loader). Use the label in `card:LABEL`; device letters change between plugs.",
+            schema: schema(&[], &[], false),
+            write: false,
+        },
+        Tool {
+            name: "helper_status",
+            title: "Card-write helper status",
+            description: "Reports whether this platform can write cards and whether the root-owned, passwordless helper is installed (and the one-time setup command if not).",
+            schema: schema(&[], &[], false),
+            write: false,
+        },
+        Tool {
+            name: "installed_titles",
+            title: "List installed games",
+            description: "Lists every application installed in an emuMMC with its update, DLC, content, tickets and storage (emuMMC or SD card), decoded from the console's own system saves and cross-checked. Includes display data (name, publisher, icon) when available.",
+            schema: schema(
+                &[(
+                    "metadata",
+                    b("Read names and icons too (default true; false is much faster)."),
+                )],
+                &[],
+                true,
+            ),
+            write: false,
+        },
+        Tool {
+            name: "title_detail",
+            title: "Show one installed game",
+            description: "Details of one installed application: its records, content, tickets, and what removing it would do.",
+            schema: schema(
+                &[(
+                    "title_id",
+                    s("16 hex digits: the application, an update or an add-on id."),
+                )],
+                &["title_id"],
+                true,
+            ),
+            write: false,
+        },
+        Tool {
+            name: "install_plan",
+            title: "Plan an install",
+            description: "Read-only. Plans installing packages into the emuMMC (or its SD side): what is added, upgraded or skipped, content to copy, tickets, refusals and warnings. Returns a `plan_hash` that the build step requires as `confirm`.",
+            schema: schema(&install_props, &["packages"], true),
+            write: false,
+        },
+        Tool {
+            name: "uninstall_plan",
+            title: "Plan an uninstall",
+            description: "Read-only. Plans removing a game, update or DLC: records, content to delete, content kept because another title uses it, and which steps a console lab has confirmed. Returns a `plan_hash` for the build step.",
+            schema: schema(&uninstall_props, &["title_id"], true),
+            write: false,
+        },
+        Tool {
+            name: "package_inspect",
+            title: "Inspect a package",
+            description: "Reads an NSP, XCI, NSZ or XCZ header: its titles (type from the content meta), versions, required firmware, tickets and content, without extracting anything.",
+            schema: schema(
+                &[
+                    ("path", s("Package file inside an allowed folder.")),
+                    ("keys", s("prod.keys (optional).")),
+                    ("deep", b("Also read every NCA header.")),
+                ],
+                &["path"],
+                false,
+            ),
+            write: false,
+        },
+        Tool {
+            name: "delta_info",
+            title: "Summarize a delta file",
+            description: "Read-only summary of a delta file: what it installs, the ranges and bytes it touches per partition, the card it was built for, and its `delta_id`.",
+            schema: schema(
+                &[("path", s("Delta file inside an allowed folder."))],
+                &["path"],
+                false,
+            ),
+            write: false,
+        },
+        Tool {
+            name: "delta_verify",
+            title: "Check a delta against a card",
+            description: "Read-only: does the card still hold exactly the bytes the delta was computed from (ready), or the delta's new bytes (already applied)?",
+            schema: schema(
+                &[
+                    ("path", s("Delta file inside an allowed folder.")),
+                    ("image", s("`card:LABEL` of the card to check.")),
+                ],
+                &["path", "image"],
+                false,
+            ),
+            write: false,
+        },
+        Tool {
+            name: "sd_ls",
+            title: "List the SD side of a card",
+            description: "Lists the encrypted saves and content on the card's SD side (headers validated), or with `verify` hashes that many content files against their content ids.",
+            schema: schema(
+                &[(
+                    "verify",
+                    n("Hash this many content files against their ids."),
+                )],
+                &[],
+                true,
+            ),
+            write: false,
+        },
+        Tool {
+            name: "library_scan",
+            title: "Scan the package library",
+            description: "Scans the configured library sources (folders and share mount points) into the cached index: headers only, unchanged packages are reused. Every enabled source must lie inside an allowed folder. What a package holds is read from its content meta, never from its file name.",
+            schema: schema(
+                &[
+                    (
+                        "config",
+                        s(
+                            "library.json path (optional; default ~/.config/switch-sd-mgr/library.json).",
+                        ),
+                    ),
+                    ("keys", s("prod.keys (optional).")),
+                    ("rescan", b("Read every package again.")),
+                    ("limit", n("Stop after this many packages.")),
+                ],
+                &[],
+                false,
+            ),
+            write: false,
+        },
+        Tool {
+            name: "library_plan",
+            title: "Plan updates, DLC and installs from the library",
+            description: "Read-only. Compares the cached library index with the installed games of an emuMMC and proposes installs, updates and DLC as an ordered queue (storage: nand, sd or auto). Install the queue's packages with install_plan and install_build.",
+            schema: schema(
+                &[
+                    ("config", s("library.json path (optional).")),
+                    (
+                        "only",
+                        json!({"type": "array", "items": {"type": "string"}, "description": "Only these application ids (16 hex digits)."}),
+                    ),
+                    (
+                        "exclude",
+                        json!({"type": "array", "items": {"type": "string"}, "description": "Skip these application ids."}),
+                    ),
+                    ("include_dlc", b("Include DLC that is not installed.")),
+                    (
+                        "include_installs",
+                        b("Include base games that are not installed."),
+                    ),
+                    ("no_updates", b("Leave out updates.")),
+                    ("storage", s("nand, sd or auto (default).")),
+                ],
+                &[],
+                true,
+            ),
+            write: false,
+        },
+        Tool {
+            name: "install_build",
+            title: "Build an install (writes a delta file)",
+            description: "WRITES a delta file (and, for an SD install, the SD content files on the card's mounted SD side); never a block device. Re-plans, requires `confirm` equal to the current plan_hash, then builds. Apply the delta afterwards with apply_delta.",
+            schema: schema(&install_build_props, &["packages", "confirm"], true),
+            write: true,
+        },
+        Tool {
+            name: "uninstall_build",
+            title: "Build an uninstall (writes a delta file)",
+            description: "WRITES a delta file; never a block device. Re-plans, requires `confirm` equal to the current plan_hash, then builds.",
+            schema: schema(&uninstall_build_props, &["title_id", "confirm"], true),
+            write: true,
+        },
+        Tool {
+            name: "apply_delta",
+            title: "Apply a delta to a card",
+            description: "WRITES THE CARD through the root-owned passwordless helper (Linux only, never the main card). Needs `confirm` equal to the delta's delta_id from delta_info, and the card must still match the delta. An undo file is saved first.",
+            schema: schema(
+                &[
+                    ("path", s("Delta file inside an allowed folder.")),
+                    ("confirm", s("The delta_id returned by delta_info.")),
+                    ("undo_out", s("Undo file path (optional).")),
+                ],
+                &["path", "confirm"],
+                false,
+            ),
+            write: true,
+        },
+        Tool {
+            name: "export_nsp",
+            title: "Export an installed game as NSP",
+            description: "WRITES NSP files into a new folder: rebuilds base, update and DLC with tickets and certificates from the emuMMC (and SD side), hash-checking every NCA. `confirm` must be the application's 16-digit title id.",
+            schema: schema(
+                &[
+                    ("title_id", s("The application id to export.")),
+                    ("out_dir", s("New folder inside an allowed folder.")),
+                    (
+                        "records",
+                        s("`all`, or a comma list of base, update, dlc, dlc:ID."),
+                    ),
+                    ("combine", b("One NSP instead of one per title.")),
+                    (
+                        "confirm",
+                        s("The application's title id, again, to confirm."),
+                    ),
+                ],
+                &["title_id", "out_dir", "confirm"],
+                true,
+            ),
+            write: true,
+        },
+    ]
+}
+
+// ---------------------------------------------------------------------------------------------
+// Argument validation
+
+/// Checks `args` against the small JSON Schema subset the tools use (object with typed properties,
+/// required keys, no unknown keys).
+pub fn validate_args(schema: &Value, args: &Value) -> Result<(), String> {
+    let obj = args.as_object().ok_or("arguments must be an object")?;
+    let props = schema["properties"]
+        .as_object()
+        .ok_or("schema has no properties")?;
+    for key in schema["required"].as_array().into_iter().flatten() {
+        let key = key.as_str().unwrap_or("");
+        if !obj.contains_key(key) {
+            return Err(format!("missing required argument `{key}`"));
+        }
+    }
+    for (key, value) in obj {
+        let Some(def) = props.get(key) else {
+            return Err(format!("unknown argument `{key}`"));
+        };
+        let ok = match def["type"].as_str() {
+            Some("string") => value.is_string(),
+            Some("boolean") => value.is_boolean(),
+            Some("integer") => value.is_i64() || value.is_u64(),
+            Some("array") => value.as_array().is_some_and(|items| {
+                items.iter().all(|i| match def["items"]["type"].as_str() {
+                    Some("string") => i.is_string(),
+                    _ => true,
+                }) && items.len() >= def["minItems"].as_u64().unwrap_or(0) as usize
+            }),
+            _ => true,
+        };
+        if !ok {
+            return Err(format!(
+                "argument `{key}` must be {}",
+                def["type"].as_str().unwrap_or("valid")
+            ));
+        }
+    }
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------------------------
+// Server
+
+fn rpc_error(id: &Value, code: i64, message: &str) -> String {
+    json!({"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": message}}).to_string()
+}
+
+fn rpc_result(id: &Value, result: Value) -> String {
+    json!({"jsonrpc": "2.0", "id": id, "result": result}).to_string()
+}
+
+struct ToolOutput {
+    text: String,
+    data: Value,
+}
+
+fn to_data<T: serde::Serialize>(value: &T) -> ApiResult<Value> {
+    serde_json::to_value(value).map_err(|e| ApiError::new(ErrorCode::Internal, e.to_string()))
+}
+
+impl McpServer {
+    pub fn new(mut options: McpOptions) -> Self {
+        if options.allow_write {
+            let dir = api::default_delta_dir();
+            let _ = std::fs::create_dir_all(&dir);
+            options.roots.push(dir);
+        }
+        let policy = PathPolicy::new(options.roots.clone());
+        Self {
+            options,
+            policy,
+            initialized: Mutex::new(false),
+        }
+    }
+
+    pub fn options(&self) -> &McpOptions {
+        &self.options
+    }
+
+    fn tools(&self) -> Vec<Tool> {
+        all_tools()
+            .into_iter()
+            .filter(|t| !t.write || self.options.allow_write)
+            .collect()
+    }
+
+    /// Reads messages from `input` until it ends and writes responses and notifications to `output`.
+    pub fn serve<R: BufRead, W: Write>(&self, input: R, output: &mut W) -> std::io::Result<()> {
+        for line in input.lines() {
+            let line = line?;
+            if line.trim().is_empty() {
+                continue;
+            }
+            let mut notify = |message: String| {
+                let _ = writeln!(output, "{message}");
+                let _ = output.flush();
+            };
+            if let Some(response) = self.handle_line_with(&line, &mut notify) {
+                writeln!(output, "{response}")?;
+                output.flush()?;
+            }
+        }
+        Ok(())
+    }
+
+    /// One message in, at most one response out (notifications get none).
+    pub fn handle_line(&self, line: &str) -> Option<String> {
+        self.handle_line_with(line, &mut |_| {})
+    }
+
+    pub fn handle_line_with(&self, line: &str, notify: &mut dyn FnMut(String)) -> Option<String> {
+        let message: Value = match serde_json::from_str(line) {
+            Ok(v) => v,
+            Err(e) => {
+                return Some(rpc_error(
+                    &Value::Null,
+                    PARSE_ERROR,
+                    &format!("parse error: {e}"),
+                ));
+            }
+        };
+        if message.is_array() {
+            return Some(rpc_error(
+                &Value::Null,
+                INVALID_REQUEST,
+                "batches are not supported",
+            ));
+        }
+        let id = message.get("id").cloned();
+        let Some(method) = message.get("method").and_then(Value::as_str) else {
+            // A response from the client to something we never asked: ignore it.
+            return id.and_then(|id| {
+                message
+                    .get("result")
+                    .or_else(|| message.get("error"))
+                    .is_none()
+                    .then(|| rpc_error(&id, INVALID_REQUEST, "missing method"))
+            });
+        };
+        if message.get("jsonrpc").and_then(Value::as_str) != Some("2.0") {
+            return Some(rpc_error(
+                &id.unwrap_or(Value::Null),
+                INVALID_REQUEST,
+                "jsonrpc must be \"2.0\"",
+            ));
+        }
+        let params = message.get("params").cloned().unwrap_or(Value::Null);
+        let Some(id) = id else {
+            // A notification: nothing to answer.
+            return None;
+        };
+        let reply = |result: Result<Value, (i64, String)>| -> String {
+            match result {
+                Ok(v) => rpc_result(&id, v),
+                Err((code, msg)) => rpc_error(&id, code, &msg),
+            }
+        };
+        Some(match method {
+            "initialize" => reply(self.initialize(&params)),
+            "ping" => reply(Ok(json!({}))),
+            "tools/list" => {
+                if !*self.initialized.lock().unwrap_or_else(|e| e.into_inner()) {
+                    reply(Err((NOT_INITIALIZED, "call initialize first".into())))
+                } else {
+                    reply(Ok(self.list_tools()))
+                }
+            }
+            "tools/call" => {
+                if !*self.initialized.lock().unwrap_or_else(|e| e.into_inner()) {
+                    reply(Err((NOT_INITIALIZED, "call initialize first".into())))
+                } else {
+                    reply(self.call_tool(&params, notify))
+                }
+            }
+            other => reply(Err((
+                METHOD_NOT_FOUND,
+                format!("method not found: {other}"),
+            ))),
+        })
+    }
+
+    fn initialize(&self, params: &Value) -> Result<Value, (i64, String)> {
+        let requested = params["protocolVersion"].as_str().unwrap_or("");
+        let version = if SUPPORTED_VERSIONS.contains(&requested) {
+            requested
+        } else {
+            SUPPORTED_VERSIONS[1]
+        };
+        *self.initialized.lock().unwrap_or_else(|e| e.into_inner()) = true;
+        let mode = if self.options.allow_write {
+            "Write tools are enabled: build and apply steps need the confirm value from the matching plan or delta_info call."
+        } else {
+            "Read-only: write tools are disabled (start the server with --allow-write to enable them)."
+        };
+        Ok(json!({
+            "protocolVersion": version,
+            "capabilities": {"tools": {"listChanged": false}},
+            "serverInfo": {"name": "switch-sd-mgr", "title": "Switch SD Manager", "version": env!("CARGO_PKG_VERSION")},
+            "instructions": format!("Manage games and firmware on a Switch emuMMC and SD card. Address cards as card:LABEL. {mode} Never apply a delta the user has not approved; show the plan first."),
+        }))
+    }
+
+    fn list_tools(&self) -> Value {
+        let tools: Vec<Value> = self
+            .tools()
+            .into_iter()
+            .map(|t| {
+                json!({
+                    "name": t.name,
+                    "title": t.title,
+                    "description": t.description,
+                    "inputSchema": t.schema,
+                    "annotations": {
+                        "readOnlyHint": !t.write,
+                        "destructiveHint": t.write,
+                        "idempotentHint": !t.write,
+                        "openWorldHint": false,
+                    },
+                })
+            })
+            .collect();
+        json!({ "tools": tools })
+    }
+
+    fn call_tool(
+        &self,
+        params: &Value,
+        notify: &mut dyn FnMut(String),
+    ) -> Result<Value, (i64, String)> {
+        let name = params["name"]
+            .as_str()
+            .ok_or((INVALID_PARAMS, "tools/call needs a tool name".to_string()))?;
+        let tools = self.tools();
+        let tool = tools.iter().find(|t| t.name == name).ok_or_else(|| {
+            let hint = if all_tools().iter().any(|t| t.name == name) {
+                " (write tools are disabled: start the server with --allow-write)"
+            } else {
+                ""
+            };
+            (INVALID_PARAMS, format!("unknown tool: {name}{hint}"))
+        })?;
+        let args = params
+            .get("arguments")
+            .cloned()
+            .unwrap_or_else(|| json!({}));
+        let token = params["_meta"]["progressToken"].clone();
+        let outcome = match validate_args(&tool.schema, &args) {
+            Err(message) => Err(ApiError::invalid(message)),
+            Ok(()) => self.run_tool_with_progress(tool.name, &args, &token, notify),
+        };
+        Ok(match outcome {
+            Ok(out) => json!({
+                "content": [{"type": "text", "text": out.text}],
+                "structuredContent": out.data,
+                "isError": false,
+            }),
+            Err(error) => {
+                let text = match &error.hint {
+                    Some(h) => format!("{:?}: {} ({h})", error.code, error.message),
+                    None => format!("{:?}: {}", error.code, error.message),
+                };
+                json!({
+                    "content": [{"type": "text", "text": text}],
+                    "structuredContent": {"error": error},
+                    "isError": true,
+                })
+            }
+        })
+    }
+
+    /// Runs a tool; with a progress token the work happens on a helper thread so that progress
+    /// notifications can be written while it runs.
+    fn run_tool_with_progress(
+        &self,
+        name: &str,
+        args: &Value,
+        token: &Value,
+        notify: &mut dyn FnMut(String),
+    ) -> ApiResult<ToolOutput> {
+        if token.is_null() {
+            return self.run_tool(name, args, &NoProgress);
+        }
+        struct Channel(Mutex<mpsc::Sender<ProgressEvent>>);
+        impl Progress for Channel {
+            fn report(&self, event: &ProgressEvent) {
+                let _ = self
+                    .0
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .send(event.clone());
+            }
+        }
+        let (tx, rx) = mpsc::channel();
+        let channel = Channel(Mutex::new(tx));
+        std::thread::scope(|scope| {
+            let handle = scope.spawn(|| {
+                let result = self.run_tool(name, args, &channel);
+                drop(channel);
+                result
+            });
+            let mut step = 0u64;
+            while let Ok(event) = rx.recv() {
+                step += 1;
+                notify(
+                    json!({"jsonrpc": "2.0", "method": "notifications/progress", "params": {
+                        "progressToken": token, "progress": step,
+                        "message": format!("{}: {}", event.stage, event.message)}})
+                    .to_string(),
+                );
+            }
+            handle
+                .join()
+                .unwrap_or_else(|_| Err(ApiError::new(ErrorCode::Internal, "the tool panicked")))
+        })
+    }
+
+    // ----- path and target helpers -----
+
+    fn check_path(&self, text: &str) -> ApiResult<PathBuf> {
+        self.policy.check(Path::new(text))
+    }
+
+    fn target_spec(&self, args: &Value) -> ApiResult<TargetSpec> {
+        let image = args["image"].as_str().unwrap_or("").to_string();
+        if !image.starts_with("card:") {
+            // An image file path must be inside an allowed folder; device nodes never are.
+            self.check_path(&image)?;
+        }
+        let keys = match args["keys"].as_str() {
+            Some(k) => Some(self.check_path(k)?.display().to_string()),
+            None => self.options.default_keys.clone(),
+        };
+        let sd_root = match args["sd_root"].as_str() {
+            Some(p) if p != "auto" => Some(self.check_path(p)?.display().to_string()),
+            other => other.map(str::to_string),
+        };
+        Ok(TargetSpec {
+            image,
+            base_offset: args["base_offset"].as_u64(),
+            keys,
+            sd_root,
+        })
+    }
+
+    fn target(&self, args: &Value) -> ApiResult<api::Target> {
+        api::resolve_target(&self.target_spec(args)?, &self.options.main_label)
+    }
+
+    fn keys_path(&self, args: &Value) -> ApiResult<PathBuf> {
+        match args["keys"].as_str() {
+            Some(k) => self.check_path(k),
+            None => self
+                .options
+                .default_keys
+                .as_ref()
+                .map(PathBuf::from)
+                .ok_or_else(|| {
+                    ApiError::new(ErrorCode::NotFound, "prod.keys was not given")
+                        .hint("pass keys or start the server with --keys")
+                }),
+        }
+    }
+
+    fn packages(&self, args: &Value) -> ApiResult<Vec<PathBuf>> {
+        args["packages"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .map(|p| self.check_path(p))
+            .collect()
+    }
+
+    fn install_options(args: &Value) -> InstallOptions {
+        InstallOptions {
+            reinstall: args["reinstall"].as_bool().unwrap_or(false),
+            allow_downgrade: args["allow_downgrade"].as_bool().unwrap_or(false),
+            keep_required_system_version: args["keep_required_system_version"]
+                .as_bool()
+                .unwrap_or(false),
+            to_sd: args["to_sd"].as_bool().unwrap_or(false),
+        }
+    }
+
+    fn uninstall_options(args: &Value) -> UninstallOptions {
+        UninstallOptions {
+            keep_tickets: args["keep_tickets"].as_bool().unwrap_or(true),
+            cascade: args["cascade"].as_bool().unwrap_or(true),
+            unverified_ok: args["unverified_ok"].as_bool().unwrap_or(false),
+        }
+    }
+
+    /// The delta file a build writes: the caller's (inside the allowed folders) or a new one in the
+    /// default delta folder.
+    fn delta_out(&self, args: &Value) -> ApiResult<BuildOutput> {
+        let path = match args["delta_out"].as_str() {
+            Some(p) => Some(self.check_path(p)?.display().to_string()),
+            None => {
+                // The default folder is always allowed when writing is enabled.
+                self.check_path(
+                    &api::default_delta_dir()
+                        .join("x.delta")
+                        .display()
+                        .to_string(),
+                )?;
+                None
+            }
+        };
+        Ok(BuildOutput {
+            delta_out: path,
+            ..Default::default()
+        })
+    }
+
+    fn run_tool(&self, name: &str, args: &Value, progress: &dyn Progress) -> ApiResult<ToolOutput> {
+        match name {
+            "cards" => {
+                let cards = api::list_cards(&self.options.main_label)?;
+                let text = if cards.is_empty() {
+                    "No USB cards attached.".to_string()
+                } else {
+                    cards
+                        .iter()
+                        .map(|c| {
+                            let labels: Vec<String> = c
+                                .partitions
+                                .iter()
+                                .filter_map(|p| p.label.clone())
+                                .collect();
+                            format!("{} {} [{}]", c.device, c.role, labels.join(", "))
+                        })
+                        .collect::<Vec<_>>()
+                        .join("\n")
+                };
+                Ok(ToolOutput {
+                    text,
+                    data: json!({ "cards": to_data(&cards)? }),
+                })
+            }
+            "helper_status" => {
+                let status = api::helper_status();
+                let text = format!(
+                    "platform supported: {}, helper installed: {}, passwordless: {:?}. Setup: {}",
+                    status.platform_supported,
+                    status.helper_installed,
+                    status.passwordless,
+                    status.setup_command
+                );
+                Ok(ToolOutput {
+                    text,
+                    data: to_data(&status)?,
+                })
+            }
+            "installed_titles" => {
+                let view = api::installed_titles_with(
+                    &self.target(args)?,
+                    progress,
+                    args["metadata"].as_bool().unwrap_or(true),
+                )?;
+                let text = format!(
+                    "{} application(s), {} ticket(s), firmware {}",
+                    view.inventory.apps.len(),
+                    view.inventory.ticket_count,
+                    view.firmware.as_deref().unwrap_or("unknown")
+                );
+                Ok(ToolOutput {
+                    text,
+                    data: to_data(&view)?,
+                })
+            }
+            "title_detail" => {
+                let detail = api::title_detail(
+                    &self.target(args)?,
+                    args["title_id"].as_str().unwrap_or(""),
+                    progress,
+                )?;
+                let text = format!(
+                    "{}: {} record(s)",
+                    detail.app.application_id,
+                    detail.app.records.len()
+                );
+                Ok(ToolOutput {
+                    text,
+                    data: to_data(&detail)?,
+                })
+            }
+            "install_plan" => {
+                let view = api::install_plan(
+                    &self.target(args)?,
+                    &self.packages(args)?,
+                    &Self::install_options(args),
+                    progress,
+                )?;
+                let text = format!(
+                    "{} ({} package(s), {} MiB to copy). plan_hash {}",
+                    if view.installable {
+                        "installable"
+                    } else {
+                        "not installable"
+                    },
+                    view.packages.len(),
+                    view.bytes_to_copy >> 20,
+                    view.plan_hash
+                );
+                Ok(ToolOutput {
+                    text,
+                    data: to_data(&view)?,
+                })
+            }
+            "uninstall_plan" => {
+                let view = api::uninstall_plan(
+                    &self.target(args)?,
+                    args["title_id"].as_str().unwrap_or(""),
+                    &Self::uninstall_options(args),
+                    progress,
+                )?;
+                let text = format!(
+                    "removes {} record(s){}. plan_hash {}",
+                    view.plan.removes.len(),
+                    if view.plan.refusals.is_empty() {
+                        ""
+                    } else {
+                        ", refused"
+                    },
+                    view.plan_hash
+                );
+                Ok(ToolOutput {
+                    text,
+                    data: to_data(&view)?,
+                })
+            }
+            "package_inspect" => {
+                let path = self.check_path(args["path"].as_str().unwrap_or(""))?;
+                let keys = match args["keys"].as_str() {
+                    Some(k) => Some(self.check_path(k)?),
+                    None => self.options.default_keys.as_ref().map(PathBuf::from),
+                };
+                let report = api::package_inspect(
+                    &path,
+                    keys.as_deref(),
+                    args["deep"].as_bool().unwrap_or(false),
+                )?;
+                let text = format!(
+                    "{} ({}), {} title(s)",
+                    report.path,
+                    report.shape,
+                    report.metas.len()
+                );
+                Ok(ToolOutput {
+                    text,
+                    data: to_data(&report)?,
+                })
+            }
+            "delta_info" => {
+                let info = api::delta_info(&self.check_path(args["path"].as_str().unwrap_or(""))?)?;
+                let text = format!(
+                    "{} range(s), {} byte(s) for {}; delta_id {}",
+                    info.ranges,
+                    info.bytes,
+                    info.label.as_deref().unwrap_or("an image file"),
+                    info.delta_id
+                );
+                Ok(ToolOutput {
+                    text,
+                    data: to_data(&info)?,
+                })
+            }
+            "delta_verify" => {
+                let path = self.check_path(args["path"].as_str().unwrap_or(""))?;
+                let image = args["image"].as_str().unwrap_or("");
+                if !image.starts_with("card:") {
+                    return Err(ApiError::invalid("image must be card:LABEL"));
+                }
+                let view = api::delta_verify(
+                    &path,
+                    &TargetSpec {
+                        image: image.into(),
+                        ..Default::default()
+                    },
+                )?;
+                let text = format!(
+                    "ready to apply: {}, already applied: {}",
+                    view.ready_to_apply, view.already_applied
+                );
+                Ok(ToolOutput {
+                    text,
+                    data: to_data(&view)?,
+                })
+            }
+            "sd_ls" => {
+                let value = api::sd_ls(
+                    &self.target(args)?,
+                    args["verify"].as_u64().map(|v| v as usize),
+                )?;
+                Ok(ToolOutput {
+                    text: "SD side listed".into(),
+                    data: value,
+                })
+            }
+            "library_scan" => {
+                let config_path = match args["config"].as_str() {
+                    Some(p) => Some(self.check_path(p)?),
+                    None => None,
+                };
+                let config = api::library_config(config_path.as_deref())?;
+                for source in config.sources.iter().filter(|s| s.enabled) {
+                    self.policy.check(&source.path).map_err(|e| {
+                        ApiError::new(
+                            e.code,
+                            format!("library source `{}`: {}", source.label, e.message),
+                        )
+                    })?;
+                }
+                let keys = self.keys_path(args)?;
+                let request = api::LibraryScanRequest {
+                    rescan: args["rescan"].as_bool().unwrap_or(false),
+                    limit: args["limit"].as_u64().map(|v| v as usize),
+                };
+                let report = api::library_scan(&config, &keys, &request, progress)?;
+                let text = format!(
+                    "{} package(s): {} inspected, {} reused, {} failed",
+                    report.packages, report.inspected, report.reused, report.failed
+                );
+                Ok(ToolOutput {
+                    text,
+                    data: to_data(&report)?,
+                })
+            }
+            "library_plan" => {
+                let config_path = match args["config"].as_str() {
+                    Some(p) => Some(self.check_path(p)?),
+                    None => None,
+                };
+                let config = api::library_config(config_path.as_deref())?;
+                let strings = |key: &str| -> Vec<String> {
+                    args[key]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(Value::as_str)
+                        .map(str::to_string)
+                        .collect()
+                };
+                let request = api::LibraryPlanRequest {
+                    only: strings("only"),
+                    exclude: strings("exclude"),
+                    pin: Default::default(),
+                    include_dlc: args["include_dlc"].as_bool().unwrap_or(false),
+                    include_installs: args["include_installs"].as_bool().unwrap_or(false),
+                    no_updates: args["no_updates"].as_bool().unwrap_or(false),
+                    storage: args["storage"].as_str().map(str::to_string),
+                };
+                let view = api::library_plan(&self.target(args)?, &config, &request, progress)?;
+                let text = format!(
+                    "{} install(s), {} update(s), {} DLC queued; plan_hash {}",
+                    view.plan.totals.installs,
+                    view.plan.totals.updates,
+                    view.plan.totals.dlc,
+                    view.plan_hash
+                );
+                Ok(ToolOutput {
+                    text,
+                    data: to_data(&view)?,
+                })
+            }
+            "install_build" => {
+                self.require_write()?;
+                let target = self.target(args)?;
+                let out = self.delta_out(args)?;
+                let result = api::install_build(
+                    &target,
+                    &self.packages(args)?,
+                    &Self::install_options(args),
+                    &out,
+                    args["confirm"].as_str().unwrap_or(""),
+                    progress,
+                )?;
+                let text = match &result.delta {
+                    Some(d) => format!(
+                        "delta written: {} ({} range(s)); delta_id {}",
+                        d.path, d.ranges, d.delta_id
+                    ),
+                    None => "image written".to_string(),
+                };
+                Ok(ToolOutput {
+                    text,
+                    data: to_data(&result)?,
+                })
+            }
+            "uninstall_build" => {
+                self.require_write()?;
+                let target = self.target(args)?;
+                let out = self.delta_out(args)?;
+                let result = api::uninstall_build(
+                    &target,
+                    args["title_id"].as_str().unwrap_or(""),
+                    &Self::uninstall_options(args),
+                    &out,
+                    args["confirm"].as_str().unwrap_or(""),
+                    progress,
+                )?;
+                let text = match &result.delta {
+                    Some(d) => format!(
+                        "delta written: {} ({} range(s)); delta_id {}",
+                        d.path, d.ranges, d.delta_id
+                    ),
+                    None => "image written".to_string(),
+                };
+                Ok(ToolOutput {
+                    text,
+                    data: to_data(&result)?,
+                })
+            }
+            "apply_delta" => {
+                self.require_write()?;
+                let path = self.check_path(args["path"].as_str().unwrap_or(""))?;
+                let undo = match args["undo_out"].as_str() {
+                    Some(u) => Some(self.check_path(u)?),
+                    None => None,
+                };
+                let result = api::apply_delta(
+                    &path,
+                    args["confirm"].as_str().unwrap_or(""),
+                    undo.as_deref(),
+                    progress,
+                )?;
+                let text = format!(
+                    "applied: {}; undo file: {}",
+                    result.applied,
+                    result.undo_file.as_deref().unwrap_or("-")
+                );
+                Ok(ToolOutput {
+                    text,
+                    data: to_data(&result)?,
+                })
+            }
+            "export_nsp" => {
+                self.require_write()?;
+                let title = args["title_id"].as_str().unwrap_or("");
+                let want = api::parse_title_id(title)?;
+                if args["confirm"]
+                    .as_str()
+                    .and_then(|c| api::parse_title_id(c).ok())
+                    != Some(want)
+                {
+                    return Err(ApiError::new(
+                        ErrorCode::ConfirmationRequired,
+                        "confirm must repeat the application's title id",
+                    )
+                    .hint("pass the 16-digit title id as confirm"));
+                }
+                let out_dir = self.check_path(args["out_dir"].as_str().unwrap_or(""))?;
+                let options = ExportOptions {
+                    records: args["records"].as_str().map(str::to_string),
+                    combine: args["combine"].as_bool().unwrap_or(false),
+                    allow_hash_mismatch: false,
+                };
+                let packages =
+                    api::export_nsp(&self.target(args)?, title, &out_dir, &options, progress)?;
+                let text = format!(
+                    "{} NSP file(s) written to {}",
+                    packages.len(),
+                    out_dir.display()
+                );
+                Ok(ToolOutput {
+                    text,
+                    data: json!({ "packages": to_data(&packages)? }),
+                })
+            }
+            other => Err(ApiError::invalid(format!("unknown tool {other}"))),
+        }
+    }
+
+    fn require_write(&self) -> ApiResult<()> {
+        if self.options.allow_write {
+            Ok(())
+        } else {
+            Err(ApiError::refused(
+                "write tools are disabled: start the server with --allow-write",
+            ))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn server(allow_write: bool, roots: Vec<PathBuf>) -> McpServer {
+        McpServer::new(McpOptions {
+            allow_write,
+            roots,
+            ..Default::default()
+        })
+    }
+
+    fn rpc(server: &McpServer, message: Value) -> Value {
+        serde_json::from_str(
+            &server
+                .handle_line(&message.to_string())
+                .expect("a response"),
+        )
+        .unwrap()
+    }
+
+    fn init(server: &McpServer) -> Value {
+        let r = rpc(
+            server,
+            json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+                "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t", "version": "1"}}}),
+        );
+        assert!(
+            server
+                .handle_line(
+                    &json!({"jsonrpc": "2.0", "method": "notifications/initialized"}).to_string()
+                )
+                .is_none()
+        );
+        r
+    }
+
+    fn call(server: &McpServer, name: &str, args: Value) -> Value {
+        rpc(
+            server,
+            json!({"jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": {"name": name, "arguments": args}}),
+        )
+    }
+
+    #[test]
+    fn initialize_negotiates_the_version_and_declares_only_tools() {
+        let s = server(false, vec![]);
+        let r = init(&s);
+        assert_eq!(r["result"]["protocolVersion"], "2025-06-18");
+        assert_eq!(r["result"]["serverInfo"]["name"], "switch-sd-mgr");
+        assert!(r["result"]["capabilities"]["tools"].is_object());
+        assert!(r["result"]["capabilities"].get("resources").is_none());
+        // An unknown revision gets the newest one this server speaks that it can offer.
+        let s2 = server(false, vec![]);
+        let r2 = rpc(
+            &s2,
+            json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "1999-01-01"}}),
+        );
+        assert!(SUPPORTED_VERSIONS.contains(&r2["result"]["protocolVersion"].as_str().unwrap()));
+        let s3 = server(false, vec![]);
+        let r3 = rpc(
+            &s3,
+            json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2024-11-05"}}),
+        );
+        assert_eq!(r3["result"]["protocolVersion"], "2024-11-05");
+    }
+
+    #[test]
+    fn tools_need_initialize_first_and_ping_always_works() {
+        let s = server(false, vec![]);
+        let early = rpc(
+            &s,
+            json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}),
+        );
+        assert_eq!(early["error"]["code"], NOT_INITIALIZED);
+        let ping = rpc(&s, json!({"jsonrpc": "2.0", "id": 3, "method": "ping"}));
+        assert_eq!(ping["result"], json!({}));
+    }
+
+    #[test]
+    fn protocol_errors_use_the_json_rpc_codes() {
+        let s = server(false, vec![]);
+        init(&s);
+        let bad: Value = serde_json::from_str(&s.handle_line("{not json").unwrap()).unwrap();
+        assert_eq!(bad["error"]["code"], PARSE_ERROR);
+        assert_eq!(bad["id"], Value::Null);
+        let unknown = rpc(
+            &s,
+            json!({"jsonrpc": "2.0", "id": 4, "method": "resources/list"}),
+        );
+        assert_eq!(unknown["error"]["code"], METHOD_NOT_FOUND);
+        let batch: Value = serde_json::from_str(&s.handle_line("[]").unwrap()).unwrap();
+        assert_eq!(batch["error"]["code"], INVALID_REQUEST);
+        let wrong = rpc(&s, json!({"jsonrpc": "1.0", "id": 5, "method": "ping"}));
+        assert_eq!(wrong["error"]["code"], INVALID_REQUEST);
+        let tool = rpc(
+            &s,
+            json!({"jsonrpc": "2.0", "id": 6, "method": "tools/call", "params": {"name": "nope"}}),
+        );
+        assert_eq!(tool["error"]["code"], INVALID_PARAMS);
+        // The same id comes back, numbers and strings alike.
+        let r = rpc(&s, json!({"jsonrpc": "2.0", "id": "abc", "method": "ping"}));
+        assert_eq!(r["id"], "abc");
+    }
+
+    #[test]
+    fn read_only_servers_list_no_write_tools_and_refuse_to_call_them() {
+        let s = server(false, vec![]);
+        init(&s);
+        let list = rpc(
+            &s,
+            json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}),
+        );
+        let names: Vec<&str> = list["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t["name"].as_str().unwrap())
+            .collect();
+        for read in [
+            "cards",
+            "installed_titles",
+            "install_plan",
+            "uninstall_plan",
+            "delta_info",
+            "delta_verify",
+            "sd_ls",
+            "package_inspect",
+            "title_detail",
+            "helper_status",
+        ] {
+            assert!(names.contains(&read), "{read} is missing");
+        }
+        for write in [
+            "install_build",
+            "uninstall_build",
+            "apply_delta",
+            "export_nsp",
+        ] {
+            assert!(
+                !names.contains(&write),
+                "{write} must not be listed without --allow-write"
+            );
+            let r = call(&s, write, json!({}));
+            assert_eq!(r["error"]["code"], INVALID_PARAMS);
+            assert!(
+                r["error"]["message"]
+                    .as_str()
+                    .unwrap()
+                    .contains("--allow-write")
+            );
+        }
+    }
+
+    #[test]
+    fn write_servers_list_the_write_tools_marked_destructive() {
+        let s = server(true, vec![]);
+        init(&s);
+        let list = rpc(
+            &s,
+            json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}),
+        );
+        let tools = list["result"]["tools"].as_array().unwrap();
+        let build = tools.iter().find(|t| t["name"] == "install_build").unwrap();
+        assert_eq!(build["annotations"]["destructiveHint"], true);
+        assert_eq!(build["annotations"]["readOnlyHint"], false);
+        let plan = tools.iter().find(|t| t["name"] == "install_plan").unwrap();
+        assert_eq!(plan["annotations"]["readOnlyHint"], true);
+    }
+
+    #[test]
+    fn every_tool_schema_is_a_well_formed_object_schema() {
+        for tool in all_tools() {
+            let s = &tool.schema;
+            assert_eq!(s["type"], "object", "{}", tool.name);
+            assert_eq!(s["additionalProperties"], false, "{}", tool.name);
+            let props = s["properties"].as_object().unwrap();
+            for req in s["required"].as_array().unwrap() {
+                assert!(
+                    props.contains_key(req.as_str().unwrap()),
+                    "{}: required {req} is not a property",
+                    tool.name
+                );
+            }
+            for (key, def) in props {
+                assert!(def["type"].is_string(), "{}.{key} needs a type", tool.name);
+                assert!(
+                    !def["description"].as_str().unwrap_or("").is_empty(),
+                    "{}.{key} needs a description",
+                    tool.name
+                );
+            }
+            assert!(!tool.description.is_empty() && !tool.title.is_empty());
+        }
+        let names: Vec<&str> = all_tools().iter().map(|t| t.name).collect();
+        let mut sorted = names.clone();
+        sorted.sort();
+        sorted.dedup();
+        assert_eq!(sorted.len(), names.len(), "tool names are unique");
+    }
+
+    #[test]
+    fn invalid_arguments_are_tool_errors_not_protocol_errors() {
+        let s = server(false, vec![]);
+        init(&s);
+        let missing = call(&s, "title_detail", json!({"image": "card:X"}));
+        assert_eq!(missing["result"]["isError"], true);
+        assert!(
+            missing["result"]["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .contains("title_id")
+        );
+        assert_eq!(
+            missing["result"]["structuredContent"]["error"]["code"],
+            "invalid_argument"
+        );
+        let unknown = call(&s, "cards", json!({"surprise": 1}));
+        assert_eq!(unknown["result"]["isError"], true);
+        let wrong = call(&s, "sd_ls", json!({"image": "card:X", "verify": "ten"}));
+        assert_eq!(wrong["result"]["isError"], true);
+    }
+
+    #[test]
+    fn paths_outside_the_allowed_folders_and_device_nodes_are_refused() {
+        let base = std::env::temp_dir().join(format!("switch-sd-mgr-mcp-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let allowed = base.join("ok");
+        std::fs::create_dir_all(&allowed).unwrap();
+        std::fs::write(base.join("secret.nsp"), b"x").unwrap();
+        std::fs::write(allowed.join("a.nsp"), b"x").unwrap();
+        let s = server(false, vec![allowed.clone()]);
+        init(&s);
+        let outside = call(
+            &s,
+            "package_inspect",
+            json!({"path": base.join("secret.nsp").display().to_string()}),
+        );
+        assert_eq!(
+            outside["result"]["structuredContent"]["error"]["code"],
+            "path_not_allowed"
+        );
+        let device = call(&s, "installed_titles", json!({"image": "/dev/sda"}));
+        assert_eq!(
+            device["result"]["structuredContent"]["error"]["code"],
+            "path_not_allowed"
+        );
+        let traversal = call(
+            &s,
+            "package_inspect",
+            json!({"path": allowed.join("../secret.nsp").display().to_string()}),
+        );
+        assert_eq!(
+            traversal["result"]["structuredContent"]["error"]["code"],
+            "path_not_allowed"
+        );
+        // An allowed (here: unreadable, not a package) file gets past the policy and fails later.
+        let inside = call(
+            &s,
+            "package_inspect",
+            json!({"path": allowed.join("a.nsp").display().to_string()}),
+        );
+        assert_ne!(
+            inside["result"]["structuredContent"]["error"]["code"],
+            "path_not_allowed"
+        );
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn write_tools_demand_a_confirmation_before_touching_anything() {
+        let s = server(true, vec![]);
+        init(&s);
+        // apply_delta: a wrong confirm is refused before any file is read (the path check comes first,
+        // so use a path inside the default delta folder that does not exist: not found, not applied).
+        let r = call(
+            &s,
+            "export_nsp",
+            json!({"image": "card:X", "title_id": "01005d100807a000", "out_dir": api::default_delta_dir().join("never").display().to_string(), "confirm": "nope"}),
+        );
+        assert_eq!(
+            r["result"]["structuredContent"]["error"]["code"],
+            "confirmation_required"
+        );
+        let r = call(
+            &s,
+            "export_nsp",
+            json!({"image": "card:X", "title_id": "01005d100807a000", "out_dir": api::default_delta_dir().join("never").display().to_string(), "confirm": "01005d100807a001"}),
+        );
+        assert_eq!(
+            r["result"]["structuredContent"]["error"]["code"],
+            "confirmation_required"
+        );
+        // A mutating call without `confirm` fails schema validation.
+        let r = call(
+            &s,
+            "install_build",
+            json!({"image": "card:X", "packages": ["/x.nsp"]}),
+        );
+        assert_eq!(r["result"]["isError"], true);
+        assert!(
+            r["result"]["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .contains("confirm")
+        );
+    }
+
+    #[test]
+    fn serve_reads_lines_writes_lines_and_skips_notifications() {
+        let s = server(false, vec![]);
+        let input = [
+            json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}}).to_string(),
+            json!({"jsonrpc": "2.0", "method": "notifications/initialized"}).to_string(),
+            String::new(),
+            json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}).to_string(),
+        ]
+        .join("\n");
+        let mut out = Vec::new();
+        s.serve(std::io::Cursor::new(input), &mut out).unwrap();
+        let lines: Vec<&str> = std::str::from_utf8(&out).unwrap().lines().collect();
+        assert_eq!(
+            lines.len(),
+            2,
+            "two requests, two responses, the notification gets none"
+        );
+        for line in &lines {
+            assert!(!line.contains('\n'));
+            let v: Value = serde_json::from_str(line).unwrap();
+            assert_eq!(v["jsonrpc"], "2.0");
+        }
+    }
+
+    #[test]
+    fn the_validator_checks_types_required_keys_and_unknown_keys() {
+        let schema = json!({"type": "object", "properties": {
+            "a": {"type": "string"}, "n": {"type": "integer"}, "l": {"type": "array", "items": {"type": "string"}, "minItems": 1}},
+            "required": ["a"], "additionalProperties": false});
+        assert!(validate_args(&schema, &json!({"a": "x", "n": 3, "l": ["p"]})).is_ok());
+        assert!(
+            validate_args(&schema, &json!({}))
+                .unwrap_err()
+                .contains("missing")
+        );
+        assert!(
+            validate_args(&schema, &json!({"a": 1}))
+                .unwrap_err()
+                .contains("string")
+        );
+        assert!(
+            validate_args(&schema, &json!({"a": "x", "z": 1}))
+                .unwrap_err()
+                .contains("unknown")
+        );
+        assert!(validate_args(&schema, &json!({"a": "x", "l": []})).is_err());
+        assert!(validate_args(&schema, &json!("not an object")).is_err());
+    }
+
+    #[test]
+    fn a_progress_token_gets_progress_notifications_before_the_result() {
+        // `package_inspect` reports no stages, so use a tool that does: sd_ls without an SD root
+        // fails fast but installed_titles reports a stage before failing on the missing image.
+        let s = server(false, vec![]);
+        init(&s);
+        let mut notes = Vec::new();
+        let line = json!({"jsonrpc": "2.0", "id": 9, "method": "tools/call", "params": {
+            "name": "installed_titles", "arguments": {"image": "card:NOSUCHCARD"},
+            "_meta": {"progressToken": "tok"}}})
+        .to_string();
+        let response = s.handle_line_with(&line, &mut |m| notes.push(m)).unwrap();
+        let v: Value = serde_json::from_str(&response).unwrap();
+        assert_eq!(v["id"], 9);
+        // The card does not exist, so the call fails at target resolution (before any stage):
+        // no notification is required, and none may carry a different token.
+        for note in &notes {
+            let n: Value = serde_json::from_str(note).unwrap();
+            assert_eq!(n["method"], "notifications/progress");
+            assert_eq!(n["params"]["progressToken"], "tok");
+        }
+        assert_eq!(v["result"]["isError"], true);
+    }
+}

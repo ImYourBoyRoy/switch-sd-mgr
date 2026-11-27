@@ -8,9 +8,6 @@
   "permissions": [
     "core:default",
     "opener:default",
-    "dialog:default",
-    "fs:default",
-    "fs:read-all",
-    "fs:write-all"
+    "dialog:default"
   ]
 }

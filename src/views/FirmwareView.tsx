@@ -1,16 +1,24 @@
+// ./src/views/FirmwareView.tsx
+/**
+ * Firmware catalog, compatibility checks, download controls, and Daybreak
+ * guidance for the active Switch SD target. Downloads are validated again by
+ * the Rust backend before any firmware file is written.
+ */
 import { useState, useEffect } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { 
-  Download, 
-  AlertTriangle, 
-  CheckCircle, 
-  Cpu, 
-  BookOpen, 
-  Info, 
-  ChevronRight
+import {
+  Download,
+  AlertTriangle,
+  CheckCircle,
+  Cpu,
+  BookOpen,
+  Info,
+  ChevronRight,
+  ShieldAlert
 } from "lucide-react";
 import { PageHeader } from "../components/ui";
+import type { SourceRecord } from "../app-types";
 
 interface ProgressPayload {
   stage: string;
@@ -23,85 +31,175 @@ interface ProgressPayload {
 interface FirmwareVersion {
   version: string;
   url: string;
-  minAtmosphere: string;
+  minAtmosphere?: string;
+  minHekate?: string;
   releaseDate: string;
   description: string;
 }
 
+interface GithubReleaseAsset {
+  name: string;
+  browser_download_url: string;
+}
+
+interface GithubRelease {
+  tag_name: string;
+  published_at?: string | null;
+  body?: string | null;
+  draft?: boolean;
+  prerelease?: boolean;
+  assets?: GithubReleaseAsset[];
+}
+
+function isGithubRelease(value: unknown): value is GithubRelease {
+  if (!value || typeof value !== "object") return false;
+  const release = value as Partial<GithubRelease>;
+  return (
+    typeof release.tag_name === "string" &&
+    (release.published_at === undefined || release.published_at === null || typeof release.published_at === "string") &&
+    (release.body === undefined || release.body === null || typeof release.body === "string") &&
+    (release.draft === undefined || typeof release.draft === "boolean") &&
+    (release.prerelease === undefined || typeof release.prerelease === "boolean") &&
+    (!release.assets || (Array.isArray(release.assets) && release.assets.every(
+      (asset) => asset && typeof asset.name === "string" && typeof asset.browser_download_url === "string",
+    )))
+  );
+}
+
 const DEFAULT_FIRMWARES: FirmwareVersion[] = [
+  {
+    version: "22.5.0",
+    url: "https://archive.org/download/nintendo-switch-global-firmwares/Firmware%2022.5.0.zip",
+    releaseDate: "2026-06-16",
+    description: "Community catalog fallback entry. Review current Atmosphere, Hekate, and Daybreak notes before installation."
+  },
   {
     version: "22.1.0",
     url: "https://archive.org/download/nintendo-switch-global-firmwares/Firmware%2022.1.0.zip",
-    minAtmosphere: "1.11.1",
     releaseDate: "2026-04-06",
-    description: "Latest core firmware. Adds handheld mode boost support and general system stability enhancements."
+    description: "Community catalog fallback entry. Review current Atmosphere, Hekate, and Daybreak notes before installation."
   },
   {
     version: "22.0.0",
     url: "https://archive.org/download/nintendo-switch-global-firmwares/Firmware%2022.0.0.zip",
-    minAtmosphere: "1.11.0",
     releaseDate: "2026-03-09",
-    description: "Initial system update for Switch 2 system integration and standard platform stability."
+    description: "Community catalog fallback entry. Review current Atmosphere, Hekate, and Daybreak notes before installation."
   },
   {
     version: "21.0.0",
     url: "https://archive.org/download/nintendo-switch-global-firmwares/Firmware%2021.0.0.zip",
-    minAtmosphere: "1.10.0",
     releaseDate: "2025-10-14",
-    description: "Major core OS update with structural enhancements and improved Homebrew sandbox stability."
+    description: "Community catalog fallback entry. Review current Atmosphere, Hekate, and Daybreak notes before installation."
   },
   {
     version: "20.0.0",
     url: "https://archive.org/download/nintendo-switch-global-firmwares/Firmware%2020.0.0.zip",
-    minAtmosphere: "1.9.0",
     releaseDate: "2025-04-30",
-    description: "Supports local GameShare & Virtual Game Cards with Switch 2 systems."
+    description: "Community catalog fallback entry. Review current Atmosphere, Hekate, and Daybreak notes before installation."
   },
   {
     version: "19.0.1",
     url: "https://archive.org/download/nintendo-switch-global-firmwares/Firmware%2019.0.1.zip",
-    minAtmosphere: "1.8.0",
     releaseDate: "2024-10-22",
-    description: "System stability improvements and compatibility adjustments."
+    description: "Community catalog fallback entry. Review current Atmosphere, Hekate, and Daybreak notes before installation."
   },
   {
     version: "18.1.0",
     url: "https://archive.org/download/nintendo-switch-global-firmwares/Firmware%2018.1.0.zip",
-    minAtmosphere: "1.7.1",
     releaseDate: "2024-06-10",
-    description: "Community-standard system firmware compatible with 1.7.x custom setups."
+    description: "Community catalog fallback entry. Review current Atmosphere, Hekate, and Daybreak notes before installation."
   }
 ];
+
+function parseFirmwareVersion(raw: string): [number, number, number] | null {
+  const match = /^v?(\d+)\.(\d+)\.(\d+)$/.exec(raw.trim());
+  if (!match) return null;
+  return [Number(match[1]), Number(match[2]), Number(match[3])];
+}
+
+function compareFirmwareVersions(left: string, right: string): number {
+  const leftParts = parseFirmwareVersion(left);
+  const rightParts = parseFirmwareVersion(right);
+  if (!leftParts || !rightParts) return left.localeCompare(right);
+  for (let index = 0; index < leftParts.length; index += 1) {
+    if (leftParts[index] !== rightParts[index]) {
+      return leftParts[index] - rightParts[index];
+    }
+  }
+  return 0;
+}
+
+function isSafeGithubRepo(repo: string): boolean {
+  return /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo.trim());
+}
 
 interface FirmwareViewProps {
   openSettings: () => void;
   openUpdates: () => void;
   sdRoot: string;
+  allSources: SourceRecord[];
 }
 
-export function FirmwareView({ openSettings, openUpdates, sdRoot }: FirmwareViewProps) {
+export function FirmwareView({ openSettings, openUpdates, sdRoot, allSources }: FirmwareViewProps) {
   const [atmosphereVersion, setAtmosphereVersion] = useState<string | null>(null);
+  const [hekateVersion, setHekateVersion] = useState<string | null>(null);
   const [firmwares, setFirmwares] = useState<FirmwareVersion[]>(DEFAULT_FIRMWARES);
   const [selectedFirmware, setSelectedFirmware] = useState<FirmwareVersion>(DEFAULT_FIRMWARES[0]);
   const [useCustomUrl, setUseCustomUrl] = useState(false);
 
   useEffect(() => {
+    const controller = new AbortController();
     const fetchLatestMetadata = async () => {
+      // Find the repository from sources if configured, fallback to THZoria/NX_Firmware
+      const firmwareSource = allSources.find(s => s.id === "firmware");
+      const repo = firmwareSource?.source?.repo || "THZoria/NX_Firmware";
+      if (!isSafeGithubRepo(repo)) return;
+
       try {
-        const response = await fetch("https://raw.githubusercontent.com/imyourboyroy/switch-sd-mgr-metadata/main/firmware_versions.json");
+        const response = await fetch(`https://api.github.com/repos/${repo}/releases?per_page=100`, {
+          signal: controller.signal,
+          headers: { Accept: "application/vnd.github+json" },
+        });
         if (response.ok) {
-          const data = await response.json() as FirmwareVersion[];
-          if (Array.isArray(data) && data.length > 0 && data[0].version) {
-            setFirmwares(data);
-            setSelectedFirmware(data[0]);
+          const releases = await response.json() as unknown;
+          const parsed = (Array.isArray(releases) ? releases : [])
+            .filter(isGithubRelease)
+            .filter((release) => !release.draft)
+            .filter((release) => !release.prerelease)
+            .map((rel) => {
+            const asset = rel.assets?.find((candidate) => candidate.name.toLowerCase().endsWith(".zip"));
+            const releaseDate = rel.published_at ? rel.published_at.substring(0, 10) : "";
+            const parts = parseFirmwareVersion(rel.tag_name);
+            if (!parts) return null;
+            const version = parts.join(".");
+            const description = rel.body
+              ? rel.body.replace(/\s+/g, " ").trim().slice(0, 160)
+              : `Nintendo Switch system firmware package ${version}.`;
+
+            return {
+              version,
+              url: asset?.browser_download_url || "",
+              releaseDate,
+              description: description.length === 160 ? `${description}...` : description,
+            };
+          }).filter((firmware): firmware is FirmwareVersion => Boolean(firmware?.url));
+
+          const unique = Array.from(new Map(parsed.map((firmware) => [firmware.version, firmware])).values())
+            .sort((left, right) => compareFirmwareVersions(right.version, left.version));
+
+          if (unique.length > 0) {
+            setFirmwares(unique);
+            setSelectedFirmware(unique[0]);
           }
         }
-      } catch {
+      } catch (error) {
+        if (error instanceof DOMException && error.name === "AbortError") return;
         // Fall back silently to default offline catalog if offline
       }
     };
     void fetchLatestMetadata();
-  }, []);
+    return () => controller.abort();
+  }, [allSources]);
 
   const [customUrl, setCustomUrl] = useState("");
   const [isDownloading, setIsDownloading] = useState(false);
@@ -120,13 +218,23 @@ export function FirmwareView({ openSettings, openUpdates, sdRoot }: FirmwareView
     }
   };
 
+  const checkHekate = async () => {
+    try {
+      const version = await invoke<string | null>("cmd_get_hekate_version");
+      setHekateVersion(version);
+    } catch {
+      setHekateVersion(null);
+    }
+  };
+
   useEffect(() => {
     void checkAtmosphere();
+    void checkHekate();
   }, [sdRoot]);
 
   useEffect(() => {
     let unlisten: (() => void) | undefined;
-    
+
     if (isDownloading) {
       listen<ProgressPayload>("sd-updater://progress", (event) => {
         if (event.payload.stage === "firmware") {
@@ -143,16 +251,17 @@ export function FirmwareView({ openSettings, openUpdates, sdRoot }: FirmwareView
     };
   }, [isDownloading]);
 
-  // Compatibility checking logic
-  const checkCompatibility = () => {
+  // Dynamic compatibility helpers
+  const getAtmosphereCompatibility = () => {
     if (!atmosphereVersion) return { status: "unknown", message: "No active Atmosphere custom firmware detected." };
-    if (atmosphereVersion === "detected") return { status: "warning", message: "Atmosphere folder detected, but exact version is untracked." };
+    if (!selectedFirmware.minAtmosphere) {
+      return { status: "warning", message: "No verified Atmosphere minimum is published for this catalog entry; review the current Atmosphere release notes before proceeding." };
+    }
+    if (atmosphereVersion === "detected") return { status: "warning", message: "Atmosphere detected (version untracked). Review the current Atmosphere release notes before proceeding." };
 
-    // Clean versions for comparison (strip leading 'v')
     const cleanAts = atmosphereVersion.replace(/^v/, "");
     const cleanMin = selectedFirmware.minAtmosphere;
 
-    // Split semver chunks
     const atsParts = cleanAts.split(".").map(Number);
     const minParts = cleanMin.split(".").map(Number);
 
@@ -160,20 +269,46 @@ export function FirmwareView({ openSettings, openUpdates, sdRoot }: FirmwareView
       const a = atsParts[i] || 0;
       const m = minParts[i] || 0;
       if (a > m) return { status: "safe", message: `Compatible! Active Atmosphere (${atmosphereVersion}) is safe.` };
-      if (a < m) return { status: "unsafe", message: `Incompatible! Selected Firmware requires Atmosphere v${selectedFirmware.minAtmosphere} or newer.` };
+      if (a < m) return { status: "unsafe", message: `Incompatible! Atmosphere ${atmosphereVersion} is outdated (requires v${selectedFirmware.minAtmosphere}+).` };
     }
-
     return { status: "safe", message: `Compatible! Active Atmosphere (${atmosphereVersion}) is safe.` };
   };
 
-  const compatibility = checkCompatibility();
+  const getHekateCompatibility = () => {
+    if (!hekateVersion) return { status: "unknown", message: "No active Hekate bootloader detected." };
+    if (!selectedFirmware.minHekate) {
+      return { status: "warning", message: "No verified Hekate minimum is published for this catalog entry; review the current Hekate release notes before proceeding." };
+    }
+    if (hekateVersion === "detected") return { status: "warning", message: "Hekate detected (version untracked). Review the current Hekate release notes before proceeding." };
+
+    const cleanHek = hekateVersion.replace(/^v/, "");
+    const cleanMin = selectedFirmware.minHekate;
+
+    const hekParts = cleanHek.split(".").map(Number);
+    const minParts = cleanMin.split(".").map(Number);
+
+    for (let i = 0; i < 3; i++) {
+      const h = hekParts[i] || 0;
+      const m = minParts[i] || 0;
+      if (h > m) return { status: "safe", message: `Compatible! Active Hekate (${hekateVersion}) is safe.` };
+      if (h < m) return { status: "unsafe", message: `Incompatible! Hekate ${hekateVersion} is outdated (requires v${selectedFirmware.minHekate}+).` };
+    }
+    return { status: "safe", message: `Compatible! Active Hekate (${hekateVersion}) is safe.` };
+  };
+
+  const atsCompat = getAtmosphereCompatibility();
+  const hekCompat = getHekateCompatibility();
+
+  const isSafe = atsCompat.status === "safe" && hekCompat.status === "safe";
+  const isUnsafe = atsCompat.status === "unsafe" || hekCompat.status === "unsafe";
+  const isWarning = !isUnsafe && (atsCompat.status === "warning" || hekCompat.status === "warning");
 
   const handleDownload = async () => {
     setIsDownloading(true);
     setDownloadSuccess(null);
     setDownloadError(null);
     setDownloadProgress("Preparing download target...");
-    
+
     const urlToUse = useCustomUrl ? customUrl.trim() : selectedFirmware.url;
     if (!urlToUse) {
       setDownloadError("Please provide a valid download URL.");
@@ -189,6 +324,7 @@ export function FirmwareView({ openSettings, openUpdates, sdRoot }: FirmwareView
       setDownloadSuccess(result);
       setCompletedSteps({}); // Reset steps helper
       void checkAtmosphere(); // Refresh Atmosphere status
+      void checkHekate(); // Refresh Hekate status
     } catch (err) {
       setDownloadError(String(err));
     } finally {
@@ -234,7 +370,7 @@ export function FirmwareView({ openSettings, openUpdates, sdRoot }: FirmwareView
     <section className="view fade-in">
       <PageHeader
         title="Firmware Downloader"
-        subtitle="Manage and download official Nintendo Switch system firmwares offline for safe installation via Daybreak."
+        subtitle="Download firmware packages for offline installation via Daybreak. The console and Daybreak remain the final compatibility checks."
       />
 
       <div className="panel-grid dashboard-grid">
@@ -249,12 +385,18 @@ export function FirmwareView({ openSettings, openUpdates, sdRoot }: FirmwareView
 
           <div style={{ display: "flex", flexDirection: "column", gap: "1rem", marginTop: "1rem" }}>
             <div className="settings-field">
-              <label>Target Firmware Version</label>
-              <select 
-                value={selectedFirmware.version} 
+              <label htmlFor="firmware-version">Target Firmware Version</label>
+              <select
+                id="firmware-version"
+                value={useCustomUrl ? "custom" : selectedFirmware.version}
                 onChange={(e) => {
-                  const selected = firmwares.find(f => f.version === e.target.value);
-                  if (selected) setSelectedFirmware(selected);
+                  if (e.target.value === "custom") {
+                    setUseCustomUrl(true);
+                  } else {
+                    setUseCustomUrl(false);
+                    const selected = firmwares.find(f => f.version === e.target.value);
+                    if (selected) setSelectedFirmware(selected);
+                  }
                 }}
                 disabled={isDownloading}
                 className="input-field"
@@ -265,26 +407,15 @@ export function FirmwareView({ openSettings, openUpdates, sdRoot }: FirmwareView
                     Firmware {f.version} ({f.releaseDate})
                   </option>
                 ))}
+                <option value="custom">Custom Mirror ZIP URL...</option>
               </select>
             </div>
 
-            <div className="settings-checkbox-row">
-              <label className="checkbox-container">
-                <input 
-                  type="checkbox"
-                  checked={useCustomUrl}
-                  onChange={(e) => setUseCustomUrl(e.target.checked)}
-                  disabled={isDownloading}
-                />
-                <span className="checkmark" />
-                <span style={{ marginLeft: "0.5rem" }}>Use custom download mirror URL</span>
-              </label>
-            </div>
-
             {useCustomUrl && (
-              <div className="settings-field fade-in">
-                <label>Direct ZIP Download URL</label>
-                <input 
+              <div className="settings-field fade-in" style={{ marginTop: "0.25rem" }}>
+                <label htmlFor="firmware-custom-url">Direct ZIP Download URL</label>
+                <input
+                  id="firmware-custom-url"
                   type="text"
                   placeholder="https://example.com/firmware.zip"
                   value={customUrl}
@@ -313,84 +444,92 @@ export function FirmwareView({ openSettings, openUpdates, sdRoot }: FirmwareView
 
         {/* Safety Guard Panel */}
         <section className="panel elevated-card">
-          <div className="panel-header">
+          <div className="panel-header" style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
             <div>
-              <h3>2. Atmosphere Safety Guard</h3>
-              <small>Validates that the selected firmware is verified compatible with your active custom firmware.</small>
+              <h3>2. Environment Safety Guard</h3>
+              <small>Validates compatibility with installed custom firmware and bootloaders.</small>
+            </div>
+            <div style={{ flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "center" }}>
+              {isSafe && <CheckCircle size={22} style={{ color: "#2ecc71" }} />}
+              {isUnsafe && <ShieldAlert size={22} style={{ color: "#e74c3c" }} />}
+              {isWarning && <AlertTriangle size={22} style={{ color: "#f1c40f" }} />}
             </div>
           </div>
 
-          <div style={{ display: "flex", flexDirection: "column", gap: "1.25rem", marginTop: "1.25rem" }}>
-            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "0.75rem 1rem", background: "rgba(255, 255, 255, 0.02)", borderRadius: "8px", border: "1px solid rgba(255, 255, 255, 0.04)" }}>
-              <div style={{ display: "flex", gap: "0.75rem", alignItems: "center" }}>
-                <Cpu size={20} className="theme-color" />
-                <span style={{ fontWeight: 500 }}>Active Atmosphere:</span>
+          <div style={{ display: "flex", flexDirection: "column", gap: "1.2rem", marginTop: "1.25rem" }}>
+            {/* Atmosphere Row */}
+            <div style={{ display: "flex", flexDirection: "column", gap: "0.5rem" }}>
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "0.75rem 1rem", background: "rgba(255, 255, 255, 0.02)", borderRadius: "12px", border: "1px solid rgba(255, 255, 255, 0.04)" }}>
+                <div style={{ display: "flex", gap: "0.75rem", alignItems: "center" }}>
+                  <Cpu size={18} className="theme-color" />
+                  <span style={{ fontWeight: 500, fontSize: "0.9rem" }}>Active Atmosphere:</span>
+                </div>
+                <strong style={{ fontSize: "0.95rem" }} className={atsCompat.status === "unsafe" ? "error-color" : "theme-color"}>
+                  {atmosphereVersion === "detected" ? "Folder Detected" : (atmosphereVersion || "Not Installed / Missing")}
+                </strong>
               </div>
-              <strong className="theme-color">
-                {atmosphereVersion === "detected" ? "Folder Detected (Untracked)" : (atmosphereVersion || "Not Installed / Missing")}
-              </strong>
+
+              <div className={`compat-status-banner ${atsCompat.status}`} style={{
+                padding: "8px 12px",
+                borderRadius: "8px",
+                fontSize: "0.82rem",
+                display: "flex",
+                alignItems: "center",
+                gap: "8px",
+                background: atsCompat.status === "safe" ? "rgba(46, 204, 113, 0.06)" : atsCompat.status === "unsafe" ? "rgba(231, 76, 60, 0.06)" : "rgba(241, 196, 15, 0.06)",
+                border: "1px solid",
+                borderColor: atsCompat.status === "safe" ? "rgba(46, 204, 113, 0.2)" : atsCompat.status === "unsafe" ? "rgba(231, 76, 60, 0.2)" : "rgba(241, 196, 15, 0.2)",
+                color: atsCompat.status === "safe" ? "#2ecc71" : atsCompat.status === "unsafe" ? "#e74c3c" : "#f1c40f"
+              }}>
+                {atsCompat.status === "safe" ? <CheckCircle size={14} /> : <ShieldAlert size={14} />}
+                <span>{atsCompat.message}</span>
+              </div>
             </div>
 
-            {compatibility.status === "safe" && (
-              <div className="info-alert" style={{ background: "rgba(46, 204, 113, 0.08)", borderColor: "rgba(46, 204, 113, 0.2)", color: "#2ecc71" }}>
+            {/* Hekate Row */}
+            <div style={{ display: "flex", flexDirection: "column", gap: "0.5rem" }}>
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "0.75rem 1rem", background: "rgba(255, 255, 255, 0.02)", borderRadius: "12px", border: "1px solid rgba(255, 255, 255, 0.04)" }}>
                 <div style={{ display: "flex", gap: "0.75rem", alignItems: "center" }}>
-                  <CheckCircle size={20} style={{ flexShrink: 0 }} />
-                  <span style={{ fontSize: "0.9rem", fontWeight: 500 }}>{compatibility.message}</span>
+                  <Cpu size={18} className="theme-color" />
+                  <span style={{ fontWeight: 500, fontSize: "0.9rem" }}>Active Hekate:</span>
                 </div>
+                <strong style={{ fontSize: "0.95rem" }} className={hekCompat.status === "unsafe" ? "error-color" : "theme-color"}>
+                  {hekateVersion === "detected" ? "update.bin Detected" : (hekateVersion || "Not Installed / Missing")}
+                </strong>
               </div>
-            )}
 
-            {compatibility.status === "unsafe" && (
-              <div className="info-alert" style={{ background: "rgba(231, 76, 60, 0.08)", borderColor: "rgba(231, 76, 60, 0.2)", color: "#e74c3c" }}>
-                <div style={{ display: "flex", gap: "0.75rem", alignItems: "flex-start" }}>
-                  <AlertTriangle size={20} style={{ marginTop: "2px", flexShrink: 0 }} />
-                  <div>
-                    <span style={{ fontSize: "0.9rem", fontWeight: 600, display: "block" }}>{compatibility.message}</span>
-                    <small style={{ display: "block", marginTop: "0.25rem", opacity: 0.9 }}>
-                      Warning: Bootloader panic or a black-screen crash will occur if you upgrade firmware beyond your Atmosphere support limits.
-                    </small>
-                    <button className="btn-secondary compact-btn" onClick={openUpdates} style={{ marginTop: "0.75rem", borderColor: "rgba(231, 76, 60, 0.2)", color: "#e74c3c", background: "transparent" }}>
-                      Upgrade Atmosphere in Updates tab
-                    </button>
-                  </div>
-                </div>
+              <div className={`compat-status-banner ${hekCompat.status}`} style={{
+                padding: "8px 12px",
+                borderRadius: "8px",
+                fontSize: "0.82rem",
+                display: "flex",
+                alignItems: "center",
+                gap: "8px",
+                background: hekCompat.status === "safe" ? "rgba(46, 204, 113, 0.06)" : hekCompat.status === "unsafe" ? "rgba(231, 76, 60, 0.06)" : "rgba(241, 196, 15, 0.06)",
+                border: "1px solid",
+                borderColor: hekCompat.status === "safe" ? "rgba(46, 204, 113, 0.2)" : hekCompat.status === "unsafe" ? "rgba(231, 76, 60, 0.2)" : "rgba(241, 196, 15, 0.2)",
+                color: hekCompat.status === "safe" ? "#2ecc71" : hekCompat.status === "unsafe" ? "#e74c3c" : "#f1c40f"
+              }}>
+                {hekCompat.status === "safe" ? <CheckCircle size={14} /> : <ShieldAlert size={14} />}
+                <span>{hekCompat.message}</span>
               </div>
-            )}
-
-            {compatibility.status === "unknown" && (
-              <div className="info-alert" style={{ background: "rgba(241, 196, 15, 0.08)", borderColor: "rgba(241, 196, 15, 0.2)", color: "#f1c40f" }}>
-                <div style={{ display: "flex", gap: "0.75rem", alignItems: "flex-start" }}>
-                  <Info size={20} style={{ marginTop: "2px", flexShrink: 0 }} />
-                  <div>
-                    <span style={{ fontSize: "0.9rem", fontWeight: 500 }}>{compatibility.message}</span>
-                    <small style={{ display: "block", marginTop: "0.25rem", opacity: 0.9 }}>
-                      Make sure Atmosphere v{selectedFirmware.minAtmosphere} or newer is planned or present on your SD target before installation.
-                    </small>
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {compatibility.status === "warning" && (
-              <div className="info-alert" style={{ background: "rgba(241, 196, 15, 0.08)", borderColor: "rgba(241, 196, 15, 0.2)", color: "#f1c40f" }}>
-                <div style={{ display: "flex", gap: "0.75rem", alignItems: "flex-start" }}>
-                  <AlertTriangle size={20} style={{ marginTop: "2px", flexShrink: 0 }} />
-                  <div>
-                    <span style={{ fontSize: "0.9rem", fontWeight: 500 }}>{compatibility.message}</span>
-                    <small style={{ display: "block", marginTop: "0.25rem", opacity: 0.9 }}>
-                      An Atmosphere folder exists on the SD target but was not installed via this manager. Ensure it supports Firmware {selectedFirmware.version} (requires Atmosphere v{selectedFirmware.minAtmosphere}+).
-                    </small>
-                  </div>
-                </div>
-              </div>
-            )}
+            </div>
 
             {/* Action Box */}
             <div style={{ display: "flex", flexDirection: "column", gap: "0.75rem", marginTop: "0.5rem" }}>
-              <button 
-                className="btn-primary" 
-                onClick={handleDownload} 
-                disabled={isDownloading || (compatibility.status === "unsafe" && !useCustomUrl)}
+              {isUnsafe && (
+                <button
+                  className="btn-secondary"
+                  onClick={openUpdates}
+                  style={{ width: "100%", justifyContent: "center" }}
+                >
+                  Go to Updates Tab
+                </button>
+              )}
+              <button
+                className="btn-primary"
+                onClick={handleDownload}
+                disabled={isDownloading || (isUnsafe && !useCustomUrl)}
                 style={{ width: "100%", justifyContent: "center" }}
               >
                 <Download size={18} />
@@ -400,7 +539,7 @@ export function FirmwareView({ openSettings, openUpdates, sdRoot }: FirmwareView
               <div className="settings-field" style={{ margin: 0 }}>
                 <small className="help-text">
                   Downloads directly and extracts cleanly to <code style={{ color: "var(--theme-color-primary)" }}>{sdRoot ? `${sdRoot}/firmware/` : "SD/firmware/"}</code>.{" "}
-                  <button 
+                  <button
                     onClick={openSettings}
                     style={{ background: "none", border: "none", padding: 0, color: "var(--theme-color-primary)", textDecoration: "underline", cursor: "pointer", fontSize: "inherit" }}
                   >
@@ -472,9 +611,17 @@ export function FirmwareView({ openSettings, openUpdates, sdRoot }: FirmwareView
 
         <div className="walkthrough-grid" style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(300px, 1fr))", gap: "1rem", marginTop: "1.25rem" }}>
           {installationSteps.map((step, idx) => (
-            <div 
-              key={idx} 
+            <div
+              key={idx}
               onClick={() => toggleStep(idx)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter" || event.key === " ") {
+                  event.preventDefault();
+                  toggleStep(idx);
+                }
+              }}
+              role="button"
+              tabIndex={0}
               className={`step-card elevated-card ${completedSteps[idx] ? "completed" : ""}`}
               style={{
                 padding: "1rem",
@@ -486,10 +633,10 @@ export function FirmwareView({ openSettings, openUpdates, sdRoot }: FirmwareView
               }}
             >
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "0.5rem" }}>
-                <span style={{ 
-                  fontSize: "0.75rem", 
-                  fontWeight: "bold", 
-                  textTransform: "uppercase", 
+                <span style={{
+                  fontSize: "0.75rem",
+                  fontWeight: "bold",
+                  textTransform: "uppercase",
                   color: completedSteps[idx] ? "#2ecc71" : "var(--theme-color-primary)",
                   letterSpacing: "0.05em"
                 }}>

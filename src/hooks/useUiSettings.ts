@@ -1,4 +1,6 @@
 // src/hooks/useUiSettings.ts
+// ./src/hooks/useUiSettings.ts
+/** Owns persisted theme, walkthrough, payload, and backup preferences. */
 import { useState, useEffect } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type { UiSettings, ThemeMode } from "../app-types";

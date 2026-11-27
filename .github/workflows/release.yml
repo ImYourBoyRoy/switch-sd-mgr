@@ -1,70 +1,93 @@
 name: Build and Release
 
-# Triggers on any tag matching v* (e.g. v7.0.1)
+# Build all platform artifacts through the same portable workspace assembler used locally.
+# Release publishing is deliberately a single job so a partially completed matrix cannot
+# create a misleading release with only one platform attached.
 on:
   push:
     tags:
-      - 'v*'
+      - "v*"
 
-# Opt into Node.js 24 for all actions before the forced June 16 2026 deadline
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
 
 jobs:
-  release:
+  security:
+    name: Dependency security gate
+    runs-on: ubuntu-22.04
     permissions:
-      contents: write
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+      - name: Setup Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.100.0
+      - name: Install dependencies
+        run: npm ci
+      - name: Audit dependencies
+        run: |
+          npm run security:npm
+          cargo install cargo-audit --version 0.22.2 --locked
+          npm run security:cargo
+      - name: Check release metadata
+        run: |
+          node scripts/check-release-metadata.mjs
+          node scripts/public-configs.mjs
+          node --test scripts/tests/*.test.mjs
+
+  build:
+    needs: security
+    permissions:
+      contents: read
     strategy:
       fail-fast: false
       matrix:
         include:
-          # Windows x64 → produces: NSIS .exe installer (plus our manual portable ZIP)
           - platform: windows-latest
             target: x86_64-pc-windows-msvc
             rust_targets: x86_64-pc-windows-msvc
-            bundles: nsis
-
-          # macOS Universal Binary → produces: .dmg (runs on Intel + Apple Silicon)
-          # Note: 'universal-apple-darwin' is a Tauri pseudo-target. Rustup needs
-          # the two real targets installed; Tauri's CLI lipo-merges the outputs.
+            artifact_name: windows
+            archive_name: Switch-SD-Manager_Windows_Portable.zip
           - platform: macos-latest
             target: universal-apple-darwin
             rust_targets: aarch64-apple-darwin,x86_64-apple-darwin
-            bundles: dmg
-
-          # Linux x64 → produces: .AppImage + .deb
+            artifact_name: macos
+            archive_name: Switch-SD-Manager_macOS_Portable.tar.gz
           - platform: ubuntu-22.04
             target: x86_64-unknown-linux-gnu
             rust_targets: x86_64-unknown-linux-gnu
-            bundles: deb,appimage
+            artifact_name: linux
+            archive_name: Switch-SD-Manager_Linux_Portable.tar.gz
 
     runs-on: ${{ matrix.platform }}
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
-          node-version: 24
-          cache: 'npm'
+          node-version: 26
+          cache: npm
 
       - name: Install Linux system dependencies
         if: matrix.platform == 'ubuntu-22.04'
         run: |
           sudo apt-get update
-          sudo apt-get install -y \
-            libgtk-3-dev \
-            libwebkit2gtk-4.1-dev \
-            libappindicator3-dev \
-            librsvg2-dev \
-            patchelf
+          sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
 
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable
         with:
-          # Install the actual rustup targets (not Tauri pseudo-targets)
+          toolchain: 1.100.0
           targets: ${{ matrix.rust_targets }}
 
       - name: Cache Rust build artifacts
@@ -75,53 +98,70 @@ jobs:
       - name: Install Node dependencies
         run: npm ci
 
-      - name: Build and publish release
-        uses: tauri-apps/tauri-action@v0
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        with:
-          tagName: ${{ github.ref_name }}
-          releaseName: "Switch SD Manager ${{ github.ref_name }}"
-          releaseBody: |
-            ## Switch SD Manager ${{ github.ref_name }}
+      - name: Run frontend validation
+        run: |
+          npm run lint
+          npm run test:frontend:coverage
+          npm run styles:check
+          npm run build
 
-            Cross-platform automated release.
+      - name: Build raw desktop executable
+        run: npm run tauri -- build --target "${{ matrix.target }}" --no-bundle -- --locked
 
-            ### Downloads
-            | Platform | File | Notes |
-            |---|---|---|
-            | Windows | `Switch-SD-Manager_Windows_Portable.zip` | **Portable (Recommended)** — Extract and run anywhere! |
-            | Windows | `*-setup.exe` | NSIS installer format |
-            | macOS | `*.dmg` | Universal binary (Intel + Apple Silicon) |
-            | Linux | `*.AppImage` | Portable — no install needed, mark executable first |
-            | Linux | `*.deb` | Debian/Ubuntu package |
-
-            > **First time?** See the [README](https://github.com/ImYourBoyRoy/switch-sd-mgr#readme) for setup instructions.
-          releaseDraft: false
-          prerelease: false
-          # 'target' here is the Tauri build target (universal-apple-darwin is valid here)
-          args: --target ${{ matrix.target }} --bundles ${{ matrix.bundles }}
-
-      - name: Package and Upload Windows Portable Zip
+      - name: Locate and package Windows executable
         if: matrix.platform == 'windows-latest'
         shell: pwsh
         run: |
-          $exePath = "src-tauri/target/release/switch-sd-mgr.exe"
-          if (-not (Test-Path $exePath)) {
-            $exePath = "src-tauri/target/x86_64-pc-windows-msvc/release/switch-sd-mgr.exe"
-          }
-          if (Test-Path $exePath) {
-            $zipPath = "src-tauri/target/release/Switch-SD-Manager_Windows_Portable.zip"
-            # Ensure output dir exists
-            New-Item -ItemType Directory -Force -Path "src-tauri/target/release"
-            Compress-Archive -Path $exePath -DestinationPath $zipPath -Force
-            Write-Host "Created portable ZIP at $zipPath"
-            
-            # Upload the ZIP file directly to the release
-            gh release upload ${{ github.ref_name }} $zipPath --clobber
-          } else {
-            Write-Error "Could not find raw executable"
-            exit 1
-          }
+          $binary = 'src-tauri/target/${{ matrix.target }}/release/switch-sd-mgr.exe'
+          if (-not (Test-Path -LiteralPath $binary -PathType Leaf)) { throw 'Exact target Windows executable was not produced.' }
+          $portable = Join-Path $env:RUNNER_TEMP 'portable'
+          node scripts/package-portable.mjs --binary $binary --build-dir $portable
+          if ($LASTEXITCODE -ne 0) { throw 'Portable assembly failed.' }
+          node scripts/verify-portable.mjs --build-dir $portable --binary $binary
+          if ($LASTEXITCODE -ne 0) { throw 'Portable verification failed.' }
+          Compress-Archive -Path (Join-Path $portable '*') -DestinationPath (Join-Path $env:GITHUB_WORKSPACE '${{ matrix.archive_name }}') -Force
+
+      - name: Locate and package Unix executable
+        if: matrix.platform != 'windows-latest'
+        shell: bash
+        run: |
+          set -euo pipefail
+          binary="src-tauri/target/${{ matrix.target }}/release/switch-sd-mgr"
+          test -f "$binary"
+          portable="$RUNNER_TEMP/portable"
+          node scripts/package-portable.mjs --binary "$binary" --build-dir "$portable"
+          node scripts/verify-portable.mjs --build-dir "$portable" --binary "$binary"
+          chmod +x "$portable/Switch_SD_Manager"
+          tar -C "$portable" -czf "${{ matrix.archive_name }}" .
+
+      - name: Upload platform artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: Switch-SD-Manager-${{ matrix.artifact_name }}
+          path: ${{ matrix.archive_name }}
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+      - name: Download platform artifacts
+        uses: actions/download-artifact@v8
+        with:
+          pattern: Switch-SD-Manager-*
+          path: release-artifacts
+          merge-multiple: true
+
+      - name: Create GitHub release and upload portable artifacts
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          test "$(find release-artifacts -maxdepth 1 -type f | wc -l)" -eq 3
+          gh release create "$TAG" release-artifacts/* \
+            --title "Switch SD Manager $TAG" \
+            --notes "Cross-platform portable release. Extract the platform archive and launch Switch_SD_Manager. The application creates or uses configs/, SD/, RCMLoader/, and Custom_stuff/ beside the executable. See the README for supported CFW workflows." \
+            --verify-tag

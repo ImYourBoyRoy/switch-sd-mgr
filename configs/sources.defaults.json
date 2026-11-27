@@ -1,0 +1,628 @@
+[
+  {
+    "id": "atmosphere",
+    "name": "🌍 Atmosphere CFW",
+    "install_dir": "sd/",
+    "install_phase": "core_cfw",
+    "install_priority": 0,
+    "source": {
+      "type": "github_release",
+      "repo": "Atmosphere-NX/Atmosphere"
+    },
+    "payload_info": {
+      "folder": "ATMOSPHERE",
+      "pattern": "fusee.bin"
+    },
+    "extra_assets": [
+      "fusee.bin"
+    ],
+    "clean_paths": [
+      "atmosphere/config_templates",
+      "atmosphere/package3",
+      "atmosphere/stratosphere.romfs",
+      "atmosphere/reboot_payload.bin",
+      "atmosphere/fusee-primary.bin",
+      "atmosphere/fusee-secondary.bin",
+      "sept"
+    ]
+  },
+  {
+    "id": "hekate",
+    "name": "🚀 Hekate Bootloader",
+    "install_dir": "sd/",
+    "install_phase": "bootloader",
+    "install_priority": 10,
+    "source": {
+      "type": "github_release",
+      "repo": "CTCaer/hekate"
+    },
+    "blacklist": [
+      "joiner_scripts*",
+      "nyx_usb_max_rate*",
+      "hekate*-installer*"
+    ],
+    "payload_info": {
+      "folder": "HEKATE",
+      "pattern": "hekate_ctcaer*.bin"
+    },
+    "asset_pattern": [
+      "hekate_ctcaer_*_nyx_*.zip"
+    ],
+    "clean_paths": [
+      "bootloader/sys",
+      "bootloader/update.bin"
+    ]
+  },
+  {
+    "id": "sys_patch",
+    "name": "🔐 Sigpatch Module",
+    "install_dir": "sd/",
+    "source": {
+      "type": "github_release",
+      "repo": "impeeza/sys-patch"
+    },
+    "title_ids": [
+      "420000000000000B"
+    ]
+  },
+  {
+    "id": "hekate_toolbox",
+    "name": "⚙️ Hekate-Toolbox",
+    "install_dir": "sd/switch/",
+    "source": {
+      "type": "github_release",
+      "repo": "WerWolv/hekate-toolbox"
+    }
+  },
+  {
+    "id": "nx_ovlloader",
+    "name": "🔧 Overlay Loader",
+    "source": {
+      "type": "github_release",
+      "repo": "ppkantorski/nx-ovlloader"
+    },
+    "alt_source": {
+      "type": "github_release",
+      "repo": "DefenderOfHyrule/nx-ovlloader",
+      "use_if_newer_date": true
+    },
+    "blacklist": [
+      "nx-ovlloader+.zip"
+    ],
+    "title_ids": [
+      "420000000007E51A",
+      "420000000007E51B"
+    ]
+  },
+  {
+    "id": "ultrahand_overlay",
+    "name": "⚡ Ultrahand Overlay",
+    "source": {
+      "type": "github_release",
+      "repo": "ppkantorski/Ultrahand-Overlay"
+    },
+    "blacklist": [
+      "lang.zip"
+    ],
+    "asset_pattern": [
+      "sdout.zip"
+    ]
+  },
+  {
+    "id": "dbi",
+    "name": "🚀 DBI Installer (Essential Backup)",
+    "install_dir": "sd/switch/DBI",
+    "source": {
+      "type": "github_release",
+      "repo": "rashevskyv/dbi"
+    },
+    "blacklist": [
+      "dbi.config",
+      "*.exe",
+      "latest.zip",
+      "dbibackend*"
+    ]
+  },
+  {
+    "id": "hb_appstore",
+    "name": "🏪 Homebrew App Store",
+    "source": {
+      "type": "github_release",
+      "repo": "fortheusers/hb-appstore"
+    },
+    "alt_source": {
+      "type": "github_release",
+      "repo": "DefenderOfHyrule/hb-appstore",
+      "use_if_newer_date": true
+    },
+    "blacklist": [
+      "*.rpx",
+      "*.wuhb",
+      "switch-extracttosd.zip",
+      "wiiu-extracttosd.zip"
+    ]
+  },
+  {
+    "id": "aio_switch_updater",
+    "name": "🔄 AIO Updater",
+    "source": {
+      "type": "github_release",
+      "repo": "HamletDuFromage/aio-switch-updater"
+    },
+    "alt_source": {
+      "type": "github_release",
+      "repo": "EradicatingLove/aio-switch-updater",
+      "use_if_newer_date": true
+    }
+  },
+  {
+    "id": "jksv",
+    "name": "💾 Save Manager",
+    "install_dir": "sd/switch/JKSV",
+    "source": {
+      "type": "github_release",
+      "repo": "J-D-K/JKSV"
+    }
+  },
+  {
+    "id": "sys_clk",
+    "name": "⚙️ Overclock Module",
+    "source": {
+      "type": "github_release",
+      "repo": "retronx-team/sys-clk"
+    },
+    "alt_source": {
+      "type": "github_release",
+      "repo": "jope82/sys-clk-uncapped-gpu-and-other-extras",
+      "use_if_newer_date": true
+    },
+    "blacklist": [
+      "README.md"
+    ],
+    "title_ids": [
+      "00FF0000636C6BFF"
+    ]
+  },
+  {
+    "id": "tegra_explorer",
+    "name": "📁 Tegra Explorer",
+    "source": {
+      "type": "github_release",
+      "repo": "suchmememanyskill/TegraExplorer"
+    },
+    "payload_info": {
+      "folder": "TEGRAEXPLORER",
+      "pattern": "TegraExplorer*.bin"
+    },
+    "alt_source": {
+      "type": "github_release",
+      "repo": "sthetix/TegraExplorer-Ext",
+      "use_if_newer_date": true
+    }
+  },
+  {
+    "id": "ovl_sysmodules",
+    "name": "🧩 Sysmodules Manager",
+    "source": {
+      "type": "github_release",
+      "repo": "WerWolv/ovl-sysmodules"
+    },
+    "alt_source": {
+      "type": "github_release",
+      "repo": "ppkantorski/ovl-sysmodules",
+      "use_if_newer_date": true
+    }
+  },
+  {
+    "id": "status_monitor_overlay",
+    "name": "📊 Status Monitor",
+    "source": {
+      "type": "github_release",
+      "repo": "masagrator/Status-Monitor-Overlay"
+    },
+    "blacklist": [
+      "Debug.zip"
+    ],
+    "alt_source": {
+      "type": "github_release",
+      "repo": "ppkantorski/Status-Monitor-Overlay",
+      "use_if_newer_date": true
+    },
+    "asset_pattern": [
+      "Status-Monitor-Overlay.ovl",
+      "Status-Monitor-Overlay.zip"
+    ]
+  },
+  {
+    "id": "edizon_overlay",
+    "name": "💾 edizon_overlay - Game Hack",
+    "source": {
+      "type": "github_release",
+      "repo": "proferabg/EdiZon-Overlay"
+    },
+    "blacklist": [
+      "ovlEdiZon.ovl"
+    ]
+  },
+  {
+    "id": "quick_ntp",
+    "name": "⏰ Time Sync",
+    "source": {
+      "type": "github_release",
+      "repo": "nedex/QuickNTP"
+    }
+  },
+  {
+    "id": "sys_ftpd",
+    "name": "📡 FTP Server",
+    "source": {
+      "type": "github_release",
+      "repo": "cathery/sys-ftpd"
+    },
+    "alt_source": {
+      "type": "github_release",
+      "repo": "JohnDeved/sys-ftpd",
+      "use_if_newer_date": true
+    },
+    "title_ids": [
+      "420000000000000E"
+    ]
+  },
+  {
+    "id": "ldn_mitm",
+    "name": "📡 ldn_mitm - Local Wireless Bridge",
+    "source": {
+      "type": "github_release",
+      "repo": "spacemeowx2/ldn_mitm"
+    },
+    "alt_source": {
+      "type": "github_release",
+      "repo": "DefenderOfHyrule/ldn_mitm",
+      "use_if_newer_date": true
+    },
+    "title_ids": [
+      "4200000000000010"
+    ]
+  },
+  {
+    "id": "dns_mitm_manager",
+    "name": "🌐 DNS Manager",
+    "source": {
+      "type": "github_release",
+      "repo": "znxDomain/DNS-MITM_Manager"
+    },
+    "alt_source": {
+      "type": "github_release",
+      "repo": "sthetix/DNS-MITM_Manager",
+      "use_if_newer_date": true
+    }
+  },
+  {
+    "id": "switch_90dns_tester",
+    "name": "🧪 DNS Tester",
+    "source": {
+      "type": "github_release",
+      "repo": "meganukebmp/Switch_90DNS_tester"
+    }
+  },
+  {
+    "id": "ftpd_legacy",
+    "name": "📂 Legacy FTP",
+    "source": {
+      "type": "github_release",
+      "repo": "mtheall/ftpd"
+    },
+    "blacklist": [
+      "*.3dsx",
+      "*.cia",
+      "*.nds"
+    ]
+  },
+  {
+    "id": "atmo_pack_updater",
+    "name": "📦 Pack Manager",
+    "source": {
+      "type": "github_release",
+      "repo": "PoloNX/AtmoPackUpdater"
+    },
+    "install_dir": "sd/switch/AtmoPackUpdater",
+    "alt_source": {
+      "type": "github_release",
+      "repo": "THZoria/AtmoPackUpdater",
+      "use_if_newer_date": true
+    }
+  },
+  {
+    "id": "common_problem_resolver",
+    "name": "🔧 common_problem_resolver -Problem Fixer",
+    "source": {
+      "type": "github_release",
+      "repo": "Team-Neptune/CommonProblemResolver"
+    },
+    "payload_info": {
+      "folder": "CPR",
+      "pattern": "CommonProblemResolver.bin"
+    }
+  },
+  {
+    "id": "switch_ezremote_client",
+    "name": "📂 switch-ezremote-client",
+    "source": {
+      "type": "github_release",
+      "repo": "cy33hc/switch-ezremote-client"
+    }
+  },
+  {
+    "id": "sphaira",
+    "name": "🏠 sphaira - Alternative Menu",
+    "source": {
+      "type": "github_release",
+      "repo": "NaGaa95/sphaira"
+    }
+  },
+  {
+    "id": "goldleaf",
+    "name": "📦 Goldleaf Installer",
+    "install_dir": "sd/switch/Goldleaf",
+    "source": {
+      "type": "github_release",
+      "repo": "XorTroll/Goldleaf"
+    },
+    "alt_source": {
+      "type": "github_release",
+      "repo": "EradicatingLove/Goldleaf",
+      "use_if_newer_date": true
+    },
+    "blacklist": [
+      "Quark.jar"
+    ]
+  },
+  {
+    "id": "switch_theme_injector",
+    "name": "🏠 switch_theme_injector - Theme Installer",
+    "install_dir": "sd/switch/ThemeInjector",
+    "source": {
+      "type": "github_release",
+      "repo": "exelix11/SwitchThemeInjector"
+    },
+    "blacklist": [
+      "Release*.zip"
+    ],
+    "title_ids": [
+      "00FF007468656D65"
+    ]
+  },
+  {
+    "id": "themezer_nx",
+    "name": "🏠 themezer-nx",
+    "source": {
+      "type": "github_release",
+      "repo": "ThemezerNX/Themezer-NX"
+    }
+  },
+  {
+    "id": "moonlight_switch",
+    "name": "🏠 Moonlight-Switch",
+    "source": {
+      "type": "github_release",
+      "repo": "XITRIX/Moonlight-Switch"
+    },
+    "blacklist": [
+      "Release*.zip",
+      "*.ipa",
+      "*.elf",
+      "*.apk"
+    ]
+  },
+  {
+    "id": "prodinfo_gen",
+    "name": "🏠 prodinfo_gen",
+    "source": {
+      "type": "github_release",
+      "repo": "CaramelDunes/prodinfo_gen"
+    }
+  },
+  {
+    "id": "amiibo_generator",
+    "name": "📦 AmiiboGenerator",
+    "source": {
+      "type": "github_release",
+      "repo": "Slluxx/AmiiboGenerator"
+    }
+  },
+  {
+    "id": "breeze_beta",
+    "name": "📦 Breeze-Beta",
+    "source": {
+      "type": "github_release",
+      "repo": "tomvita/Breeze-Beta"
+    },
+    "title_ids": [
+      "420000000000000D",
+      "420000000000000F",
+      "420000000000012B"
+    ]
+  },
+  {
+    "id": "simple_mod_downloader",
+    "name": "📦 SimpleModDownloader",
+    "source": {
+      "type": "github_release",
+      "repo": "PoloNX/SimpleModDownloader"
+    }
+  },
+  {
+    "id": "SimpleModManager",
+    "name": "📦 SimpleModManager",
+    "source": {
+      "type": "github_release",
+      "repo": "nadrino/SimpleModManager"
+    },
+    "alt_source": {
+      "type": "github_release",
+      "repo": "DefenderOfHyrule/SimpleModManager",
+      "use_if_newer_date": true
+    }
+  },
+  {
+    "id": "checkpoint",
+    "name": "📦 Checkpoint",
+    "install_dir": "sd/switch/Checkpoint",
+    "source": {
+      "type": "github_release",
+      "repo": "BernardoGiordano/Checkpoint"
+    },
+    "blacklist": [
+      "*.3dsx",
+      "*.elf",
+      "*.cia"
+    ]
+  },
+  {
+    "id": "switch_nsp_forwarder",
+    "name": "📦 switch-nsp-forwarder",
+    "source": {
+      "type": "github_release",
+      "repo": "TooTallNate/switch-nsp-forwarder"
+    }
+  },
+  {
+    "id": "saltynx",
+    "name": "🧩 SaltyNX",
+    "source": {
+      "type": "github_release",
+      "repo": "masagrator/SaltyNX"
+    },
+    "blacklist": [
+      "Debug.zip"
+    ],
+    "title_ids": [
+      "0000000000534C56"
+    ]
+  },
+  {
+    "id": "fpslocker",
+    "name": "🧩 FPSLocker",
+    "source": {
+      "type": "github_release",
+      "repo": "masagrator/FPSLocker"
+    },
+    "blacklist": [
+      "*.elf",
+      "debug.zip"
+    ]
+  },
+  {
+    "id": "pad_macro",
+    "name": "🧩 pad-macro",
+    "source": {
+      "type": "github_release",
+      "repo": "FitzQ/pad-macro"
+    },
+    "title_ids": [
+      "0100000000C0FFEE"
+    ]
+  },
+  {
+    "id": "mission_control",
+    "name": "Bluetooth Controller Support",
+    "source": {
+      "type": "github_release",
+      "repo": "ndeadly/MissionControl"
+    },
+    "title_ids": [
+      "010000000000BD00"
+    ]
+  },
+  {
+    "id": "lockpick_rcm",
+    "name": "🔑 lockpick_rcm - Key Dumper",
+    "source": {
+      "type": "github_release",
+      "repo": "sthetix/Lockpick_RCM_Pro"
+    },
+    "alt_source": {
+      "type": "github_release",
+      "repo": "impeeza/Lockpick_RCMDecScots",
+      "use_if_newer_date": true
+    },
+    "blacklist": [
+      "*.rtf",
+      "Lockpick_RCM_Hekate.zip",
+      "*_unc.bin"
+    ],
+    "payload_info": {
+      "folder": "LOCKPICKRCM",
+      "pattern": "Lockpick_RCM*.bin"
+    }
+  },
+  {
+    "id": "LockSmith-RCM",
+    "name": "LockSmith-RCM",
+    "source": {
+      "type": "github_release",
+      "repo": "shadow2560/LockSmith-RCM"
+    }
+  },
+  {
+    "id": "FuseCheck",
+    "name": "FuseCheck",
+    "source": {
+      "type": "github_release",
+      "repo": "sthetix/FuseCheck"
+    }
+  },
+  {
+    "id": "CyberFoil",
+    "name": "CyberFoil",
+    "source": {
+      "type": "github_release",
+      "repo": "luketanti/CyberFoil"
+    }
+  },
+  {
+    "id": "emuiibo",
+    "name": "🎴 emuiibo (amiibo emulator)",
+    "source": {
+      "type": "github_release",
+      "repo": "XorTroll/emuiibo"
+    },
+    "asset_pattern": [
+      "emuiibo.zip"
+    ],
+    "blacklist": [
+      "*.jar"
+    ],
+    "title_ids": [
+      "0100000000000352"
+    ]
+  },
+  {
+    "id": "sys_con",
+    "name": "🎮 sys-con (controller drivers)",
+    "source": {
+      "type": "github_release",
+      "repo": "o0Zz/sys-con"
+    },
+    "title_ids": [
+      "690000000000000D"
+    ]
+  },
+  {
+    "id": "awoo_installer",
+    "name": "📦 Awoo Installer",
+    "source": {
+      "type": "github_release",
+      "repo": "Huntereb/Awoo-Installer"
+    }
+  },
+  {
+    "id": "nx_activity_log",
+    "name": "📊 NX-Activity-Log",
+    "install_dir": "sd/switch/NX-Activity-Log",
+    "source": {
+      "type": "github_release",
+      "repo": "zdm65477730/NX-Activity-Log"
+    }
+  }
+]

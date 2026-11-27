@@ -1,3 +1,5 @@
+// ./src/components/StarterSourcesModal.tsx
+/** First-run source catalog choices: empty, local import, or bundled defaults. */
 import { Download, FileUp, PlusCircle, Sparkles } from "lucide-react";
 
 interface StarterSourcesModalProps {

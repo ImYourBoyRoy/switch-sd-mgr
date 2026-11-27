@@ -1,3 +1,5 @@
+// ./src/views/SourcesView.tsx
+/** Source catalog editor, ordering controls, and repository actions. */
 import { useState } from "react";
 import type { Dispatch, SetStateAction } from "react";
 import { ArrowDown, ArrowUp, ExternalLink, FileCode, GripVertical, Plus, Search, Sparkles, Trash2 } from "lucide-react";
@@ -103,11 +105,15 @@ export function SourcesView({
           }
         />
       ) : (
-        <div className="card-list">
+        <div className="card-grid sources-grid">
           {filteredSources.map((source) => {
             const repoUrl = repoUrlForSource(source);
             return (
-              <label key={source.id} className="list-card selectable elevated-card source-card">
+              <label
+                key={source.id}
+                className="list-card selectable elevated-card source-card"
+                aria-label={`Select ${source.name}`}
+              >
                 <input
                   type="checkbox"
                   checked={selectedSourceIds.includes(source.id)}
@@ -120,6 +126,19 @@ export function SourcesView({
                 <div
                   className={`source-card-main ${draggedId === source.id ? "dragging" : ""} ${dropTargetId === source.id ? "drop-target" : ""}`}
                   draggable={dragEnabled}
+                  role="button"
+                  tabIndex={0}
+                  aria-label={`Reorder ${source.name}`}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter" || event.key === " ") {
+                      event.preventDefault();
+                      setSelectedSourceIds((prev) =>
+                        prev.includes(source.id)
+                          ? prev.filter((item) => item !== source.id)
+                          : [...prev, source.id],
+                      );
+                    }
+                  }}
                   onDragStart={() => {
                     if (!dragEnabled) {
                       return;

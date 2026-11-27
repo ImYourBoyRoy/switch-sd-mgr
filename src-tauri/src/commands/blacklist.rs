@@ -4,7 +4,9 @@
 use crate::*;
 
 #[tauri::command]
-pub async fn cmd_get_global_blacklist(state: tauri::State<'_, AppState>) -> Result<Vec<String>, String> {
+pub async fn cmd_get_global_blacklist(
+    state: tauri::State<'_, AppState>,
+) -> Result<Vec<String>, String> {
     let app_config = state.app_config.lock().unwrap();
     Ok(app_config.archive_rules.global_blacklist.clone())
 }
@@ -14,6 +16,10 @@ pub async fn cmd_set_global_blacklist(
     state: tauri::State<'_, AppState>,
     blacklist: Vec<String>,
 ) -> Result<(), String> {
+    let _operation = state
+        .operation
+        .try_lock()
+        .map_err(|_| "Another workspace operation is running".to_string())?;
     let cleaned = blacklist
         .into_iter()
         .map(|value| value.trim().to_string())
@@ -29,5 +35,6 @@ pub async fn cmd_set_global_blacklist(
             .save_app_config(&app_config)
             .map_err(|e| e.to_string())?;
     }
+    invalidate_updates_cache(&state);
     Ok(())
 }

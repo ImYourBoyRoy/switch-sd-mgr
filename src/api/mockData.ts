@@ -1,0 +1,163 @@
+// ./src/api/mockData.ts
+/** Deterministic, realistic demo data for the mock engine: 40 games, cards, sources, health findings. */
+import type { CardInfo, Game, GamePart, HealthFinding, LibrarySource, StorageKind } from "./types";
+
+const GB = 1_000_000_000;
+const MB = 1_000_000;
+
+/** Tiny seeded generator so tests and screenshots always see the same library. */
+export function seeded(seed: number): () => number {
+  let state = seed >>> 0;
+  return () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = state;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+const PALETTES: Array<[string, string]> = [
+  ["#ff7a59", "#ffb347"],
+  ["#4f8cff", "#7ee0ff"],
+  ["#8e5bff", "#ff7ad9"],
+  ["#2fbf71", "#b6f36a"],
+  ["#ff5f8d", "#ffd166"],
+  ["#00b3a4", "#58e6c3"],
+  ["#f9844a", "#f94144"],
+  ["#577590", "#90be6d"],
+];
+
+/** A friendly generated cover: gradient, soft shapes and the title's initials. */
+export function artwork(name: string, seed: number): string {
+  const [a, b] = PALETTES[seed % PALETTES.length];
+  const initials = name
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((w) => w[0]?.toUpperCase() ?? "")
+    .join("");
+  const svg =
+    `<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 256 256'>` +
+    `<defs><linearGradient id='g' x1='0' y1='0' x2='1' y2='1'><stop offset='0' stop-color='${a}'/><stop offset='1' stop-color='${b}'/></linearGradient></defs>` +
+    `<rect width='256' height='256' rx='36' fill='url(#g)'/>` +
+    `<circle cx='${60 + (seed % 5) * 30}' cy='70' r='64' fill='white' fill-opacity='.14'/>` +
+    `<circle cx='210' cy='${190 - (seed % 4) * 12}' r='80' fill='black' fill-opacity='.10'/>` +
+    `<text x='128' y='152' font-family='Inter,Arial,sans-serif' font-size='96' font-weight='800' text-anchor='middle' fill='white'>${initials}</text>` +
+    `</svg>`;
+  return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
+}
+
+const TITLES: Array<[string, string]> = [
+  ["Pocket Quest Heroes", "Candy Peak Games"],
+  ["Skyway Racers", "Turbo Fox"],
+  ["Garden Friends", "Little Sprout Studio"],
+  ["Cafe Cuddles", "Mochi Works"],
+  ["Super Space Trucks", "Orbit Orange"],
+  ["Dino Dig Deluxe", "Fossil Fun"],
+  ["Ocean Explorers", "Blue Door"],
+  ["Castle Builders", "Brick Bear"],
+  ["Cooking Carnival", "Pepper & Pie"],
+  ["Pixel Farm Days", "Tiny Barn"],
+  ["Ninja Noodle Run", "Slurp Studio"],
+  ["Magic Library", "Paper Lantern"],
+  ["Kart Kingdom", "Turbo Fox"],
+  ["Robot Rescue Squad", "Gearhead"],
+  ["Pony Valley", "Meadow Games"],
+  ["Mini Golf Galaxy", "Orbit Orange"],
+  ["Bubble Pop Party", "Candy Peak Games"],
+  ["Lost Island Mystery", "Blue Door"],
+  ["Wizard Academy", "Paper Lantern"],
+  ["Soccer Stars Junior", "Goalpost Co"],
+  ["Train Town", "Brick Bear"],
+  ["Painter's Playground", "Little Sprout Studio"],
+  ["Bug Safari", "Fossil Fun"],
+  ["Pirate Cove Party", "Slurp Studio"],
+  ["Snow Day Adventure", "Meadow Games"],
+  ["Rocket Rabbit", "Gearhead"],
+  ["Block Party Builder", "Brick Bear"],
+  ["Fishing Friends", "Blue Door"],
+  ["Dance Disco Deluxe", "Mochi Works"],
+  ["Tiny Town Tycoon", "Tiny Barn"],
+  ["Monster Match", "Candy Peak Games"],
+  ["Jungle Jump", "Fossil Fun"],
+  ["Cloud Kingdom", "Paper Lantern"],
+  ["Skate Park Heroes", "Turbo Fox"],
+  ["Bakery Rush", "Pepper & Pie"],
+  ["Puppy Playhouse", "Meadow Games"],
+  ["Space Cadets", "Orbit Orange"],
+  ["Mystery Mansion", "Gearhead"],
+  ["Bike Trail Blast", "Goalpost Co"],
+  ["Story Seeds", "Little Sprout Studio"],
+];
+
+export const MOCK_NOW = 1_795_700_000;
+
+function part(titleId: string, kind: GamePart["kind"], version: number, display: string, storage: StorageKind, size: number, name?: string): GamePart {
+  return { titleId, kind, version, displayVersion: display, storage, sizeBytes: size, name };
+}
+
+export function buildGames(): Game[] {
+  const rnd = seeded(20261127);
+  return TITLES.map(([name, publisher], index) => {
+    const id = `0100${(0x1a2b3c4d + index * 0x1111).toString(16).padStart(8, "0")}${(index * 7 % 16).toString(16)}000`.slice(0, 16);
+    const storage: StorageKind = index % 3 === 0 ? "console" : "card";
+    const base = Math.round((0.15 + rnd() * 5.5) * GB);
+    const hasUpdate = rnd() > 0.35;
+    const updateSize = hasUpdate ? Math.round((0.03 + rnd() * 0.9) * GB) : 0;
+    const extras = rnd() > 0.55 ? 1 + Math.floor(rnd() * 4) : 0;
+    const parts: GamePart[] = [part(id, "base", 0, "1.0.0", storage, base)];
+    if (hasUpdate) parts.push(part(id.slice(0, 13) + "800", "update", 65536 * (1 + Math.floor(rnd() * 3)), `1.${1 + Math.floor(rnd() * 3)}.0`, storage, updateSize));
+    for (let e = 0; e < extras; e += 1) {
+      const extraId = id.slice(0, 13) + `00${e + 1}`.slice(-3);
+      parts.push(part(extraId, "extra", 0, "1.0.0", storage, Math.round((0.002 + rnd() * 0.3) * GB), `Extra pack ${e + 1}`));
+    }
+    const size = parts.reduce((sum, p) => sum + p.sizeBytes, 0);
+    const game: Game = {
+      id,
+      name,
+      publisher,
+      displayVersion: hasUpdate ? (parts[1].displayVersion ?? "1.0.0") : "1.0.0",
+      iconUrl: artwork(name, index),
+      sizeBytes: size,
+      storage,
+      parts,
+      extraMissing: rnd() > 0.8 ? 1 + Math.floor(rnd() * 3) : 0,
+      problems: [],
+      lastPlayed: rnd() > 0.3 ? MOCK_NOW - Math.floor(rnd() * 400) * 86400 : undefined,
+    };
+    if (rnd() > 0.75) game.update = { toVersion: `1.${4 + Math.floor(rnd() * 3)}.0`, sizeBytes: Math.round((0.05 + rnd() * 0.6) * GB), sourceLabel: "Games on my server" };
+    return game;
+  }).map((game, index) => {
+    // A few honest problems so the UI has something to show.
+    if (index === 6) return { ...game, problems: [{ code: "content_missing" as const }] };
+    if (index === 17) return { ...game, problems: [{ code: "needs_newer_system" as const }] };
+    if (index === 29) return { ...game, problems: [{ code: "ticket_missing" as const }] };
+    return game;
+  });
+}
+
+export function buildCards(): CardInfo[] {
+  return [
+    { id: "card-test", label: "SWITCHTEST", role: "test_card", sizeBytes: 62.5 * GB, freeBytes: 41.2 * GB, health: "ok", writable: true, firmware: "23.5.0" },
+    { id: "card-main", label: "SWITCH SD", role: "memory_card", sizeBytes: 512.7 * GB, freeBytes: 33 * GB, health: "attention", writable: false, reason: "main", firmware: "23.5.0" },
+    { id: "card-rcm", label: "RCMLoader One", role: "rcm_loader", sizeBytes: 2 * MB, freeBytes: 1.5 * MB, health: "ok", writable: false, reason: "rcm" },
+  ];
+}
+
+export function buildSources(): LibrarySource[] {
+  return [
+    { id: "s1", label: "Games on my server", path: "/mnt/server/Games/Switch", priority: 1, enabled: true, files: 412, reachable: true },
+    { id: "s2", label: "Old downloads", path: "/mnt/server/Games/Switch_Moved", priority: 2, enabled: true, files: 118, reachable: true },
+    { id: "s3", label: "USB drive", path: "/media/usb/switch", priority: 3, enabled: false, files: 0, reachable: false },
+  ];
+}
+
+export function buildHealth(): HealthFinding[] {
+  return [
+    { id: "f1", code: "files_ok", severity: "ok" },
+    { id: "f2", code: "folders_leftover", severity: "info", count: 4, fixId: "fix-folders" },
+    { id: "f3", code: "content_unused", severity: "warning", count: 3, fixId: "fix-unused" },
+    { id: "f4", code: "records_broken", severity: "problem", count: 1 },
+  ];
+}

@@ -18,7 +18,14 @@ pub async fn cmd_get_ui_settings(state: tauri::State<'_, AppState>) -> Result<Ui
 }
 
 #[tauri::command]
-pub async fn cmd_set_ui_settings(state: tauri::State<'_, AppState>, update: UiSettingsUpdate) -> Result<UiSettings, String> {
+pub async fn cmd_set_ui_settings(
+    state: tauri::State<'_, AppState>,
+    update: UiSettingsUpdate,
+) -> Result<UiSettings, String> {
+    let _operation = state
+        .operation
+        .try_lock()
+        .map_err(|_| "Another workspace operation is running".to_string())?;
     let mut settings = current_portable_settings(&state);
     if let Some(theme) = update.theme.as_ref() {
         let normalized = match theme.trim().to_lowercase().as_str() {

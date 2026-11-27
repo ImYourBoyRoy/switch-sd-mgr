@@ -1,3 +1,5 @@
+// ./src/components/StructuredConfigPreviewModal.tsx
+/** Structured configuration preview and diff confirmation modal. */
 import { Save } from "lucide-react";
 import type { StructuredConfigChange } from "../app-types";
 

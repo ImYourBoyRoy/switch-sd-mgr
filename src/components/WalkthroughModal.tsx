@@ -1,3 +1,5 @@
+// ./src/components/WalkthroughModal.tsx
+/** Persistable first-run walkthrough for safe CFW workspace setup. */
 import type { Dispatch, SetStateAction } from "react";
 import { CheckCircle2 } from "lucide-react";
 import type { ActiveTab } from "../app-types";

@@ -1,4 +1,6 @@
-// src-tauri/src/core/payload.rs
+// ./src-tauri/src/core/payload.rs
+//! Payload output and mirror-path handling for SD and Boot Bin destinations.
+//! Operational Notes: generated paths are validated against configured workspace roots.
 use anyhow::Result;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -42,14 +44,21 @@ impl PayloadManager {
         }
     }
 
+    pub fn with_roots(&self, sd_root: PathBuf, output_root: PathBuf) -> Self {
+        Self::new(sd_root, output_root, self.settings.clone())
+    }
+
     pub fn process_file(
         &self,
         file_path: &Path,
         payload_info: Option<&PayloadInfo>,
-    ) -> Vec<PathBuf> {
+    ) -> Result<Vec<PathBuf>> {
         let mut created = Vec::new();
 
-        let path_str = file_path.to_string_lossy().to_lowercase();
+        let path_str = file_path
+            .to_string_lossy()
+            .replace('\\', "/")
+            .to_lowercase();
         let file_name = file_path
             .file_name()
             .unwrap_or_default()
@@ -65,7 +74,7 @@ impl PayloadManager {
         if ext == "bin" {
             // Fail-safe: Don't mirror if deep inside switch/ folder
             if path_str.contains("/switch/") && !path_str.contains("/payloads/") {
-                return created;
+                return Ok(created);
             }
 
             let is_system =
@@ -73,10 +82,11 @@ impl PayloadManager {
             let is_updater = file_name.to_lowercase() == "update.bin";
 
             if !is_system && !is_updater {
-                let dest = self.sd_root.join("bootloader/payloads").join(&file_name);
-                if let Ok(p) = self.safe_copy(file_path, &dest) {
-                    created.push(p);
-                }
+                let relative =
+                    utils::safe_relative_path(&format!("bootloader/payloads/{file_name}"))?;
+                let dest = utils::safe_join(&self.sd_root, &relative)?;
+                let p = self.safe_copy(file_path, &dest)?;
+                created.push(p);
             }
         }
 
@@ -84,31 +94,26 @@ impl PayloadManager {
         if self.settings.enabled
             && let Some(info) = payload_info
         {
-            let destination = self.render_output_path(info, &file_name);
-
             // RCMLoader Case-Insensitive Pattern Matching (Parity with Python fnmatch)
             let mut matched = wildmatch::WildMatch::new(&info.pattern.to_lowercase())
                 .matches(&file_name.to_lowercase());
 
             // Special case for Atmosphere (Legacy compatibility)
-            if !matched
-                && info.folder == "ATMOSPHERE"
-                && file_name.to_lowercase() == "fusee.bin"
-            {
+            if !matched && info.folder == "ATMOSPHERE" && file_name.to_lowercase() == "fusee.bin" {
                 matched = true;
             }
 
-            if matched
-                && let Ok(path) = self.safe_copy(file_path, &destination)
-            {
+            if matched {
+                let destination = self.render_output_path(info, &file_name)?;
+                let path = self.safe_copy(file_path, &destination)?;
                 created.push(path);
             }
         }
 
-        created
+        Ok(created)
     }
 
-    fn render_output_path(&self, info: &PayloadInfo, file_name: &str) -> PathBuf {
+    fn render_output_path(&self, info: &PayloadInfo, file_name: &str) -> Result<PathBuf> {
         let file_stem = Path::new(file_name)
             .file_stem()
             .and_then(|stem| stem.to_str())
@@ -120,8 +125,9 @@ impl PayloadManager {
             .replace("{file_name}", file_name)
             .replace("{file_stem}", file_stem)
             .replace('\\', "/");
-        let relative = rendered.trim_start_matches('/');
-        self.output_root.join(relative)
+        let relative = utils::safe_relative_path(&rendered)?;
+        fs::create_dir_all(&self.output_root)?;
+        utils::safe_join(&self.output_root, &relative)
     }
 
     fn safe_copy(&self, src: &Path, dest: &Path) -> Result<PathBuf> {
@@ -137,5 +143,32 @@ impl PayloadManager {
             std::time::Duration::from_millis(1000),
         )?;
         Ok(dest.to_path_buf())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{PayloadInfo, PayloadManager, PayloadOutputSettings};
+
+    #[test]
+    fn output_template_cannot_escape_boot_bin_root() {
+        let root =
+            std::env::temp_dir().join(format!("switch-sd-mgr-payload-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let manager = PayloadManager::new(
+            root.join("sd"),
+            root.join("boot-bin"),
+            PayloadOutputSettings {
+                enabled: true,
+                naming_template: "../../outside/{file_name}".to_string(),
+            },
+        );
+        let info = PayloadInfo {
+            folder: "ATMOSPHERE".to_string(),
+            pattern: "*.bin".to_string(),
+        };
+
+        assert!(manager.render_output_path(&info, "payload.bin").is_err());
+        let _ = std::fs::remove_dir_all(root);
     }
 }
