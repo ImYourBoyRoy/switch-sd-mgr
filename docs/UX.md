@@ -54,6 +54,20 @@ Sidebar (top to bottom)                      What the person wants
 3. Reassurance: "Your main card is always protected. We never change it."
 4. One primary button: **Look again**. When a card appears the screen becomes My Games by itself.
 
+### 3.1a First-run setup (live)
+A short dialog, **"Let's set things up"**, that changes things as the person goes (docs/API_SURFACE.md, "First-run setup"). Steps already satisfied are skipped on the first
+run; **Run setup again** (Settings or Help) shows all five. Every step has **Back** and **Skip for now**; the primary button is the one obvious next step.
+1. **Your card** - "Which card do you want to work with?" Each plugged-in card is listed by label with "Main card: we only read from it" or "Test card: safe for changes",
+   its free space and "Has your keys"; **Use this card** saves it at once ("Now using SWITCHTEST."). A card plugged in while the step shows appears by itself. "Or choose a folder on
+   this computer" has a **Choose...** button. The main card can be chosen for looking; nothing is ever written to it.
+2. **Your keys** - what they unlock (names and pictures, checking, moving and removing games), and what was found as counts only: "We found your keys on your card. 20 master keys found.
+   Ready for games. We read them right where they are. Nothing is copied." **Use these keys** is the next step; **Make a private keys folder** makes an empty owner-only folder. When none
+   are found it says so, says to run Lockpick_RCM on the console (it saves prod.keys in the switch folder on the card), and the primary button is **Check again**. No key is ever shown and no link is fetched.
+3. **Your folders** - app, data, your own files and backups folders with a "Ready / Made when first used / Cannot be written" badge; **Choose...** on the two that can change.
+4. **Pick how to begin** - the same three choices as the "Choose how to begin" dialog: the starter sources (says how many before; "Added 48 sources." after), an imported file, an empty list.
+   A failure appears right there in three parts, never only in the Logs screen.
+5. **You are all set** - what was set (card, keys, folders, sources) and one primary button, **Scan for updates**; **Done** closes.
+
 ### 3.2 My Games
 1. Header "My Games" - "Everything on this card, at a glance." Right side: **Select games** (secondary) and the one primary **Add games**
    (both disabled on a look-only card).
@@ -199,7 +213,7 @@ write cards at all, the error panel (unsupported) offers to prepare the change a
 
 ### 3.12 Settings
 One narrow column of sections separated by hairlines: **Appearance** (a three-way choice: Match my computer (the default), Light, Dark; the choice is kept on
-this computer, light and dark are also saved with the workspace; "Show the welcome guide again"), **Updates**, **Boot Bin output**, **Safety**, **Folders**,
+this computer, light and dark are also saved with the workspace; "Run setup again"), **Updates**, **Boot Bin output**, **Safety**, **Folders**,
 **Files to skip** and **Advanced** (the two red buttons ask first: wiping the targets, and resetting the records, which names what it does).
 **Updates** is about the app itself (engine: `docs/API_SURFACE.md`, "Updating the program"): "You have version 7.0.0."; **Check for updates** (the only thing that
 looks: one request for the public release list, nothing downloaded); then "You are up to date." / "Version 7.1.0 is ready." with "What's new" (the release notes) and

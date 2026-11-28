@@ -1,6 +1,6 @@
 // src/hooks/useUiSettings.ts
 // ./src/hooks/useUiSettings.ts
-/** Owns persisted theme, walkthrough, payload, and backup preferences. */
+/** Owns persisted theme, first-run setup, payload, and backup preferences. */
 import { useState, useEffect } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type { UiSettings, ThemeMode } from "../app-types";
@@ -19,7 +19,6 @@ export function useUiSettings(addLog: (message: string, type?: "info" | "warn" |
     update_check: true,
   });
   const [showWalkthrough, setShowWalkthrough] = useState(false);
-  const [walkthroughStep, setWalkthroughStep] = useState(0);
 
   const loadUiSettings = async () => {
     const settings = await invoke<UiSettings>("cmd_get_ui_settings");
@@ -75,8 +74,6 @@ export function useUiSettings(addLog: (message: string, type?: "info" | "warn" |
     setUiSettings,
     showWalkthrough,
     setShowWalkthrough,
-    walkthroughStep,
-    setWalkthroughStep,
     loadUiSettings,
     saveUiSettings,
     themeChoice,

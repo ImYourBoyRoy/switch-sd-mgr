@@ -296,6 +296,13 @@ pub fn all_tools() -> Vec<Tool> {
             write: false,
         },
         Tool {
+            name: "setup_status",
+            title: "What first-run setup already has",
+            description: "Read-only. Reports what the first-run setup looks at, so nothing already done is asked again: the memory cards plugged in by label (the main card is listed as read-only, a test card as the one for changes) and the one in use, where console keys were found (the chosen card, every plugged-in card read in place, the keys folder, `~/.switch`) with counts only and never a key, the folders, how many sources the list holds and how many the built-in starter set has, and which steps are already satisfied. Uses the folders this program would use at start.",
+            schema: schema(&[], &[], false),
+            write: false,
+        },
+        Tool {
             name: "card_health",
             title: "Check a card's health",
             description: "Read-only health check of an emuMMC and its memory card: leftovers, missing files, mismatching content, half-finished moves, tickets without a game and free space, each in plain words with what is still safe and what to do next. `verify` hashes that many of the smallest content files.",
@@ -869,6 +876,13 @@ pub fn all_tools() -> Vec<Tool> {
             description: "Read-only. Looks up the newest release on GitHub (release information only, nothing is downloaded or installed) and returns `{ current, latest, newer, notes, asset, install }`, where `install` says whether this copy can update itself (a portable install can; one installed by a package manager or in a read-only folder is told what to do instead).",
             schema: schema(&[], &[], false),
             write: false,
+        },
+        Tool {
+            name: "setup_keys_folder",
+            title: "Make the private keys folder (writes an empty folder)",
+            description: "WRITES only an empty, owner-only folder named keys inside the app's own workspace, where prod.keys can be put; nothing is copied into it and a folder that is already there is left as it is. Returns its path and whether it was created.",
+            schema: schema(&[], &[], false),
+            write: true,
         },
         Tool {
             name: "app_update_apply",
@@ -1746,7 +1760,7 @@ impl McpServer {
             }
             "keys_status" => {
                 let workspace = std::env::current_dir().unwrap_or_default();
-                let status = api::keys_status(&workspace, None);
+                let status = api::keys_status_everywhere(&workspace, None);
                 let text = if status.found {
                     format!(
                         "keys found ({} master key(s)); complete for games: {}",
@@ -1758,6 +1772,40 @@ impl McpServer {
                 Ok(ToolOutput {
                     text,
                     data: to_data(&status)?,
+                })
+            }
+            "setup_status" => {
+                let status = api::setup_status_for_this_program();
+                let satisfied = &status.satisfied;
+                let text = format!(
+                    "card {}, keys {}, folders {}, sources {} ({} source(s) in the list)",
+                    if satisfied.card { "set" } else { "not set" },
+                    if satisfied.keys { "found" } else { "not found" },
+                    if satisfied.folders {
+                        "ready"
+                    } else {
+                        "not ready"
+                    },
+                    if satisfied.sources { "set" } else { "not set" },
+                    status.sources.count
+                );
+                Ok(ToolOutput {
+                    text,
+                    data: to_data(&status)?,
+                })
+            }
+            "setup_keys_folder" => {
+                self.require_write()?;
+                let layout = super::userdata::Layout::current();
+                let made = api::setup_keys_folder(&layout.workspace_root)?;
+                let text = if made.created {
+                    format!("made {}", made.path.display())
+                } else {
+                    format!("{} is already there", made.path.display())
+                };
+                Ok(ToolOutput {
+                    text,
+                    data: to_data(&made)?,
                 })
             }
             "card_health" => {
@@ -2342,6 +2390,7 @@ mod tests {
             "uninstall_plan",
             "move_plan",
             "keys_status",
+            "setup_status",
             "card_health",
             "firmware_status",
             "firmware_plan",
@@ -2659,7 +2708,8 @@ mod tests {
 
     /// The write tools that only touch the app's own files (the queue, the library settings): they
     /// are gated by `--allow-write` like the rest but have no plan to confirm.
-    const WRITES_APP_FILES_ONLY: [&str; 6] = [
+    const WRITES_APP_FILES_ONLY: [&str; 7] = [
+        "setup_keys_folder",
         "library_set_config",
         "queue_add_install",
         "queue_add_uninstall",
@@ -2783,6 +2833,29 @@ mod tests {
     }
 
     #[test]
+    fn setup_status_is_read_only_and_reports_facts_never_keys() {
+        let s = server(false, vec![]);
+        init(&s);
+        let r = call(&s, "setup_status", json!({}));
+        assert_ne!(r["result"]["isError"], true, "{r}");
+        let data = &r["result"]["structuredContent"];
+        for key in ["mode", "cards", "keys", "folders", "sources", "satisfied"] {
+            assert!(!data[key].is_null(), "{key} is missing: {data}");
+        }
+        for step in ["card", "keys", "folders", "sources"] {
+            assert!(data["satisfied"][step].is_boolean(), "{step}");
+        }
+        // Only counts and flags about keys: no field of a key location can hold key material.
+        for location in data["keys"]["locations"].as_array().unwrap() {
+            assert!(location["master_keys"].is_number());
+            assert!(location.get("value").is_none() && location.get("key").is_none());
+        }
+        // The one write of setup is hidden and refused on a read-only server.
+        let refused = call(&s, "setup_keys_folder", json!({}));
+        assert_eq!(refused["error"]["code"], INVALID_PARAMS);
+    }
+
+    #[test]
     fn tool_errors_carry_the_three_plain_parts() {
         let s = server(false, vec![]);
         init(&s);
@@ -2840,6 +2913,8 @@ mod tests {
         ("cards", "cmd_games_cards"),
         ("helper_status", "cmd_games_helper_status"),
         ("keys_status", "cmd_keys_status"),
+        ("setup_status", "cmd_setup_status"),
+        ("setup_keys_folder", "cmd_setup_keys_folder"),
         ("installed_titles", "cmd_games_installed"),
         ("title_detail", "cmd_games_title_detail"),
         ("package_inspect", "cmd_games_package_inspect"),

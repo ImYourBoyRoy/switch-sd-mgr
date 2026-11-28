@@ -38,7 +38,8 @@ fn keyed(ws: &Workspace, mut spec: TargetSpec) -> TargetSpec {
             .filter(|s| !s.is_empty() && *s != "auto")
             .map(PathBuf::from)
             .unwrap_or_else(|| ws.sd.clone());
-        if let Some((path, _)) = crate::core::keyfile::locate(&ws.root, Some(&sd)) {
+        let mounts = api::plugged_card_mounts();
+        if let Some((path, _)) = crate::core::keyfile::locate_with(&ws.root, Some(&sd), &mounts) {
             spec.keys = Some(path.display().to_string());
         }
     }
@@ -525,7 +526,11 @@ pub async fn cmd_games_clone_plan(
     blocking(move || {
         let mut request = request;
         if request.keys.is_none()
-            && let Some((path, _)) = crate::core::keyfile::locate(&ws.root, Some(&ws.sd))
+            && let Some((path, _)) = crate::core::keyfile::locate_with(
+                &ws.root,
+                Some(&ws.sd),
+                &api::plugged_card_mounts(),
+            )
         {
             request.keys = Some(path.display().to_string());
         }

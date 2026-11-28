@@ -386,6 +386,9 @@ export type ErrorKind =
   | "update_failed"
   | "clone_main_card"
   | "clone_same_card"
+  | "sources_failed"
+  | "sources_invalid"
+  | "setup_failed"
   | "unknown";
 
 export interface UiError {

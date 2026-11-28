@@ -407,17 +407,6 @@ fn source_paths(
     (sources_path, manifest_path)
 }
 
-fn default_sources_path(cm: &crate::core::config::ConfigManager) -> PathBuf {
-    let packaged_defaults = cm.data_root.join("sources.defaults.json");
-    if packaged_defaults.exists() {
-        return packaged_defaults;
-    }
-    cm.workspace_root
-        .join("build")
-        .join("configs")
-        .join("sources.json")
-}
-
 fn hosts_defaults_path(cm: &crate::core::config::ConfigManager) -> PathBuf {
     let packaged_defaults = cm.data_root.join("hosts_config.json");
     if packaged_defaults.exists() {
@@ -431,6 +420,10 @@ fn hosts_defaults_path(cm: &crate::core::config::ConfigManager) -> PathBuf {
 
 fn load_sources_file(path: &Path) -> Result<Vec<Source>, String> {
     const MAX_SOURCE_FILE_BYTES: u64 = 4 * 1024 * 1024;
+    // No list yet (a first start) is an empty list, not an error.
+    if !path.exists() {
+        return Ok(Vec::new());
+    }
     let metadata = std::fs::metadata(path).map_err(|e| e.to_string())?;
     if !metadata.is_file() {
         return Err(format!(
@@ -2420,13 +2413,21 @@ pub fn run() {
         .and_then(|path| path.parent().map(Path::to_path_buf))
         .or_else(|| env::current_dir().ok())
         .unwrap_or_else(|| PathBuf::from("."));
-    let legacy_settings_path = exe_dir.join("portable_settings.json");
-    let p_settings_path = exe_dir.join("switch-sd-updater_settings.json");
-    let mut workspace_root = exe_dir.clone();
-    let mut data_root = exe_dir.join("configs");
-    let mut sd_root = exe_dir.join("SD");
-    let mut rcm_root = exe_dir.join("RCMLoader");
-    let mut custom_stuff_root = exe_dir.join("Custom_stuff");
+    // A portable package keeps its files beside the program; a development run or an installed app (whose
+    // folder may be read-only) keeps them in the per-user app-data folder (core::userdata).
+    let layout = crate::core::userdata::Layout::resolve(
+        &exe_dir,
+        crate::core::userdata::per_user_dir().as_deref(),
+    );
+    let legacy_settings_path = layout
+        .base
+        .join(crate::core::userdata::LEGACY_SETTINGS_FILE);
+    let p_settings_path = layout.settings_path.clone();
+    let mut workspace_root = layout.workspace_root.clone();
+    let mut data_root = layout.data_root.clone();
+    let mut sd_root = layout.sd_root.clone();
+    let mut rcm_root = layout.rcm_root.clone();
+    let mut custom_stuff_root = layout.custom_stuff_root.clone();
 
     let settings_to_read = if p_settings_path.exists() {
         Some(p_settings_path.clone())
@@ -2463,6 +2464,11 @@ pub fn run() {
         );
     }
 
+    // A data folder that is missing its reviewed public configs gets them from the copies compiled into the
+    // program (never overwriting a file). Best effort: the app still starts when the folder cannot be written.
+    if let Err(error) = crate::core::userdata::seed_data_dir(&data_root) {
+        eprintln!("Could not prepare the data folder: {error}");
+    }
     let config_mgr = ConfigManager::new(
         workspace_root,
         Some(data_root),
@@ -2499,7 +2505,18 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
-        .plugin(tauri_plugin_log::Builder::default().build())
+        .plugin(
+            // Our own code logs at info; every other crate (the FAT library logs every cluster read at
+            // trace level) only at warn, so the log stays readable.
+            tauri_plugin_log::Builder::default()
+                .level(tauri_plugin_log::log::LevelFilter::Warn)
+                .level_for(
+                    "switch_sd_mgr_lib",
+                    tauri_plugin_log::log::LevelFilter::Info,
+                )
+                .level_for("switch_sd_mgr", tauri_plugin_log::log::LevelFilter::Info)
+                .build(),
+        )
         .manage(AppState {
             operation: tokio::sync::Mutex::new(()),
             ssh_session: Mutex::new(None),
@@ -2516,6 +2533,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::paths::cmd_get_paths,
             commands::keys::cmd_keys_status,
+            commands::setup::cmd_setup_status,
+            commands::setup::cmd_setup_keys_folder,
             commands::paths::cmd_set_paths,
             commands::paths::cmd_list_local_dir,
             commands::paths::cmd_local_delete_item,

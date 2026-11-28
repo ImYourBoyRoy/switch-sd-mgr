@@ -1,79 +1,40 @@
 // ./src/components/StarterSourcesModal.tsx
-/** First-run source catalog choices: empty, local import, or bundled defaults. */
-import { Download, FileUp, PlusCircle, Sparkles } from "lucide-react";
+/** First-run source catalog choices: the starter set, a local file or an empty list. A failure shows here, in three parts. */
 import { t } from "../i18n";
 import { Modal } from "./kit";
+import { StarterChoices } from "./StarterChoices";
 
 interface StarterSourcesModalProps {
   open: boolean;
   close: () => void;
+  /** How many sources the starter set holds, when known. */
+  starterCount?: number;
   startFresh: () => void;
-  importLocal: () => void;
-  useBundledDefaults: () => void;
+  /** Asks for a file and imports it (resolves with the count, or null when no file was chosen). */
+  importLocal: () => Promise<number | null>;
+  /** Fills the list with the starter set (resolves with the count). */
+  useBundledDefaults: () => Promise<number>;
+  /** After a successful choice: go and scan for updates. */
+  onScan: () => void;
 }
 
-export function StarterSourcesModal({
-  open,
-  close,
-  startFresh,
-  importLocal,
-  useBundledDefaults,
-}: StarterSourcesModalProps) {
+export function StarterSourcesModal({ open, close, starterCount, startFresh, importLocal, useBundledDefaults, onScan }: StarterSourcesModalProps) {
   if (!open) {
     return null;
   }
 
   return (
     <Modal label={t("modal.startersourcesmodal")} onClose={close} className="starter-modal">
-        <div className="panel-header">
-          <div>
-            <h2>Choose how to begin</h2>
-            <small>Stay empty, import your own source file, or start from the bundled core starter set.</small>
-          </div>
-          <button className="btn-ghost" onClick={close}>
-            Close
-          </button>
+      <div className="panel-header">
+        <div>
+          <h2>{t("starter.title")}</h2>
+          <small>{t("starter.subtitle")}</small>
         </div>
-
-        <div className="starter-choice-grid">
-          <button className="starter-choice-card" onClick={useBundledDefaults}>
-            <span className="starter-choice-icon">
-              <Sparkles size={18} />
-            </span>
-            <strong>Use bundled starter sources</strong>
-            <p>Load the packaged baseline so Atmosphere, Hekate, and your core setup can be scanned immediately.</p>
-            <small>Best for first-time setup and fast recovery.</small>
-          </button>
-
-          <button className="starter-choice-card" onClick={importLocal}>
-            <span className="starter-choice-icon">
-              <FileUp size={18} />
-            </span>
-            <strong>Import local JSON</strong>
-            <p>Bring in an existing sources file from disk when you already maintain your own curated source set.</p>
-            <small>Best for experienced users and backup restores.</small>
-          </button>
-
-          <button className="starter-choice-card" onClick={startFresh}>
-            <span className="starter-choice-icon">
-              <PlusCircle size={18} />
-            </span>
-            <strong>Start fresh</strong>
-            <p>Keep the list empty and add sources one by one with URL autofill and install-order controls.</p>
-            <small>Best when you want a fully custom stack.</small>
-          </button>
-        </div>
-
-        <div className="starter-modal-footer">
-          <small>
-            Starter sources stay external in your workspace data folder, so they can be replaced or versioned without
-            embedding them into the app binary.
-          </small>
-          <button className="btn-secondary" onClick={useBundledDefaults}>
-            <Download size={16} />
-            Use starter sources
-          </button>
-        </div>
+        <button type="button" className="btn-ghost" onClick={close}>
+          {t("starter.close")}
+        </button>
+      </div>
+      <StarterChoices starterCount={starterCount} useStarter={useBundledDefaults} importFile={importLocal} startFresh={startFresh} onScan={onScan} />
     </Modal>
   );
 }

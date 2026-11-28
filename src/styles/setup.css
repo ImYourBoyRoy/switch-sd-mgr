@@ -1,0 +1,154 @@
+/* ./src/styles/setup.css */
+/* The first-run setup: step dots, card and folder rows, the "found" panels and the summary. Tokens only. */
+
+.setup-modal {
+  width: min(44rem, 100%);
+}
+
+.setup-dots {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.setup-dots li {
+  padding: var(--space-1) var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  color: var(--muted);
+  font-size: var(--text-caption);
+}
+
+.setup-dots li.active {
+  border-color: var(--accent);
+  background: var(--tint);
+  color: var(--text);
+  font-weight: var(--weight-strong);
+}
+
+.setup-dots li.past {
+  color: var(--text);
+}
+
+.setup-step {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.setup-step h3 {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0;
+  font-size: var(--text-section);
+}
+
+.setup-list,
+.setup-summary {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.setup-row,
+.setup-found {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+}
+
+.setup-row[data-selected="true"] {
+  border-color: var(--accent);
+  background: var(--tint);
+}
+
+.setup-found {
+  border-color: var(--good);
+  background: var(--good-tint);
+}
+
+.setup-found[data-tone="warn"] {
+  border-color: var(--warn);
+  background: var(--warn-tint);
+}
+
+.setup-row-main {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.setup-path {
+  overflow-wrap: anywhere;
+  font-family: var(--font-mono);
+  font-size: var(--text-caption);
+}
+
+.setup-badge {
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-pill);
+  background: var(--sunken);
+  color: var(--text);
+  font-size: var(--text-caption);
+  white-space: nowrap;
+}
+
+.setup-badge[data-tone="good"] {
+  background: var(--good-tint);
+}
+
+.setup-badge[data-tone="danger"] {
+  background: var(--danger-tint);
+}
+
+.setup-notice {
+  margin: 0;
+  padding: var(--space-3);
+  border-left: 3px solid var(--accent);
+  background: var(--tint);
+}
+
+.setup-summary li {
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius);
+  background: var(--sunken);
+}
+
+.starter-choices {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.starter-result {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2);
+  padding: var(--space-4);
+  border-left: 3px solid var(--good);
+  background: var(--good-tint);
+}
+
+.starter-result-main {
+  margin: 0;
+  font-size: var(--text-lead);
+  font-weight: var(--weight-strong);
+}
+
+.starter-choice-card:disabled {
+  opacity: 0.6;
+}

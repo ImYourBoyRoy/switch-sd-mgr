@@ -80,7 +80,9 @@ at files that are gone, so `cmd_games_undo` / `cmd_games_delta_apply` refuse tha
 
 | Command | Arguments | Result |
 | --- | --- | --- |
-| `cmd_keys_status` (commands/keys.rs) | none | `KeyStatus`: `{ found, path, source: "environment"\|"workspace"\|"sd_card"\|"home_folder", readable, private_permissions, master_keys, header_key, bis_keys, title_keks, sd_card_sources, complete_for_games }`. No key value is ever returned. |
+| `cmd_keys_status` (commands/keys.rs) | none | `KeyStatus` (also looks on every plugged-in card): `{ found, path, source: "environment"\|"workspace"\|"sd_card"\|"home_folder", readable, private_permissions, master_keys, header_key, bis_keys, title_keks, sd_card_sources, complete_for_games }`. No key value is ever returned. |
+| `cmd_setup_status` (commands/setup.rs) | none | `SetupStatus` (read-only; the same JSON as the MCP tool and `games setup-status`): `{ mode: "portable"\|"per_user", settings_path, cards[{ label, device, mount, size_bytes, free_bytes, role, is_main, writable, recommended_for: "reading"\|"writing"\|null, selected, has_keys }], keys: { found, locations[{ source, path, readable, master_keys, complete_for_games, private_permissions, title_keys: number\|null, in_use }], private_folder: { path, exists, writable } }, folders: { workspace, data, card, custom, backups } (each `{ path, exists, writable }`), sources: { file, exists, count, starter_count, starter_origin: "data_folder"\|"legacy_build_folder"\|"built_in"\|null }, satisfied: { card, keys, folders, sources }, notes[] }`. Keys are looked for in the order environment, `<workspace>/keys`, the card in use, every plugged-in card (read in place, never copied), `~/.switch`; the first working file is `in_use`. `title_keys` is the number of entries of a `title.keys` beside the file (this app does not need it). **No key value is ever returned**: only counts and flags. The main card is listed with `writable: false`. `satisfied` says which first-run steps need nothing more, so the app skips them. |
+| `cmd_setup_keys_folder` (commands/setup.rs) | none | `{ path, created }`. Makes the empty, owner-only folder `<workspace>/keys` (idempotent; nothing is copied into it). The MCP tool `setup_keys_folder` (needs `--allow-write`, takes no `confirm`: it only touches the app's own files) and `games setup-keys-folder` do the same. |
 | `cmd_games_cards` | none | `Card[]`: `{ device, size_bytes, model, role: "main_card"\|"test_card"\|"rcm_loader"\|…, total_bytes: number\|null, free_bytes: number\|null, partitions: [{ device, label, fstype, size_bytes, mounted_at[], emummc_partition, total_bytes: number\|null, free_bytes: number\|null }] }`. `total_bytes` / `free_bytes` of a card are the file system size and free space of its **mounted** partitions added up; of a partition, its own. They are `null` (never 0) when the card or partition is not mounted or the platform cannot tell. `size_bytes` is still the raw device size. |
 | `cmd_games_helper_status` | none | `{ platform_supported, method: "passwordless_helper"\|"os_prompt"\|"none", ready, helper_installed, helper_up_to_date: bool\|null, udev_rule_installed, passwordless: bool\|null, helper_path, setup_command, note }`. `ready` is true when a write needs no further setup (the helper works, or the operating system prompt is available); a screen that blocks on a missing helper should use it. `setup_command` is empty where nothing needs setting up (Windows, macOS). |
 | `cmd_games_operation` / `cmd_games_cancel` | none | `string\|null` / nothing |
@@ -311,13 +313,13 @@ the two destination refusals (main card, same card) their own sentences and leav
 
 ## MCP tools (same functions, JSON in and out)
 
-Read-only (always): `cards`, `helper_status`, `keys_status`, `installed_titles` (`metadata: false` skips names
+Read-only (always): `cards`, `helper_status`, `keys_status`, `setup_status`, `installed_titles` (`metadata: false` skips names
 and icons), `title_detail`, `install_plan`, `uninstall_plan`, `uninstall_bulk_plan`, `move_plan`,
 `move_repair_plan`, `library_config`, `library_scan`, `library_plan` (takes `pin`), `package_inspect`, `delta_info`,
 `delta_verify`, `sd_ls`, `card_health`, `fix_plan`, `clone_plan`, `firmware_status`, `firmware_plan`, `undo_files`, `queue_list`,
 `app_update_check`. With `--allow-write`: `install_build`, `uninstall_build`, `uninstall_bulk_build`, `uninstall_finish`,
 `fix_build`, `move_build`, `move_repair_build`, `move_finish`, `apply_delta` (also used to undo), `export_nsp`, and the
-tools that change only the app's own files: `library_set_config`, `queue_add_install`, `queue_add_uninstall`,
+tools that change only the app's own files: `library_set_config`, `setup_keys_folder`, `queue_add_install`, `queue_add_uninstall`,
 `queue_add_move`, `queue_clear`, `queue_run` (with `apply` it writes the card and needs `confirmed: true`), plus
 `app_update_apply` (replaces the program file, see "Updating the program"). Every tool that changes something starts its
 description with `WRITES`, is hidden without `--allow-write`, and (except the app-file ones above) needs `confirm`
@@ -355,6 +357,20 @@ command line. Details a script needs:
 rehearsal toolbox with their own output; `move-repair --choice <name>` takes the same four plain names (and still the hidden
 `--direction forward|back`).
 
+## First-run setup
+
+The setup (`SetupModal`) is a live walk over commands that already existed plus the read-only `cmd_setup_status`: the card in use and the
+data and custom folders are saved at once with `cmd_set_paths`; the sources step calls `cmd_restore_default_sources` (the starter set) or
+`cmd_import_sources_file`; finishing calls `cmd_set_ui_settings { walkthrough_completed: true }`. The setup report is computed by `core/setup.rs`,
+and where the app keeps its files by `core/userdata.rs`: beside the program in a portable package (a `configs/` folder or a settings file next to
+the program), otherwise in the per-user folder (`$XDG_DATA_HOME` or `~/.local/share`, `~/Library/Application Support`, `%APPDATA%`, each with
+`switch-sd-mgr/`), so a development run and an installed app never need to write next to the program. The reviewed public configs are compiled in:
+a missing data folder is seeded from them (never overwriting a file), and `cmd_restore_default_sources` falls back to the compiled-in starter list
+when `<data>/sources.defaults.json` is not there. `cmd_restore_default_sources` and `cmd_import_sources_file` reject with an `ApiError`
+(`{ code, message, hint }`): `invalid_argument` or `not_found` for a file that is not a sources list (the front end's `sources_invalid`), `busy`, and `io`
+for everything the disk refuses (`sources_failed`); `src/api/errors.ts` (`mapSourcesError`, `mapSetupError`) turns them into the three-part messages. A missing
+`sources.json` reads as an empty list.
+
 ## Parity matrix
 
 Every capability exists as an MCP tool, a `games` command and a Tauri command, with the same JSON (a test,
@@ -363,7 +379,8 @@ tree). `games <command>` is the tool name with dashes.
 
 | Capability (MCP tool = `games` command) | Tauri command | Writes |
 | --- | --- | --- |
-| `cards`, `helper_status`, `keys_status` | `cmd_games_cards`, `cmd_games_helper_status`, `cmd_keys_status` | no |
+| `cards`, `helper_status`, `keys_status`, `setup_status` | `cmd_games_cards`, `cmd_games_helper_status`, `cmd_keys_status`, `cmd_setup_status` | no |
+| `setup_keys_folder` | `cmd_setup_keys_folder` | an empty owner-only `keys` folder in the workspace |
 | `installed_titles`, `title_detail`, `package_inspect`, `sd_ls` | `cmd_games_installed`, `cmd_games_title_detail`, `cmd_games_package_inspect`, `cmd_games_sd_ls` | no |
 | `library_config`, `library_scan`, `library_plan` | `cmd_games_library_config`, `cmd_games_library_scan`, `cmd_games_library_plan` | no (scan writes the index cache) |
 | `library_set_config` | `cmd_games_library_set_config` | the library settings file |

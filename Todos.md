@@ -21,6 +21,14 @@ Kid friendly, mother approved. Fully Rust (zero Python, no shipped shell tools, 
 - **done (earlier note)** Move lab (SD -> NAND base-only, NAND -> SD base+update): found and fixed the cause of 'Corrupted data has been detected' (patch extended data missing from DBI-style content database entries); a repaired Cafe ReMix moved to the SD. Quest (base+update+DLC) moved on the console; `move`/`move-repair` implemented and card-health ignores empty placeholder directories.
 - **was: needs the user** One console lab for Move (Data Management > Move Data Between System / microSD Card, a small game, `lab-capture` before and after).
 
+## First-run setup and starter sources (owner report, 2026-11-27)
+
+- **done (code), next: click through with a real card** "Use starter sources" did nothing in `npm run tauri dev` (the data folder next to the program had no `configs/`, the error went only to the Logs screen). Fixed: the reviewed defaults are compiled in, a development run or installed app keeps its files in the per-user folder (`core/userdata.rs`), and any failure shows in the dialog in three parts with "Added N sources." after.
+- **done (code)** Live first-run setup (`SetupModal`) over `setup_status`: card, keys, folders, sources, ready; skips satisfied steps; Run setup again in Settings. Keys on the card in use or on any plugged-in card are found and read in place.
+- **done** Log filter: other crates log at warn (the FAT library no longer prints every cluster read), our own code at info.
+- **next** Folders step: the app has no separate downloads or backups setting yet (backups default to `~/switch-sd-backups`, shown read-only); add them as settings if wanted. Look for any other file Lockpick_RCM writes only after a real dump confirms its name (nothing but `prod.keys` and a counted `title.keys` is assumed).
+- **open** My Games shows "Unnamed game / 0 B / Needs attention" rows for the SWITCHTEST card (reported, not investigated here).
+
 ## Dependency freshness (2026-11-27)
 
 - **done** Everything updated to the latest compatible versions and gated on the build server (`docs/UPDATE_AUDIT.md`). Blocked on upstream: ESLint 10 (react and jsx-a11y plugins) and TypeScript 7 (typescript-eslint). Re-run the audit regularly; Dependabot now watches cargo and npm.

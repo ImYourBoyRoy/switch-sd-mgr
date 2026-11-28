@@ -12,5 +12,11 @@ pub async fn cmd_keys_status(
         let cm = state.config_mgr.lock().unwrap();
         (cm.workspace_root.clone(), cm.sd_root.clone())
     };
-    Ok(crate::core::keyfile::status(&workspace, Some(&sd_root)))
+    // Also looks on every plugged-in card (`<card>/switch/prod.keys`, read in place), so a card's keys are used
+    // without choosing that card first.
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::core::api::keys_status_everywhere(&workspace, Some(&sd_root))
+    })
+    .await
+    .map_err(|e| e.to_string())
 }

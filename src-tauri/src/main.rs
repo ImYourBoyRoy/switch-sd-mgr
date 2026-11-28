@@ -40,7 +40,7 @@ struct Cli {
 /// The long help of `mcp --allow-write`: the write tools, read from the tool list so it cannot drift.
 fn mcp_write_help() -> String {
     format!(
-        "Also offer the tools that change something (they build delta files, write the queue or the program file, or write a card, and each needs a `confirm` value from the matching plan): {}.",
+        "Also offer the tools that change something (they build delta files, write the queue, the program file or the empty private keys folder, or write a card; the ones that build or apply a change need a `confirm` value from the matching plan): {}.",
         lib::core::mcp::write_tool_names().join(", ")
     )
 }
@@ -4669,7 +4669,12 @@ fn parse_cli() -> Cli {
 async fn main() {
     let mut cli = parse_cli();
     let Some(command) = cli.command.take() else {
-        if let Err(error) = find_workspace(cli.workspace) {
+        // The app finds its own folders (beside the program when it is a portable package, else in the per-user
+        // folder: core/userdata.rs), so an installed app needs no workspace next to it. Only a workspace the
+        // person named has to exist.
+        if cli.workspace.is_some()
+            && let Err(error) = find_workspace(cli.workspace)
+        {
             let plain = lib::core::api::plain_from_message(&error);
             print_plain_error(false, &error, &plain.still_safe, &plain.what_to_do);
             std::process::exit(2);

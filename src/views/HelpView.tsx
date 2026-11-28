@@ -1,6 +1,7 @@
 // ./src/views/HelpView.tsx
 /** Help, safety guidance, and support information for CFW users. */
 import { Coffee, LifeBuoy, Settings } from "lucide-react";
+import { t } from "../i18n";
 import { PageHeader } from "../components/ui";
 
 interface HelpViewProps {
@@ -35,7 +36,7 @@ export function HelpView({ openWalkthrough, openSettings, openExternal }: HelpVi
           <div className="button-row compact-row">
             <button className="btn-primary" onClick={openWalkthrough}>
               <LifeBuoy size={16} />
-              Start walkthrough
+              {t("settings.walkthrough")}
             </button>
             <button className="btn-secondary" onClick={openSettings}>
               <Settings size={16} />

@@ -245,17 +245,12 @@
   gap: var(--space-3);
 }
 
-.modal-footer,
-.starter-modal-footer {
+.modal-footer {
   display: flex;
   justify-content: flex-end;
   align-items: center;
   gap: var(--space-2);
   flex-wrap: wrap;
-}
-
-.starter-modal-footer {
-  justify-content: space-between;
 }
 
 .starter-choice-grid {
@@ -283,28 +278,6 @@
 
 .starter-choice-icon {
   color: var(--accent);
-}
-
-.walkthrough-step {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
-}
-
-.walkthrough-dots {
-  display: flex;
-  gap: var(--space-2);
-}
-
-.walkthrough-dots span {
-  width: 8px;
-  height: 8px;
-  border-radius: var(--radius-pill);
-  background: var(--border);
-}
-
-.walkthrough-dots span.active {
-  background: var(--accent);
 }
 
 .raw-diff-line {

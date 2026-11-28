@@ -277,6 +277,7 @@ pub const TABLE: &[Entry] = &[
         &[
             "switch-sd-mgr games --help",
             "switch-sd-mgr games installed-titles --image card:SWITCHTEST",
+            "switch-sd-mgr games setup-status",
         ],
     ),
     e(

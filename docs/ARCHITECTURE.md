@@ -31,7 +31,10 @@ external tool is required to use any feature; shell scripts exist only for build
 
 ## Where state lives
 
-- Console keys: `keys/prod.keys` (git-ignored), located by `core/keyfile.rs`; values are never returned or logged.
+- Console keys: `keys/prod.keys` (git-ignored), located by `core/keyfile.rs` (the keys folder in the workspace, the card in use, every plugged-in card read in place, `~/.switch`); values are never returned or logged.
+- The app's own files (settings file, data folder with `sources.json`, the private keys folder): beside the program in a portable package
+  (a `configs/` folder or a settings file next to it), otherwise in the per-user folder (`$XDG_DATA_HOME` or `~/.local/share`, `~/Library/Application Support`,
+  `%APPDATA%`, each with `switch-sd-mgr/`), chosen by `core/userdata.rs`; the reviewed public configs are compiled into the program and seed a missing data folder.
 - Library sources and index: the command line uses `<workspace>/configs/library.json` and `library-index.json`; the GUI and the MCP
   server (`core/api.rs`) use `library.json` in the user config folder and `library-index.json` in the user cache folder under
   `switch-sd-mgr/` (`XDG_CONFIG_HOME` / `XDG_CACHE_HOME`, else `~/.config` / `~/.cache`; `APPDATA` / `LOCALAPPDATA` on Windows); the work queue: `~/.switch-sd-mgr/queue.json`;
@@ -163,7 +166,8 @@ external tool is required to use any feature; shell scripts exist only for build
 | `src-tauri/src/commands/keys.rs` | Reports whether the console keys file is set up, without ever returning a key. |
 | `src-tauri/src/commands/mod.rs` | Domain-specific command aggregators for Switch SD environment manager. |
 | `src-tauri/src/commands/paths.rs` | Tauri commands for paths. |
-| `src-tauri/src/commands/sources.rs` | Tauri commands for sources. |
+| `src-tauri/src/commands/setup.rs` | Tauri commands of the first-run setup: `cmd_setup_status` (what is already set up, read-only, counts only) and `cmd_setup_keys_folder` (the empty private keys folder); thin wrappers over `core::api`. |
+| `src-tauri/src/commands/sources.rs` | Tauri commands for sources, including the starter set (`cmd_restore_default_sources`, built in as a fallback) and the file import, with errors as `ApiError` objects. |
 | `src-tauri/src/commands/ssh.rs` | Tauri commands for ssh. |
 | `src-tauri/src/commands/sysmodules.rs` | Tauri command boundary for sysmodule operations. |
 | `src-tauri/src/commands/ui.rs` | Tauri commands for ui. |
@@ -201,7 +205,7 @@ external tool is required to use any feature; shell scripts exist only for build
 | `src-tauri/src/core/install.rs` | Shared commit boundary for staged installs, config defaults, and manifests. |
 | `src-tauri/src/core/installer.rs` | Offline install and uninstall of games in the NAND USER partition of an emuMMC image file. |
 | `src-tauri/src/core/installplan.rs` | Read-only install planning: what an offline install of a package into an emuMMC would write, |
-| `src-tauri/src/core/keyfile.rs` | Finds the console keys file (`prod.keys`) and reports what it holds, without ever exposing a key. |
+| `src-tauri/src/core/keyfile.rs` | Finds the console keys file (`prod.keys`: the keys folder, the card in use, every plugged-in card read in place, `~/.switch`) and reports what it holds, without ever exposing a key; counts the entries of a `title.keys` beside it. |
 | `src-tauri/src/core/lab.rs` | Hardware-lab tooling in Rust: a read-only "light snapshot" of a test card (`lab-capture`) and a |
 | `src-tauri/src/core/library.rs` | Multi-source package library: an on-disk index of every game package below one or more folders |
 | `src-tauri/src/core/manifest.rs` | Persistent package manifest with durable writes and rollback-friendly updates. |
@@ -224,6 +228,7 @@ external tool is required to use any feature; shell scripts exist only for build
 | `src-tauri/src/core/sdbackup.rs` | Verified folder backup of a Switch SD card. Operational Notes: the card is only read. The |
 | `src-tauri/src/core/sdinstall.rs` | Install to and uninstall from the SD card side of an emuMMC (storage id 5). |
 | `src-tauri/src/core/selfupdate.rs` | Self-update from GitHub releases for all three faces: latest-release check (injected source), version compare, platform asset choice (`assets`, the one place the names live), SHA-256 checks against `SHA256SUMS` and the asset's `.sha256`, staged replacement with the old program parked for rollback, package-managed and read-only installs refused. |
+| `src-tauri/src/core/setup.rs` | The read-only report behind the first-run setup (cards by label with the main card read-only, key files found with counts only, folders, sources, which steps are already satisfied) and the one thing setup creates: an empty owner-only keys folder. |
 | `src-tauri/src/core/sdstorage.rs` | The SD-card side of an installed title: the console-specific NAX0 encryption of the files under |
 | `src-tauri/src/core/ssh_tests.rs` | Offline SSH boundary tests; run `cargo test --lib core::ssh`. |
 | `src-tauri/src/core/ssh.rs` | SSH/SFTP transport used by controllers and update orchestration. |
@@ -234,6 +239,7 @@ external tool is required to use any feature; shell scripts exist only for build
 | `src-tauri/src/core/titles.rs` | Read-only inventory of the games installed in an emuMMC (or any NAND image). |
 | `src-tauri/src/core/transaction.rs` | Durable, reversible file replacement for CFW installs and custom overrides. |
 | `src-tauri/src/core/uninstallplan.rs` | Read-only uninstall planning: what removing a game, an update or DLC from an emuMMC touches. |
+| `src-tauri/src/core/userdata.rs` | Where the app keeps its files (portable beside the program, else the per-user app-data folder), the reviewed public configs and starter sources compiled into the program, seeding of a missing data folder (never overwriting), and the starter-source lookup. |
 | `src-tauri/src/core/utils.rs` | Shared retry, atomic-write, path-containment, and safe-delete primitives. |
 
 ### `src-tauri/src/core/downloader`
@@ -298,6 +304,8 @@ external tool is required to use any feature; shell scripts exist only for build
 | `src/api/realApi.test.ts` | The real adapter against a scripted Tauri `invoke`: command names, camelCase arguments, confirm tokens, order of steps. |
 | `src/api/realApi.ts` | Real adapter: maps every Games API call to Tauri commands, in the plan, build, apply, finish order. |
 | `src/api/realMap.ts` | Pure mapping of engine results to the GUI view models in plain words. |
+| `src/api/setupApi.test.ts` | Tests for the setup report's mapping (counts and flags only), the setup controller's commands and the sources and setup error mapping. |
+| `src/api/setupApi.ts` | The first-run setup's door to the engine: the `cmd_setup_status` report as camelCase types, the controller that applies a chosen folder through `cmd_set_paths` and makes the private keys folder. |
 | `src/api/types.ts` | Shared view-model types of the Games GUI. |
 
 ### `src/components`
@@ -306,11 +314,15 @@ external tool is required to use any feature; shell scripts exist only for build
 | --- | --- |
 | `src/components/RawConfigDiffModal.tsx` | Modal: raw config diff. |
 | `src/components/RawSourcesModal.tsx` | Modal: edit raw sources JSON. |
+| `src/components/setupFixtures.test-support.ts` | Test support for the setup screens: a believable setup report and a fake controller (fake folders and counts, never a key). |
+| `src/components/SetupModal.test.tsx` | Tests for the live setup: satisfied steps skipped, each choice applied at once, keys as counts only, Back and Skip on every step, errors in three parts. |
+| `src/components/SetupModal.tsx` | The live first-run setup (card, keys, folders, sources, ready): applies each choice as it is made, skips what is already set, re-runnable from Settings. |
 | `src/components/SourceEditorModal.tsx` | Modal: edit one release source. |
-| `src/components/StarterSourcesModal.tsx` | Modal: pick starter sources. |
+| `src/components/StarterChoices.tsx` | The three ways to begin with sources (starter set, import, empty) with the result shown after and a failure shown in three parts; shared by the dialog and the setup. |
+| `src/components/StarterSourcesModal.test.tsx` | Tests for the "Choose how to begin" dialog: words from the string table, the result after, failures shown inside it. |
+| `src/components/StarterSourcesModal.tsx` | Modal: "Choose how to begin" with the starter set, an imported file or an empty list. |
 | `src/components/StructuredConfigPreviewModal.tsx` | Modal: structured config preview. |
 | `src/components/ui.tsx` | Shared page chrome: PageHeader, theme choice control, empty state and small helpers. |
-| `src/components/WalkthroughModal.tsx` | Modal: first-run walkthrough. |
 
 ### `src/components/kit`
 
@@ -334,9 +346,9 @@ external tool is required to use any feature; shell scripts exist only for build
 | File | What it does |
 | --- | --- |
 | `src/hooks/useConfigs.ts` | Hook: config files. |
-| `src/hooks/useSources.ts` | Hook: release sources. |
+| `src/hooks/useSources.ts` | Hook: release sources; the starter set and the file import resolve with a count and throw the engine's error for the dialog to show. |
 | `src/hooks/useSsh.ts` | Hook: remote (SSH) transfers. |
-| `src/hooks/useUiSettings.ts` | Hook: UI settings. |
+| `src/hooks/useUiSettings.ts` | Hook: UI settings, including whether the first-run setup was finished. |
 | `src/hooks/useUpdates.lifecycle.test.ts` | Tests for the update lifecycle. |
 | `src/hooks/useUpdates.test-support.ts` | Test support for the update hook. |
 | `src/hooks/useUpdates.ts` | Hook: check, plan and apply homebrew updates. |
@@ -366,6 +378,7 @@ external tool is required to use any feature; shell scripts exist only for build
 | `src/styles/library-panels.css` | My Games continued: filter menu, bulk bar, detail panel and the narrow-list rules. |
 | `src/styles/library.css` | My Games: art tile, list rows, picture tiles, status marks. |
 | `src/styles/screens.css` | The game screens: Add lists, card health findings, choices, onboarding. |
+| `src/styles/setup.css` | The first-run setup: step dots, card and folder rows, the found-keys panel, the summary and the starter result. |
 | `src/styles/shell.css` | The frame: sidebar, card selector, navigation, main column, page header, toolbar, narrow-window rules. |
 | `src/styles/tokens.css` | Design tokens: the only place a colour, size, radius, shadow or duration is written (light and dark palettes, type and space scales). |
 | `src/styles/tools-lists.css` | Tool screens: Sources, Apps, App Store, utilities and Settings folder rows. |

@@ -13,10 +13,12 @@ import { CardSwitcher } from "./views/games/CardSwitcher";
 import { ConfirmDialog } from "./components/kit";
 import { t } from "./i18n";
 import { shouldUseMock, useGamesApi } from "./api/gamesApi";
+import { chooseFolder } from "./api/folderPicker";
+import { createSetupController } from "./api/setupApi";
 import type { AppUpdateInfo } from "./api/types";
 import { SourceEditorModal } from "./components/SourceEditorModal";
 import { StarterSourcesModal } from "./components/StarterSourcesModal";
-import { WalkthroughModal } from "./components/WalkthroughModal";
+import { SetupModal } from "./components/SetupModal";
 import { StructuredConfigPreviewModal } from "./components/StructuredConfigPreviewModal";
 import { RawConfigDiffModal } from "./components/RawConfigDiffModal";
 import { RawSourcesModal } from "./components/RawSourcesModal";
@@ -94,7 +96,7 @@ function App() {
 
   // 1. Core Domain Custom Hooks
   const uiSettingsHook = useUiSettings(addLog);
-  const { theme, uiSettings, setUiSettings, saveUiSettings, themeChoice, setThemeChoice, showWalkthrough, setShowWalkthrough, walkthroughStep, setWalkthroughStep, loadUiSettings } = uiSettingsHook;
+  const { theme, uiSettings, setUiSettings, saveUiSettings, themeChoice, setThemeChoice, showWalkthrough, setShowWalkthrough, loadUiSettings } = uiSettingsHook;
 
   const workspaceHook = useWorkspace(addLog);
   const { pathConfig, workspaceValidation, storageTargets, loadPaths, loadWorkspaceValidation, loadStorageTargets, choosePath, savePaths, wipeTargets } = workspaceHook;
@@ -216,51 +218,9 @@ function App() {
     [originalRawConfig, rawConfigContent],
   );
 
-  // 3. Walkthrough Configuration
-  const walkthroughSteps = [
-    {
-      title: "Choose your SD target",
-      description:
-        "Set the active SD destination first. You can keep a local prep folder or point directly at a mounted card.",
-      tab: "settings",
-    },
-    {
-      title: "Optional Boot Bin output",
-      description:
-        "Payload mirroring is enabled by default for convenience, but you can disable it or change the output template anytime.",
-      tab: "settings",
-    },
-    {
-      title: "Choose a source setup",
-      description:
-        "Stay empty, import an existing sources file, or use the bundled starter sources before your first scan.",
-      tab: "sources",
-    },
-    {
-      title: "Scan your sources",
-      description:
-        "Use Check for updates to resolve versions, then review the phased install plan before running anything.",
-      tab: "updates",
-    },
-    {
-      title: "Install core packages first",
-      description:
-        "Install all respects the smart order: Atmosphere first, Hekate second, then everything else.",
-      tab: "updates",
-    },
-    {
-      title: "Run post-install actions",
-      description:
-        "After installs, apply config defaults and optional override files so your finishing touches land after the main packages.",
-      tab: "dashboard",
-    },
-    {
-      title: "Use SSH when the card stays in the Switch",
-      description:
-        "Connect over SSH to push install queues or edit config files without pulling the SD card out.",
-      tab: "remote",
-    },
-  ] as const;
+  // 3. First-run setup (card, keys, folders, sources): applies each choice as it is made.
+  const setupController = useMemo(() => createSetupController(), []);
+  const [setupRerun, setSetupRerun] = useState(false);
 
   // 4. Initialization and Subscriptions
   const loadGlobalBlacklist = useCallback(
@@ -453,8 +413,15 @@ function App() {
   const completeWalkthrough = async () => {
     await saveUiSettings({ walkthrough_completed: true });
     setShowWalkthrough(false);
-    setWalkthroughStep(0);
-    addLog("Welcome guide completed. You can reopen it from Help anytime.", "success");
+    setSetupRerun(false);
+    // The setup already offered a sources choice (or the person skipped it on purpose): no second prompt right after it.
+    starterChoicePrompted.current = true;
+    addLog("Setup finished. You can run it again from Settings anytime.", "success");
+  };
+
+  const openSetupAgain = (value: boolean) => {
+    setSetupRerun(true);
+    setShowWalkthrough(value);
   };
 
   const openExternal = async (url: string) => {
@@ -740,7 +707,7 @@ function App() {
             <SettingsView
               themeChoice={themeChoice}
               setThemeChoice={(choice) => void setThemeChoice(choice)}
-              setShowWalkthrough={setShowWalkthrough}
+              setShowWalkthrough={openSetupAgain}
               uiSettings={uiSettings}
               setUiSettings={setUiSettings}
               saveUiSettings={saveUiSettings}
@@ -770,7 +737,7 @@ function App() {
 
           {activeTab === "help" && (
             <HelpView
-              openWalkthrough={() => setShowWalkthrough(true)}
+              openWalkthrough={() => openSetupAgain(true)}
               openSettings={() => setActiveTab("settings")}
               openExternal={(url) => void openExternal(url)}
             />
@@ -807,17 +774,30 @@ function App() {
         open={showStarterSourcesModal && !shouldUseMock()}
         close={() => setShowStarterSourcesModal(false)}
         startFresh={() => setShowStarterSourcesModal(false)}
-        importLocal={() => void importSourcesFromFile()}
-        useBundledDefaults={() => void restoreDefaultSources()}
+        importLocal={importSourcesFromFile}
+        useBundledDefaults={restoreDefaultSources}
+        onScan={() => {
+          setShowStarterSourcesModal(false);
+          setActiveTab("updates");
+        }}
       />
 
-      <WalkthroughModal
+      <SetupModal
         open={showWalkthrough && !shouldUseMock()}
-        walkthroughStep={walkthroughStep}
-        walkthroughSteps={walkthroughSteps}
-        setWalkthroughStep={setWalkthroughStep}
-        completeWalkthrough={() => void completeWalkthrough()}
-        jumpToTab={setActiveTab}
+        rerun={setupRerun}
+        controller={setupController}
+        browse={chooseFolder}
+        useStarter={restoreDefaultSources}
+        importFile={importSourcesFromFile}
+        onChanged={() => {
+          void loadPaths();
+          void loadWorkspaceValidation();
+        }}
+        onFinish={() => void completeWalkthrough()}
+        onScan={() => {
+          void completeWalkthrough();
+          setActiveTab("updates");
+        }}
       />
 
       <StructuredConfigPreviewModal

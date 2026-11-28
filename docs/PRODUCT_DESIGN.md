@@ -216,6 +216,9 @@ One row per capability, honest about how far each has been proven. The words:
 | Clone to a new SD card: the read-only plan (`clone-plan`: categories with sizes, three layouts, fit and over-by, what to leave out) | implemented | Unit-tested on fake cards (folders and sparse disk images). Reads a card by label, a folder or an image; the real-card read-only check is an ignored test the owner runs (`CLONE_SOURCE_LABEL`); not yet run on a real card. Writes nothing anywhere. |
 | Clone to a new SD card: the screen over the plan (tiles, layouts, live space bar, Clone greyed out unless `executable`) | implemented (plan only) | Pressing Clone only shows what the writing step will do; it calls nothing that writes. Tested on the mock engine; not looked at on a real card. |
 | Clone to a new SD card: capture, write and verify | **designed** (9.2) | Not built; needs its own approval. |
+| First-run setup: live steps for the card, the keys, the folders and the sources; skips what is satisfied; re-runnable from Settings | implemented | `setup_status` (MCP, `games setup-status`, `cmd_setup_status`) over fake cards, keys and folders in tests; the app's own files go in the per-user folder when the program is not portable. Not clicked through with a real card plugged in. |
+| Keys found by themselves: the keys folder, the card in use, every plugged-in card (read in place), `~/.switch`; counts only | implemented | Unit-tested with fake keys. `title.keys` is counted when present (this app does not use it); no other file that key dumpers write is looked for, because none is verified in docs/FORMATS.md. |
+| Starter sources work in a development run, a portable package and an installed app | implemented | The reviewed `sources.defaults.json` is compiled in as the fallback; a failure shows in the dialog in three parts. |
 
 ### 8.2 The card writer and the faces
 

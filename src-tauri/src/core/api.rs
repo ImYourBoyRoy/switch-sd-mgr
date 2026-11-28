@@ -14,7 +14,7 @@ use super::deltaapply::{ApplyReport, ApplyStatus};
 use super::{
     cardapply, cardhealth, cards, finishjournal, fwinstall, installer as inst, installplan,
     keyfile, library, moveplan, mover, nand, nspfile, nspwrite, overlay as ov, sdinstall as sdi,
-    sdstorage as sdx, titleinfo, titles, uninstallplan as up,
+    sdstorage as sdx, setup, titleinfo, titles, uninstallplan as up, userdata,
 };
 use crate::platform::{self, GateError};
 use anyhow::{Context, anyhow};
@@ -3369,6 +3369,46 @@ pub fn library_plan_with(
 /// `SWITCH_SD_MGR_KEYS` variable), `sd_root` the mounted card, when known.
 pub fn keys_status(workspace: &Path, sd_root: Option<&Path>) -> keyfile::KeyStatus {
     keyfile::status(workspace, sd_root)
+}
+
+/// Where the cards that are plugged in right now are mounted (empty when they cannot be listed).
+pub fn plugged_card_mounts() -> Vec<PathBuf> {
+    cards::list_cards(MAIN_CARD_LABEL)
+        .map(|list| setup::mounts_of(&list))
+        .unwrap_or_default()
+}
+
+/// Like [`keys_status`], also looking on every plugged-in card (`<card>/switch/prod.keys`, read in place).
+pub fn keys_status_everywhere(workspace: &Path, sd_root: Option<&Path>) -> keyfile::KeyStatus {
+    keyfile::status_with(workspace, sd_root, &plugged_card_mounts())
+}
+
+/// The first-run setup report: cards, keys (counts only), folders, sources and which steps are already
+/// satisfied. Read-only; no key value is ever returned.
+pub fn setup_status(roots: &setup::SetupRoots) -> setup::SetupStatus {
+    let (cards, error) = match list_cards(MAIN_CARD_LABEL) {
+        Ok(list) => (list, None),
+        Err(e) => (Vec::new(), Some(e.message)),
+    };
+    setup::status(
+        roots,
+        &setup::SetupEnv::from_environment(),
+        &cards,
+        error.as_deref(),
+    )
+}
+
+/// The setup report for a program started with no settings of its own: the layout it would use.
+pub fn setup_status_for_this_program() -> setup::SetupStatus {
+    setup_status(&setup::SetupRoots::from_layout(&userdata::Layout::current()))
+}
+
+/// Makes the private keys folder `<workspace>/keys` (empty, owner-only); no key is copied into it.
+pub fn setup_keys_folder(workspace: &Path) -> ApiResult<setup::KeysFolder> {
+    setup::ensure_keys_folder(workspace).map_err(|message| {
+        ApiError::new(ErrorCode::Io, message)
+            .hint("check that the folder can be written, or pick another workspace in Settings")
+    })
 }
 
 /// Read-only health check of an emuMMC and its memory card: what is wrong, what is safe, what to do.

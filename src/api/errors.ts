@@ -134,3 +134,23 @@ export function mapCloneError(raw: unknown): UiError {
   }
   return base;
 }
+
+/**
+ * Errors of choosing a sources list (the starter set, an imported file) in the app's three-part voice. A file that is not a sources
+ * list (`invalid_argument`, `not_found`) gets its own sentences; busy and cancelled keep theirs; everything else (the starter list or
+ * the data folder cannot be read or written) is `sources_failed`.
+ */
+export function mapSourcesError(raw: unknown): UiError {
+  const base = mapRustError(raw);
+  const code = typeof raw === "object" && raw !== null ? (raw as RustApiError).code : undefined;
+  if (code === "busy" || code === "cancelled") return base;
+  if (code === "invalid_argument" || code === "not_found") return { ...base, kind: "sources_invalid" };
+  return { ...base, kind: "sources_failed" };
+}
+
+/** Errors of looking at or changing the first-run setup (cards, folders, the keys folder): one set of sentences, the engine's words under Details. */
+export function mapSetupError(raw: unknown): UiError {
+  const base = mapRustError(raw);
+  if (base.kind === "busy" || base.kind === "cancelled" || base.kind === "path_not_allowed") return base;
+  return { ...base, kind: "setup_failed" };
+}

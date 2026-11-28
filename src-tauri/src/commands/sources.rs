@@ -1,63 +1,80 @@
 // ./src-tauri/src/commands/sources.rs
 //! Domain-specific controller for Switch environment manager commands related to sources.
 //! Operational Notes: Included as a sub-module of the tauri command router.
+use crate::core::api::{ApiError, ErrorCode};
 use crate::core::downloader::{Source, validate_source, validate_sources};
 use crate::*;
 use serde_json::Value;
 use std::path::PathBuf;
 
+/// Fills the sources list with the starter set: the data folder's `sources.defaults.json` when it is there, else
+/// the reviewed list compiled into the program (so it works in a development run, a portable package and an
+/// installed app alike). Returns how many sources the list now holds. Errors are `ApiError` objects.
 #[tauri::command]
 pub async fn cmd_restore_default_sources(
     state: tauri::State<'_, AppState>,
-) -> Result<usize, String> {
-    let _operation = state
-        .operation
-        .try_lock()
-        .map_err(|_| "Another workspace operation is running".to_string())?;
-    let (sources_path, default_path) = {
+) -> Result<usize, ApiError> {
+    let _operation = state.operation.try_lock().map_err(|_| busy())?;
+    let (sources_path, data_root, workspace_root) = {
         let cm = state.config_mgr.lock().unwrap();
         let app_config = state.app_config.lock().unwrap();
         let (sources_path, _) = source_paths(&cm, &app_config);
-        (sources_path, default_sources_path(&cm))
+        (
+            sources_path,
+            cm.data_root.clone(),
+            cm.workspace_root.clone(),
+        )
     };
-    if !default_path.exists() {
-        return Err(format!(
-            "Default sources file not found at {}",
-            default_path.display()
-        ));
-    }
-    let sources = load_sources_file(&default_path)?;
-    save_sources_file(&sources_path, &sources)?;
+    let (sources, _origin) = crate::core::userdata::starter_sources(&data_root, &workspace_root)
+        .map_err(|message| {
+            ApiError::new(ErrorCode::Io, message)
+                .hint("the starter list could not be read; use start fresh or import your own file")
+        })?;
+    save_sources_file(&sources_path, &sources).map_err(|message| {
+        ApiError::new(ErrorCode::Io, message)
+            .hint("the sources list could not be saved; check the data folder in Settings")
+    })?;
     invalidate_updates_cache(&state);
     Ok(sources.len())
 }
 
+/// Replaces the sources list with the sources of a JSON file the person picked. Errors are `ApiError` objects:
+/// `invalid_argument` for a file that is not a sources list, `io` for one that cannot be read or saved.
 #[tauri::command]
 pub async fn cmd_import_sources_file(
     state: tauri::State<'_, AppState>,
     path: String,
-) -> Result<usize, String> {
-    let _operation = state
-        .operation
-        .try_lock()
-        .map_err(|_| "Another workspace operation is running".to_string())?;
+) -> Result<usize, ApiError> {
+    let _operation = state.operation.try_lock().map_err(|_| busy())?;
     let import_path = PathBuf::from(path);
-    if !import_path.exists() {
-        return Err(format!(
-            "Import file not found at {}",
-            import_path.display()
+    if !import_path.is_file() {
+        return Err(ApiError::new(
+            ErrorCode::NotFound,
+            format!("Import file not found at {}", import_path.display()),
         ));
     }
-    let sources = load_sources_file(&import_path)?;
+    let sources = load_sources_file(&import_path).map_err(|message| {
+        let code = if message.contains("os error") {
+            ErrorCode::Io
+        } else {
+            ErrorCode::InvalidArgument
+        };
+        ApiError::new(code, message)
+    })?;
     let sources_path = {
         let cm = state.config_mgr.lock().unwrap();
         let app_config = state.app_config.lock().unwrap();
         let (sources_path, _) = source_paths(&cm, &app_config);
         sources_path
     };
-    save_sources_file(&sources_path, &sources)?;
+    save_sources_file(&sources_path, &sources)
+        .map_err(|message| ApiError::new(ErrorCode::Io, message))?;
     invalidate_updates_cache(&state);
     Ok(sources.len())
+}
+
+fn busy() -> ApiError {
+    ApiError::new(ErrorCode::Busy, "Another workspace operation is running")
 }
 
 #[tauri::command]
