@@ -1111,6 +1111,13 @@ pub struct Verdict {
     pub refusals: Vec<String>,
     pub warnings: Vec<String>,
     pub bytes_to_copy: u64,
+    /// What this action needs on its storage, the free space left for it when the planner reached it
+    /// (earlier queued actions already counted) and how far over it is (0 when it fits).
+    pub needed_bytes: u64,
+    pub free_bytes: Option<u64>,
+    pub over_by_bytes: u64,
+    /// The action was refused for lack of space (and for nothing else it can be fixed by freeing space).
+    pub no_space: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -1153,12 +1160,21 @@ pub struct PlanTotals {
 }
 
 #[derive(Debug, Clone, Serialize, Default)]
+pub struct LibrarySpace {
+    pub nand: installplan::StorageBudget,
+    pub sd: installplan::StorageBudget,
+}
+
+#[derive(Debug, Clone, Serialize, Default)]
 pub struct LibraryPlan {
     pub actions: Vec<LibraryAction>,
     pub queue: Vec<QueueStep>,
     /// Selected actions the installer would refuse (not queued).
     pub blocked: Vec<LibraryAction>,
     pub totals: PlanTotals,
+    /// Space per storage: what everything wanted needs (the queue plus what was blocked for lack of
+    /// space), what is free and how far over it is. `nand` is the console storage, `sd` the card.
+    pub space: LibrarySpace,
     pub warnings: Vec<String>,
 }
 
@@ -1530,6 +1546,26 @@ pub fn plan(
     }
 
     finish_queue(&mut out, package_index, policy, env);
+    let wanted = |storage: StorageChoice, queued: u64| -> u64 {
+        queued
+            + out
+                .blocked
+                .iter()
+                .filter(|a| a.storage == Some(storage))
+                .filter(|a| a.verdict.as_ref().is_some_and(|v| v.no_space))
+                .map(|a| a.verdict.as_ref().map_or(0, |v| v.needed_bytes))
+                .sum::<u64>()
+    };
+    out.space = LibrarySpace {
+        nand: installplan::StorageBudget::new(
+            wanted(StorageChoice::Nand, out.totals.nand_bytes),
+            env.free_nand,
+        ),
+        sd: installplan::StorageBudget::new(
+            wanted(StorageChoice::Sd, out.totals.sd_bytes),
+            env.free_sd,
+        ),
+    };
     out.actions.sort_by(|a, b| {
         a.application_id
             .cmp(&b.application_id)
@@ -1590,6 +1626,13 @@ fn judge(
         refusals: verdict.refusals.iter().map(|r| r.message.clone()).collect(),
         warnings: verdict.warnings.clone(),
         bytes_to_copy: verdict.bytes_to_copy,
+        needed_bytes: verdict.needed_bytes,
+        free_bytes: verdict.free_bytes,
+        over_by_bytes: verdict.over_by_bytes,
+        no_space: verdict
+            .refusals
+            .iter()
+            .any(|r| r.code == installplan::RefusalCode::NoSpace),
     });
 }
 

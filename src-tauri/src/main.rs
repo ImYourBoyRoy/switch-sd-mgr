@@ -759,9 +759,9 @@ enum Commands {
         delta_out: Option<PathBuf>,
     },
     /// Read-only plan of moving a game between console storage and the memory card, per record
-    /// (copy, content list, storage flip, delete, header field, menu flag). Only a base-only game
-    /// moved from the card to the console storage is confirmed on a console; other moves are
-    /// refused unless `--unverified-ok`. Nothing is written. `--image` may be `card:LABEL`.
+    /// (copy, content list, storage flip, delete, header field, menu flag). Each step is one the
+    /// console performs itself (docs/FORMATS.md, lab round 7). Nothing is written. `--image` may be
+    /// `card:LABEL`; `--sd` is the mounted memory card.
     MovePlan {
         #[arg(long)]
         image: PathBuf,
@@ -775,8 +775,84 @@ enum Commands {
         /// nand (console storage) or sd (memory card).
         #[arg(long)]
         to: String,
+    },
+    /// Moves a game (base, update and extra content) between the console storage and the memory
+    /// card the way the console does it: each file is copied with the destination's encryption and
+    /// read back, the destination's content list gets the entry, the record flips, then the source
+    /// files and entry go. Without `--apply --yes` it only plans. With `--delta-out FILE` the
+    /// console-storage side runs on a copy-on-write overlay and is written as a DELTA (apply it with
+    /// `delta-apply`); the memory card's files and list are changed directly on the mounted card
+    /// (`--sd-root`, the main card is refused). After a delta that moves a game TO the console
+    /// storage, run the same command again without `--delta-out` to delete the game's files from the
+    /// memory card. Safe to run again after any interruption. `--image` may be `card:LABEL`.
+    Move {
         #[arg(long)]
-        unverified_ok: bool,
+        image: PathBuf,
+        #[arg(long)]
+        keys: PathBuf,
+        /// Byte offset of the GPP (25165824 for an emuMMC image file; a `card:LABEL` uses its own).
+        #[arg(long, default_value_t = 25165824)]
+        base_offset: u64,
+        /// Title id of the game, its update or its extra content.
+        #[arg(long)]
+        title: String,
+        /// nand (console storage) or sd (memory card).
+        #[arg(long)]
+        to: String,
+        /// Write for real (otherwise only the plan is shown).
+        #[arg(long)]
+        apply: bool,
+        /// Confirms --apply.
+        #[arg(long)]
+        yes: bool,
+        /// Write the console-storage side as a DELTA file instead of changing the image.
+        #[arg(long)]
+        delta_out: Option<PathBuf>,
+        /// Fixed unix time for registration fields (reproducible runs, for tests).
+        #[arg(long)]
+        timestamp: Option<u32>,
+        /// With --delta-out: also write a sparse image of the base pages this run read.
+        #[arg(long)]
+        minimal_image: Option<PathBuf>,
+        /// The mounted memory card root (or a scratch copy of its folder layout); found from the
+        /// card label when `--image` is `card:LABEL`.
+        #[arg(long)]
+        sd_root: Option<PathBuf>,
+        /// Skip reading each copy back before the source is deleted (faster, trusts the write).
+        #[arg(long)]
+        fast: bool,
+    },
+    /// Finishes (`--direction forward`) or undoes (`--direction back`) a game move that was left
+    /// half done (an interrupted console move, a failed one, or a run of `move` that stopped):
+    /// the same engine and safety rules as `move`; files are only deleted after a verified copy
+    /// exists on the storage that keeps the game. `card-health` shows which games are half moved.
+    MoveRepair {
+        #[arg(long)]
+        image: PathBuf,
+        #[arg(long)]
+        keys: PathBuf,
+        #[arg(long, default_value_t = 25165824)]
+        base_offset: u64,
+        /// Title id of the game, its update or its extra content.
+        #[arg(long)]
+        title: String,
+        /// forward (finish the move) or back (put it back where it came from).
+        #[arg(long)]
+        direction: String,
+        #[arg(long)]
+        apply: bool,
+        #[arg(long)]
+        yes: bool,
+        #[arg(long)]
+        delta_out: Option<PathBuf>,
+        #[arg(long)]
+        timestamp: Option<u32>,
+        #[arg(long)]
+        minimal_image: Option<PathBuf>,
+        #[arg(long)]
+        sd_root: Option<PathBuf>,
+        #[arg(long)]
+        fast: bool,
     },
     /// Adds work to the persistent queue: `--package` files to install and/or `--uninstall` title
     /// ids to remove, for one card (`--image card:LABEL` or an image file).
@@ -1304,6 +1380,12 @@ fn resolve_card_images(command: &mut Commands) -> Result<(), String> {
         }
         | Commands::Uninstall {
             image, base_offset, ..
+        }
+        | Commands::Move {
+            image, base_offset, ..
+        }
+        | Commands::MoveRepair {
+            image, base_offset, ..
         } => {
             let card = lib::core::cards::card_ref(&image.to_string_lossy()).is_some();
             let mut offset = 0;
@@ -1729,14 +1811,23 @@ fn run_uninstall_sd(
     if !apply {
         return Ok(serde_json::json!({ "applied": false, "target": "sd", "plan": plan }));
     }
-    let report = sdi::apply_uninstall_sd(
-        &target,
-        sd_root,
-        &plan,
-        &inventory,
-        unverified_ok,
-        mode.timestamp.unwrap_or_else(inst::unix_now),
-    )?;
+    // The memory card's files are only deleted once the console-side change is really in effect: that
+    // is now for an image file that is written directly, and never in the same run as a delta (which
+    // is applied later, on another command). A removal with a delta goes through the app or the MCP
+    // server: `uninstall_build`, `apply_delta`, then `uninstall_finish`.
+    let cleanup = sdi::sd_cleanup_of(&plan, &inventory)?;
+    if overlay.is_some() && cleanup.is_some() {
+        anyhow::bail!(
+            "removing a game stored on the memory card with --delta-out is not offered on the command line: the card's files may only be deleted after the delta has been applied. Use the app or the MCP server (uninstall_build, apply_delta, uninstall_finish), or run this on an image file without --delta-out"
+        );
+    }
+    let timestamp = mode.timestamp.unwrap_or_else(inst::unix_now);
+    let nand = inst::apply_uninstall(&target, &plan, &inventory, unverified_ok, timestamp)?;
+    let sd_report = match &cleanup {
+        Some(cleanup) => Some(sdi::finish_sd_cleanup(&sd, cleanup, timestamp)?),
+        None => None,
+    };
+    let report = serde_json::json!({ "nand": nand, "sd": sd_report });
     let mut result =
         serde_json::json!({ "applied": true, "target": "sd", "plan": plan, "report": report });
     if let Some(shared) = &overlay {
@@ -2590,7 +2681,6 @@ fn run_move_plan(
     sd: Option<PathBuf>,
     title: &str,
     to: &str,
-    unverified_ok: bool,
 ) -> anyhow::Result<lib::core::moveplan::MovePlan> {
     use lib::core::{cardhealth::Storage, installer as inst, moveplan, nand, sdinstall};
     let keys = nand::Keys::load(keys_path)?;
@@ -2624,13 +2714,7 @@ fn run_move_plan(
                 .filter(|_| destination == Storage::Console),
         ),
     };
-    Ok(moveplan::plan(
-        &inventory,
-        id,
-        destination,
-        free,
-        unverified_ok,
-    ))
+    Ok(moveplan::plan(&inventory, id, destination, free))
 }
 
 fn print_move_plan(plan: &lib::core::moveplan::MovePlan) {
@@ -2662,12 +2746,180 @@ fn print_move_plan(plan: &lib::core::moveplan::MovePlan) {
             step.description
         );
     }
-    if let Some(issue) = &plan.known_issue {
-        println!("known issue: {issue}");
-    }
     for w in &plan.warnings {
         println!("warning: {w}");
     }
+}
+
+/// `move` and `move-repair`: makes a game live entirely on one storage. `repair` is the direction of
+/// a half-moved game (`forward` or `back`) and then `to` is ignored.
+#[allow(clippy::too_many_arguments)]
+fn run_move(
+    image: &std::path::Path,
+    keys_path: &std::path::Path,
+    base: u64,
+    sd_root: Option<PathBuf>,
+    title: &str,
+    to: Option<&str>,
+    repair: Option<&str>,
+    apply: bool,
+    fast: bool,
+    mode: &DeltaMode,
+) -> anyhow::Result<serde_json::Value> {
+    use lib::core::{
+        cardhealth::{self, RepairDirection, Storage},
+        installer as inst, moveplan, mover, nand,
+        preflight::{SystemProbe, VolumeProbe},
+        sdinstall as sdi,
+    };
+    let sd_root = sd_root_for(sd_root)
+        .ok_or_else(|| anyhow::anyhow!("Give --sd-root (the mounted memory card)"))?;
+    sdi::refuse_main_card(&sd_root)?;
+    let keys = nand::Keys::load(keys_path)?;
+    let overlay = if mode.delta_out.is_some() {
+        Some(open_delta_overlay(image, base, mode)?)
+    } else {
+        None
+    };
+    let target = match &overlay {
+        Some(shared) => inst::Image::overlaid(image, base, &keys, shared),
+        None => inst::Image::file(image, base, &keys),
+    };
+    // Without a delta the console storage is only written when `image` is a plain writable file
+    // (a rehearsal copy); a card is read-only here, which is enough to clean the memory card up
+    // after a delta was applied.
+    let nand_writable = overlay.is_some() || inst::check_image_target(image).is_ok();
+    let sd = sdi::SdTarget::for_image(&sd_root, &target)?;
+    let inventory = sdi::inventory_with_sd(&target, &sd)?;
+    let id = u64::from_str_radix(title.trim_start_matches("0x"), 16)
+        .map_err(|_| anyhow::anyhow!("--title must be 16 hex digits"))?;
+    let timestamp = mode.timestamp.unwrap_or_else(inst::unix_now);
+    let job = mover::MoveJob {
+        image: &target,
+        target: &sd,
+        sd_root: &sd_root,
+        timestamp,
+        nand_writable,
+    };
+    let application = inventory
+        .apps
+        .iter()
+        .find(|a| {
+            a.records
+                .iter()
+                .any(|r| u64::from_str_radix(&r.title_id, 16).ok() == Some(id))
+        })
+        .ok_or_else(|| anyhow::anyhow!("{id:016x} is not installed"))?;
+    let app_id = u64::from_str_radix(&application.application_id, 16)?;
+    let mut extra = serde_json::Map::new();
+    let destination = match (to, repair) {
+        (Some(to), None) => match to {
+            "nand" => Storage::Console,
+            "sd" => Storage::Card,
+            other => anyhow::bail!("--to must be nand or sd, not {other}"),
+        },
+        (_, Some(direction)) => {
+            let inputs = cardhealth::gather(
+                &target,
+                Some(&sd_root),
+                &cardhealth::HealthOptions::default(),
+            )?;
+            let half = cardhealth::detect_half_moves(&inputs)
+                .into_iter()
+                .find(|h| h.application_id == application.application_id)
+                .ok_or_else(|| {
+                    anyhow::anyhow!(
+                        "card-health finds no half-moved state for {} (use `move` for a normal move)",
+                        application.application_id
+                    )
+                })?;
+            let direction = match direction {
+                "forward" => RepairDirection::RollForward,
+                "back" => RepairDirection::RollBack,
+                other => anyhow::bail!("--direction must be forward or back, not {other}"),
+            };
+            let repair = cardhealth::repair_plan(&inputs, &half, direction).ok_or_else(|| {
+                anyhow::anyhow!(
+                    "some of the game's files exist on neither storage: no repair is possible from this card"
+                )
+            })?;
+            extra.insert("evidence".into(), serde_json::json!(half.evidence));
+            extra.insert("repair".into(), serde_json::to_value(&repair)?);
+            let wanted = match direction {
+                RepairDirection::RollForward => half.to,
+                RepairDirection::RollBack => half.from,
+            };
+            if wanted == "memory card" {
+                Storage::Card
+            } else {
+                Storage::Console
+            }
+        }
+        (None, None) => anyhow::bail!("Give --to nand or --to sd"),
+    };
+    let free = match destination {
+        Storage::Console => target.user_free_bytes().ok(),
+        Storage::Card => SystemProbe.probe(&sd_root).free_bytes,
+    };
+    let mut plan = moveplan::plan(&inventory, id, destination, free);
+    let pending = mover::pending(&job, app_id, destination)?;
+    // A game whose records already flipped has nothing left to "move" but may still have leftovers.
+    if !pending.is_empty() {
+        plan.refusals
+            .retain(|(code, _)| *code != moveplan::MoveRefusal::AlreadyThere);
+    }
+    let mut result = serde_json::json!({
+        "applied": false,
+        "application": application.application_id,
+        "to": plan.to,
+        "plan": plan,
+        "pending": pending,
+        "console_storage_writable": nand_writable,
+    });
+    result.as_object_mut().unwrap().extend(extra);
+    if !apply {
+        return Ok(result);
+    }
+    if !plan.refusals.is_empty() {
+        anyhow::bail!(
+            "refused: {}",
+            plan.refusals
+                .iter()
+                .map(|(code, message)| format!("{code:?}: {message}"))
+                .collect::<Vec<_>>()
+                .join("; ")
+        );
+    }
+    anyhow::ensure!(
+        !pending.is_empty(),
+        "nothing to do: the game is already completely on the {}",
+        plan.to
+    );
+    let report = mover::apply(
+        &job,
+        app_id,
+        destination,
+        &mover::MoveOptions {
+            verify_readback: !fast,
+        },
+    )?;
+    result["applied"] = serde_json::json!(true);
+    result["report"] = serde_json::to_value(&report)?;
+    if let Some(shared) = &overlay {
+        result["delta"] = finish_delta(
+            shared,
+            image,
+            base,
+            mode,
+            format!("move {} to the {}", application.application_id, plan.to),
+        )?;
+        result["next"] = serde_json::json!(if report.source_cleanup_pending {
+            "Apply the delta with delta-apply, then run the same command again without --delta-out: it deletes the game's files from the memory card once they are safe on the console storage."
+        } else {
+            "Apply the delta with delta-apply. The memory card's files and list are already changed."
+        });
+    }
+    Ok(result)
 }
 
 /// Prints queue progress to the terminal.
@@ -6002,16 +6254,7 @@ async fn main() {
             base_offset,
             title,
             to,
-            unverified_ok,
-        } => match run_move_plan(
-            &image,
-            &keys,
-            base_offset,
-            cli.sd.clone(),
-            &title,
-            &to,
-            unverified_ok,
-        ) {
+        } => match run_move_plan(&image, &keys, base_offset, cli.sd.clone(), &title, &to) {
             Ok(plan) => {
                 if cli.json {
                     print_json(&plan);
@@ -6024,6 +6267,88 @@ async fn main() {
                 exit_code = 1;
             }
         },
+        Commands::Move {
+            image,
+            keys,
+            base_offset,
+            title,
+            to,
+            apply,
+            yes,
+            delta_out,
+            timestamp,
+            minimal_image,
+            sd_root,
+            fast,
+        } => {
+            let mode = DeltaMode {
+                delta_out,
+                minimal_image,
+                timestamp,
+            };
+            if apply && !yes {
+                eprintln!("[move] --apply needs --yes: nothing was written");
+            }
+            match run_move(
+                &image,
+                &keys,
+                base_offset,
+                sd_root,
+                &title,
+                Some(to.as_str()),
+                None,
+                apply && yes,
+                fast,
+                &mode,
+            ) {
+                Ok(value) => print_json(&value),
+                Err(error) => {
+                    print_summary(cli.json, "error", &format!("{error:#}"));
+                    exit_code = 1;
+                }
+            }
+        }
+        Commands::MoveRepair {
+            image,
+            keys,
+            base_offset,
+            title,
+            direction,
+            apply,
+            yes,
+            delta_out,
+            timestamp,
+            minimal_image,
+            sd_root,
+            fast,
+        } => {
+            let mode = DeltaMode {
+                delta_out,
+                minimal_image,
+                timestamp,
+            };
+            if apply && !yes {
+                eprintln!("[move-repair] --apply needs --yes: nothing was written");
+            }
+            match run_move(
+                &image,
+                &keys,
+                base_offset,
+                sd_root,
+                &title,
+                None,
+                Some(direction.as_str()),
+                apply && yes,
+                fast,
+                &mode,
+            ) {
+                Ok(value) => print_json(&value),
+                Err(error) => {
+                    print_summary(cli.json, "error", &format!("{error:#}"));
+                    exit_code = 1;
+                }
+            }
+        }
         Commands::QueueAdd {
             queue,
             image,

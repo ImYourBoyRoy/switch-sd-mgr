@@ -10,7 +10,7 @@
 //! root folder and the image file it is given (`installer::check_image_target` guards the image);
 //! it refuses the main card by label and never opens a device.
 use super::installer::{
-    self, CopyItem, Image, PackagePlan, SAVE_ES, SAVE_NCM, SAVE_NS, SAVE_REQUIRED, SAVE_VERSIONS,
+    CopyItem, Image, PackagePlan, SAVE_ES, SAVE_NCM, SAVE_NS, SAVE_REQUIRED, SAVE_VERSIONS,
     TitleWork, edit_save, hash_dir, hex, id16, install_edits,
 };
 use super::installplan::{self, InstallContext, RefusalCode, Target};
@@ -218,7 +218,7 @@ impl SdTarget {
         &self.sd
     }
 
-    fn nca_folder(&self, id: &[u8; 16]) -> PathBuf {
+    pub(crate) fn nca_folder(&self, id: &[u8; 16]) -> PathBuf {
         self.nintendo
             .join("Contents/registered")
             .join(hash_dir(id))
@@ -248,16 +248,48 @@ impl SdTarget {
     }
 
     fn write_nca_split(&self, item: &CopyItem, split: u64) -> Result<NcaWrite> {
-        let folder = self.nca_folder(&item.content_id);
+        self.with_fresh_folder(&item.content_id, item.size, |folder| {
+            let mut package = File::open(&item.package)
+                .with_context(|| format!("open {}", item.package.display()))?;
+            let mut source = super::installer::open_content(&mut package, item)?;
+            self.stream_nca(folder, &item.content_id, item.size, split, &mut *source)
+        })
+    }
+
+    /// Writes one content file of `size` plain bytes read from `source()` (opened only when the
+    /// file is not already complete on the card): the same folder handling, NAX0 encryption (a fresh
+    /// key per file), hash check against the content id and archive bit as an install. Used by a
+    /// move to copy a console-storage file to the card.
+    pub fn write_nca_reader<R: Read>(
+        &self,
+        id: &[u8; 16],
+        size: u64,
+        source: impl FnOnce() -> Result<R>,
+    ) -> Result<NcaWrite> {
+        self.with_fresh_folder(id, size, |folder| {
+            let mut reader = source()?;
+            self.stream_nca(folder, id, size, SPLIT_CHUNK, &mut reader)
+        })
+    }
+
+    /// Reuses a complete file, otherwise (re)creates the content folder, runs `fill` on it, removes
+    /// the folder again when that fails, and sets the folder's archive bit.
+    fn with_fresh_folder(
+        &self,
+        id: &[u8; 16],
+        size: u64,
+        fill: impl FnOnce(&Path) -> Result<()>,
+    ) -> Result<NcaWrite> {
+        let folder = self.nca_folder(id);
         if folder.is_dir() {
-            if self.nca_complete(&folder, item.size) {
+            if self.nca_complete(&folder, size) {
                 return Ok(NcaWrite::Reused);
             }
             remove_folder(&folder)?;
         }
         std::fs::create_dir_all(folder.parent().unwrap())?;
         std::fs::create_dir(&folder).with_context(|| format!("create {}", folder.display()))?;
-        if let Err(error) = self.stream_nca(&folder, item, split) {
+        if let Err(error) = fill(&folder) {
             let _ = remove_folder(&folder);
             return Err(error);
         }
@@ -265,7 +297,14 @@ impl SdTarget {
         Ok(NcaWrite::Written { archive_bit })
     }
 
-    fn stream_nca(&self, folder: &Path, item: &CopyItem, split: u64) -> Result<()> {
+    fn stream_nca(
+        &self,
+        folder: &Path,
+        id: &[u8; 16],
+        size: u64,
+        split: u64,
+        source: &mut dyn Read,
+    ) -> Result<()> {
         let path = sdst::nax_path(&self.nintendo, folder)?;
         let key = sdst::random_xts_key();
         let mut out = ChunkWriter::new(folder, split);
@@ -274,19 +313,16 @@ impl SdTarget {
             NaxKind::Nca,
             &path,
             &key,
-            item.size,
+            size,
         ))?;
-        let mut package = File::open(&item.package)
-            .with_context(|| format!("open {}", item.package.display()))?;
-        let mut source = super::installer::open_content(&mut package, item)?;
         let mut hasher = Sha256::new();
         let mut buffer = vec![0u8; 64 * NAX0_SECTOR];
-        let (mut remaining, mut sector) = (item.size, 0u64);
+        let (mut remaining, mut sector) = (size, 0u64);
         while remaining > 0 {
             let take = remaining.min(buffer.len() as u64) as usize;
             source
                 .read_exact(&mut buffer[..take])
-                .context("the package ended before the content did")?;
+                .context("the source ended before the content did")?;
             hasher.update(&buffer[..take]);
             sdst::encrypt_run(&key, sector, &mut buffer[..take]);
             out.write_all(&buffer[..take])?;
@@ -294,13 +330,54 @@ impl SdTarget {
             remaining -= take as u64;
         }
         out.finish()?;
-        if hasher.finalize()[..16] != item.content_id {
+        if hasher.finalize()[..16] != *id {
             bail!(
-                "content {} does not hash to its id (the package is damaged); it was not installed",
-                hex(&item.content_id)
+                "content {} does not hash to its id (the source is damaged); it was not written",
+                hex(id)
             );
         }
         Ok(())
+    }
+
+    /// Reads one content file back (decrypting) and checks that it hashes to its content id and is
+    /// `size` bytes long. False when the folder is missing, partial or damaged.
+    pub fn verify_nca(&self, id: &[u8; 16], size: u64) -> Result<bool> {
+        let folder = self.nca_folder(id);
+        if !folder.is_dir() || !self.nca_complete(&folder, size) {
+            return Ok(false);
+        }
+        let mut reader = self.open_nca(id)?;
+        let mut hasher = Sha256::new();
+        let mut buffer = vec![0u8; 64 * NAX0_SECTOR];
+        let mut total = 0u64;
+        loop {
+            let n = reader.read(&mut buffer)?;
+            if n == 0 {
+                break;
+            }
+            hasher.update(&buffer[..n]);
+            total += n as u64;
+        }
+        Ok(total == size && hasher.finalize()[..16] == *id)
+    }
+
+    /// Opens one content file for reading its plain bytes.
+    pub fn open_nca(&self, id: &[u8; 16]) -> Result<sdst::NaxReader<sdst::ChunkedFile>> {
+        let folder = self.nca_folder(id);
+        let path = sdst::nax_path(&self.nintendo, &folder)?;
+        let chunks = sdst::ChunkedFile::open(&folder)?;
+        sdst::NaxReader::open(chunks, &path, &self.sd)
+    }
+
+    /// True when a complete NAX0 file of `size` plain bytes exists for the content id.
+    pub fn has_complete_nca(&self, id: &[u8; 16], size: u64) -> bool {
+        let folder = self.nca_folder(id);
+        folder.is_dir() && self.nca_complete(&folder, size)
+    }
+
+    /// True when a folder for the content id exists at all (complete or not).
+    pub fn has_nca_folder(&self, id: &[u8; 16]) -> bool {
+        self.nca_folder(id).is_dir()
     }
 
     /// Deletes one content file. Its hash folder stays even when it becomes empty: that is what the
@@ -461,24 +538,30 @@ pub fn plan_packages_sd(
             let report = nspfile::inspect(path, Some(image.keys), true)
                 .with_context(|| format!("reading {}", path.display()))?;
             let mut plan = installplan::plan(&report, &ctx);
-            if let Some(free) = free {
-                let files = plan
-                    .titles
-                    .iter()
-                    .filter(|t| t.action != installplan::Action::Skip)
-                    .flat_map(|t| t.contents.iter())
-                    .filter(|c| !c.already_registered)
-                    .count() as u64;
-                let needed = plan.bytes_to_copy + files * NAX0_OVERHEAD;
-                if needed > free && !plan.refusals.iter().any(|r| r.code == RefusalCode::NoSpace) {
-                    plan.refusals.push(installplan::Refusal {
-                        code: RefusalCode::NoSpace,
-                        title_id: None,
-                        message: format!(
-                            "{needed} bytes are needed on the SD card (content plus {files} NAX0 header(s)) but only {free} are free"
-                        ),
-                    });
-                }
+            let files = plan
+                .titles
+                .iter()
+                .filter(|t| t.action != installplan::Action::Skip)
+                .flat_map(|t| t.contents.iter())
+                .filter(|c| !c.already_registered)
+                .count() as u64;
+            let needed = plan.bytes_to_copy + files * NAX0_OVERHEAD;
+            plan.needed_bytes = needed;
+            plan.free_bytes = free;
+            plan.over_by_bytes = free.map_or(0, |free| needed.saturating_sub(free));
+            if let Some(free) = free
+                && needed > free
+            {
+                // The card's own message replaces the content-only one: it counts the file headers.
+                plan.refusals.retain(|r| r.code != RefusalCode::NoSpace);
+                plan.refusals.push(installplan::Refusal {
+                    code: RefusalCode::NoSpace,
+                    title_id: None,
+                    message: format!(
+                        "{needed} bytes are needed on the SD card (content plus {files} NAX0 header(s)) but only {free} are free (over by {})",
+                        needed - free
+                    ),
+                });
             }
             Ok(PackagePlan {
                 package: path.clone(),
@@ -656,28 +739,18 @@ pub fn apply_install_sd(
 // ---------------------------------------------------------------------------------------------
 // Uninstall
 
-#[derive(Debug, Serialize)]
-pub struct SdUninstallReport {
-    pub nand: installer::UninstallReport,
-    pub sd_database_entries_removed: usize,
-    pub sd_files_removed: usize,
+/// What the finish step of a removal takes off the memory card: the SD content database entries of
+/// the removed titles and the content files nothing else uses.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SdCleanup {
+    pub titles: Vec<u64>,
+    pub content: Vec<[u8; 16]>,
 }
 
-/// Removes titles stored on the SD card (or mixed with NAND content): the NAND records first (the
-/// title disappears), then the SD content database entries and the SD content files that nothing
-/// else uses. Steps are unverified until a console uninstall lab has confirmed them.
-pub fn apply_uninstall_sd(
-    image: &Image,
-    sd_root: &Path,
-    plan: &UninstallPlan,
-    inventory: &Inventory,
-    unverified_ok: bool,
-    timestamp: u32,
-) -> Result<SdUninstallReport> {
-    image.check_target()?;
-    refuse_main_card(sd_root)?;
-    let target = SdTarget::for_image(sd_root, image)?;
-    let on_sd: Vec<u64> = plan
+/// The card-side half of a removal, worked out from its plan: None when none of the removed titles
+/// is stored on the memory card (then the delta is the whole removal).
+pub fn sd_cleanup_of(plan: &UninstallPlan, inventory: &Inventory) -> Result<Option<SdCleanup>> {
+    let titles: Vec<u64> = plan
         .removes
         .iter()
         .filter(|r| {
@@ -689,28 +762,83 @@ pub fn apply_uninstall_sd(
         })
         .filter_map(|r| u64::from_str_radix(&r.title_id, 16).ok())
         .collect();
-    let nand = installer::apply_uninstall(image, plan, inventory, unverified_ok, timestamp)?;
-    let before = target.db_entries()?.len();
-    target.db_remove(&on_sd, timestamp)?;
-    let removed_entries = before.saturating_sub(target.db_entries()?.len());
-    let mut files = 0;
+    if titles.is_empty() {
+        return Ok(None);
+    }
+    let mut content: Vec<[u8; 16]> = Vec::new();
     for r in &plan.removes {
         for id in &r.content_to_delete {
-            if target.delete_nca(&id16(id)?)? {
-                files += 1;
+            let id = id16(id)?;
+            if !content.contains(&id) {
+                content.push(id);
             }
         }
     }
-    Ok(SdUninstallReport {
-        nand,
-        sd_database_entries_removed: removed_entries,
-        sd_files_removed: files,
-    })
+    Ok(Some(SdCleanup { titles, content }))
+}
+
+/// What a removal's finish step needs from the memory card (a trait so tests need no real card).
+pub trait SdSide {
+    /// Deletes one content file (its hash folder stays); false when there was nothing.
+    fn delete_content(&self, id: &[u8; 16]) -> Result<bool>;
+    fn db_entries(&self) -> Result<Vec<(Vec<u8>, Vec<u8>)>>;
+    fn db_remove(&self, titles: &[u64], timestamp: u32) -> Result<bool>;
+}
+
+impl SdSide for SdTarget {
+    fn delete_content(&self, id: &[u8; 16]) -> Result<bool> {
+        self.delete_nca(id)
+    }
+    fn db_entries(&self) -> Result<Vec<(Vec<u8>, Vec<u8>)>> {
+        SdTarget::db_entries(self)
+    }
+    fn db_remove(&self, titles: &[u64], timestamp: u32) -> Result<bool> {
+        SdTarget::db_remove(self, titles, timestamp)
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct SdCleanupReport {
+    pub database_entries_removed: usize,
+    pub files_deleted: usize,
+    /// Files left alone because another title's content list still names them.
+    pub files_kept: usize,
+}
+
+/// The finish step of a removal: takes the removed titles out of the SD content database, then deletes
+/// the content files no remaining entry lists. Safe to run again (what is gone is skipped).
+pub fn finish_sd_cleanup(
+    side: &dyn SdSide,
+    cleanup: &SdCleanup,
+    timestamp: u32,
+) -> Result<SdCleanupReport> {
+    let before = side.db_entries()?.len();
+    side.db_remove(&cleanup.titles, timestamp)?;
+    let remaining = side.db_entries()?;
+    let others: std::collections::HashSet<[u8; 16]> = remaining
+        .iter()
+        .filter_map(|(_, value)| super::mover::content_infos(value).ok())
+        .flatten()
+        .map(|(id, _)| id)
+        .collect();
+    let mut report = SdCleanupReport {
+        database_entries_removed: before.saturating_sub(remaining.len()),
+        ..SdCleanupReport::default()
+    };
+    for id in &cleanup.content {
+        if others.contains(id) {
+            report.files_kept += 1;
+        } else if side.delete_content(id)? {
+            report.files_deleted += 1;
+        }
+    }
+    Ok(report)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::core::installer;
     use crate::core::nand::Keys;
 
     fn keys() -> Keys {
@@ -1251,5 +1379,135 @@ mod tests {
             }
         }
         out
+    }
+
+    struct FakeSide {
+        files: std::cell::RefCell<std::collections::BTreeSet<[u8; 16]>>,
+        db: std::cell::RefCell<Vec<(Vec<u8>, Vec<u8>)>>,
+    }
+
+    impl SdSide for FakeSide {
+        fn delete_content(&self, id: &[u8; 16]) -> Result<bool> {
+            Ok(self.files.borrow_mut().remove(id))
+        }
+        fn db_entries(&self) -> Result<Vec<(Vec<u8>, Vec<u8>)>> {
+            Ok(self.db.borrow().clone())
+        }
+        fn db_remove(&self, titles: &[u64], _: u32) -> Result<bool> {
+            self.db
+                .borrow_mut()
+                .retain(|(k, _)| !titles.contains(&u64::from_le_bytes(k[..8].try_into().unwrap())));
+            Ok(true)
+        }
+    }
+
+    fn db_entry(title: u64, content: &[[u8; 16]]) -> (Vec<u8>, Vec<u8>) {
+        let mut key = title.to_le_bytes().to_vec();
+        key.extend_from_slice(&[0, 0, 0, 0, 0x80]);
+        let mut value = vec![0u8; 8];
+        value[2..4].copy_from_slice(&(content.len() as u16).to_le_bytes());
+        for id in content {
+            value.extend_from_slice(id);
+            value.extend_from_slice(&[1, 0, 0, 0, 0, 0, 0, 0]);
+        }
+        (key, value)
+    }
+
+    #[test]
+    fn the_finish_step_of_a_removal_deletes_what_no_other_title_lists_and_can_run_again() {
+        let (a, shared, b) = ([1u8; 16], [2u8; 16], [9u8; 16]);
+        let side = FakeSide {
+            files: std::cell::RefCell::new([a, shared, b].into()),
+            db: std::cell::RefCell::new(vec![
+                db_entry(0x0100_0000_0000_1000, &[a, shared]),
+                db_entry(0x0100_0000_0000_2000, &[shared, b]),
+            ]),
+        };
+        let cleanup = SdCleanup {
+            titles: vec![0x0100_0000_0000_1000],
+            content: vec![a, shared],
+        };
+        let report = finish_sd_cleanup(&side, &cleanup, 1).unwrap();
+        assert_eq!(
+            (
+                report.database_entries_removed,
+                report.files_deleted,
+                report.files_kept
+            ),
+            (1, 1, 1)
+        );
+        assert_eq!(*side.files.borrow(), [shared, b].into());
+        assert_eq!(side.db.borrow().len(), 1);
+        let again = finish_sd_cleanup(&side, &cleanup, 2).unwrap();
+        assert_eq!(
+            (
+                again.database_entries_removed,
+                again.files_deleted,
+                again.files_kept
+            ),
+            (0, 0, 1)
+        );
+    }
+
+    #[test]
+    fn only_titles_stored_on_the_card_have_a_card_side_to_a_removal() {
+        use crate::core::titles::{App, ContentRef, Record};
+        let record = |id: &str, storage: &str, content: &str| Record {
+            title_id: id.into(),
+            version: 0,
+            kind: "application",
+            storage: storage.into(),
+            in_content_db: Some(true),
+            contents: vec![ContentRef {
+                content_id: content.into(),
+                size: 1,
+                content_type: 1,
+            }],
+            ticket: None,
+        };
+        let inventory = Inventory {
+            apps: vec![
+                App {
+                    application_id: "0100000000001000".into(),
+                    registered_at: 1,
+                    listed_version: None,
+                    required_version: None,
+                    records: vec![record("0100000000001000", "sd card", &"ab".repeat(16))],
+                },
+                App {
+                    application_id: "0100000000002000".into(),
+                    registered_at: 1,
+                    listed_version: None,
+                    required_version: None,
+                    records: vec![record(
+                        "0100000000002000",
+                        "built-in user",
+                        &"cd".repeat(16),
+                    )],
+                },
+            ],
+            ticket_count: 0,
+            warnings: Vec::new(),
+            unreferenced_content_meta: Vec::new(),
+        };
+        let plan_of = |id: u64| {
+            crate::core::uninstallplan::plan_for(
+                &inventory,
+                id,
+                &crate::core::uninstallplan::UninstallOptions::default(),
+                true,
+            )
+        };
+        let sd = sd_cleanup_of(&plan_of(0x0100_0000_0000_1000), &inventory)
+            .unwrap()
+            .unwrap();
+        assert_eq!(sd.titles, vec![0x0100_0000_0000_1000]);
+        assert_eq!(sd.content, vec![[0xab; 16]]);
+        assert!(
+            sd_cleanup_of(&plan_of(0x0100_0000_0000_2000), &inventory)
+                .unwrap()
+                .is_none(),
+            "a console-storage game is entirely in the delta"
+        );
     }
 }

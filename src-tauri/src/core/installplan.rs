@@ -103,7 +103,44 @@ pub struct InstallPlan {
     pub warnings: Vec<String>,
     /// Bytes that would be copied (content not already registered).
     pub bytes_to_copy: u64,
+    /// Bytes the install needs on the target: the content to copy (the memory card's planner adds the
+    /// header every file there carries).
+    pub needed_bytes: u64,
+    /// Free bytes on the target, when known.
+    pub free_bytes: Option<u64>,
+    /// How far over the free space the install is: 0 when it fits or the free space is unknown.
+    pub over_by_bytes: u64,
     pub tickets_to_add: usize,
+}
+
+/// Space on one storage: what is needed, what is free and how far over it is.
+#[derive(Debug, Clone, serde::Serialize, PartialEq, Eq)]
+pub struct StorageBudget {
+    pub needed_bytes: u64,
+    /// None when the free space could not be read.
+    pub free_bytes: Option<u64>,
+    /// 0 when it fits (or the free space is unknown).
+    pub over_by_bytes: u64,
+    /// False only when the free space is known and too small.
+    pub fits: bool,
+}
+
+impl Default for StorageBudget {
+    fn default() -> Self {
+        Self::new(0, None)
+    }
+}
+
+impl StorageBudget {
+    pub fn new(needed_bytes: u64, free_bytes: Option<u64>) -> Self {
+        let over_by_bytes = free_bytes.map_or(0, |free| needed_bytes.saturating_sub(free));
+        Self {
+            needed_bytes,
+            free_bytes,
+            over_by_bytes,
+            fits: over_by_bytes == 0,
+        }
+    }
 }
 
 impl InstallPlan {
@@ -267,14 +304,18 @@ pub fn plan(package: &PackageReport, ctx: &InstallContext) -> InstallPlan {
         .filter(|c| !c.already_registered)
         .map(|c| c.size)
         .sum();
+    out.needed_bytes = out.bytes_to_copy;
+    out.free_bytes = ctx.free_bytes;
     match ctx.free_bytes {
         Some(free) if out.bytes_to_copy > free => {
             let needed = out.bytes_to_copy;
+            let over = needed - free;
+            out.over_by_bytes = over;
             refuse(
                 &mut out,
                 RefusalCode::NoSpace,
                 None,
-                format!("{needed} bytes are needed but only {free} are free"),
+                format!("{needed} bytes are needed but only {free} are free (over by {over})"),
             );
         }
         None => out

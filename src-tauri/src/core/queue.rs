@@ -53,7 +53,9 @@ pub enum Operation {
         #[serde(default)]
         unverified_ok: bool,
     },
-    /// Move a game between console storage and the memory card (planned; not available yet).
+    /// Move a game between console storage and the memory card (`to` is `nand` or `sd`). Build and
+    /// apply work like any other item; once the delta is on the card the old storage is tidied up
+    /// (`move_finish`) before the item counts as done.
     Move { title_id: String, to: String },
 }
 
@@ -82,6 +84,13 @@ pub enum ItemState {
     },
     /// Prepared: apply the delta to the card to finish.
     ReadyToApply {
+        delta: String,
+        delta_id: String,
+    },
+    /// A move or removal whose delta is on the card: only the card-side half (tidying up the old
+    /// storage, deleting the removed game's files from the card) is left. It is retried on every run
+    /// until it succeeds (the step can safely be repeated).
+    Finishing {
         delta: String,
         delta_id: String,
     },
@@ -568,6 +577,29 @@ pub trait Executor {
         item: &QueueItem,
         progress: &dyn Progress,
     ) -> Result<BatchBuilt, BatchError>;
+    /// Prepares the move of one game (copies its files, builds the delta for the console side).
+    fn move_build(
+        &self,
+        _target: &TargetSpec,
+        _item: &QueueItem,
+        _progress: &dyn Progress,
+    ) -> Result<BatchBuilt, BatchError> {
+        Err(BatchError::new(
+            "Moving a game is not available here.",
+            "this executor has no move step",
+        ))
+    }
+    /// The second half of a move or of a removal, after its delta is on the card: tidies up the old
+    /// storage (a move) or deletes the removed game's files from the memory card (a removal). It must
+    /// be safe to repeat, and for an item that has nothing to finish it simply succeeds.
+    fn finish(
+        &self,
+        _target: &TargetSpec,
+        _item: &QueueItem,
+        _progress: &dyn Progress,
+    ) -> Result<(), BatchError> {
+        Ok(())
+    }
     /// Read-only plan summary of a batch (dry run).
     fn dry_run(&self, target: &TargetSpec, items: &[&QueueItem]) -> Result<String, BatchError>;
     fn delta_state(&self, target: &TargetSpec, delta: &Path) -> Result<DeltaState, BatchError>;
@@ -715,6 +747,31 @@ pub fn run(
         checkpoints.hit("reset_crashed")?;
     }
 
+    // 1b. Moves whose delta is already on the card: only the old storage's tidy-up is left.
+    let finishing: Vec<u64> = queue
+        .items
+        .iter()
+        .filter(|i| matches!(i.state, ItemState::Finishing { .. }))
+        .map(|i| i.id)
+        .collect();
+    if !dry {
+        for id in &finishing {
+            if progress.is_cancelled() {
+                report.cancelled = true;
+                break;
+            }
+            finish_move(
+                &mut queue,
+                queue_path,
+                *id,
+                executor,
+                progress,
+                &mut report,
+                &mut checkpoints,
+            )?;
+        }
+    }
+
     // 2. Deltas prepared earlier: finished if the card already holds them, applied if asked.
     let mut by_delta: BTreeMap<String, (TargetSpec, Vec<u64>, String)> = BTreeMap::new();
     for item in &queue.items {
@@ -761,9 +818,16 @@ pub fn run(
         match state {
             DeltaState::Applied => {
                 if !dry {
-                    queue.set_state(&ids, ItemState::Done);
-                    queue.save(queue_path)?;
-                    checkpoints.hit("done_saved")?;
+                    conclude(
+                        &mut queue,
+                        queue_path,
+                        &ids,
+                        (&delta, &delta_id),
+                        executor,
+                        progress,
+                        &mut report,
+                        &mut checkpoints,
+                    )?;
                 }
             }
             DeltaState::Ready => {
@@ -787,6 +851,15 @@ pub fn run(
                 }
             }
         }
+    }
+
+    // A move that could not tidy up its old storage holds the card's later steps back.
+    for item in queue
+        .items
+        .iter()
+        .filter(|i| matches!(i.state, ItemState::Finishing { .. }))
+    {
+        blocked.insert(target_key(&item.target));
     }
 
     // 3. Prepare what is pending, target by target, in a safe order.
@@ -828,23 +901,6 @@ pub fn run(
             });
             continue;
         }
-        if matches!(batch.kind, BatchKind::Move) {
-            let error = BatchError::new(
-                "Moving a game between console storage and the memory card is not available yet.",
-                "move is planned but its console behaviour has not been confirmed",
-            );
-            if !dry {
-                queue.set_state(&batch.items, as_message(&error));
-                queue.save(queue_path)?;
-            }
-            report.failed.extend(&batch.items);
-            report.batches.push(BatchReport {
-                items: batch.items.clone(),
-                outcome: "failed".into(),
-                summary: error.message,
-            });
-            continue;
-        }
         if dry {
             let outcome = executor.dry_run(&batch.target, &ordered);
             report.batches.push(match outcome {
@@ -872,7 +928,7 @@ pub fn run(
         let built = match batch.kind {
             BatchKind::Install { .. } => executor.install_batch(&batch.target, &ordered, progress),
             BatchKind::Uninstall => executor.uninstall(&batch.target, ordered[0], progress),
-            BatchKind::Move => unreachable!("handled above"),
+            BatchKind::Move => executor.move_build(&batch.target, ordered[0], progress),
         };
         match built {
             Err(error) => {
@@ -924,14 +980,36 @@ pub fn run(
                             }
                         }
                         if applied {
-                            queue.set_state(&batch.items, ItemState::Done);
-                            queue.save(queue_path)?;
-                            checkpoints.hit("done_saved")?;
-                            report.batches.push(BatchReport {
-                                items: batch.items.clone(),
-                                outcome: "done".into(),
-                                summary: built.summary,
-                            });
+                            let failed_before = report.failed.len();
+                            conclude(
+                                &mut queue,
+                                queue_path,
+                                &batch.items,
+                                (&delta_text, &delta_id),
+                                executor,
+                                progress,
+                                &mut report,
+                                &mut checkpoints,
+                            )?;
+                            if report.failed.len() > failed_before {
+                                report.batches.push(BatchReport {
+                                    items: batch.items.clone(),
+                                    outcome: "failed".into(),
+                                    summary: queue
+                                        .items
+                                        .iter()
+                                        .find(|i| batch.items.contains(&i.id))
+                                        .and_then(|i| i.note.clone())
+                                        .unwrap_or_default(),
+                                });
+                                stopped.insert(key);
+                            } else {
+                                report.batches.push(BatchReport {
+                                    items: batch.items.clone(),
+                                    outcome: "done".into(),
+                                    summary: built.summary,
+                                });
+                            }
                         } else {
                             report.waiting_for_apply.push(ReadyDelta {
                                 item_ids: batch.items.clone(),
@@ -968,12 +1046,107 @@ pub fn run(
     Ok(report)
 }
 
+/// Items whose delta is on the card are finished: an install is done, a move or a removal first runs
+/// its finish step (its state says so until that worked, so a rerun retries only that step).
+#[allow(clippy::too_many_arguments)]
+fn conclude(
+    queue: &mut Queue,
+    queue_path: &Path,
+    ids: &[u64],
+    delta: (&str, &str),
+    executor: &dyn Executor,
+    progress: &dyn Progress,
+    report: &mut RunReport,
+    checkpoints: &mut Checkpoints,
+) -> ApiResult<()> {
+    // A move and a removal have a card-side half that runs after the delta is on the card.
+    let has_finish = |queue: &Queue, id: u64| {
+        queue.items.iter().any(|i| {
+            i.id == id
+                && matches!(
+                    i.operation,
+                    Operation::Move { .. } | Operation::Uninstall { .. }
+                )
+        })
+    };
+    let (moves, others): (Vec<u64>, Vec<u64>) = ids.iter().partition(|id| has_finish(queue, **id));
+    if !others.is_empty() {
+        queue.set_state(&others, ItemState::Done);
+        queue.save(queue_path)?;
+        checkpoints.hit("done_saved")?;
+    }
+    if !moves.is_empty() {
+        queue.set_state(
+            &moves,
+            ItemState::Finishing {
+                delta: delta.0.to_string(),
+                delta_id: delta.1.to_string(),
+            },
+        );
+        queue.save(queue_path)?;
+        checkpoints.hit("finishing_saved")?;
+        for id in moves {
+            finish_move(
+                queue,
+                queue_path,
+                id,
+                executor,
+                progress,
+                report,
+                checkpoints,
+            )?;
+        }
+    }
+    Ok(())
+}
+
+/// Tidies up the old storage of one move whose delta is on the card.
+fn finish_move(
+    queue: &mut Queue,
+    queue_path: &Path,
+    id: u64,
+    executor: &dyn Executor,
+    progress: &dyn Progress,
+    report: &mut RunReport,
+    checkpoints: &mut Checkpoints,
+) -> ApiResult<()> {
+    let Some(item) = queue.items.iter().find(|i| i.id == id).cloned() else {
+        return Ok(());
+    };
+    match executor.finish(&item.target, &item, progress) {
+        Ok(()) => {
+            checkpoints.hit("finished")?;
+            if let Some(entry) = queue.items.iter_mut().find(|i| i.id == id) {
+                entry.note = None;
+            }
+            queue.set_state(&[id], ItemState::Done);
+            queue.save(queue_path)?;
+            checkpoints.hit("done_saved")?;
+        }
+        Err(error) => {
+            // The game is on the new storage; only the cleanup is open. The state stays "finishing" so
+            // that the next run tries exactly this step again.
+            if let Some(entry) = queue.items.iter_mut().find(|i| i.id == id) {
+                entry.attempts += 1;
+                entry.note = Some(error.message.clone());
+            }
+            queue.save(queue_path)?;
+            report.failed.push(id);
+        }
+    }
+    Ok(())
+}
+
 /// One line per entry for a person: waiting, preparing, ready to apply, done, needs attention.
 pub fn describe_state(item: &QueueItem) -> String {
     match &item.state {
         ItemState::Pending => "waiting".into(),
         ItemState::Running { step } => format!("in progress ({step})"),
         ItemState::ReadyToApply { .. } => "ready to apply".into(),
+        ItemState::Finishing { .. } => match &item.note {
+            Some(note) => format!("needs attention: {note}"),
+            None => "in progress (finishing up on the memory card)".into(),
+        },
         ItemState::Done => "done".into(),
         ItemState::Failed { message, .. } => format!("needs attention: {message}"),
         ItemState::Cancelled => "cancelled".into(),
@@ -987,7 +1160,7 @@ pub use real::ApiExecutor;
 
 mod real {
     use super::*;
-    use crate::core::api::{self, BuildOutput, InstallOptions, UninstallOptions};
+    use crate::core::api::{self, BuildOutput, InstallOptions, MoveRunOptions, UninstallOptions};
 
     /// Forwards the queue's progress to the API layer.
     struct Forward<'a>(&'a dyn Progress);
@@ -1165,6 +1338,7 @@ mod real {
                 keep_tickets: *keep_tickets,
                 cascade: *cascade,
                 unverified_ok: *unverified_ok,
+                ..UninstallOptions::default()
             };
             let progress = Forward(progress);
             let plan = api::uninstall_plan(&target, title_id, &options, &progress)
@@ -1184,6 +1358,74 @@ mod real {
             )
             .map_err(|e| plain(e, "Removing this game"))?;
             Ok(Self::built(result, &format!("{title_id} removal prepared")))
+        }
+
+        fn move_build(
+            &self,
+            spec: &TargetSpec,
+            item: &QueueItem,
+            progress: &dyn Progress,
+        ) -> Result<BatchBuilt, BatchError> {
+            let Operation::Move { title_id, to } = &item.operation else {
+                return Err(BatchError::new("This is not a move.", "wrong operation"));
+            };
+            let target = self.target(spec)?;
+            let progress = Forward(progress);
+            let plan = api::move_plan(&target, title_id, to, &progress)
+                .map_err(|e| plain(e, "Moving this game"))?;
+            let out = BuildOutput {
+                delta_out: None,
+                write_image_directly: !target.is_card,
+                timestamp: None,
+            };
+            let result = api::move_build(
+                &target,
+                title_id,
+                to,
+                &MoveRunOptions::default(),
+                &out,
+                &plan.plan_hash,
+                &progress,
+            )
+            .map_err(|e| plain(e, "Moving this game"))?;
+            Ok(Self::built(
+                result,
+                &format!("{title_id} move to the {to} prepared"),
+            ))
+        }
+
+        fn finish(
+            &self,
+            spec: &TargetSpec,
+            item: &QueueItem,
+            progress: &dyn Progress,
+        ) -> Result<(), BatchError> {
+            let target = self.target(spec)?;
+            let progress = Forward(progress);
+            let (done, result) = match &item.operation {
+                Operation::Move { title_id, to } => (
+                    "The game was moved, but cleaning up its old storage did not finish",
+                    api::move_finish(
+                        &target,
+                        title_id,
+                        to,
+                        &MoveRunOptions::default(),
+                        title_id,
+                        &progress,
+                    ),
+                ),
+                Operation::Uninstall { title_id, .. } => (
+                    "The game was removed, but deleting its files from the memory card did not finish",
+                    api::uninstall_finish(&target, title_id, title_id, &progress),
+                ),
+                Operation::Install { .. } => return Ok(()),
+            };
+            result.map(|_| ()).map_err(|e| {
+                BatchError::new(
+                    format!("{done}: {}. Run the queue again to retry.", e.message),
+                    format!("{:?}: {}", e.code, e.message),
+                )
+            })
         }
 
         fn dry_run(&self, spec: &TargetSpec, items: &[&QueueItem]) -> Result<String, BatchError> {
@@ -1221,6 +1463,7 @@ mod real {
                             keep_tickets: *keep_tickets,
                             cascade: *cascade,
                             unverified_ok: *unverified_ok,
+                            ..UninstallOptions::default()
                         },
                         &api::NoProgress,
                     )
@@ -1242,7 +1485,27 @@ mod real {
                         ))
                     }
                 }
-                Operation::Move { .. } => Err(BatchError::new("not available yet", "move")),
+                Operation::Move { title_id, to } => {
+                    let view = api::move_plan(&target, title_id, to, &api::NoProgress)
+                        .map_err(|e| plain(e, "Moving this game"))?;
+                    if view.plan.refusals.is_empty() {
+                        Ok(format!(
+                            "would move {title_id} to the {} ({} MiB to copy)",
+                            view.plan.to,
+                            view.plan.bytes_to_copy >> 20
+                        ))
+                    } else {
+                        Err(BatchError::new(
+                            view.plan
+                                .refusals
+                                .iter()
+                                .map(|(_, m)| m.clone())
+                                .collect::<Vec<_>>()
+                                .join("; "),
+                            "refused by the plan",
+                        ))
+                    }
+                }
             }
         }
 
@@ -1295,6 +1558,11 @@ mod tests {
         prepared: Vec<String>,
         counter: usize,
         diverge_next: bool,
+        /// How many times the old storage was tidied up, how many of those calls should fail, and
+        /// which moves finished.
+        finish_calls: usize,
+        finish_failures: usize,
+        finished: BTreeSet<String>,
     }
 
     struct Fake {
@@ -1363,6 +1631,39 @@ mod tests {
                 delta_id: Some(format!("id-{delta}")),
                 summary: "prepared".into(),
             })
+        }
+        fn move_build(
+            &self,
+            _t: &TargetSpec,
+            item: &QueueItem,
+            _p: &dyn Progress,
+        ) -> Result<BatchBuilt, BatchError> {
+            let mut w = self.world.borrow_mut();
+            w.prepared.push(format!("move {}", title_of(item)));
+            w.counter += 1;
+            let delta = format!("delta-{}", w.counter);
+            w.deltas
+                .insert(delta.clone(), (Vec::new(), Vec::new(), false));
+            Ok(BatchBuilt {
+                delta: Some(PathBuf::from(&delta)),
+                delta_id: Some(format!("id-{delta}")),
+                summary: "prepared".into(),
+            })
+        }
+        fn finish(
+            &self,
+            _t: &TargetSpec,
+            item: &QueueItem,
+            _p: &dyn Progress,
+        ) -> Result<(), BatchError> {
+            let mut w = self.world.borrow_mut();
+            w.finish_calls += 1;
+            if w.finish_failures > 0 {
+                w.finish_failures -= 1;
+                return Err(BatchError::new("the tidy-up did not finish", "io"));
+            }
+            w.finished.insert(title_of(item));
+            Ok(())
         }
         fn dry_run(&self, _t: &TargetSpec, items: &[&QueueItem]) -> Result<String, BatchError> {
             Ok(format!("would do {} item(s)", items.len()))
@@ -1768,20 +2069,150 @@ mod tests {
         );
     }
 
-    #[test]
-    fn moving_a_game_is_refused_for_now_with_a_plain_reason() {
-        let path = temp_queue("move");
+    fn one_move(path: &Path) {
         let mut q = Queue::default();
         q.add_move("0100000000001000", "sd", spec()).unwrap();
         assert!(q.add_move("0100000000001000", "tape", spec()).is_err());
-        q.save(&path).unwrap();
-        let fake = Fake {
-            world: Rc::default(),
+        q.save(path).unwrap();
+    }
+
+    fn applying(world: &Rc<RefCell<World>>) -> Fake {
+        Fake {
+            world: world.clone(),
             can_apply: true,
+        }
+    }
+
+    #[test]
+    fn a_move_is_built_applied_and_tidied_up_before_it_counts_as_done() {
+        // Without an apply step the queue stops at "ready to apply" and tidies nothing yet.
+        let path = temp_queue("move-stop");
+        one_move(&path);
+        let world = Rc::new(RefCell::new(World::default()));
+        let fake = Fake {
+            world: world.clone(),
+            can_apply: false,
         };
         let report = run(&path, &fake, &RunOptions::default(), &NoProgress).unwrap();
+        assert_eq!(report.waiting_for_apply.len(), 1);
+        assert_eq!(world.borrow().finish_calls, 0);
+        // The person applies the delta; the next run notices it and tidies up the old storage.
+        world.borrow_mut().deltas.get_mut("delta-1").unwrap().2 = true;
+        let report = run(&path, &fake, &RunOptions::default(), &NoProgress).unwrap();
+        assert!(report.finished, "{report:?}");
+        assert_eq!(world.borrow().finish_calls, 1);
+        // Everything in one run when the apply step is available.
+        let path = temp_queue("move-all");
+        one_move(&path);
+        let world = Rc::new(RefCell::new(World::default()));
+        let report = run(
+            &path,
+            &applying(&world),
+            &RunOptions {
+                apply: true,
+                ..Default::default()
+            },
+            &NoProgress,
+        )
+        .unwrap();
+        assert!(report.finished, "{report:?}");
+        assert_eq!(report.batches[0].outcome, "done");
+        assert_eq!(world.borrow().finished.len(), 1);
+        // A dry run plans only: no build, no finish.
+        let path = temp_queue("move-dry");
+        one_move(&path);
+        let world = Rc::new(RefCell::new(World::default()));
+        let report = run(
+            &path,
+            &applying(&world),
+            &RunOptions {
+                dry_run: true,
+                ..Default::default()
+            },
+            &NoProgress,
+        )
+        .unwrap();
+        assert_eq!(report.batches[0].outcome, "planned");
+        assert!(world.borrow().prepared.is_empty());
+    }
+
+    #[test]
+    fn a_failed_tidy_up_is_retried_alone_and_holds_the_cards_later_steps_back() {
+        let path = temp_queue("move-retry");
+        let mut q = Queue::default();
+        q.add_move("0100000000001000", "sd", spec()).unwrap();
+        q.add_uninstall("0000000000009000", spec(), true, true, false)
+            .unwrap();
+        q.save(&path).unwrap();
+        let world = Rc::new(RefCell::new(World::default()));
+        world.borrow_mut().finish_failures = 1;
+        let fake = applying(&world);
+        let options = RunOptions {
+            apply: true,
+            ..Default::default()
+        };
+        let report = run(&path, &fake, &options, &NoProgress).unwrap();
         assert_eq!(report.failed.len(), 1);
-        assert!(report.batches[0].summary.contains("not available yet"));
+        assert_eq!(report.batches[0].outcome, "failed");
+        assert!(report.batches.iter().any(|b| b.outcome == "waiting"));
+        let q = Queue::load(&path).unwrap();
+        assert!(matches!(q.items[0].state, ItemState::Finishing { .. }));
+        assert!(describe_state(&q.items[0]).starts_with("needs attention: the tidy-up"));
+        assert_eq!(q.items[1].state, ItemState::Pending);
+        assert_eq!(
+            world.borrow().prepared,
+            vec!["move 0100000000001000"],
+            "the move was not built again"
+        );
+        // The next run retries only the tidy-up, then goes on with the rest.
+        let report = run(&path, &fake, &options, &NoProgress).unwrap();
+        assert!(report.finished, "{report:?}");
+        // The failed try, the retry, and the removal's own finish step.
+        assert_eq!(world.borrow().finish_calls, 3);
+        assert_eq!(world.borrow().finished.len(), 2);
+        assert_eq!(
+            world.borrow().prepared,
+            vec!["move 0100000000001000", "remove 0000000000009000"]
+        );
+    }
+
+    #[test]
+    fn a_crash_at_every_checkpoint_of_a_move_resumes_and_finishes_it_once_it_is_on_the_card() {
+        let mut crashed_runs = 0;
+        for fault in 0..20 {
+            let path = temp_queue(&format!("move-crash{fault}"));
+            one_move(&path);
+            let world = Rc::new(RefCell::new(World::default()));
+            let fake = applying(&world);
+            let options = |fault_at| RunOptions {
+                apply: true,
+                fault_at,
+                ..Default::default()
+            };
+            if run(&path, &fake, &options(Some(fault)), &NoProgress).is_err() {
+                crashed_runs += 1;
+            }
+            let mut done = false;
+            for _ in 0..5 {
+                if run(&path, &fake, &options(None), &NoProgress)
+                    .unwrap()
+                    .finished
+                {
+                    done = true;
+                    break;
+                }
+            }
+            assert!(done, "fault {fault} did not resume to completion");
+            let w = world.borrow();
+            assert_eq!(w.finished.len(), 1, "fault {fault}");
+            assert!(w.finish_calls >= 1, "fault {fault}");
+            let q = Queue::load(&path).unwrap();
+            assert_eq!(q.items[0].state, ItemState::Done, "fault {fault}");
+        }
+        assert!(
+            crashed_runs >= 6,
+            "the hook injected crashes ({crashed_runs})"
+        );
     }
 
     #[test]

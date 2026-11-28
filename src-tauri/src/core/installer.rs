@@ -515,8 +515,22 @@ fn copy_nca<T: Read + Write + Seek>(
     registered: &fatfs::Dir<'_, T>,
     item: &CopyItem,
 ) -> Result<bool> {
-    let hash = hash_dir(&item.content_id);
-    let name = format!("{}.nca", hex(&item.content_id));
+    let mut package = File::open(&item.package)?;
+    let mut source = open_content(&mut package, item)?;
+    copy_nca_from(registered, &item.content_id, item.size, &mut *source)
+}
+
+/// Writes one content file of `size` original bytes read from `source` below `registered` (the
+/// folder layout the console writes), hashing while it streams: nothing is left behind when the
+/// bytes do not hash to the content id. False when an identical copy was already there.
+pub(crate) fn copy_nca_from<T: Read + Write + Seek>(
+    registered: &fatfs::Dir<'_, T>,
+    content_id: &[u8; 16],
+    size: u64,
+    source: &mut dyn Read,
+) -> Result<bool> {
+    let hash = hash_dir(content_id);
+    let name = format!("{}.nca", hex(content_id));
     let hash_dir_handle = match registered.open_dir(&hash) {
         Ok(dir) => dir,
         Err(_) => registered
@@ -530,7 +544,7 @@ fn copy_nca<T: Read + Write + Seek>(
                 total += entry.len();
             }
         }
-        if total == item.size {
+        if total == size {
             return Ok(false);
         }
         // A partial or different copy: remove it and write it again.
@@ -552,10 +566,8 @@ fn copy_nca<T: Read + Write + Seek>(
     let dir = hash_dir_handle
         .create_dir(&name)
         .map_err(|e| anyhow!("create {name}: {e:?}"))?;
-    let mut package = File::open(&item.package)?;
-    let mut source = open_content(&mut package, item)?;
     let mut hasher = Sha256::new();
-    let mut remaining = item.size;
+    let mut remaining = size;
     let mut chunk_index = 0u32;
     let mut buffer = vec![0u8; 1 << 20];
     while remaining > 0 {
@@ -578,7 +590,7 @@ fn copy_nca<T: Read + Write + Seek>(
         chunk_index += 1;
     }
     let digest = hasher.finalize();
-    if digest[..16] != item.content_id {
+    if digest[..16] != *content_id {
         // Never leave a corrupt NCA behind.
         let parts: Vec<String> = dir
             .iter()
@@ -592,13 +604,13 @@ fn copy_nca<T: Read + Write + Seek>(
         let _ = hash_dir_handle.remove(&name);
         bail!(
             "content {} does not hash to its id (the package is damaged); it was not installed",
-            hex(&item.content_id)
+            hex(content_id)
         );
     }
     Ok(true)
 }
 
-fn delete_nca<T: Read + Write + Seek>(
+pub(crate) fn delete_nca<T: Read + Write + Seek>(
     registered: &fatfs::Dir<'_, T>,
     id: &[u8; 16],
 ) -> Result<bool> {
@@ -626,7 +638,7 @@ fn delete_nca<T: Read + Write + Seek>(
     Ok(true)
 }
 
-fn set_archive_bits(image: &Image, hashes: &BTreeSet<String>) -> Result<usize> {
+pub(crate) fn set_archive_bits(image: &Image, hashes: &BTreeSet<String>) -> Result<usize> {
     let mut volume = nand::open_partition_rw(image.open_rw()?, image.base, image.keys, "USER")?;
     let mut changed = 0;
     for hash in hashes {
@@ -699,6 +711,20 @@ pub(crate) fn edit_save(
     drop(file);
     fs.unmount().map_err(|e| anyhow!("unmount: {e:?}"))?;
     Ok(written)
+}
+
+/// Reads one system save (read-only, through the overlay when there is one) and parses it.
+pub(crate) fn read_save(image: &Image, save_path: &str) -> Result<SaveContainer> {
+    let volume = nand::open_partition_rw(image.open_ro()?, image.base, image.keys, "SYSTEM")?;
+    let fs = fatfs::FileSystem::new(volume, fatfs::FsOptions::new())
+        .map_err(|e| anyhow!("SYSTEM is not a readable FAT volume: {e:?}"))?;
+    let mut file = fs
+        .root_dir()
+        .open_file(save_path.trim_start_matches('/'))
+        .map_err(|e| anyhow!("{save_path}: {e:?}"))?;
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes)?;
+    SaveContainer::parse(bytes)
 }
 
 pub(crate) fn kvs_path(app: u64) -> String {

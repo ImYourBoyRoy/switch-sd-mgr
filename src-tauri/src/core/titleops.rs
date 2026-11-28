@@ -138,6 +138,36 @@ impl NsValue {
         self.records.len() != before
     }
 
+    /// The storage id (4 = console user storage, 5 = memory card) of one record.
+    pub fn storage_of(&self, title_id: u64) -> Option<u8> {
+        self.records
+            .iter()
+            .find(|r| r.title_id == title_id)
+            .map(|r| r.storage_id)
+    }
+
+    /// Points one record at another storage (the flip of a move, docs/FORMATS.md 'Lab round 7').
+    /// Returns false when the record does not exist or is there already.
+    pub fn set_storage(&mut self, title_id: u64, storage_id: u8) -> bool {
+        match self.records.iter_mut().find(|r| r.title_id == title_id) {
+            Some(record) if record.storage_id != storage_id => {
+                record.storage_id = storage_id;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Clears the eight-byte update-information field at header offset 0x10 (on launched
+    /// applications it holds the application id + 0x800; the console zeroes it when a move
+    /// completes). Returns false when it was zero already.
+    pub fn clear_update_field(&mut self) -> bool {
+        let field = &mut self.header[0x10..0x18];
+        let changed = field.iter().any(|b| *b != 0);
+        field.fill(0);
+        changed
+    }
+
     /// The counter byte at 0x72: 1 after the base install, +1 for every update install, unchanged by
     /// add-on installs (observed on Pokemon Quest and Pokemon Cafe Mix). UNCONFIRMED meaning; see
     /// `note_removal` for what removals do to it.
@@ -267,6 +297,34 @@ impl NsIndex {
         }
         self.counter += 3;
         true
+    }
+
+    /// Index bookkeeping when a move of an application finished (lab round 7 and the Pokemon Quest
+    /// move): the flag word becomes 0xf (the move-finished event; every other bit is cleared, as in
+    /// `0x210 -> 0xf` and `0x1 -> 0xf`), the entry's change counter becomes the header counter after
+    /// the move and the header counter rises by the number of records moved plus 2 (1 record:
+    /// 8730 -> 8733; 3 records: 8868 -> 8873). The entry keeps position 0; any other entry moves to
+    /// position 1 behind the most recently launched application, like after a removal (both
+    /// observed moves were at position 0; the other placement is UNCONFIRMED and only affects the
+    /// order of the menu). Returns false when the application is not indexed.
+    pub fn note_move_done(&mut self, app: u64, records: usize) -> bool {
+        let Some(at) = self.entries.iter().position(|e| e.0 == app) else {
+            return false;
+        };
+        self.entries.remove(at);
+        self.counter += records as u64 + 2;
+        let position = if at == 0 {
+            0
+        } else {
+            1.min(self.entries.len())
+        };
+        self.entries.insert(position, (app, 0xf, self.counter));
+        true
+    }
+
+    /// The flag word of an application's entry.
+    pub fn flags_of(&self, app: u64) -> Option<u64> {
+        self.entries.iter().find(|e| e.0 == app).map(|e| e.1)
     }
 
     /// Index bookkeeping after content of an application was removed (observed in uninstall labs
@@ -911,5 +969,60 @@ mod tests {
         let entries = ncmdb::parse_imkv(&db).unwrap();
         assert_eq!(entries.len(), 1);
         assert_eq!(&entries[0].0[8..12], &131072u32.to_le_bytes());
+    }
+    #[test]
+    fn a_finished_move_sets_the_event_and_counters_like_the_console_did() {
+        // Pokemon Quest (3 records, never launched, position 0): flags 0x1 -> 0xf, header
+        // 8868 -> 8873 and the entry's counter becomes the new header counter.
+        let mut index = index_with(&[(0xaa, 1, 8865), (0xbb, 0x210, 8800)], 8868);
+        assert!(index.note_move_done(0xaa, 3));
+        assert_eq!(index.entries, vec![(0xaa, 0xf, 8873), (0xbb, 0x210, 8800)]);
+        assert_eq!(index.counter, 8873);
+        // Big Pharma (1 record, launched: flags 0x210): 0x210 -> 0xf, 8730 -> 8733.
+        let mut launched = index_with(&[(0xaa, 0x210, 8730)], 8730);
+        assert!(launched.note_move_done(0xaa, 1));
+        assert_eq!(launched.entries, vec![(0xaa, 0xf, 8733)]);
+        assert_eq!(launched.counter, 8733);
+        // An interrupted move left 0xc; finishing it makes 0xf.
+        let mut interrupted = index_with(&[(0xaa, 0xc, 100)], 103);
+        assert!(interrupted.note_move_done(0xaa, 2));
+        assert_eq!(interrupted.flags_of(0xaa), Some(0xf));
+        // An entry deeper in the list moves to position 1; an unindexed one changes nothing.
+        let mut deep = index_with(&[(0xaa, 0x210, 9), (0xbb, 1, 8), (0xcc, 1, 7)], 9);
+        assert!(deep.note_move_done(0xcc, 1));
+        assert_eq!(deep.entries[1].0, 0xcc);
+        let before = deep.clone();
+        assert!(!deep.note_move_done(0xdd, 1));
+        assert_eq!(deep, before);
+    }
+
+    #[test]
+    fn the_storage_flip_and_the_update_field_clear_touch_only_what_they_name() {
+        let mut value = NsValue::new(77);
+        for (id, kind) in [(0x1000u64, 0x80u8), (0x1800, 0x81), (0x2001, 0x82)] {
+            value.upsert(StorageRecord {
+                title_id: id,
+                version: 0,
+                meta_type: kind,
+                install_type: 0,
+                storage_id: 4,
+            });
+        }
+        value.header[0x10..0x18].copy_from_slice(&0x1800u64.to_le_bytes());
+        let before = value.to_bytes();
+        assert_eq!(value.storage_of(0x1800), Some(4));
+        assert!(value.set_storage(0x1800, 5));
+        assert!(!value.set_storage(0x1800, 5), "already there");
+        assert!(!value.set_storage(0x9999, 5), "no such record");
+        let flipped = value.to_bytes();
+        let differing: Vec<usize> = (0..before.len())
+            .filter(|i| before[*i] != flipped[*i])
+            .collect();
+        // Exactly the storage byte of the second record changes.
+        assert_eq!(differing, vec![NS_RECORD_HEADER + NS_RECORD_SIZE + 16]);
+        assert!(value.clear_update_field());
+        assert!(!value.clear_update_field(), "already zero");
+        assert_eq!(&value.header[0x10..0x18], &[0u8; 8]);
+        assert_eq!(value.header[0x68..0x6c], 77u32.to_le_bytes());
     }
 }

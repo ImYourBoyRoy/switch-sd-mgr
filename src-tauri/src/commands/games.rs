@@ -1,6 +1,6 @@
 // ./src-tauri/src/commands/games.rs
-//! Tauri commands of the game manager: installed titles, install and uninstall (plan, build,
-//! apply), deltas, NSP export and the SD listing. Thin wrappers over `core::api`.
+//! Tauri commands of the game manager: installed titles, install, uninstall, move and card health
+//! fixes and bulk uninstall (plan, build, apply, finish), deltas, NSP export and the SD listing. Thin wrappers over `core::api`.
 //! Operational Notes: every command runs on a blocking thread, takes and returns the typed values
 //! of `core::api` (errors are `ApiError` objects: `{ code, message, hint }`), and the long ones emit
 //! `games://progress` events (`ProgressEvent`). Mutating commands are split in plan, build and
@@ -11,8 +11,39 @@ use crate::core::api::{
     self, ApiError, ApiResult, BuildOutput, ErrorCode, ExportOptions, FnProgress, InstallOptions,
     NoProgress, TargetSpec, UninstallOptions,
 };
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use tauri::Emitter;
+
+/// The app's workspace and card folders, captured before a command moves to a worker thread.
+#[derive(Clone)]
+struct Workspace {
+    root: PathBuf,
+    sd: PathBuf,
+}
+
+fn workspace_of(state: &tauri::State<'_, crate::AppState>) -> Workspace {
+    let cm = state.config_mgr.lock().unwrap_or_else(|e| e.into_inner());
+    Workspace {
+        root: cm.workspace_root.clone(),
+        sd: cm.sd_root.clone(),
+    }
+}
+
+/// Fills in the keys file the app found itself (`core::keyfile`): the front end never sends a path.
+fn keyed(ws: &Workspace, mut spec: TargetSpec) -> TargetSpec {
+    if spec.keys.is_none() {
+        let sd = spec
+            .sd_root
+            .as_deref()
+            .filter(|s| !s.is_empty() && *s != "auto")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| ws.sd.clone());
+        if let Some((path, _)) = crate::core::keyfile::locate(&ws.root, Some(&sd)) {
+            spec.keys = Some(path.display().to_string());
+        }
+    }
+    spec
+}
 
 const PROGRESS_EVENT: &str = "games://progress";
 
@@ -65,11 +96,13 @@ pub async fn cmd_games_cancel() {
 /// display data (name, publisher, icon) once the title-info module fills it.
 #[tauri::command]
 pub async fn cmd_games_installed(
+    state: tauri::State<'_, crate::AppState>,
     app: tauri::AppHandle,
     target: TargetSpec,
 ) -> ApiResult<api::InstalledView> {
+    let ws = workspace_of(&state);
     blocking(move || {
-        let target = api::resolve_target(&target, api::MAIN_CARD_LABEL)?;
+        let target = api::resolve_target(&keyed(&ws, target), api::MAIN_CARD_LABEL)?;
         api::installed_titles(&target, &emitter(app))
     })
     .await
@@ -78,11 +111,13 @@ pub async fn cmd_games_installed(
 /// One application with its records and the plan for removing it.
 #[tauri::command]
 pub async fn cmd_games_title_detail(
+    state: tauri::State<'_, crate::AppState>,
     target: TargetSpec,
     title_id: String,
 ) -> ApiResult<api::TitleDetail> {
+    let ws = workspace_of(&state);
     blocking(move || {
-        let target = api::resolve_target(&target, api::MAIN_CARD_LABEL)?;
+        let target = api::resolve_target(&keyed(&ws, target), api::MAIN_CARD_LABEL)?;
         api::title_detail(&target, &title_id, &NoProgress)
     })
     .await
@@ -91,12 +126,14 @@ pub async fn cmd_games_title_detail(
 /// Read-only install plan: `{ packages[{package, shape, plan}], installable, bytes_to_copy, plan_hash }`.
 #[tauri::command]
 pub async fn cmd_games_install_plan(
+    state: tauri::State<'_, crate::AppState>,
     target: TargetSpec,
     packages: Vec<String>,
     options: InstallOptions,
 ) -> ApiResult<api::InstallPlanView> {
+    let ws = workspace_of(&state);
     blocking(move || {
-        let target = api::resolve_target(&target, api::MAIN_CARD_LABEL)?;
+        let target = api::resolve_target(&keyed(&ws, target), api::MAIN_CARD_LABEL)?;
         api::install_plan(&target, &paths(packages), &options, &NoProgress)
     })
     .await
@@ -107,6 +144,7 @@ pub async fn cmd_games_install_plan(
 /// `{ plan_hash, delta: { path, ranges, bytes, delta_id } | null, report, note }`.
 #[tauri::command]
 pub async fn cmd_games_install_build(
+    state: tauri::State<'_, crate::AppState>,
     app: tauri::AppHandle,
     target: TargetSpec,
     packages: Vec<String>,
@@ -114,8 +152,9 @@ pub async fn cmd_games_install_build(
     output: BuildOutput,
     confirm: String,
 ) -> ApiResult<api::BuildResult> {
+    let ws = workspace_of(&state);
     blocking(move || {
-        let target = api::resolve_target(&target, api::MAIN_CARD_LABEL)?;
+        let target = api::resolve_target(&keyed(&ws, target), api::MAIN_CARD_LABEL)?;
         api::install_build(
             &target,
             &paths(packages),
@@ -128,23 +167,30 @@ pub async fn cmd_games_install_build(
     .await
 }
 
-/// Read-only uninstall plan: `{ plan: { removes[], steps[], refusals[], warnings[] }, plan_hash }`.
+/// Read-only uninstall plan: `{ plan: { removes[], steps[], refusals[], warnings[] }, plan_hash, game,
+/// export }`. `game` is what a confirmation shows (name, sizes, update/DLC, what it frees, whether it is
+/// exported first); with `options.export_first` and `options.export_dir` the export is planned.
 #[tauri::command]
 pub async fn cmd_games_uninstall_plan(
+    state: tauri::State<'_, crate::AppState>,
     target: TargetSpec,
     title_id: String,
     options: UninstallOptions,
 ) -> ApiResult<api::UninstallPlanView> {
+    let ws = workspace_of(&state);
     blocking(move || {
-        let target = api::resolve_target(&target, api::MAIN_CARD_LABEL)?;
+        let target = api::resolve_target(&keyed(&ws, target), api::MAIN_CARD_LABEL)?;
         api::uninstall_plan(&target, &title_id, &options, &NoProgress)
     })
     .await
 }
 
-/// Builds the uninstall as a delta file; same shape as the install build.
+/// Builds the uninstall as a delta file; same shape as the install build. With `options.export_first`
+/// the game is exported to NSP and verified first. A game stored on the memory card keeps its files
+/// there until `cmd_games_uninstall_finish` (after the delta was applied).
 #[tauri::command]
 pub async fn cmd_games_uninstall_build(
+    state: tauri::State<'_, crate::AppState>,
     app: tauri::AppHandle,
     target: TargetSpec,
     title_id: String,
@@ -152,8 +198,9 @@ pub async fn cmd_games_uninstall_build(
     output: BuildOutput,
     confirm: String,
 ) -> ApiResult<api::BuildResult> {
+    let ws = workspace_of(&state);
     blocking(move || {
-        let target = api::resolve_target(&target, api::MAIN_CARD_LABEL)?;
+        let target = api::resolve_target(&keyed(&ws, target), api::MAIN_CARD_LABEL)?;
         api::uninstall_build(
             &target,
             &title_id,
@@ -214,14 +261,16 @@ pub async fn cmd_games_delta_apply(
 /// Rebuilds an installed game as NSP files in a new folder; returns `[{ path, bytes, hash_mismatches }]`.
 #[tauri::command]
 pub async fn cmd_games_export_nsp(
+    state: tauri::State<'_, crate::AppState>,
     app: tauri::AppHandle,
     target: TargetSpec,
     title_id: String,
     out_dir: String,
     options: ExportOptions,
 ) -> ApiResult<Vec<api::ExportedPackage>> {
+    let ws = workspace_of(&state);
     blocking(move || {
-        let target = api::resolve_target(&target, api::MAIN_CARD_LABEL)?;
+        let target = api::resolve_target(&keyed(&ws, target), api::MAIN_CARD_LABEL)?;
         api::export_nsp(
             &target,
             &title_id,
@@ -253,11 +302,13 @@ pub async fn cmd_games_package_inspect(
 /// The SD side of a card: saves and content (headers validated), or a hash check of `verify` files.
 #[tauri::command]
 pub async fn cmd_games_sd_ls(
+    state: tauri::State<'_, crate::AppState>,
     target: TargetSpec,
     verify: Option<usize>,
 ) -> ApiResult<serde_json::Value> {
+    let ws = workspace_of(&state);
     blocking(move || {
-        let target = api::resolve_target(&target, api::MAIN_CARD_LABEL)?;
+        let target = api::resolve_target(&keyed(&ws, target), api::MAIN_CARD_LABEL)?;
         api::sd_ls(&target, verify)
     })
     .await
@@ -301,13 +352,420 @@ pub async fn cmd_games_library_scan(
 /// Each queue step names a package and the storage; install it with the install commands.
 #[tauri::command]
 pub async fn cmd_games_library_plan(
+    state: tauri::State<'_, crate::AppState>,
     target: TargetSpec,
     request: api::LibraryPlanRequest,
 ) -> ApiResult<api::LibraryPlanView> {
+    let ws = workspace_of(&state);
     blocking(move || {
-        let target = api::resolve_target(&target, api::MAIN_CARD_LABEL)?;
+        let target = api::resolve_target(&keyed(&ws, target), api::MAIN_CARD_LABEL)?;
         let config = api::library_config(None)?;
         api::library_plan(&target, &config, &request, &NoProgress)
+    })
+    .await
+}
+
+/// A game's icon as a `data:image/jpeg;base64,...` URL; `path` is `meta[appId].icon_path` from
+/// `cmd_games_installed`. Only files in the icon cache are served.
+#[tauri::command]
+pub async fn cmd_games_icon(path: String) -> ApiResult<String> {
+    blocking(move || api::icon_data_url(Path::new(&path))).await
+}
+
+/// Read-only plan of moving a game between storages (`to` = "nand" | "sd"):
+/// `{ plan: { to, records[], refusals[], ... }, plan_hash }`. Needs the target's `sd_root`.
+#[tauri::command]
+pub async fn cmd_games_move_plan(
+    state: tauri::State<'_, crate::AppState>,
+    target: TargetSpec,
+    title_id: String,
+    to: String,
+) -> ApiResult<api::MovePlanView> {
+    let ws = workspace_of(&state);
+    blocking(move || {
+        let target = api::resolve_target(&keyed(&ws, target), api::MAIN_CARD_LABEL)?;
+        api::move_plan(&target, &title_id, &to, &NoProgress)
+    })
+    .await
+}
+
+/// Builds a move: the game's files go to the other storage, the console-side changes into a delta
+/// file. `confirm` is the move plan's `plan_hash`. Same result shape as the install build. Undoing a
+/// move is moving the game back (the other direction, the same commands).
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub async fn cmd_games_move_build(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, crate::AppState>,
+    target: TargetSpec,
+    title_id: String,
+    to: String,
+    options: api::MoveRunOptions,
+    output: BuildOutput,
+    confirm: String,
+) -> ApiResult<api::BuildResult> {
+    let ws = workspace_of(&state);
+    blocking(move || {
+        let target = api::resolve_target(&keyed(&ws, target), api::MAIN_CARD_LABEL)?;
+        api::move_build(
+            &target,
+            &title_id,
+            &to,
+            &options,
+            &output,
+            &confirm,
+            &emitter(app),
+        )
+    })
+    .await
+}
+
+/// After the move's delta was applied: removes what is left on the old storage. `confirm` repeats
+/// the title id. Returns `{ application, pending[], report, already_complete? }`; when everything is
+/// already in place it succeeds with `already_complete: true` (safe to repeat).
+#[tauri::command]
+pub async fn cmd_games_move_finish(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, crate::AppState>,
+    target: TargetSpec,
+    title_id: String,
+    to: String,
+    options: api::MoveRunOptions,
+    confirm: String,
+) -> ApiResult<serde_json::Value> {
+    let ws = workspace_of(&state);
+    blocking(move || {
+        let target = api::resolve_target(&keyed(&ws, target), api::MAIN_CARD_LABEL)?;
+        api::move_finish(&target, &title_id, &to, &options, &confirm, &emitter(app))
+    })
+    .await
+}
+
+/// Read-only card health report: `{ findings[], space, suggestions[], safe_fixes[], ... }` (see
+/// `cardhealth::HealthReport`); `verify` hashes that many of the smallest content files.
+#[tauri::command]
+pub async fn cmd_games_card_health(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, crate::AppState>,
+    target: TargetSpec,
+    verify: Option<usize>,
+) -> ApiResult<crate::core::cardhealth::HealthReport> {
+    let ws = workspace_of(&state);
+    blocking(move || {
+        let target = api::resolve_target(&keyed(&ws, target), api::MAIN_CARD_LABEL)?;
+        api::card_health(&target, verify.unwrap_or(0), &emitter(app))
+    })
+    .await
+}
+
+/// `{ installed: "23.5.0" | null }`.
+#[tauri::command]
+pub async fn cmd_games_firmware_status(
+    state: tauri::State<'_, crate::AppState>,
+    target: TargetSpec,
+) -> ApiResult<api::FirmwareStatus> {
+    let ws = workspace_of(&state);
+    blocking(move || {
+        let target = api::resolve_target(&keyed(&ws, target), api::MAIN_CARD_LABEL)?;
+        api::firmware_status(&target)
+    })
+    .await
+}
+
+/// Read-only plan of installing a firmware folder (`hardware` = "mariko" | "erista"):
+/// `{ nca_to_add, bytes_to_add, nca_to_remove, ... }`.
+#[tauri::command]
+pub async fn cmd_games_firmware_plan(
+    state: tauri::State<'_, crate::AppState>,
+    target: TargetSpec,
+    firmware_dir: String,
+    hardware: String,
+) -> ApiResult<crate::core::fwinstall::PlanReport> {
+    let ws = workspace_of(&state);
+    blocking(move || {
+        let target = api::resolve_target(&keyed(&ws, target), api::MAIN_CARD_LABEL)?;
+        api::firmware_plan(&target, Path::new(&firmware_dir), &hardware)
+    })
+    .await
+}
+
+/// Undo files the apply step saved, newest first: `[{ path, exists, delta_id, info }]`.
+#[tauri::command]
+pub async fn cmd_games_undo_files() -> ApiResult<Vec<api::UndoInfo>> {
+    blocking(api::undo_files).await
+}
+
+/// Puts the card back as it was before a delta: applies the undo file. `confirm` is the undo
+/// file's `delta_id`. Same result and errors as `cmd_games_delta_apply`.
+#[tauri::command]
+pub async fn cmd_games_undo(
+    app: tauri::AppHandle,
+    undo_file: String,
+    confirm: String,
+) -> ApiResult<api::ApplyResult> {
+    blocking(move || api::undo_delta(Path::new(&undo_file), &confirm, &emitter(app))).await
+}
+
+/// Read-only plan of the card health check's SAFE clean-ups (console storage only):
+/// `{ safe_fixes: { archive_bits[], empty_hash_folders[] }, findings[], archive_bits, empty_folders,
+/// fixable, plan_hash }`.
+#[tauri::command]
+pub async fn cmd_games_fix_plan(
+    state: tauri::State<'_, crate::AppState>,
+    target: TargetSpec,
+) -> ApiResult<api::FixPlanView> {
+    let ws = workspace_of(&state);
+    blocking(move || {
+        let target = api::resolve_target(&keyed(&ws, target), api::MAIN_CARD_LABEL)?;
+        api::fix_plan(&target, &NoProgress)
+    })
+    .await
+}
+
+/// Builds the safe clean-ups as a delta file (never the card, never the main card). `confirm` is
+/// `cmd_games_fix_plan`'s `plan_hash`. Same result as every build; apply the delta with
+/// `cmd_games_delta_apply` (its undo file puts the card back). `report` is
+/// `{ archive_bits_set, empty_folders_removed }`.
+#[tauri::command]
+pub async fn cmd_games_fix_build(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, crate::AppState>,
+    target: TargetSpec,
+    output: BuildOutput,
+    confirm: String,
+) -> ApiResult<api::BuildResult> {
+    let ws = workspace_of(&state);
+    blocking(move || {
+        let target = api::resolve_target(&keyed(&ws, target), api::MAIN_CARD_LABEL)?;
+        api::fix_build(&target, &output, &confirm, &emitter(app))
+    })
+    .await
+}
+
+/// Read-only plan of removing SEVERAL titles at once: `items` is `[{ title_id, cascade }]`. Returns
+/// `{ items[{ title_id, cascade, plan, game, covered_by }], executable, refusals[{ title_id, code,
+/// message }], export, totals, plan_hash }`. With `options.export_first` and `options.export_dir` every
+/// game is planned to be exported to NSP first (`export.jobs`).
+#[tauri::command]
+pub async fn cmd_games_uninstall_bulk_plan(
+    state: tauri::State<'_, crate::AppState>,
+    target: TargetSpec,
+    items: Vec<api::UninstallItem>,
+    options: UninstallOptions,
+) -> ApiResult<api::BulkUninstallPlanView> {
+    let ws = workspace_of(&state);
+    blocking(move || {
+        let target = api::resolve_target(&keyed(&ws, target), api::MAIN_CARD_LABEL)?;
+        api::uninstall_bulk_plan(&target, &items, &options, &NoProgress)
+    })
+    .await
+}
+
+/// Builds the removal of several titles as ONE delta file (and, with `options.export_first`, exports
+/// and verifies every game to NSP first: a failed export stops everything before anything is removed).
+/// `confirm` is the bulk plan's `plan_hash`. Same result shape as every build; `report` is
+/// `{ items[{ title_id, status: "removed"|"covered" }], exports[], sd_cleanup }`. Games stored on the
+/// memory card keep their files there until the delta is applied and `cmd_games_uninstall_finish` ran.
+#[tauri::command]
+pub async fn cmd_games_uninstall_bulk_build(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, crate::AppState>,
+    target: TargetSpec,
+    items: Vec<api::UninstallItem>,
+    options: UninstallOptions,
+    output: BuildOutput,
+    confirm: String,
+) -> ApiResult<api::BuildResult> {
+    let ws = workspace_of(&state);
+    blocking(move || {
+        let target = api::resolve_target(&keyed(&ws, target), api::MAIN_CARD_LABEL)?;
+        api::uninstall_bulk_build(&target, &items, &options, &output, &confirm, &emitter(app))
+    })
+    .await
+}
+
+/// After a removal's delta was applied: deletes the removed games' files from the memory card and takes
+/// them out of the SD content database. Call it once with any title of the removal (bulk or not);
+/// repeating it is harmless (`already_complete: true`). `confirm` repeats the title id. Returns
+/// `{ application, titles[], already_complete, report: { database_entries_removed, files_deleted,
+/// files_kept } }`.
+#[tauri::command]
+pub async fn cmd_games_uninstall_finish(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, crate::AppState>,
+    target: TargetSpec,
+    title_id: String,
+    confirm: String,
+) -> ApiResult<serde_json::Value> {
+    let ws = workspace_of(&state);
+    blocking(move || {
+        let target = api::resolve_target(&keyed(&ws, target), api::MAIN_CARD_LABEL)?;
+        api::uninstall_finish(&target, &title_id, &confirm, &emitter(app))
+    })
+    .await
+}
+
+// ---------------------------------------------------------------------------------------------
+// The work queue (core::queue): add operations, then run it; progress arrives as `games://progress`.
+
+/// The queue as the screen shows it: every item plus its plain-words state.
+#[derive(serde::Serialize)]
+pub struct QueueView {
+    pub path: String,
+    pub queue: crate::core::queue::Queue,
+    /// Item id -> "waiting" | "in progress (...)" | "ready to apply" | "done" | "needs attention: ...".
+    pub state_text: std::collections::BTreeMap<u64, String>,
+    /// Item id -> short name (package file name, "remove ID", "move ID to nand").
+    pub labels: std::collections::BTreeMap<u64, String>,
+}
+
+fn queue_view(path: &Path) -> ApiResult<QueueView> {
+    let queue = crate::core::queue::Queue::load(path)?;
+    let state_text = queue
+        .items
+        .iter()
+        .map(|i| (i.id, crate::core::queue::describe_state(i)))
+        .collect();
+    let labels = queue.items.iter().map(|i| (i.id, i.label())).collect();
+    Ok(QueueView {
+        path: path.display().to_string(),
+        queue,
+        state_text,
+        labels,
+    })
+}
+
+#[tauri::command]
+pub async fn cmd_queue_list() -> ApiResult<QueueView> {
+    blocking(|| queue_view(&crate::core::queue::default_path())).await
+}
+
+fn queue_edit(
+    edit: impl FnOnce(&mut crate::core::queue::Queue) -> ApiResult<u64> + Send + 'static,
+) -> ApiResult<u64> {
+    let path = crate::core::queue::default_path();
+    let _lock = crate::core::queue::QueueLock::acquire(&path)?;
+    let mut queue = crate::core::queue::Queue::load(&path)?;
+    let id = edit(&mut queue)?;
+    queue.save(&path)?;
+    Ok(id)
+}
+
+/// Adds installing `package` to the queue; returns the new item id.
+#[tauri::command]
+pub async fn cmd_queue_add_install(
+    state: tauri::State<'_, crate::AppState>,
+    target: TargetSpec,
+    package: String,
+    options: InstallOptions,
+) -> ApiResult<u64> {
+    let ws = workspace_of(&state);
+    blocking(move || {
+        let spec = keyed(&ws, target);
+        let keys = spec
+            .keys
+            .as_deref()
+            .and_then(|k| crate::core::nand::Keys::load(Path::new(k)).ok());
+        queue_edit(move |q| {
+            q.add_install(
+                Path::new(&package),
+                spec,
+                keys.as_ref(),
+                options.to_sd,
+                options.reinstall,
+                options.allow_downgrade,
+            )
+        })
+    })
+    .await
+}
+
+/// Adds removing a game (or update, or DLC) to the queue; returns the new item id.
+#[tauri::command]
+pub async fn cmd_queue_add_uninstall(
+    state: tauri::State<'_, crate::AppState>,
+    target: TargetSpec,
+    title_id: String,
+    options: UninstallOptions,
+) -> ApiResult<u64> {
+    let ws = workspace_of(&state);
+    blocking(move || {
+        let spec = keyed(&ws, target);
+        queue_edit(move |q| {
+            q.add_uninstall(
+                &title_id,
+                spec,
+                options.keep_tickets,
+                options.cascade,
+                options.unverified_ok,
+            )
+        })
+    })
+    .await
+}
+
+/// Adds a move to the queue. Running it builds the move, (with `apply`) applies its delta and then
+/// tidies up the old storage; the item shows `state: "finishing"` until that worked.
+#[tauri::command]
+pub async fn cmd_queue_add_move(
+    state: tauri::State<'_, crate::AppState>,
+    target: TargetSpec,
+    title_id: String,
+    to: String,
+) -> ApiResult<u64> {
+    let ws = workspace_of(&state);
+    blocking(move || {
+        let spec = keyed(&ws, target);
+        queue_edit(move |q| q.add_move(&title_id, &to, spec))
+    })
+    .await
+}
+
+/// Removes finished items (or everything with `all`); returns how many were removed.
+#[tauri::command]
+pub async fn cmd_queue_clear(all: Option<bool>) -> ApiResult<usize> {
+    blocking(move || {
+        let path = crate::core::queue::default_path();
+        let _lock = crate::core::queue::QueueLock::acquire(&path)?;
+        let mut queue = crate::core::queue::Queue::load(&path)?;
+        let removed = queue.clear(all.unwrap_or(false));
+        queue.save(&path)?;
+        Ok(removed)
+    })
+    .await
+}
+
+/// Runs the queue once (safe to call again after any stop). `dry_run` plans only. With `apply`
+/// the prepared deltas are written to the card through the helper, and `confirmed` must be true
+/// (the user said yes to writing the card). Returns the run report
+/// `{ dry_run, batches[], waiting_for_apply[], failed[], cancelled, finished }`.
+#[tauri::command]
+pub async fn cmd_queue_run(
+    app: tauri::AppHandle,
+    dry_run: Option<bool>,
+    apply: Option<bool>,
+    confirmed: Option<bool>,
+) -> ApiResult<crate::core::queue::RunReport> {
+    let dry_run = dry_run.unwrap_or(false);
+    let apply = apply.unwrap_or(false);
+    if apply && !dry_run && confirmed != Some(true) {
+        return Err(ApiError::new(
+            ErrorCode::ConfirmationRequired,
+            "applying writes to the card: pass confirmed = true after the user agreed",
+        ));
+    }
+    blocking(move || {
+        let executor = crate::core::queue::ApiExecutor::default();
+        crate::core::queue::run(
+            &crate::core::queue::default_path(),
+            &executor,
+            &crate::core::queue::RunOptions {
+                dry_run,
+                apply: apply && !dry_run,
+                fault_at: None,
+            },
+            &emitter(app),
+        )
     })
     .await
 }

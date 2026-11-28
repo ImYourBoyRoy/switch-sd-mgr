@@ -16,6 +16,10 @@ pub struct CardPartition {
     pub size_bytes: u64,
     pub mounted_at: Vec<String>,
     pub emummc_partition: bool,
+    /// Size of the file system on a mounted partition (None when it is not mounted or unreadable).
+    pub total_bytes: Option<u64>,
+    /// Free bytes of the file system on a mounted partition (None when it is not mounted or unreadable).
+    pub free_bytes: Option<u64>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -26,6 +30,10 @@ pub struct Card {
     /// main_card, test_card, rcm_loader, switch_card or other.
     pub role: &'static str,
     pub partitions: Vec<CardPartition>,
+    /// File system size of the card's mounted partitions added up (None when none is mounted).
+    pub total_bytes: Option<u64>,
+    /// Free bytes of the card's mounted partitions added up (None when none is mounted).
+    pub free_bytes: Option<u64>,
 }
 
 const TEST_LABELS: [&str; 2] = ["SWITCHTEST", "TESTSD"];
@@ -92,6 +100,8 @@ pub fn parse_lsblk(json: &str, main_label: &str) -> Result<Vec<Card>> {
                         mounted_at: mounts(part),
                         emummc_partition: text(part, "parttype")
                             .is_some_and(|t| t.eq_ignore_ascii_case("0xe0")),
+                        total_bytes: None,
+                        free_bytes: None,
                     })
                     .collect()
             })
@@ -107,6 +117,8 @@ pub fn parse_lsblk(json: &str, main_label: &str) -> Result<Vec<Card>> {
                 size_bytes,
                 mounted_at: mounts(disk),
                 emummc_partition: false,
+                total_bytes: None,
+                free_bytes: None,
             });
         }
         let role = role_of(&partitions, size_bytes, main_label);
@@ -116,6 +128,8 @@ pub fn parse_lsblk(json: &str, main_label: &str) -> Result<Vec<Card>> {
             model: text(disk, "model"),
             role,
             partitions,
+            total_bytes: None,
+            free_bytes: None,
         });
     }
     Ok(cards)
@@ -157,6 +171,8 @@ pub fn cards_from_disks(disks: &[crate::platform::DiskInfo], main_label: &str) -
                     size_bytes: p.size_bytes,
                     mounted_at: p.mounted_at.clone(),
                     emummc_partition: p.is_emummc(),
+                    total_bytes: None,
+                    free_bytes: None,
                 })
                 .collect();
             Card {
@@ -165,6 +181,8 @@ pub fn cards_from_disks(disks: &[crate::platform::DiskInfo], main_label: &str) -
                 model: disk.model.clone(),
                 role: role_of(&partitions, disk.size_bytes, main_label),
                 partitions,
+                total_bytes: None,
+                free_bytes: None,
             }
         })
         .collect()
@@ -182,6 +200,35 @@ pub fn list_cards(main_label: &str) -> Result<Vec<Card>> {
             list_cards_with_lsblk(main_label)
         }
         Err(error) => Err(anyhow!("cannot list the attached cards: {error}")),
+    }
+}
+
+fn add(a: Option<u64>, b: Option<u64>) -> Option<u64> {
+    match (a, b) {
+        (Some(x), Some(y)) => Some(x + y),
+        (x, None) => x,
+        (None, y) => y,
+    }
+}
+
+/// Fills in the file system size and free space of every mounted partition, and the card's totals
+/// (the mounted partitions added up). A partition that is not mounted, or whose numbers the platform
+/// cannot report, stays `None`: unknown is never shown as zero.
+pub fn fill_space(cards: &mut [Card], probe: &dyn super::preflight::VolumeProbe) {
+    for card in cards {
+        let (mut total, mut free) = (None::<u64>, None::<u64>);
+        for partition in &mut card.partitions {
+            let Some(mount) = partition.mounted_at.first() else {
+                continue;
+            };
+            let info = probe.probe(std::path::Path::new(mount));
+            partition.total_bytes = info.total_bytes;
+            partition.free_bytes = info.free_bytes;
+            total = add(total, info.total_bytes);
+            free = add(free, info.free_bytes);
+        }
+        card.total_bytes = total;
+        card.free_bytes = free;
     }
 }
 
@@ -356,5 +403,45 @@ mod tests {
         assert!(locate_emummc(&cards, "NOPE", ini).is_err());
         // A card without an emuMMC partition is refused.
         assert!(locate_emummc(&cards, "B25C-47E5", ini).is_err());
+    }
+
+    #[test]
+    fn free_space_is_filled_for_mounted_partitions_and_summed_per_card() {
+        use crate::core::preflight::{VolumeInfo, VolumeProbe};
+        struct Fake;
+        impl VolumeProbe for Fake {
+            fn probe(&self, root: &std::path::Path) -> VolumeInfo {
+                match root.to_str() {
+                    Some("/run/media/u/SWITCH SD") => VolumeInfo {
+                        total_bytes: Some(480),
+                        free_bytes: Some(100),
+                        ..Default::default()
+                    },
+                    // The reader answers but cannot tell the free space.
+                    Some("/run/media/u/B25C-47E5") => VolumeInfo {
+                        total_bytes: Some(2),
+                        free_bytes: None,
+                        ..Default::default()
+                    },
+                    _ => VolumeInfo::default(),
+                }
+            }
+        }
+        let mut cards = parse_lsblk(SAMPLE, "SWITCH SD").unwrap();
+        fill_space(&mut cards, &Fake);
+        let by_device = |d: &str| cards.iter().find(|c| c.device == d).unwrap();
+        let main = by_device("/dev/sdd");
+        assert_eq!((main.total_bytes, main.free_bytes), (Some(480), Some(100)));
+        assert_eq!(main.partitions[0].free_bytes, Some(100));
+        assert_eq!(
+            main.partitions[1].free_bytes, None,
+            "an unmounted partition is unknown"
+        );
+        let reader = by_device("/dev/sdc");
+        assert_eq!((reader.total_bytes, reader.free_bytes), (Some(2), None));
+        let unmounted = by_device("/dev/sde");
+        assert_eq!((unmounted.total_bytes, unmounted.free_bytes), (None, None));
+        let json = serde_json::to_value(unmounted).unwrap();
+        assert!(json["free_bytes"].is_null() && json["total_bytes"].is_null());
     }
 }

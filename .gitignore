@@ -117,3 +117,6 @@ MEMORY.md
 .env
 .env.*
 !.env.example
+
+# Private keys folder used by the app (never committed or uploaded)
+keys/

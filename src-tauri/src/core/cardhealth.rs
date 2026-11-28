@@ -130,7 +130,8 @@ pub enum RepairDirection {
 #[derive(Debug, Clone, Serialize)]
 pub struct RepairStep {
     pub description: String,
-    /// Mirrors something observed in a console lab (only the base-only card -> console move so far).
+    /// Mirrors something observed in a console lab (finishing a move does; the undo is this tool's
+    /// own inverse of those steps).
     pub lab_verified: bool,
 }
 
@@ -205,7 +206,8 @@ pub struct ContentFile {
 pub struct ContentScan {
     pub files: Vec<ContentFile>,
     pub empty_folders: Vec<String>,
-    /// Entries left in `Contents/placehld` (unfinished installs).
+    /// Placeholder FILES left below `Contents/placehld` (unfinished installs). Empty directories
+    /// there are not counted: the console leaves them behind after a finished move or install.
     pub placeholders: usize,
 }
 
@@ -297,6 +299,39 @@ fn hex_id(name: &str) -> Option<String> {
         .then(|| stem.to_ascii_lowercase())
 }
 
+/// Counts the regular files below a `placehld` directory (a few levels deep: hash folder, `<id>.nca`
+/// folder, part file). Directories, even non-empty ones, only count through the files inside.
+fn count_placeholder_files<T: Read + Write + Seek>(dir: &fatfs::Dir<'_, T>, depth: usize) -> usize {
+    dir.iter()
+        .flatten()
+        .filter(|e| e.file_name() != "." && e.file_name() != "..")
+        .map(|e| {
+            if !e.is_dir() {
+                1
+            } else if depth < 4 {
+                count_placeholder_files(&e.to_dir(), depth + 1)
+            } else {
+                0
+            }
+        })
+        .sum()
+}
+
+/// Counts the regular files below a directory of the memory card (same rule as the FAT scan).
+fn count_files_below(dir: &Path, depth: usize) -> usize {
+    std::fs::read_dir(dir)
+        .map(|read| {
+            read.flatten()
+                .map(|e| match e.file_type() {
+                    Ok(t) if t.is_dir() && depth < 4 => count_files_below(&e.path(), depth + 1),
+                    Ok(t) if t.is_dir() => 0,
+                    _ => 1,
+                })
+                .sum()
+        })
+        .unwrap_or(0)
+}
+
 /// Walks `Contents/registered` of a FAT volume (the console's USER partition, or any FAT image).
 pub fn scan_registered<T: Read + Write + Seek>(fs: &fatfs::FileSystem<T>) -> Result<ContentScan> {
     let mut scan = ContentScan::default();
@@ -305,11 +340,7 @@ pub fn scan_registered<T: Read + Write + Seek>(fs: &fatfs::FileSystem<T>) -> Res
         Err(_) => return Ok(scan),
     };
     if let Ok(placeholders) = contents.open_dir("placehld") {
-        scan.placeholders = placeholders
-            .iter()
-            .flatten()
-            .filter(|e| e.file_name() != "." && e.file_name() != "..")
-            .count();
+        scan.placeholders = count_placeholder_files(&placeholders, 0);
     }
     let Ok(registered) = contents.open_dir("registered") else {
         return Ok(scan);
@@ -442,9 +473,7 @@ pub fn scan_card(nintendo: &Path, sd: &sdst::SdKeys) -> Result<ContentScan> {
             readable: content.header_valid,
         });
     }
-    scan.placeholders = std::fs::read_dir(nintendo.join("Contents/placehld"))
-        .map(|d| d.flatten().count())
-        .unwrap_or(0);
+    scan.placeholders = count_files_below(&nintendo.join("Contents/placehld"), 0);
     Ok(scan)
 }
 
@@ -1536,7 +1565,8 @@ pub fn repair_plan(
                 .filter(|id| !to_ids.contains(id.as_str()))
                 .cloned()
                 .collect();
-            let verified = from == Storage::Card && app.records.len() == 1;
+            // Finishing a move runs the console's own steps (observed in every direction).
+            let verified = true;
             if !copy.is_empty() {
                 steps.push(step(
                     format!("copy {} missing game file(s) to the {to_name}", copy.len()),
@@ -1559,12 +1589,6 @@ pub fn repair_plan(
                 "clear the update information in the game's record header and set the menu flag to finished (0xf)".into(),
                 verified,
             ));
-            if !verified {
-                notes.push(
-                    "Finishing a move for a game with an update or extra content, or from console storage to the card, has not been confirmed on a console (a console move of such a game failed in a lab). Prefer 'put it back'."
-                        .into(),
-                );
-            }
             size_in(&copy, scan_of(inputs, from))
         }
     };
@@ -2012,11 +2036,13 @@ mod tests {
             .collect();
         {
             let contents = fs.root_dir().create_dir("Contents").unwrap();
-            contents
-                .create_dir("placehld")
-                .unwrap()
-                .create_file("pending")
+            let placeholders = contents.create_dir("placehld").unwrap();
+            placeholders.create_file("pending").unwrap();
+            // Empty directories (what the console leaves after a move) are harmless and not counted.
+            let hash = placeholders.create_dir("0000001A").unwrap();
+            hash.create_dir("00112233445566778899aabbccddeeff.nca")
                 .unwrap();
+            placeholders.create_dir("0000002B").unwrap();
             let registered = contents.create_dir("registered").unwrap();
             registered.create_dir("000000AA").unwrap();
             let folder = registered.create_dir("000000BB").unwrap();
@@ -2139,10 +2165,10 @@ mod tests {
             .find(|r| r.direction == RepairDirection::RollForward)
             .unwrap();
         assert!(
-            forward.steps.iter().all(|s| !s.lab_verified),
-            "a console-to-card move of several parts failed in the lab"
+            forward.steps.iter().all(|s| s.lab_verified),
+            "finishing a move runs the console's own, observed steps"
         );
-        assert!(forward.notes[0].contains("has not been confirmed"));
+        assert!(forward.notes.is_empty());
         // The finding itself obeys the plain-language rule (also checked for every other finding).
         let finding = report
             .findings
@@ -2176,8 +2202,7 @@ mod tests {
     }
 
     #[test]
-    fn a_move_that_flipped_the_record_but_left_both_copies_rolls_forward_as_verified_only_for_a_base_only_game()
-     {
+    fn a_move_that_flipped_the_record_but_left_both_copies_rolls_forward_with_the_console_steps() {
         let mut inputs = healthy_inputs();
         // Big Pharma stuck after the record flip: recorded on the console, files on both.
         inputs.inventory.apps[1].records[0].storage = "built-in user".into();
@@ -2196,7 +2221,7 @@ mod tests {
         let forward = repair_plan(&inputs, &halves[0], RepairDirection::RollForward).unwrap();
         assert!(
             forward.steps.iter().all(|s| s.lab_verified),
-            "base-only card -> console is the confirmed case"
+            "finishing a move uses the console's own steps"
         );
         let back = repair_plan(&inputs, &halves[0], RepairDirection::RollBack).unwrap();
         assert!(
@@ -2279,7 +2304,10 @@ mod tests {
                 .contains("copy 2 missing game file(s) to the memory card")
         );
         assert_eq!(forward.bytes_involved, 350);
-        assert!(forward.steps.iter().all(|s| !s.lab_verified));
+        assert!(
+            forward.steps.iter().all(|s| s.lab_verified),
+            "finishing a move runs the console's own steps"
+        );
         // If the emptied file exists nowhere else, nothing can be repaired from this card.
         let mut lost = quest_failure_inputs();
         lost.card_scan
@@ -2346,5 +2374,19 @@ mod tests {
             .unwrap();
         assert_eq!(card.games_bytes, 0, "the impossible size is not summed");
         assert!(report.space_map.iter().all(|e| e.total_bytes < (1 << 40)));
+    }
+
+    #[test]
+    fn only_placeholder_files_count_not_empty_directories_on_the_card() {
+        let root =
+            std::env::temp_dir().join(format!("switch-sd-mgr-placehld-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("0000001A/00112233.nca")).unwrap();
+        std::fs::create_dir_all(root.join("0000002B")).unwrap();
+        assert_eq!(count_files_below(&root, 0), 0, "empty directories only");
+        std::fs::write(root.join("0000001A/00112233.nca/00"), b"half").unwrap();
+        assert_eq!(count_files_below(&root, 0), 1, "an unfinished file counts");
+        assert_eq!(count_files_below(&root.join("missing"), 0), 0);
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

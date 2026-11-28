@@ -4,7 +4,8 @@
 //! writes one per line to stdout (logs go to stderr only). It implements `initialize` (with version
 //! negotiation), `ping`, `tools/list` and `tools/call`, and `notifications/progress` for long
 //! calls when the client sends a progress token. Read-only tools are always listed; the mutating
-//! tools (`install_build`, `uninstall_build`, `apply_delta`, `export_nsp`) exist only with
+//! tools (`install_build`, `uninstall_build`, `fix_build`, `uninstall_bulk_build`, `uninstall_finish`, `move_build`,
+//! `apply_delta`, `export_nsp`, ...) exist only with
 //! `--allow-write`, and each demands a `confirm` value that echoes the plan hash (or the delta id)
 //! the caller got from the read-only step. Path arguments must lie inside the allowed folders; a
 //! card is always named `card:LABEL`, never by device node. Errors of a tool are tool results with
@@ -161,6 +162,24 @@ fn all_tools() -> Vec<Tool> {
         s("16 hex digits: an application, update or add-on id."),
     )];
     uninstall_props.extend(uninstall_options.iter().cloned());
+    uninstall_props.push((
+        "export_first",
+        b("Export the game to NSP and verify it before removing anything."),
+    ));
+    uninstall_props.push((
+        "export_dir",
+        s("Folder for the export (inside an allowed folder; required with export_first)."),
+    ));
+    let move_props: Vec<(&str, Value)> = vec![
+        (
+            "title_id",
+            s("16 hex digits: the application, an update or an add-on of the game."),
+        ),
+        (
+            "to",
+            s("nand (the console storage) or sd (the memory card)."),
+        ),
+    ];
     let mut uninstall_build_props = uninstall_props.clone();
     uninstall_build_props.push((
         "confirm",
@@ -174,7 +193,7 @@ fn all_tools() -> Vec<Tool> {
         Tool {
             name: "cards",
             title: "List attached cards",
-            description: "Lists the USB cards attached now by label and role (main card, test card, RCM loader). Use the label in `card:LABEL`; device letters change between plugs.",
+            description: "Lists the USB cards attached now by label and role (main card, test card, RCM loader) with the size and free space of every mounted partition (`total_bytes` and `free_bytes` are null when a card is not mounted). Use the label in `card:LABEL`; device letters change between plugs.",
             schema: schema(&[], &[], false),
             write: false,
         },
@@ -223,8 +242,107 @@ fn all_tools() -> Vec<Tool> {
         Tool {
             name: "uninstall_plan",
             title: "Plan an uninstall",
-            description: "Read-only. Plans removing a game, update or DLC: records, content to delete, content kept because another title uses it, and which steps a console lab has confirmed. Returns a `plan_hash` for the build step.",
+            description: "Read-only. Plans removing a game, update or DLC: records, content to delete, content kept because another title uses it, and which steps a console lab has confirmed, plus the game's name, sizes and whether it has an update or add-ons (`game`) and whether it is exported to NSP first (`export_first` with `export_dir`). Returns a `plan_hash` for the build step. For several games at once use uninstall_bulk_plan.",
             schema: schema(&uninstall_props, &["title_id"], true),
+            write: false,
+        },
+        Tool {
+            name: "move_plan",
+            title: "Plan moving a game between storages",
+            description: "Read-only. Plans moving a game (base, update and extra content) between the console storage and the memory card, the way the console does it: per record the copy, content list entry, storage flip, source delete and menu flag, the space needed and refusals. Needs the mounted card (`sd_root`). Returns a `plan_hash` for `move_build`.",
+            schema: schema(&move_props, &["title_id", "to"], true),
+            write: false,
+        },
+        Tool {
+            name: "keys_status",
+            title: "Check the console keys file",
+            description: "Reports whether the console keys (prod.keys) are set up and what they can do (master keys, SD card key sources, whether installing, moving and reading games is possible). Key values are never returned.",
+            schema: schema(&[], &[], false),
+            write: false,
+        },
+        Tool {
+            name: "card_health",
+            title: "Check a card's health",
+            description: "Read-only health check of an emuMMC and its memory card: leftovers, missing files, mismatching content, half-finished moves, tickets without a game and free space, each in plain words with what is still safe and what to do next. `verify` hashes that many of the smallest content files.",
+            schema: schema(
+                &[(
+                    "verify",
+                    n(
+                        "Hash this many of the smallest content files against their ids (default 0).",
+                    ),
+                )],
+                &[],
+                true,
+            ),
+            write: false,
+        },
+        Tool {
+            name: "firmware_status",
+            title: "Firmware version of an emuMMC",
+            description: "Reads the firmware version installed in an emuMMC (read-only).",
+            schema: schema(&[], &[], true),
+            write: false,
+        },
+        Tool {
+            name: "firmware_plan",
+            title: "Plan a firmware install",
+            description: "Read-only plan of installing the firmware in a folder of .nca files into an emuMMC: how many files are added and removed and how many bytes. Writing a firmware is not offered over MCP.",
+            schema: schema(
+                &[
+                    (
+                        "firmware_dir",
+                        s("Folder of the firmware's .nca files inside an allowed folder."),
+                    ),
+                    ("hardware", s("mariko or erista.")),
+                ],
+                &["firmware_dir", "hardware"],
+                true,
+            ),
+            write: false,
+        },
+        Tool {
+            name: "undo_files",
+            title: "List undo files",
+            description: "Lists the undo files the apply step saved (newest first) with their delta_id. Applying one with apply_delta puts the card back as it was before that delta. The undo file of a change whose finish step already ran (a finished move, a finished removal from the memory card) is refused by apply_delta. Undoing a move is moving the game back.",
+            schema: schema(&[], &[], false),
+            write: false,
+        },
+        Tool {
+            name: "fix_plan",
+            title: "Plan the card health safe clean-ups",
+            description: "Read-only. Lists the SAFE clean-ups the card health check offers on the console storage (a missing archive marker, empty folders) and returns a `plan_hash` for fix_build. Nothing else is ever offered as a fix.",
+            schema: schema(&[], &[], true),
+            write: false,
+        },
+        Tool {
+            name: "uninstall_bulk_plan",
+            title: "Plan removing several games",
+            description: "Read-only. One plan for removing many titles at once: `items` is a list of `{ title_id, cascade }`. Returns one `plan_hash`, each item's plan with the game's name, sizes, whether it has an update or add-ons, what it frees and whether it is exported first (`export_first` with `export_dir` plans an NSP export of every game before anything is removed), overlapping items (`covered_by`), per-title refusals and totals. The plan is `executable` only when every item can be removed.",
+            schema: schema(
+                &[
+                    (
+                        "items",
+                        json!({"type": "array", "minItems": 1, "items": {"type": "object"}, "description": "Titles to remove: objects `{ \"title_id\": \"16 hex digits\", \"cascade\": true }` (cascade, default true, removes an application with its update and add-ons)."}),
+                    ),
+                    ("keep_tickets", b("Keep tickets in ES (default true).")),
+                    (
+                        "unverified_ok",
+                        b("Run steps no console lab has confirmed yet."),
+                    ),
+                    (
+                        "export_first",
+                        b("Export every game to NSP and verify it before removing anything."),
+                    ),
+                    (
+                        "export_dir",
+                        s(
+                            "Folder for the exports (inside an allowed folder; one sub-folder per game; required with export_first).",
+                        ),
+                    ),
+                ],
+                &["items"],
+                true,
+            ),
             write: false,
         },
         Tool {
@@ -331,6 +449,113 @@ fn all_tools() -> Vec<Tool> {
             write: false,
         },
         Tool {
+            name: "move_build",
+            title: "Build a move between storages (writes a delta file and card files)",
+            description: "WRITES a delta file for the console records and copies the game's files to the other storage on the mounted memory card (never a block device). Re-plans, requires `confirm` equal to the move_plan's plan_hash. Apply the delta with apply_delta, then call move_finish.",
+            schema: schema(
+                &[
+                    ("title_id", s("16 hex digits of the game.")),
+                    ("to", s("nand or sd.")),
+                    ("confirm", s("The plan_hash returned by move_plan.")),
+                    (
+                        "delta_out",
+                        s("Delta file to write (inside an allowed folder)."),
+                    ),
+                    (
+                        "fast",
+                        b("Skip reading every copy back before deleting the source."),
+                    ),
+                ],
+                &["title_id", "to", "confirm"],
+                true,
+            ),
+            write: true,
+        },
+        Tool {
+            name: "move_finish",
+            title: "Finish a move after its delta was applied",
+            description: "WRITES the memory card's files: removes what is left on the old storage once the move's delta has been applied. `confirm` repeats the title id. Safe to repeat: when everything is already in place the answer is a success with `already_complete: true`.",
+            schema: schema(
+                &[
+                    ("title_id", s("16 hex digits of the game.")),
+                    ("to", s("nand or sd (the same as in move_build).")),
+                    ("confirm", s("The title id, again.")),
+                    ("fast", b("Skip read-back checks.")),
+                ],
+                &["title_id", "to", "confirm"],
+                true,
+            ),
+            write: true,
+        },
+        Tool {
+            name: "fix_build",
+            title: "Build the safe clean-ups (writes a delta file)",
+            description: "WRITES a delta file; never a block device and never the main card. Re-plans, requires `confirm` equal to fix_plan's plan_hash, then builds only the safe clean-ups. Apply the delta with apply_delta; its undo file puts the card back.",
+            schema: schema(
+                &[
+                    ("confirm", s("The plan_hash returned by fix_plan.")),
+                    (
+                        "delta_out",
+                        s("Delta file to write (inside an allowed folder)."),
+                    ),
+                ],
+                &["confirm"],
+                true,
+            ),
+            write: true,
+        },
+        Tool {
+            name: "uninstall_bulk_build",
+            title: "Build removing several games (writes a delta file)",
+            description: "WRITES a delta file with all the console-side changes (one delta for the whole request) and, with `export_first`, NSP exports of every game first: a failed or unverified export stops everything before anything is removed. Re-plans and requires `confirm` equal to uninstall_bulk_plan's plan_hash. Games stored on the memory card keep their files there: apply the delta with apply_delta, then call uninstall_finish.",
+            schema: schema(
+                &[
+                    (
+                        "items",
+                        json!({"type": "array", "minItems": 1, "items": {"type": "object"}, "description": "The same items as in uninstall_bulk_plan."}),
+                    ),
+                    ("keep_tickets", b("Keep tickets in ES (default true).")),
+                    (
+                        "unverified_ok",
+                        b("Run steps no console lab has confirmed yet."),
+                    ),
+                    (
+                        "export_first",
+                        b("Export every game to NSP and verify it before removing anything."),
+                    ),
+                    (
+                        "export_dir",
+                        s("Folder for the exports (inside an allowed folder)."),
+                    ),
+                    (
+                        "confirm",
+                        s("The plan_hash returned by uninstall_bulk_plan."),
+                    ),
+                    (
+                        "delta_out",
+                        s("Delta file to write (inside an allowed folder)."),
+                    ),
+                ],
+                &["items", "confirm"],
+                true,
+            ),
+            write: true,
+        },
+        Tool {
+            name: "uninstall_finish",
+            title: "Finish a removal: delete the game's files from the memory card",
+            description: "WRITES the memory card's files: after the removal's delta has been applied, takes the removed titles out of the SD content database and deletes their files from the card (those no other game lists). Call it once with any title of the removal (bulk or not); repeating it is harmless (`already_complete: true`). Refused while the console still lists the game. `confirm` repeats the title id.",
+            schema: schema(
+                &[
+                    ("title_id", s("16 hex digits of a removed title.")),
+                    ("confirm", s("The title id, again.")),
+                ],
+                &["title_id", "confirm"],
+                true,
+            ),
+            write: true,
+        },
+        Tool {
             name: "install_build",
             title: "Build an install (writes a delta file)",
             description: "WRITES a delta file (and, for an SD install, the SD content files on the card's mounted SD side); never a block device. Re-plans, requires `confirm` equal to the current plan_hash, then builds. Apply the delta afterwards with apply_delta.",
@@ -340,7 +565,7 @@ fn all_tools() -> Vec<Tool> {
         Tool {
             name: "uninstall_build",
             title: "Build an uninstall (writes a delta file)",
-            description: "WRITES a delta file; never a block device. Re-plans, requires `confirm` equal to the current plan_hash, then builds.",
+            description: "WRITES a delta file; never a block device. Re-plans, requires `confirm` equal to the current plan_hash, then builds. With `export_first` the game is exported to NSP and verified before anything is removed. A game stored on the memory card keeps its files there: nothing on the card is deleted by this step; apply the delta with apply_delta, then call uninstall_finish.",
             schema: schema(&uninstall_build_props, &["title_id", "confirm"], true),
             write: true,
         },
@@ -771,12 +996,26 @@ impl McpServer {
         }
     }
 
-    fn uninstall_options(args: &Value) -> UninstallOptions {
-        UninstallOptions {
+    fn uninstall_options(&self, args: &Value) -> ApiResult<UninstallOptions> {
+        let export_dir = match args["export_dir"].as_str() {
+            Some(d) => Some(self.check_path(d)?.display().to_string()),
+            None => None,
+        };
+        Ok(UninstallOptions {
             keep_tickets: args["keep_tickets"].as_bool().unwrap_or(true),
             cascade: args["cascade"].as_bool().unwrap_or(true),
             unverified_ok: args["unverified_ok"].as_bool().unwrap_or(false),
-        }
+            export_first: args["export_first"].as_bool().unwrap_or(false),
+            export_dir,
+        })
+    }
+
+    fn uninstall_items(args: &Value) -> ApiResult<Vec<api::UninstallItem>> {
+        serde_json::from_value(args["items"].clone()).map_err(|e| {
+            ApiError::invalid(format!(
+                "items must be a list of {{ title_id, cascade }}: {e}"
+            ))
+        })
     }
 
     /// The delta file a build writes: the caller's (inside the allowed folders) or a new one in the
@@ -816,7 +1055,11 @@ impl McpServer {
                                 .iter()
                                 .filter_map(|p| p.label.clone())
                                 .collect();
-                            format!("{} {} [{}]", c.device, c.role, labels.join(", "))
+                            let free = c
+                                .free_bytes
+                                .map(|b| format!(", {} MiB free", b >> 20))
+                                .unwrap_or_default();
+                            format!("{} {} [{}]{free}", c.device, c.role, labels.join(", "))
                         })
                         .collect::<Vec<_>>()
                         .join("\n")
@@ -881,7 +1124,7 @@ impl McpServer {
                     progress,
                 )?;
                 let text = format!(
-                    "{} ({} package(s), {} MiB to copy). plan_hash {}",
+                    "{} ({} package(s), {} MiB to copy{}). plan_hash {}",
                     if view.installable {
                         "installable"
                     } else {
@@ -889,6 +1132,18 @@ impl McpServer {
                     },
                     view.packages.len(),
                     view.bytes_to_copy >> 20,
+                    {
+                        let used = if args["to_sd"].as_bool().unwrap_or(false) {
+                            &view.space.sd
+                        } else {
+                            &view.space.nand
+                        };
+                        if used.over_by_bytes > 0 {
+                            format!(", over the free space by {} MiB", used.over_by_bytes >> 20)
+                        } else {
+                            String::new()
+                        }
+                    },
                     view.plan_hash
                 );
                 Ok(ToolOutput {
@@ -900,7 +1155,7 @@ impl McpServer {
                 let view = api::uninstall_plan(
                     &self.target(args)?,
                     args["title_id"].as_str().unwrap_or(""),
-                    &Self::uninstall_options(args),
+                    &self.uninstall_options(args)?,
                     progress,
                 )?;
                 let text = format!(
@@ -912,6 +1167,121 @@ impl McpServer {
                         ", refused"
                     },
                     view.plan_hash
+                );
+                Ok(ToolOutput {
+                    text,
+                    data: to_data(&view)?,
+                })
+            }
+            "uninstall_bulk_plan" => {
+                let items = Self::uninstall_items(args)?;
+                let view = api::uninstall_bulk_plan(
+                    &self.target(args)?,
+                    &items,
+                    &self.uninstall_options(args)?,
+                    progress,
+                )?;
+                let text = format!(
+                    "{} game(s), {} record(s), frees {} MiB{}. plan_hash {}",
+                    view.totals.games,
+                    view.totals.records,
+                    view.totals.frees_bytes >> 20,
+                    if view.executable { "" } else { ", refused" },
+                    view.plan_hash
+                );
+                Ok(ToolOutput {
+                    text,
+                    data: to_data(&view)?,
+                })
+            }
+            "move_plan" => {
+                let view = api::move_plan(
+                    &self.target(args)?,
+                    args["title_id"].as_str().unwrap_or(""),
+                    args["to"].as_str().unwrap_or(""),
+                    progress,
+                )?;
+                let text = format!(
+                    "moves {} record(s) to the {}{}. plan_hash {}",
+                    view.plan.records.len(),
+                    view.plan.to,
+                    if view.plan.refusals.is_empty() {
+                        ""
+                    } else {
+                        ", refused"
+                    },
+                    view.plan_hash
+                );
+                Ok(ToolOutput {
+                    text,
+                    data: to_data(&view)?,
+                })
+            }
+            "keys_status" => {
+                let workspace = std::env::current_dir().unwrap_or_default();
+                let status = api::keys_status(&workspace, None);
+                let text = if status.found {
+                    format!(
+                        "keys found ({} master key(s)); complete for games: {}",
+                        status.master_keys, status.complete_for_games
+                    )
+                } else {
+                    "no keys file found".to_string()
+                };
+                Ok(ToolOutput {
+                    text,
+                    data: to_data(&status)?,
+                })
+            }
+            "card_health" => {
+                let report = api::card_health(
+                    &self.target(args)?,
+                    args["verify"].as_u64().unwrap_or(0) as usize,
+                    progress,
+                )?;
+                let data = to_data(&report)?;
+                let text = format!(
+                    "{} finding(s)",
+                    data["findings"].as_array().map_or(0, Vec::len)
+                );
+                Ok(ToolOutput { text, data })
+            }
+            "firmware_status" => {
+                let status = api::firmware_status(&self.target(args)?)?;
+                let text = format!(
+                    "firmware {}",
+                    status.installed.as_deref().unwrap_or("unknown")
+                );
+                Ok(ToolOutput {
+                    text,
+                    data: to_data(&status)?,
+                })
+            }
+            "firmware_plan" => {
+                let dir = self.check_path(args["firmware_dir"].as_str().unwrap_or(""))?;
+                let plan = api::firmware_plan(
+                    &self.target(args)?,
+                    &dir,
+                    args["hardware"].as_str().unwrap_or(""),
+                )?;
+                Ok(ToolOutput {
+                    text: "firmware plan ready".into(),
+                    data: to_data(&plan)?,
+                })
+            }
+            "undo_files" => {
+                let files = api::undo_files()?;
+                let text = format!("{} undo file(s)", files.len());
+                Ok(ToolOutput {
+                    text,
+                    data: json!({ "undo_files": to_data(&files)? }),
+                })
+            }
+            "fix_plan" => {
+                let view = api::fix_plan(&self.target(args)?, progress)?;
+                let text = format!(
+                    "{} archive marker(s) and {} empty folder(s) can be cleaned up safely. plan_hash {}",
+                    view.archive_bits, view.empty_folders, view.plan_hash
                 );
                 Ok(ToolOutput {
                     text,
@@ -1052,6 +1422,110 @@ impl McpServer {
                     data: to_data(&view)?,
                 })
             }
+            "move_build" => {
+                self.require_write()?;
+                let target = self.target(args)?;
+                let out = self.delta_out(args)?;
+                let result = api::move_build(
+                    &target,
+                    args["title_id"].as_str().unwrap_or(""),
+                    args["to"].as_str().unwrap_or(""),
+                    &api::MoveRunOptions {
+                        fast: args["fast"].as_bool().unwrap_or(false),
+                    },
+                    &out,
+                    args["confirm"].as_str().unwrap_or(""),
+                    progress,
+                )?;
+                let text = match &result.delta {
+                    Some(d) => format!(
+                        "delta written: {} ({} range(s)); delta_id {}",
+                        d.path, d.ranges, d.delta_id
+                    ),
+                    None => "image written".to_string(),
+                };
+                Ok(ToolOutput {
+                    text,
+                    data: to_data(&result)?,
+                })
+            }
+            "move_finish" => {
+                self.require_write()?;
+                let value = api::move_finish(
+                    &self.target(args)?,
+                    args["title_id"].as_str().unwrap_or(""),
+                    args["to"].as_str().unwrap_or(""),
+                    &api::MoveRunOptions {
+                        fast: args["fast"].as_bool().unwrap_or(false),
+                    },
+                    args["confirm"].as_str().unwrap_or(""),
+                    progress,
+                )?;
+                Ok(ToolOutput {
+                    text: "move finished".into(),
+                    data: value,
+                })
+            }
+            "fix_build" => {
+                self.require_write()?;
+                let target = self.target(args)?;
+                let out = self.delta_out(args)?;
+                let result = api::fix_build(
+                    &target,
+                    &out,
+                    args["confirm"].as_str().unwrap_or(""),
+                    progress,
+                )?;
+                let text = match &result.delta {
+                    Some(d) => format!(
+                        "delta written: {} ({} range(s)); delta_id {}",
+                        d.path, d.ranges, d.delta_id
+                    ),
+                    None => "image written".to_string(),
+                };
+                Ok(ToolOutput {
+                    text,
+                    data: to_data(&result)?,
+                })
+            }
+            "uninstall_bulk_build" => {
+                self.require_write()?;
+                let items = Self::uninstall_items(args)?;
+                let target = self.target(args)?;
+                let out = self.delta_out(args)?;
+                let result = api::uninstall_bulk_build(
+                    &target,
+                    &items,
+                    &self.uninstall_options(args)?,
+                    &out,
+                    args["confirm"].as_str().unwrap_or(""),
+                    progress,
+                )?;
+                let text = match &result.delta {
+                    Some(d) => format!(
+                        "delta written: {} ({} range(s)); delta_id {}",
+                        d.path, d.ranges, d.delta_id
+                    ),
+                    None => "image written".to_string(),
+                };
+                Ok(ToolOutput {
+                    text,
+                    data: to_data(&result)?,
+                })
+            }
+            "uninstall_finish" => {
+                self.require_write()?;
+                let value = api::uninstall_finish(
+                    &self.target(args)?,
+                    args["title_id"].as_str().unwrap_or(""),
+                    args["confirm"].as_str().unwrap_or(""),
+                    progress,
+                )?;
+                Ok(ToolOutput {
+                    text: "the removal was finished on the memory card".into(),
+                    data: value,
+                })
+            }
             "install_build" => {
                 self.require_write()?;
                 let target = self.target(args)?;
@@ -1083,7 +1557,7 @@ impl McpServer {
                 let result = api::uninstall_build(
                     &target,
                     args["title_id"].as_str().unwrap_or(""),
-                    &Self::uninstall_options(args),
+                    &self.uninstall_options(args)?,
                     &out,
                     args["confirm"].as_str().unwrap_or(""),
                     progress,
@@ -1295,12 +1769,20 @@ mod tests {
             "installed_titles",
             "install_plan",
             "uninstall_plan",
+            "move_plan",
+            "keys_status",
+            "card_health",
+            "firmware_status",
+            "firmware_plan",
+            "undo_files",
             "delta_info",
             "delta_verify",
             "sd_ls",
             "package_inspect",
             "title_detail",
             "helper_status",
+            "fix_plan",
+            "uninstall_bulk_plan",
         ] {
             assert!(names.contains(&read), "{read} is missing");
         }
@@ -1309,6 +1791,11 @@ mod tests {
             "uninstall_build",
             "apply_delta",
             "export_nsp",
+            "move_build",
+            "move_finish",
+            "fix_build",
+            "uninstall_bulk_build",
+            "uninstall_finish",
         ] {
             assert!(
                 !names.contains(&write),
@@ -1476,6 +1963,49 @@ mod tests {
                 .as_str()
                 .unwrap()
                 .contains("confirm")
+        );
+    }
+
+    #[test]
+    fn the_new_write_tools_need_their_confirmation() {
+        let s = server(true, vec![]);
+        init(&s);
+        for (tool, args) in [
+            ("fix_build", json!({"image": "card:X"})),
+            (
+                "uninstall_bulk_build",
+                json!({"image": "card:X", "items": [{"title_id": "01005d100807a000"}]}),
+            ),
+            (
+                "uninstall_finish",
+                json!({"image": "card:X", "title_id": "01005d100807a000"}),
+            ),
+        ] {
+            let r = call(&s, tool, args);
+            assert_eq!(r["result"]["isError"], true, "{tool}");
+            assert!(
+                r["result"]["content"][0]["text"]
+                    .as_str()
+                    .unwrap()
+                    .contains("confirm"),
+                "{tool} must demand a confirmation"
+            );
+        }
+        // The bulk tools take a list of items, which must not be empty or malformed.
+        let r = call(
+            &s,
+            "uninstall_bulk_plan",
+            json!({"image": "card:X", "items": []}),
+        );
+        assert_eq!(r["result"]["isError"], true);
+        let r = call(
+            &s,
+            "uninstall_bulk_plan",
+            json!({"image": "card:X", "items": [{"cascade": true}]}),
+        );
+        assert_eq!(
+            r["result"]["structuredContent"]["error"]["code"],
+            "invalid_argument"
         );
     }
 

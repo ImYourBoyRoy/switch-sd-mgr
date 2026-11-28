@@ -10,13 +10,14 @@
 //! global lock, report progress through `Progress`, check cancellation between stages and return
 //! `ApiError` values with stable codes. Nothing here types, reads or stores a password.
 use super::{
-    cards, installer as inst, installplan, library, nand, nspfile, nspwrite, overlay as ov,
-    sdinstall as sdi, sdstorage as sdx, titleinfo, titles, uninstallplan as up,
+    cardhealth, cards, finishjournal, fwinstall, installer as inst, installplan, keyfile, library,
+    moveplan, mover, nand, nspfile, nspwrite, overlay as ov, sdinstall as sdi, sdstorage as sdx,
+    titleinfo, titles, uninstallplan as up,
 };
 use anyhow::{Context, anyhow};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -309,15 +310,13 @@ fn find_keys(spec: &TargetSpec, sd_root: Option<&Path>) -> ApiResult<PathBuf> {
     if let Some(k) = &spec.keys {
         candidates.push(PathBuf::from(k));
     } else {
-        if let Some(env) = std::env::var_os("SWITCH_SD_MGR_KEYS") {
-            candidates.push(PathBuf::from(env));
-        }
-        if let Some(sd) = sd_root {
-            candidates.push(sd.join("switch/prod.keys"));
-        }
-        if let Some(home) = user_home() {
-            candidates.push(home.join(".switch/prod.keys"));
-        }
+        // The same order as `keyfile::status`: environment, `<workspace>/keys`, the card, the home folder.
+        let workspace = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+        candidates.extend(
+            keyfile::candidates(&workspace, sd_root)
+                .into_iter()
+                .map(|(path, _)| path),
+        );
     }
     candidates.into_iter().find(|p| p.is_file()).ok_or_else(|| {
         ApiError::new(ErrorCode::NotFound, "prod.keys was not found")
@@ -428,8 +427,12 @@ impl Target {
 // ---------------------------------------------------------------------------------------------
 // Read-only views
 
+/// The attached cards with the size and free space of each mounted partition (`total_bytes` and
+/// `free_bytes` are null for a card that is not mounted: unknown, never zero).
 pub fn list_cards(main_label: &str) -> ApiResult<Vec<cards::Card>> {
-    cards::list_cards(main_label).map_err(ApiError::from)
+    let mut list = cards::list_cards(main_label).map_err(ApiError::from)?;
+    cards::fill_space(&mut list, &super::preflight::SystemProbe);
+    Ok(list)
 }
 
 /// Display data of one application, read from its control NCA (name, publisher, version, icon).
@@ -490,6 +493,15 @@ pub fn default_icon_dir() -> PathBuf {
 }
 
 fn app_metadata(target: &Target, keys: &nand::Keys) -> (BTreeMap<String, AppMeta>, Option<String>) {
+    app_metadata_for(target, keys, None)
+}
+
+/// Display data of every application, or of one (`only`: much faster).
+fn app_metadata_for(
+    target: &Target,
+    keys: &nand::Keys,
+    only: Option<u64>,
+) -> (BTreeMap<String, AppMeta>, Option<String>) {
     let icons = titleinfo::IconCache::new(default_icon_dir());
     let _ = std::fs::create_dir_all(default_icon_dir());
     let options = titleinfo::InstalledOptions {
@@ -497,7 +509,7 @@ fn app_metadata(target: &Target, keys: &nand::Keys) -> (BTreeMap<String, AppMeta
         base_offset: target.base_offset,
         keys,
         sd_root: target.sd_root.as_deref(),
-        only: None,
+        only,
         cache: Some(&icons),
     };
     match titleinfo::installed_titles_info(&options) {
@@ -694,7 +706,20 @@ pub struct InstallOptions {
 pub struct PackagePlanView {
     pub package: String,
     pub shape: String,
+    /// Size of the package file.
+    pub size_bytes: u64,
+    /// What this package needs on the target storage (`plan.needed_bytes`, repeated here so a list of
+    /// packages can be summed or sorted without opening each plan).
+    pub needed_bytes: u64,
     pub plan: installplan::InstallPlan,
+}
+
+/// Space before and after an install, per storage: `nand` is the console storage, `sd` the memory
+/// card. Only the storage the install goes to has `needed_bytes`; the other shows its free space.
+#[derive(Debug, Serialize)]
+pub struct SpaceBudgets {
+    pub nand: installplan::StorageBudget,
+    pub sd: installplan::StorageBudget,
 }
 
 #[derive(Debug, Serialize)]
@@ -702,6 +727,13 @@ pub struct InstallPlanView {
     pub packages: Vec<PackagePlanView>,
     pub installable: bool,
     pub bytes_to_copy: u64,
+    /// All the packages together against the free space, per storage (each package alone can fit
+    /// while the whole selection does not). Show it as a bar.
+    pub space: SpaceBudgets,
+    /// Refusals about the selection as a whole (`no_space` when the packages together do not fit).
+    pub refusals: Vec<installplan::Refusal>,
+    /// Packages to leave out so the rest fits: the biggest first, just enough of them. Empty when it fits.
+    pub deselect_to_fit: Vec<String>,
     /// Pass this as `confirm` to the build step; it changes whenever the plan changes.
     pub plan_hash: String,
 }
@@ -742,6 +774,63 @@ fn install_hash_parts(
         options.to_sd
     ]));
     parts
+}
+
+/// The whole selection against the free space: the budget per storage, a refusal when the packages
+/// together do not fit (each one alone may), and the packages to leave out so the rest fits (the
+/// biggest first, just enough of them).
+fn space_of(
+    views: &[PackagePlanView],
+    to_sd: bool,
+    free_nand: Option<u64>,
+    free_sd: Option<u64>,
+) -> (SpaceBudgets, Vec<installplan::Refusal>, Vec<String>) {
+    let needed: u64 = views.iter().map(|v| v.needed_bytes).sum();
+    let space = if to_sd {
+        SpaceBudgets {
+            nand: installplan::StorageBudget::new(0, free_nand),
+            sd: installplan::StorageBudget::new(needed, free_sd),
+        }
+    } else {
+        SpaceBudgets {
+            nand: installplan::StorageBudget::new(needed, free_nand),
+            sd: installplan::StorageBudget::new(0, free_sd),
+        }
+    };
+    let used = if to_sd { &space.sd } else { &space.nand };
+    let mut refusals = Vec::new();
+    let mut deselect = Vec::new();
+    if !used.fits {
+        let free = used.free_bytes.unwrap_or(0);
+        let one_refused = views.iter().any(|v| {
+            v.plan
+                .refusals
+                .iter()
+                .any(|r| r.code == installplan::RefusalCode::NoSpace)
+        });
+        if !one_refused {
+            refusals.push(installplan::Refusal {
+                code: installplan::RefusalCode::NoSpace,
+                title_id: None,
+                message: format!(
+                    "{} bytes are needed for the selected packages together but only {free} are free (over by {})",
+                    used.needed_bytes, used.over_by_bytes
+                ),
+            });
+        }
+        let mut by_size: Vec<&PackagePlanView> =
+            views.iter().filter(|v| v.needed_bytes > 0).collect();
+        by_size.sort_by_key(|v| std::cmp::Reverse(v.needed_bytes));
+        let mut freed = 0;
+        for v in by_size {
+            if freed >= used.over_by_bytes {
+                break;
+            }
+            freed += v.needed_bytes;
+            deselect.push(v.package.clone());
+        }
+    }
+    (space, refusals, deselect)
 }
 
 fn plan_install_inner(
@@ -785,13 +874,22 @@ fn plan_install_inner(
         .map(|p| PackagePlanView {
             package: p.package.display().to_string(),
             shape: p.report.shape.clone(),
+            size_bytes: p.report.size_bytes,
+            needed_bytes: p.plan.needed_bytes,
             plan: p.plan.clone(),
         })
         .collect();
+    let bytes = views.iter().map(|v| v.plan.bytes_to_copy).sum();
+    let free_nand = image.user_free_bytes().ok();
+    let free_sd = target.sd_root.as_deref().and_then(|root| {
+        use super::preflight::{SystemProbe, VolumeProbe};
+        SystemProbe.probe(root).free_bytes
+    });
+    let (space, refusals, deselect_to_fit) = space_of(&views, options.to_sd, free_nand, free_sd);
     let installable = !views.is_empty()
+        && refusals.is_empty()
         && views.iter().all(|v| v.plan.refusals.is_empty())
         && views.iter().any(|v| v.plan.installable());
-    let bytes = views.iter().map(|v| v.plan.bytes_to_copy).sum();
     let hash = plan_hash(
         "install",
         target.label.as_deref(),
@@ -802,6 +900,9 @@ fn plan_install_inner(
             packages: views,
             installable,
             bytes_to_copy: bytes,
+            space,
+            refusals,
+            deselect_to_fit,
             plan_hash: hash,
         },
         plans,
@@ -988,12 +1089,9 @@ pub fn install_build(
         let reasons: Vec<String> = view
             .packages
             .iter()
-            .flat_map(|p| {
-                p.plan
-                    .refusals
-                    .iter()
-                    .map(|r| format!("{:?}: {}", r.code, r.message))
-            })
+            .flat_map(|p| p.plan.refusals.iter())
+            .chain(view.refusals.iter())
+            .map(|r| format!("{:?}: {}", r.code, r.message))
             .collect();
         return Err(ApiError::refused(if reasons.is_empty() {
             "nothing to install".to_string()
@@ -1091,19 +1189,27 @@ pub fn install_build(
 }
 
 // ---------------------------------------------------------------------------------------------
-// Uninstall
+// Uninstall (one game or many), with an optional export first
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct UninstallOptions {
     /// Keep tickets in ES (the console does; default true).
     #[serde(default = "yes")]
     pub keep_tickets: bool,
-    /// Remove an application together with its update and add-ons (default true).
+    /// Remove an application together with its update and add-ons (default true). In a bulk request
+    /// each item has its own flag and this one is only the default for items that leave it out.
     #[serde(default = "yes")]
     pub cascade: bool,
     /// Run steps no console lab has confirmed yet.
     #[serde(default)]
     pub unverified_ok: bool,
+    /// Export every game to NSP files (into `export_dir`) and verify them before anything is removed;
+    /// a failed export stops the removal.
+    #[serde(default)]
+    pub export_first: bool,
+    /// The folder the exports go to (one sub-folder per game; required with `export_first`).
+    #[serde(default)]
+    pub export_dir: Option<String>,
 }
 
 fn yes() -> bool {
@@ -1116,53 +1222,589 @@ impl Default for UninstallOptions {
             keep_tickets: true,
             cascade: true,
             unverified_ok: false,
+            export_first: false,
+            export_dir: None,
         }
     }
 }
 
+/// One title of a bulk removal.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UninstallItem {
+    /// 16 hex digits: an application, an update or an add-on.
+    pub title_id: String,
+    /// Remove an application together with its update and add-ons (default true).
+    #[serde(default = "yes")]
+    pub cascade: bool,
+}
+
+/// Sizes of one game's content by kind, in bytes.
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct GameSizes {
+    pub base: u64,
+    pub update: u64,
+    pub dlc: u64,
+    pub other: u64,
+    pub total: u64,
+}
+
+/// What a person needs to see to confirm removing one game.
+#[derive(Debug, Clone, Serialize)]
+pub struct UninstallGame {
+    pub application_id: String,
+    pub name: Option<String>,
+    pub publisher: Option<String>,
+    pub display_version: Option<String>,
+    /// `built-in user`, `sd card` or `mixed`.
+    pub storage: String,
+    pub on_sd: bool,
+    pub records: usize,
+    pub has_update: bool,
+    pub update_version: Option<u32>,
+    pub dlc_count: usize,
+    pub sizes: GameSizes,
+    /// What this removal frees: the content nothing else uses.
+    pub frees_bytes: u64,
+    /// The game is exported to NSP first (only with `export_first`).
+    pub export_planned: bool,
+    pub export_path: Option<String>,
+}
+
+/// One game's export, as planned.
+#[derive(Debug, Clone, Serialize)]
+pub struct ExportJobView {
+    pub application_id: String,
+    pub name: Option<String>,
+    /// What is exported: `all`, or a list such as `update,dlc:0100…`.
+    pub records: String,
+    pub path: String,
+    /// The titles the removal takes out (the export must contain them).
+    pub titles: Vec<String>,
+    /// About how much space the NSP files take.
+    pub bytes: u64,
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct ExportPlan {
+    pub planned: bool,
+    pub dir: Option<String>,
+    pub jobs: Vec<ExportJobView>,
+    pub needed_bytes: u64,
+    /// Free space where the exports go, when it could be read.
+    pub free_bytes: Option<u64>,
+    pub over_by_bytes: u64,
+}
+
+/// One title of the request, planned.
+#[derive(Debug, Serialize)]
+pub struct UninstallItemPlan {
+    pub title_id: String,
+    pub cascade: bool,
+    pub plan: up::UninstallPlan,
+    pub game: Option<UninstallGame>,
+    /// Another item of the request already removes everything this one would: it is skipped.
+    pub covered_by: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ItemRefusal {
+    pub title_id: String,
+    pub code: String,
+    pub message: String,
+}
+
+#[derive(Debug, Default, Serialize)]
+pub struct UninstallTotals {
+    pub games: usize,
+    pub records: usize,
+    /// Space freed on the console storage and the memory card together.
+    pub frees_bytes: u64,
+    /// Titles stored on the memory card: their files there are deleted by `uninstall_finish`.
+    pub sd_card_titles: usize,
+}
+
+/// One plan for removing several titles: one `plan_hash`, one delta.
+#[derive(Debug, Serialize)]
+pub struct BulkUninstallPlanView {
+    pub items: Vec<UninstallItemPlan>,
+    /// Every item can be removed (and the export, if any, fits). Building is refused otherwise: take
+    /// the refused titles out of the list.
+    pub executable: bool,
+    pub refusals: Vec<ItemRefusal>,
+    pub export: ExportPlan,
+    pub totals: UninstallTotals,
+    /// Pass this as `confirm` to `uninstall_bulk_build`; it changes whenever the plan changes.
+    pub plan_hash: String,
+}
+
+/// The single-title plan: the plan itself plus what a confirmation needs.
 #[derive(Debug, Serialize)]
 pub struct UninstallPlanView {
     pub plan: up::UninstallPlan,
     pub plan_hash: String,
+    pub game: Option<UninstallGame>,
+    pub export: ExportPlan,
 }
 
-fn uninstall_plan_inner(
+/// The inventory an uninstall plans against: with the memory card's entries when it is mounted.
+fn uninstall_inventory(target: &Target, image: &inst::Image) -> ApiResult<titles::Inventory> {
+    Ok(match &target.sd_root {
+        Some(sd_root) => match sdi::SdTarget::for_image(sd_root, image) {
+            Ok(sd) => sdi::inventory_with_sd(image, &sd)?,
+            Err(_) => image.inventory()?,
+        },
+        None => image.inventory()?,
+    })
+}
+
+fn removal_rank(inventory: &titles::Inventory, title: u64) -> u8 {
+    inventory
+        .apps
+        .iter()
+        .flat_map(|a| a.records.iter())
+        .find(|r| u64::from_str_radix(&r.title_id, 16).ok() == Some(title))
+        .map_or(2, |r| match r.kind {
+            "add-on" => 0,
+            "patch" => 1,
+            _ => 2,
+        })
+}
+
+fn game_sizes(app: &titles::App) -> GameSizes {
+    let mut sizes = GameSizes::default();
+    for record in &app.records {
+        let bytes: u64 = record.contents.iter().map(|c| c.size).sum();
+        match record.kind {
+            "application" => sizes.base += bytes,
+            "patch" => sizes.update += bytes,
+            "add-on" => sizes.dlc += bytes,
+            _ => sizes.other += bytes,
+        }
+        sizes.total += bytes;
+    }
+    sizes
+}
+
+/// A folder name for one game's export: its name when known, always with the application id.
+fn export_folder_name(name: Option<&str>, application_id: &str) -> String {
+    let clean: String = name
+        .unwrap_or("")
+        .chars()
+        .map(|c| {
+            if c.is_alphanumeric() || " -_.()[]".contains(c) {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let clean: String = clean.trim().chars().take(80).collect();
+    if clean.is_empty() {
+        application_id.to_string()
+    } else {
+        format!("{clean} [{application_id}]")
+    }
+}
+
+/// Free space at `dir` or its nearest existing parent.
+fn free_bytes_near(dir: &Path) -> Option<u64> {
+    use super::preflight::{SystemProbe, VolumeProbe};
+    let mut at = Some(dir);
+    while let Some(p) = at {
+        if p.exists() {
+            return SystemProbe.probe(p).free_bytes;
+        }
+        at = p.parent().filter(|q| !q.as_os_str().is_empty());
+    }
+    None
+}
+
+#[derive(Default)]
+struct ExportWant {
+    all: bool,
+    base: bool,
+    update: bool,
+    dlc: BTreeSet<String>,
+    titles: BTreeSet<String>,
+    bytes: u64,
+}
+
+impl ExportWant {
+    fn records(&self) -> String {
+        if self.all {
+            return "all".into();
+        }
+        let mut parts: Vec<String> = Vec::new();
+        if self.base {
+            parts.push("base".into());
+        }
+        if self.update {
+            parts.push("update".into());
+        }
+        parts.extend(self.dlc.iter().map(|d| format!("dlc:{d}")));
+        parts.join(",")
+    }
+}
+
+/// One title of a bulk removal, planned against the card as it is now.
+#[derive(Debug)]
+struct PlannedItem {
+    id: u64,
+    cascade: bool,
+    plan: up::UninstallPlan,
+    covered_by: Option<String>,
+}
+
+/// Parses the items, drops repeats, orders them like a careful person would (add-ons, then updates,
+/// then bases) and plans each against the same inventory. An item whose whole removal an earlier item
+/// already covers is marked (`covered_by`) and skipped when building.
+fn plan_uninstall_items(
+    inventory: &titles::Inventory,
+    items: &[UninstallItem],
+    keep_tickets: bool,
+    sd_available: bool,
+) -> ApiResult<Vec<PlannedItem>> {
+    let mut wanted: Vec<(u64, bool)> = Vec::new();
+    for item in items {
+        let id = parse_title_id(&item.title_id)?;
+        if !wanted.iter().any(|(w, _)| *w == id) {
+            wanted.push((id, item.cascade));
+        }
+    }
+    wanted.sort_by_key(|(id, _)| removal_rank(inventory, *id));
+    let mut planned: Vec<PlannedItem> = Vec::new();
+    let mut removed_before: Vec<(String, BTreeSet<String>)> = Vec::new();
+    for (id, cascade) in wanted {
+        let plan = up::plan_for(
+            inventory,
+            id,
+            &up::UninstallOptions {
+                keep_tickets,
+                cascade,
+            },
+            sd_available,
+        );
+        let removed: BTreeSet<String> = plan.removes.iter().map(|r| r.title_id.clone()).collect();
+        let covered_by = if plan.executable() {
+            removed_before
+                .iter()
+                .find(|(_, earlier)| removed.is_subset(earlier))
+                .map(|(title, _)| title.clone())
+        } else {
+            None
+        };
+        if covered_by.is_none() && plan.executable() {
+            removed_before.push((format!("{id:016x}"), removed));
+        }
+        planned.push(PlannedItem {
+            id,
+            cascade,
+            plan,
+            covered_by,
+        });
+    }
+    Ok(planned)
+}
+
+fn uninstall_bulk_plan_inner(
     target: &Target,
-    title: u64,
+    items: &[UninstallItem],
     options: &UninstallOptions,
     image: &inst::Image,
-) -> ApiResult<(UninstallPlanView, titles::Inventory)> {
-    let inventory = match &target.sd_root {
-        Some(sd_root) if sdi::SdTarget::for_image(sd_root, image).is_ok() => {
-            let sd = sdi::SdTarget::for_image(sd_root, image)?;
-            sdi::inventory_with_sd(image, &sd)?
-        }
-        _ => image.inventory()?,
-    };
-    let plan = up::plan_for(
+    details: bool,
+) -> ApiResult<BulkUninstallPlanView> {
+    if items.is_empty() {
+        return Err(ApiError::invalid("no game was given"));
+    }
+    let export_dir = options
+        .export_dir
+        .as_deref()
+        .map(str::trim)
+        .filter(|d| !d.is_empty());
+    if options.export_first && export_dir.is_none() {
+        return Err(ApiError::invalid(
+            "export_first needs export_dir: the folder the NSP files go to",
+        ));
+    }
+    let inventory = uninstall_inventory(target, image)?;
+    let planned = plan_uninstall_items(
         &inventory,
-        title,
-        &up::UninstallOptions {
-            keep_tickets: options.keep_tickets,
-            cascade: options.cascade,
-        },
+        items,
+        options.keep_tickets,
         target.sd_root.is_some(),
-    );
+    )?;
+
+    // Names, only when asked for: reading the control data takes a moment.
+    let applications: BTreeSet<String> = planned
+        .iter()
+        .filter_map(|p| p.plan.application_id.clone())
+        .collect();
+    let meta = if details && !applications.is_empty() {
+        let only = (applications.len() == 1)
+            .then(|| applications.iter().next())
+            .flatten()
+            .and_then(|a| u64::from_str_radix(a, 16).ok());
+        app_metadata_for(target, image.keys, only).0
+    } else {
+        BTreeMap::new()
+    };
+
+    // What each application needs exported (the union over the items that remove something of it).
+    let sizes: BTreeMap<&str, u64> = inventory
+        .apps
+        .iter()
+        .flat_map(|a| a.records.iter())
+        .flat_map(|r| r.contents.iter())
+        .map(|c| (c.content_id.as_str(), c.size))
+        .collect();
+    let mut wants: BTreeMap<String, ExportWant> = BTreeMap::new();
+    let mut refusals: Vec<ItemRefusal> = Vec::new();
+    let mut frees = 0u64;
+    let mut totals = UninstallTotals::default();
+    let mut counted_apps: BTreeSet<String> = BTreeSet::new();
+    for PlannedItem {
+        id,
+        plan,
+        covered_by: covered,
+        ..
+    } in &planned
+    {
+        let title = format!("{id:016x}");
+        for (code, message) in &plan.refusals {
+            refusals.push(ItemRefusal {
+                title_id: title.clone(),
+                code: serde_json::to_value(code)
+                    .ok()
+                    .and_then(|v| v.as_str().map(str::to_string))
+                    .unwrap_or_default(),
+                message: message.clone(),
+            });
+        }
+        if plan.removes.is_empty() && plan.refusals.is_empty() {
+            refusals.push(ItemRefusal {
+                title_id: title.clone(),
+                code: "nothing_to_remove".into(),
+                message: format!("{title} has nothing to remove"),
+            });
+        }
+        if covered.is_some() || !plan.executable() {
+            continue;
+        }
+        totals.records += plan.removes.len();
+        for r in &plan.removes {
+            frees += r
+                .content_to_delete
+                .iter()
+                .map(|c| sizes.get(c.as_str()).copied().unwrap_or(0))
+                .sum::<u64>();
+        }
+        let Some(app_id) = plan.application_id.clone() else {
+            continue;
+        };
+        if counted_apps.insert(app_id.clone()) {
+            totals.games += 1;
+        }
+        let want = wants.entry(app_id.clone()).or_default();
+        if plan.removes_application {
+            want.all = true;
+        }
+        for r in &plan.removes {
+            match r.kind {
+                "application" => want.base = true,
+                "patch" => want.update = true,
+                _ => {
+                    want.dlc.insert(r.title_id.clone());
+                }
+            }
+            want.titles.insert(r.title_id.clone());
+            let mut seen = BTreeSet::new();
+            let record_contents = inventory
+                .apps
+                .iter()
+                .flat_map(|a| a.records.iter())
+                .find(|rec| rec.title_id == r.title_id)
+                .map(|rec| rec.contents.as_slice())
+                .unwrap_or(&[]);
+            want.bytes += record_contents
+                .iter()
+                .filter(|c| seen.insert(c.content_id.as_str()))
+                .map(|c| c.size)
+                .sum::<u64>();
+        }
+    }
+    totals.frees_bytes = frees;
+    totals.sd_card_titles = planned
+        .iter()
+        .filter(|p| p.covered_by.is_none() && p.plan.executable())
+        .flat_map(|p| p.plan.removes.iter())
+        .filter(|r| {
+            inventory
+                .apps
+                .iter()
+                .flat_map(|a| a.records.iter())
+                .any(|rec| rec.title_id == r.title_id && rec.storage == "sd card")
+        })
+        .count();
+
+    // The export plan.
+    let mut export = ExportPlan {
+        planned: options.export_first,
+        dir: export_dir.map(str::to_string),
+        ..ExportPlan::default()
+    };
+    if let (true, Some(dir)) = (options.export_first, export_dir) {
+        for (app_id, want) in &wants {
+            let name = meta.get(app_id).and_then(|m| m.name.clone());
+            let path = Path::new(dir).join(export_folder_name(name.as_deref(), app_id));
+            if path.exists() {
+                refusals.push(ItemRefusal {
+                    title_id: app_id.clone(),
+                    code: "export_exists".into(),
+                    message: format!(
+                        "the export folder {} already exists: choose another folder or remove it",
+                        path.display()
+                    ),
+                });
+            }
+            export.needed_bytes += want.bytes;
+            export.jobs.push(ExportJobView {
+                application_id: app_id.clone(),
+                name,
+                records: want.records(),
+                path: path.display().to_string(),
+                titles: want.titles.iter().cloned().collect(),
+                bytes: want.bytes,
+            });
+        }
+        export.free_bytes = free_bytes_near(Path::new(dir));
+        if let Some(free) = export.free_bytes {
+            export.over_by_bytes = export.needed_bytes.saturating_sub(free);
+            if export.over_by_bytes > 0 {
+                refusals.push(ItemRefusal {
+                    title_id: String::new(),
+                    code: "no_space".into(),
+                    message: format!(
+                        "the exports need {} bytes but only {free} are free where they go (over by {})",
+                        export.needed_bytes, export.over_by_bytes
+                    ),
+                });
+            }
+        }
+    }
+
+    let item_plans: Vec<UninstallItemPlan> = planned
+        .into_iter()
+        .map(
+            |PlannedItem {
+                 id,
+                 cascade,
+                 plan,
+                 covered_by,
+             }| {
+                let game = plan.application_id.as_ref().and_then(|app_id| {
+                    let app = inventory
+                        .apps
+                        .iter()
+                        .find(|a| &a.application_id == app_id)?;
+                    let m = meta.get(app_id);
+                    let export_job = export.jobs.iter().find(|j| &j.application_id == app_id);
+                    let storages: BTreeSet<&str> =
+                        app.records.iter().map(|r| r.storage.as_str()).collect();
+                    let update = app
+                        .records
+                        .iter()
+                        .filter(|r| r.kind == "patch")
+                        .max_by_key(|r| r.version);
+                    Some(UninstallGame {
+                        application_id: app_id.clone(),
+                        name: m.and_then(|m| m.name.clone()),
+                        publisher: m.and_then(|m| m.publisher.clone()),
+                        display_version: m.and_then(|m| m.display_version.clone()),
+                        storage: if storages.len() == 1 {
+                            storages.iter().next().unwrap().to_string()
+                        } else {
+                            "mixed".into()
+                        },
+                        on_sd: storages.contains("sd card"),
+                        records: app.records.len(),
+                        has_update: update.is_some(),
+                        update_version: update.map(|r| r.version),
+                        dlc_count: app.records.iter().filter(|r| r.kind == "add-on").count(),
+                        sizes: game_sizes(app),
+                        frees_bytes: plan
+                            .removes
+                            .iter()
+                            .flat_map(|r| r.content_to_delete.iter())
+                            .map(|c| sizes.get(c.as_str()).copied().unwrap_or(0))
+                            .sum(),
+                        export_planned: export_job.is_some(),
+                        export_path: export_job.map(|j| j.path.clone()),
+                    })
+                });
+                UninstallItemPlan {
+                    title_id: format!("{id:016x}"),
+                    cascade,
+                    plan,
+                    game,
+                    covered_by,
+                }
+            },
+        )
+        .collect();
+
+    let executable = refusals.is_empty()
+        && item_plans
+            .iter()
+            .all(|i| i.covered_by.is_some() || i.plan.executable());
     let parts = vec![serde_json::json!({
-        "title": format!("{title:016x}"),
-        "removes": plan.removes.iter().map(|r| serde_json::json!([r.title_id, r.version, r.kind,
-            r.content_to_delete.len(), r.ticket_rights_id])).collect::<Vec<_>>(),
-        "refusals": plan.refusals.len(),
-        "options": [options.keep_tickets, options.cascade, options.unverified_ok],
+        "items": item_plans.iter().map(|i| serde_json::json!([
+            i.title_id,
+            i.cascade,
+            i.plan.removes.iter().map(|r| serde_json::json!([r.title_id, r.version, r.kind,
+                r.content_to_delete.len(), r.ticket_rights_id])).collect::<Vec<_>>(),
+            i.plan.refusals.len(),
+            i.covered_by,
+        ])).collect::<Vec<_>>(),
+        "options": [options.keep_tickets, options.unverified_ok, options.export_first, export_dir],
+        "export": export.jobs.iter().map(|j| [&j.application_id, &j.records, &j.path]).collect::<Vec<_>>(),
     })];
     let hash = plan_hash("uninstall", target.label.as_deref(), &parts);
-    Ok((
-        UninstallPlanView {
-            plan,
-            plan_hash: hash,
-        },
-        inventory,
-    ))
+    Ok(BulkUninstallPlanView {
+        items: item_plans,
+        executable,
+        refusals,
+        export,
+        totals,
+        plan_hash: hash,
+    })
+}
+
+/// Read-only plan of removing SEVERAL titles at once: one `plan_hash`, one delta. Each item is a title
+/// id with its own cascade flag; overlapping items are noticed (`covered_by`). The plan carries what the
+/// confirmation needs for every game: name, sizes, whether it has an update or add-ons, what it frees,
+/// and whether (and where) it is exported first.
+pub fn uninstall_bulk_plan(
+    target: &Target,
+    items: &[UninstallItem],
+    options: &UninstallOptions,
+    progress: &dyn Progress,
+) -> ApiResult<BulkUninstallPlanView> {
+    stage(
+        progress,
+        "uninstall_plan",
+        "plan",
+        "planning the removal of the selected games",
+    )?;
+    let keys = target.keys()?;
+    let image = inst::Image::file(&target.image, target.base_offset, &keys);
+    uninstall_bulk_plan_inner(target, items, options, &image, true)
+}
+
+fn single(title: &str, options: &UninstallOptions) -> Vec<UninstallItem> {
+    vec![UninstallItem {
+        title_id: title.to_string(),
+        cascade: options.cascade,
+    }]
 }
 
 pub fn uninstall_plan(
@@ -1171,11 +1813,356 @@ pub fn uninstall_plan(
     options: &UninstallOptions,
     progress: &dyn Progress,
 ) -> ApiResult<UninstallPlanView> {
-    stage(progress, "uninstall_plan", "plan", "planning the removal")?;
+    let mut view = uninstall_bulk_plan(target, &single(title, options), options, progress)?;
+    let item = view.items.remove(0);
+    Ok(UninstallPlanView {
+        plan: item.plan,
+        plan_hash: view.plan_hash,
+        game: item.game,
+        export: view.export,
+    })
+}
+
+#[derive(Debug, Serialize)]
+pub struct MovePlanView {
+    pub plan: super::moveplan::MovePlan,
+    /// Hash of the plan, for a future confirmed move step.
+    pub plan_hash: String,
+}
+
+/// Read-only plan of moving a game between the console storage (`to` = "nand") and the memory card
+/// (`to` = "sd"). Needs the mounted card (`sd_root` of the target) to know what lives on it.
+pub fn move_plan(
+    target: &Target,
+    title: &str,
+    to: &str,
+    progress: &dyn Progress,
+) -> ApiResult<MovePlanView> {
+    use super::cardhealth::Storage;
+    stage(progress, "move_plan", "plan", "planning the move")?;
     let id = parse_title_id(title)?;
+    let destination = match to {
+        "nand" => Storage::Console,
+        "sd" => Storage::Card,
+        other => {
+            return Err(ApiError::invalid(format!(
+                "\"{other}\" is not a storage: use nand (console storage) or sd (memory card)"
+            )));
+        }
+    };
     let keys = target.keys()?;
     let image = inst::Image::file(&target.image, target.base_offset, &keys);
-    uninstall_plan_inner(target, id, options, &image).map(|(v, _)| v)
+    let (inventory, free) = match &target.sd_root {
+        Some(sd_root) => {
+            let sd = sdi::SdTarget::for_image(sd_root, &image)?;
+            let free = match destination {
+                Storage::Console => image.user_free_bytes().ok(),
+                Storage::Card => {
+                    use super::preflight::{SystemProbe, VolumeProbe};
+                    SystemProbe.probe(sd_root).free_bytes
+                }
+            };
+            (sdi::inventory_with_sd(&image, &sd)?, free)
+        }
+        None => (
+            image.inventory()?,
+            image
+                .user_free_bytes()
+                .ok()
+                .filter(|_| destination == Storage::Console),
+        ),
+    };
+    let plan = super::moveplan::plan(&inventory, id, destination, free);
+    let parts = vec![serde_json::json!({
+        "title": format!("{id:016x}"),
+        "to": to,
+        "records": plan.records.iter().map(|r| serde_json::json!([r.title_id, r.version, r.kind, r.files, r.bytes])).collect::<Vec<_>>(),
+        "refusals": plan.refusals.len(),
+    })];
+    let plan_hash = plan_hash("move", target.label.as_deref(), &parts);
+    Ok(MovePlanView { plan, plan_hash })
+}
+
+/// Exports every planned game to NSP and verifies what was written. Returns what was exported. The
+/// first failure removes the folder that export created and stops: nothing is removed from the card.
+fn export_before_uninstall(
+    target: &Target,
+    plan: &ExportPlan,
+    progress: &dyn Progress,
+) -> ApiResult<Vec<serde_json::Value>> {
+    let keys = target.keys()?;
+    let mut done = Vec::new();
+    for job in &plan.jobs {
+        stage(
+            progress,
+            "uninstall_build",
+            "export",
+            &format!(
+                "exporting {} before removing it",
+                job.name.as_deref().unwrap_or(&job.application_id)
+            ),
+        )?;
+        let path = PathBuf::from(&job.path);
+        let fail = |why: String| {
+            let _ = std::fs::remove_dir_all(&path);
+            ApiError::refused(format!(
+                "The export of {} did not work ({why}), so nothing was removed from the card.",
+                job.name.as_deref().unwrap_or(&job.application_id)
+            ))
+        };
+        let packages = export_nsp_inner(
+            target,
+            &job.application_id,
+            &path,
+            &ExportOptions {
+                records: Some(job.records.clone()),
+                combine: false,
+                allow_hash_mismatch: false,
+            },
+            progress,
+        )
+        .map_err(|e| fail(e.message.clone()))?;
+        verify_export(&keys, &packages, &job.titles).map_err(&fail)?;
+        done.push(serde_json::json!({
+            "application_id": job.application_id,
+            "name": job.name,
+            "path": job.path,
+            "files": packages.iter().map(|p| p.path.clone()).collect::<Vec<_>>(),
+            "bytes": packages.iter().map(|p| p.bytes).sum::<u64>(),
+        }));
+    }
+    Ok(done)
+}
+
+/// Re-reads the exported files: every package must parse without problems, match the size that was
+/// written, have no hash mismatch, and together hold every title the removal takes out.
+fn verify_export(
+    keys: &nand::Keys,
+    packages: &[ExportedPackage],
+    titles: &[String],
+) -> Result<(), String> {
+    if packages.is_empty() {
+        return Err("no package was written".into());
+    }
+    let mut found: BTreeSet<String> = BTreeSet::new();
+    for package in packages {
+        if !package.hash_mismatches.is_empty() {
+            return Err(format!(
+                "{} has content that does not match its content id",
+                package.path
+            ));
+        }
+        let size = std::fs::metadata(&package.path)
+            .map_err(|e| format!("{} cannot be read back: {e}", package.path))?
+            .len();
+        if size == 0 || size != package.bytes {
+            return Err(format!("{} has the wrong size on disk", package.path));
+        }
+        let report = nspfile::inspect(Path::new(&package.path), Some(keys), false)
+            .map_err(|e| format!("{} does not read back as a package: {e:#}", package.path))?;
+        if !report.problems.is_empty() {
+            return Err(format!("{}: {}", package.path, report.problems.join("; ")));
+        }
+        found.extend(report.metas.iter().map(|m| m.title_id.to_lowercase()));
+    }
+    if let Some(missing) = titles.iter().find(|t| !found.contains(&t.to_lowercase())) {
+        return Err(format!("the export does not contain {missing}"));
+    }
+    Ok(())
+}
+
+/// Removes SEVERAL titles in one go: re-plans against the card as it is now, requires `confirm` equal to
+/// the plan's `plan_hash`, exports every game first when `export_first` is on (a failed or unverified
+/// export stops everything), then writes ONE delta file with all the console-side changes. Games stored
+/// on the memory card keep their files there until the delta has been applied and `uninstall_finish`
+/// runs: nothing on the card is deleted by this step. `report` is
+/// `{ items: [{ title_id, status: "removed"|"covered", report }], exports: [...], sd_cleanup }`.
+pub fn uninstall_bulk_build(
+    target: &Target,
+    items: &[UninstallItem],
+    options: &UninstallOptions,
+    out: &BuildOutput,
+    confirm: &str,
+    progress: &dyn Progress,
+) -> ApiResult<BuildResult> {
+    let _guard = OperationGuard::acquire("uninstall_build")?;
+    target.refuse_main(MAIN_CARD_LABEL)?;
+    stage(
+        progress,
+        "uninstall_build",
+        "plan",
+        "re-planning against the current card",
+    )?;
+    let keys = target.keys()?;
+    let probe = inst::Image::file(&target.image, target.base_offset, &keys);
+    // With an export the folder names come from the game names, and the plan hash covers those paths:
+    // look the names up here too, or the re-plan can never match the plan the user confirmed.
+    let view = uninstall_bulk_plan_inner(target, items, options, &probe, options.export_first)?;
+    check_confirm(&view.plan_hash, confirm, "uninstall plan")?;
+    if !view.executable {
+        return Err(ApiError::refused(if view.refusals.is_empty() {
+            "nothing can be removed".to_string()
+        } else {
+            view.refusals
+                .iter()
+                .map(|r| {
+                    if r.title_id.is_empty() {
+                        r.message.clone()
+                    } else {
+                        format!("{}: {}", r.title_id, r.message)
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join("; ")
+        }));
+    }
+    // A damaged journal is found before anything is exported or changed.
+    let journal_path = finish_journal_path();
+    open_journal(&journal_path)?;
+    let exports = if options.export_first {
+        export_before_uninstall(target, &view.export, progress)?
+    } else {
+        Vec::new()
+    };
+    let timestamp = out.timestamp.unwrap_or_else(inst::unix_now);
+    let stem = view.items.first().map_or("uninstall".to_string(), |i| {
+        format!("uninstall-{}", i.title_id)
+    });
+    let description = format!(
+        "uninstall {}",
+        view.items
+            .iter()
+            .map(|i| i.title_id.as_str())
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
+    let ((item_reports, cleanup), delta) = with_target(target, out, &stem, description, |image| {
+        stage(
+            progress,
+            "uninstall_build",
+            "write",
+            "removing records and content",
+        )?;
+        let mut reports: Vec<serde_json::Value> = Vec::new();
+        let mut cleanup: Option<sdi::SdCleanup> = None;
+        for item in &view.items {
+            if let Some(by) = &item.covered_by {
+                reports.push(serde_json::json!({
+                    "title_id": item.title_id, "status": "covered", "covered_by": by,
+                }));
+                continue;
+            }
+            // Planned again on the card as it is after the earlier items.
+            let id = parse_title_id(&item.title_id)?;
+            let inventory = uninstall_inventory(target, image)?;
+            let plan = up::plan_for(
+                &inventory,
+                id,
+                &up::UninstallOptions {
+                    keep_tickets: options.keep_tickets,
+                    cascade: item.cascade,
+                },
+                target.sd_root.is_some(),
+            );
+            if !plan.executable() {
+                return Err(ApiError::refused(format!(
+                    "{}: {}",
+                    item.title_id,
+                    plan.refusals
+                        .iter()
+                        .map(|(_, m)| m.clone())
+                        .collect::<Vec<_>>()
+                        .join("; ")
+                )));
+            }
+            if let Some(part) = sdi::sd_cleanup_of(&plan, &inventory)? {
+                let all = cleanup.get_or_insert_with(sdi::SdCleanup::default);
+                all.titles.extend(part.titles);
+                for c in part.content {
+                    if !all.content.contains(&c) {
+                        all.content.push(c);
+                    }
+                }
+            }
+            let report =
+                inst::apply_uninstall(image, &plan, &inventory, options.unverified_ok, timestamp)?;
+            reports.push(serde_json::json!({
+                "title_id": item.title_id,
+                "status": "removed",
+                "report": serde_json::to_value(&report).map_err(|e| anyhow!(e))?,
+            }));
+        }
+        Ok((reports, cleanup))
+    })?;
+
+    let mut note = None;
+    let mut sd_cleanup = serde_json::Value::Null;
+    if let Some(cleanup) = cleanup {
+        let titles: Vec<String> = cleanup.titles.iter().map(|t| format!("{t:016x}")).collect();
+        let content: Vec<String> = cleanup.content.iter().map(|c| inst::hex(c)).collect();
+        match (&delta, &target.sd_root) {
+            (Some(delta), _) => {
+                // The card's files stay where they are until the delta is on the card.
+                let recorded = ov::read_manifest(Path::new(&delta.path))
+                    .map_err(|e| e.to_string())
+                    .and_then(|(manifest, _)| {
+                        let mut journal = finishjournal::Journal::load(&journal_path)?;
+                        let application = view
+                            .items
+                            .iter()
+                            .find_map(|i| i.plan.application_id.clone())
+                            .unwrap_or_default();
+                        journal.record_uninstall(
+                            target.label.as_deref(),
+                            &application,
+                            titles.clone(),
+                            content.clone(),
+                            Some((delta.path.as_str(), delta.delta_id.as_str(), &manifest)),
+                            u64::from(timestamp),
+                        );
+                        journal.save(&journal_path)
+                    });
+                sd_cleanup = serde_json::json!({
+                    "pending": true, "titles": titles, "files": content.len(),
+                });
+                note = Some(match recorded {
+                    Ok(()) => "The game's files on the memory card are still there: nothing on the card was deleted. Apply the delta, then call uninstall_finish to delete them.".to_string(),
+                    Err(message) => format!("The removal could not be written to the finish journal ({message}), so uninstall_finish will find nothing to do and the game's files stay on the card until you delete them by hand."),
+                });
+            }
+            (None, Some(sd_root)) => {
+                // An image file was written directly: the removal is already in effect.
+                let image = inst::Image::file(&target.image, target.base_offset, &keys);
+                let sd = sdi::SdTarget::for_image(sd_root, &image)?;
+                let report = sdi::finish_sd_cleanup(&sd, &cleanup, timestamp)?;
+                sd_cleanup = serde_json::json!({ "pending": false, "report": report });
+            }
+            (None, None) => {}
+        }
+    }
+    let mut report = serde_json::json!({
+        "items": item_reports,
+        "exports": exports,
+        "sd_cleanup": sd_cleanup,
+    });
+    // A single removal keeps the shape it always had: the removal's own report at the top.
+    if item_reports_single(&report)
+        && let Some(inner) = report["items"][0]["report"].as_object().cloned()
+    {
+        for (key, value) in inner {
+            report[key] = value;
+        }
+    }
+    Ok(BuildResult {
+        plan_hash: view.plan_hash,
+        delta,
+        report,
+        note,
+    })
+}
+
+fn item_reports_single(report: &serde_json::Value) -> bool {
+    report["items"].as_array().is_some_and(|a| a.len() == 1)
 }
 
 pub fn uninstall_build(
@@ -1186,78 +2173,107 @@ pub fn uninstall_build(
     confirm: &str,
     progress: &dyn Progress,
 ) -> ApiResult<BuildResult> {
-    let _guard = OperationGuard::acquire("uninstall_build")?;
+    uninstall_bulk_build(
+        target,
+        &single(title, options),
+        options,
+        out,
+        confirm,
+        progress,
+    )
+}
+
+/// The second half of removing a game that was stored on the memory card, after the removal's delta
+/// was applied: takes the game out of the SD content database and deletes its files there (the ones
+/// no other game lists). Call it once with any title of the removal, bulk or not; repeating it is
+/// harmless (`already_complete: true`). Refused while the console still lists the game.
+/// `confirm` repeats the title id.
+pub fn uninstall_finish(
+    target: &Target,
+    title: &str,
+    confirm: &str,
+    progress: &dyn Progress,
+) -> ApiResult<serde_json::Value> {
+    let _guard = OperationGuard::acquire("uninstall_finish")?;
     target.refuse_main(MAIN_CARD_LABEL)?;
     let id = parse_title_id(title)?;
+    if parse_title_id(confirm).ok() != Some(id) {
+        return Err(ApiError::new(
+            ErrorCode::ConfirmationRequired,
+            "confirm must repeat the title id",
+        )
+        .hint("pass the 16-digit title id as confirm"));
+    }
+    let journal_path = finish_journal_path();
+    let journal = open_journal(&journal_path)?;
+    let title_text = format!("{id:016x}");
+    let Some(entry) = journal
+        .pending_uninstall(target.label.as_deref(), &title_text)
+        .cloned()
+    else {
+        return Ok(serde_json::json!({ "already_complete": true, "report": null }));
+    };
+    let sd_root = target.sd_root.clone().ok_or_else(|| {
+        ApiError::invalid("finishing a removal needs the mounted memory card (sd_root)")
+    })?;
     stage(
         progress,
-        "uninstall_build",
-        "plan",
-        "re-planning against the current card",
+        "uninstall_finish",
+        "check",
+        "checking that the removal is on the card",
     )?;
-    let keys = target.keys()?;
-    let probe = inst::Image::file(&target.image, target.base_offset, &keys);
-    let (view, _) = uninstall_plan_inner(target, id, options, &probe)?;
-    check_confirm(&view.plan_hash, confirm, "uninstall plan")?;
-    if !view.plan.executable() {
-        return Err(ApiError::refused(
-            view.plan
-                .refusals
-                .iter()
-                .map(|(c, m)| format!("{c:?}: {m}"))
-                .collect::<Vec<_>>()
-                .join("; "),
-        ));
+    let inventory = inventory_of(target)?;
+    if let Some(still) = inventory
+        .apps
+        .iter()
+        .flat_map(|a| a.records.iter())
+        .find(|r| entry.titles.contains(&r.title_id))
+    {
+        return Err(ApiError::refused(format!(
+            "the console still lists {}: apply the removal's delta to the card first (the memory card's files are only deleted after that)",
+            still.title_id
+        )));
     }
-    let timestamp = out.timestamp.unwrap_or_else(inst::unix_now);
-    let description = format!("uninstall {title}");
-    let (report, delta) = with_target(
-        target,
-        out,
-        &format!("uninstall-{title}"),
-        description,
-        |image| {
-            stage(
-                progress,
-                "uninstall_build",
-                "write",
-                "removing records and content",
-            )?;
-            let (plan_view, inventory) = uninstall_plan_inner(target, id, options, image)?;
-            let any_sd = plan_view.plan.removes.iter().any(|r| {
-                inventory
-                    .apps
-                    .iter()
-                    .flat_map(|a| a.records.iter())
-                    .any(|rec| rec.title_id == r.title_id && rec.storage == "sd card")
-            });
-            let report = match (&target.sd_root, any_sd) {
-                (Some(sd_root), true) => serde_json::to_value(sdi::apply_uninstall_sd(
-                    image,
-                    sd_root,
-                    &plan_view.plan,
-                    &inventory,
-                    options.unverified_ok,
-                    timestamp,
-                )?),
-                _ => serde_json::to_value(inst::apply_uninstall(
-                    image,
-                    &plan_view.plan,
-                    &inventory,
-                    options.unverified_ok,
-                    timestamp,
-                )?),
-            }
-            .map_err(|e| anyhow!(e))?;
-            Ok(report)
-        },
+    let keys = target.keys()?;
+    let image = inst::Image::file(&target.image, target.base_offset, &keys);
+    let sd = sdi::SdTarget::for_image(&sd_root, &image)?;
+    let cleanup = sdi::SdCleanup {
+        titles: entry
+            .titles
+            .iter()
+            .filter_map(|t| u64::from_str_radix(t, 16).ok())
+            .collect(),
+        content: entry
+            .content
+            .iter()
+            .map(|c| inst::id16(c))
+            .collect::<anyhow::Result<_>>()?,
+    };
+    stage(
+        progress,
+        "uninstall_finish",
+        "delete",
+        "deleting the game's files from the memory card",
     )?;
-    Ok(BuildResult {
-        plan_hash: view.plan_hash,
-        delta,
-        report,
-        note: None,
-    })
+    let report = sdi::finish_sd_cleanup(&sd, &cleanup, inst::unix_now())?;
+    let mut value = serde_json::json!({
+        "application": entry.application_id,
+        "titles": entry.titles,
+        "already_complete": false,
+        "report": report,
+    });
+    let recorded = finishjournal::Journal::load(&journal_path).and_then(|mut journal| {
+        journal.record_uninstall_finished(
+            target.label.as_deref(),
+            &entry.titles,
+            u64::from(inst::unix_now()),
+        );
+        journal.save(&journal_path)
+    });
+    if let Err(message) = recorded {
+        value["journal_warning"] = serde_json::json!(message);
+    }
+    Ok(value)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1415,6 +2431,9 @@ pub fn apply_delta_with(
     if label.eq_ignore_ascii_case(MAIN_CARD_LABEL) {
         return Err(ApiError::refused("the delta targets the main card's label"));
     }
+    // An undo file of a change whose finish step already ran (a finished move, or a finished removal
+    // from the memory card) is refused here with a plain reason.
+    undo_gate(path, &finish_journal_path())?;
     if check_card {
         stage(
             progress,
@@ -1547,6 +2566,18 @@ pub fn export_nsp(
     progress: &dyn Progress,
 ) -> ApiResult<Vec<ExportedPackage>> {
     let _guard = OperationGuard::acquire("export_nsp")?;
+    export_nsp_inner(target, app, out_dir, options, progress)
+}
+
+/// The export without the operation lock, for operations that hold it themselves (an uninstall that
+/// exports first).
+fn export_nsp_inner(
+    target: &Target,
+    app: &str,
+    out_dir: &Path,
+    options: &ExportOptions,
+    progress: &dyn Progress,
+) -> ApiResult<Vec<ExportedPackage>> {
     let wanted = parse_title_id(app)?;
     let keys = target.keys()?;
     let selection = nspwrite::Selection::parse(options.records.as_deref().unwrap_or("all"))?;
@@ -1804,7 +2835,10 @@ pub fn library_plan(
         installed: &inventory,
         firmware: image.firmware(),
         free_nand: image.user_free_bytes().ok(),
-        free_sd: None,
+        free_sd: target.sd_root.as_deref().and_then(|root| {
+            use super::preflight::{SystemProbe, VolumeProbe};
+            SystemProbe.probe(root).free_bytes
+        }),
         free_ticket_slots: Some(
             super::titleops::ES_SLOTS.saturating_sub(inventory.ticket_count + 1),
         ),
@@ -1820,6 +2854,643 @@ pub fn library_plan(
         plan,
         plan_hash: hash,
     })
+}
+
+// ---------------------------------------------------------------------------------------------
+// Keys status, card health, firmware, undo, move (build and finish), icons
+
+/// Whether the keys file is set up and what it can do. No key value is ever returned.
+/// `workspace` is the app's workspace folder (its `keys/prod.keys` is looked at first after the
+/// `SWITCH_SD_MGR_KEYS` variable), `sd_root` the mounted card, when known.
+pub fn keys_status(workspace: &Path, sd_root: Option<&Path>) -> keyfile::KeyStatus {
+    keyfile::status(workspace, sd_root)
+}
+
+/// Read-only health check of an emuMMC and its memory card: what is wrong, what is safe, what to do.
+/// `verify` hashes that many of the smallest content files (0 = none). The report carries plain
+/// sentences for people and the technical details under `details`.
+pub fn card_health(
+    target: &Target,
+    verify: usize,
+    progress: &dyn Progress,
+) -> ApiResult<cardhealth::HealthReport> {
+    let _guard = OperationGuard::acquire("card_health")?;
+    stage(progress, "card_health", "check", "checking the card")?;
+    let keys = target.keys()?;
+    let library_index = std::fs::read(library_index_path())
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok());
+    let image = inst::Image::file(&target.image, target.base_offset, &keys);
+    cardhealth::check(
+        &image,
+        target.sd_root.as_deref(),
+        &cardhealth::HealthOptions {
+            verify,
+            library_index,
+        },
+    )
+    .map_err(ApiError::from)
+}
+
+/// What the safe clean-ups of the card health check would do (console storage only).
+#[derive(Debug, Serialize)]
+pub struct FixPlanView {
+    /// The exact work: folders that miss the archive marker and empty hash folders to tidy.
+    pub safe_fixes: cardhealth::SafeFixPlan,
+    /// The health findings that offer a safe fix, in plain words.
+    pub findings: Vec<cardhealth::Finding>,
+    pub archive_bits: usize,
+    pub empty_folders: usize,
+    /// False when the card has nothing to clean up safely (building is then refused).
+    pub fixable: bool,
+    /// Pass this as `confirm` to `fix_build`; it changes whenever the work changes.
+    pub plan_hash: String,
+}
+
+fn fix_view(
+    label: Option<&str>,
+    mut fixes: cardhealth::SafeFixPlan,
+    findings: Vec<cardhealth::Finding>,
+) -> FixPlanView {
+    fixes.archive_bits.sort();
+    fixes.empty_hash_folders.sort();
+    let parts = vec![serde_json::json!({
+        "archive_bits": fixes.archive_bits,
+        "empty_hash_folders": fixes.empty_hash_folders,
+    })];
+    FixPlanView {
+        archive_bits: fixes.archive_bits.len(),
+        empty_folders: fixes.empty_hash_folders.len(),
+        fixable: !fixes.is_empty(),
+        findings: findings.into_iter().filter(|f| f.safe_fix).collect(),
+        plan_hash: plan_hash("fix", label, &parts),
+        safe_fixes: fixes,
+    }
+}
+
+fn fix_plan_inner(target: &Target, image: &inst::Image) -> ApiResult<FixPlanView> {
+    // Only the console storage is fixed, so the memory card is not read: the plan stays the same
+    // whether or not the card is mounted.
+    let inputs = cardhealth::gather(image, None, &cardhealth::HealthOptions::default())?;
+    let report = cardhealth::analyze(&inputs);
+    Ok(fix_view(
+        target.label.as_deref(),
+        report.safe_fixes,
+        report.findings,
+    ))
+}
+
+/// Read-only plan of the card health check's SAFE clean-ups: adding the archive marker the console
+/// looks for and removing empty hash folders on the console storage. Nothing else is ever offered
+/// as a fix. Build it with `fix_build`, apply the delta with `apply_delta` (undo included).
+pub fn fix_plan(target: &Target, progress: &dyn Progress) -> ApiResult<FixPlanView> {
+    let _guard = OperationGuard::acquire("fix_plan")?;
+    stage(progress, "fix_plan", "check", "looking for safe clean-ups")?;
+    let keys = target.keys()?;
+    let image = inst::Image::file(&target.image, target.base_offset, &keys);
+    fix_plan_inner(target, &image)
+}
+
+/// Builds the safe clean-ups as a delta file (never the card itself, never the main card).
+/// `confirm` is the `plan_hash` of `fix_plan`. The result is the shape of every build: apply the
+/// delta with `apply_delta`; undoing it is applying the undo file the apply step saves.
+pub fn fix_build(
+    target: &Target,
+    out: &BuildOutput,
+    confirm: &str,
+    progress: &dyn Progress,
+) -> ApiResult<BuildResult> {
+    let _guard = OperationGuard::acquire("fix_build")?;
+    target.refuse_main(MAIN_CARD_LABEL)?;
+    stage(
+        progress,
+        "fix_build",
+        "plan",
+        "re-checking the card before cleaning up",
+    )?;
+    let keys = target.keys()?;
+    let probe = inst::Image::file(&target.image, target.base_offset, &keys);
+    let view = fix_plan_inner(target, &probe)?;
+    check_confirm(&view.plan_hash, confirm, "fix plan")?;
+    if !view.fixable {
+        return Err(ApiError::refused("there is nothing to clean up safely"));
+    }
+    let plan = view.safe_fixes.clone();
+    let (report, delta) = with_target(
+        target,
+        out,
+        "card-health-fix",
+        "card health: safe clean-up".to_string(),
+        |image| {
+            stage(
+                progress,
+                "fix_build",
+                "write",
+                "adding markers and removing empty folders",
+            )?;
+            let (bits, removed) = cardhealth::apply_safe_fixes(image, &plan)?;
+            Ok(serde_json::json!({
+                "archive_bits_set": bits,
+                "empty_folders_removed": removed,
+            }))
+        },
+    )?;
+    Ok(BuildResult {
+        plan_hash: view.plan_hash,
+        delta,
+        report,
+        note: Some(
+            "Only markers and empty folders on the console storage change. Apply the delta to the card; the undo file puts it back.".to_string(),
+        ),
+    })
+}
+
+#[derive(Debug, Serialize)]
+pub struct FirmwareStatus {
+    /// Firmware version of the emuMMC (for example "23.5.0"), when it could be read.
+    pub installed: Option<String>,
+}
+
+pub fn firmware_status(target: &Target) -> ApiResult<FirmwareStatus> {
+    let keys = target.keys()?;
+    let report = nand::read_firmware(target.source()?, target.base_offset, &keys, "api")?;
+    Ok(FirmwareStatus {
+        installed: report.version.map(|v| v.as_triplet()),
+    })
+}
+
+/// Read-only plan of installing the firmware in `firmware_dir` (a folder of `.nca` files) into the
+/// emuMMC: what is added and removed. Writing it is only supported on an image file for now (the
+/// `firmware-install` command); a card is not written by this step.
+pub fn firmware_plan(
+    target: &Target,
+    firmware_dir: &Path,
+    hardware: &str,
+) -> ApiResult<fwinstall::PlanReport> {
+    let hardware = match hardware {
+        "mariko" => super::bootimages::Hardware::Mariko,
+        "erista" => super::bootimages::Hardware::Erista,
+        other => {
+            return Err(ApiError::invalid(format!(
+                "hardware must be mariko or erista, not {other}"
+            )));
+        }
+    };
+    let keys = target.keys()?;
+    let analysis = fwinstall::analyze_image(
+        &target.image,
+        target.base_offset,
+        firmware_dir,
+        &keys,
+        hardware,
+    )?;
+    Ok(analysis.report())
+}
+
+#[derive(Debug, Serialize)]
+pub struct UndoInfo {
+    /// The undo file written by the apply step, when it was found.
+    pub path: Option<String>,
+    pub exists: bool,
+    pub delta_id: Option<String>,
+    pub info: Option<DeltaInfo>,
+}
+
+/// Undo files the apply step left in the default delta folder (`undo-*`), newest first.
+pub fn undo_files() -> ApiResult<Vec<UndoInfo>> {
+    let dir = default_delta_dir();
+    let mut found: Vec<(std::time::SystemTime, PathBuf)> = std::fs::read_dir(&dir)
+        .map(|rd| {
+            rd.flatten()
+                .filter(|e| e.file_name().to_string_lossy().starts_with("undo-"))
+                .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path())))
+                .collect()
+        })
+        .unwrap_or_default();
+    found.sort_by_key(|entry| std::cmp::Reverse(entry.0));
+    Ok(found
+        .into_iter()
+        .map(|(_, path)| {
+            let info = delta_info(&path).ok();
+            UndoInfo {
+                path: Some(path.display().to_string()),
+                exists: true,
+                delta_id: info.as_ref().map(|i| i.delta_id.clone()),
+                info,
+            }
+        })
+        .collect())
+}
+
+/// Undoing an applied delta is applying its undo file (the same format with old and new swapped)
+/// through the same guarded step: the card must still hold exactly the delta's result.
+pub fn undo_delta(
+    undo_file: &Path,
+    confirm: &str,
+    progress: &dyn Progress,
+) -> ApiResult<ApplyResult> {
+    apply_delta(undo_file, confirm, None, progress)
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct MoveRunOptions {
+    /// Skip reading every copy back before deleting the source (faster, trusts the write).
+    #[serde(default)]
+    pub fast: bool,
+}
+
+fn move_destination(to: &str) -> ApiResult<cardhealth::Storage> {
+    match to {
+        "nand" => Ok(cardhealth::Storage::Console),
+        "sd" => Ok(cardhealth::Storage::Card),
+        other => Err(ApiError::invalid(format!(
+            "\"{other}\" is not a storage: use nand (console storage) or sd (memory card)"
+        ))),
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// The finish journal and the undo gate
+
+/// Where the finish journal lives: next to the delta folder (`~/switch-sd-backups/finish-journal.json`).
+pub fn finish_journal_path() -> PathBuf {
+    default_delta_dir()
+        .parent()
+        .map(|p| p.join("finish-journal.json"))
+        .unwrap_or_else(|| PathBuf::from("finish-journal.json"))
+}
+
+fn open_journal(path: &Path) -> ApiResult<finishjournal::Journal> {
+    finishjournal::Journal::load(path).map_err(|message| ApiError::new(ErrorCode::Io, message))
+}
+
+fn storage_name(side: &str) -> &'static str {
+    if side == "sd" {
+        "memory card"
+    } else {
+        "console storage"
+    }
+}
+
+/// Refuses an undo file (the card writer's low-level safety net) whose application would leave a game
+/// without its files: the undo file of a change whose FINISH step already ran, because the finish
+/// deleted files from the memory card that no delta can bring back. Two cases, both recognised by the
+/// bytes the undo file expects on the card, never by name:
+/// * a move that was finished (the old storage's files are gone): the way back is moving the game
+///   back, which is what "move back" does;
+/// * the removal of a game stored on the memory card whose finish deleted its card files.
+///
+/// Anything else (an install, a firmware, a change that is not finished yet) passes untouched.
+fn undo_gate(path: &Path, journal_path: &Path) -> ApiResult<()> {
+    let (manifest, _) = ov::read_manifest(path)?;
+    if manifest.kind != "undo" {
+        return Ok(());
+    }
+    let journal = open_journal(journal_path)?;
+    match journal.finished_entry_of_undo(&manifest) {
+        Some(entry) if entry.kind == finishjournal::Kind::Move => Err(ApiError::refused(format!(
+            "This undo file belongs to a move that was already finished: the game's files were removed from the {} afterwards, so putting the old records back would leave the game without its files. Move the game back instead: that is the way to undo a move.",
+            storage_name(entry.from_storage())
+        ))
+        .hint("move_plan")),
+        Some(_) => Err(ApiError::refused(
+            "This undo file belongs to the removal of a game whose files on the memory card were deleted when the removal was finished, so putting the game's records back would leave it without its files. Add the game again from its package instead.",
+        )),
+        None => Ok(()),
+    }
+}
+
+fn application_in(inventory: &titles::Inventory, title: u64) -> ApiResult<&titles::App> {
+    inventory
+        .apps
+        .iter()
+        .find(|a| {
+            a.records
+                .iter()
+                .any(|r| u64::from_str_radix(&r.title_id, 16).ok() == Some(title))
+        })
+        .ok_or_else(|| {
+            ApiError::new(
+                ErrorCode::NotFound,
+                format!("{title:016x} is not installed"),
+            )
+        })
+}
+
+/// The inventory of the card with the memory card's entries (needs the mounted card).
+fn inventory_of(target: &Target) -> ApiResult<titles::Inventory> {
+    let keys = target.keys()?;
+    let image = inst::Image::file(&target.image, target.base_offset, &keys);
+    let sd_root = target
+        .sd_root
+        .as_ref()
+        .ok_or_else(|| ApiError::invalid("this needs the mounted memory card (sd_root)"))?;
+    let sd = sdi::SdTarget::for_image(sd_root, &image)?;
+    Ok(sdi::inventory_with_sd(&image, &sd)?)
+}
+
+// ---------------------------------------------------------------------------------------------
+// Move: plan, build, finish
+
+/// Runs the move engine on `image`. The memory card's files are written directly (on the mounted
+/// card); the console storage is written into the image's overlay (a delta) or the image file.
+/// `finishing` is the second half of a move: when everything is already where it should be that is
+/// success (the same call can be repeated), not a refusal.
+#[allow(clippy::too_many_arguments)]
+fn move_body(
+    image: &inst::Image,
+    sd_root: &Path,
+    title: u64,
+    destination: cardhealth::Storage,
+    nand_writable: bool,
+    fast: bool,
+    finishing: bool,
+    timestamp: u32,
+    progress: &dyn Progress,
+) -> ApiResult<serde_json::Value> {
+    use super::preflight::{SystemProbe, VolumeProbe};
+    let sd = sdi::SdTarget::for_image(sd_root, image)?;
+    let inventory = sdi::inventory_with_sd(image, &sd)?;
+    let application = application_in(&inventory, title)?;
+    let app_id = u64::from_str_radix(&application.application_id, 16)
+        .map_err(|_| ApiError::new(ErrorCode::Internal, "bad application id"))?;
+    let job = mover::MoveJob {
+        image,
+        target: &sd,
+        sd_root,
+        timestamp,
+        nand_writable,
+    };
+    let free = match destination {
+        cardhealth::Storage::Console => image.user_free_bytes().ok(),
+        cardhealth::Storage::Card => SystemProbe.probe(sd_root).free_bytes,
+    };
+    let mut plan = moveplan::plan(&inventory, title, destination, free);
+    let pending = mover::pending(&job, app_id, destination)?;
+    if pending.is_empty() && finishing {
+        return Ok(serde_json::json!({
+            "application": application.application_id,
+            "pending": pending,
+            "report": null,
+            "already_complete": true,
+        }));
+    }
+    if !pending.is_empty() {
+        plan.refusals
+            .retain(|(code, _)| *code != moveplan::MoveRefusal::AlreadyThere);
+    }
+    if !plan.refusals.is_empty() {
+        return Err(ApiError::refused(
+            plan.refusals
+                .iter()
+                .map(|(c, m)| format!("{c:?}: {m}"))
+                .collect::<Vec<_>>()
+                .join("; "),
+        ));
+    }
+    if pending.is_empty() {
+        return Err(ApiError::refused(format!(
+            "nothing to do: the game is already completely on the {}",
+            plan.to
+        )));
+    }
+    stage(
+        progress,
+        "move",
+        "copy",
+        "moving the game's files and records",
+    )?;
+    let report = mover::apply(
+        &job,
+        app_id,
+        destination,
+        &mover::MoveOptions {
+            verify_readback: !fast,
+        },
+    )?;
+    Ok(
+        serde_json::json!({ "application": application.application_id, "pending": pending, "report": report }),
+    )
+}
+
+/// Builds a move: copies the game's files to the memory card (or back) and records the console-side
+/// changes in a delta file. `confirm` is the `plan_hash` of `move_plan`. Apply the delta with
+/// `apply_delta`, then call `move_finish` to remove what is left on the old storage. Undoing a move is
+/// moving the game back: the same engine in the other direction, as many times as wanted.
+pub fn move_build(
+    target: &Target,
+    title: &str,
+    to: &str,
+    options: &MoveRunOptions,
+    out: &BuildOutput,
+    confirm: &str,
+    progress: &dyn Progress,
+) -> ApiResult<BuildResult> {
+    let _guard = OperationGuard::acquire("move_build")?;
+    target.refuse_main(MAIN_CARD_LABEL)?;
+    let id = parse_title_id(title)?;
+    let destination = move_destination(to)?;
+    let sd_root = target
+        .sd_root
+        .clone()
+        .ok_or_else(|| ApiError::invalid("a move needs the mounted memory card (sd_root)"))?;
+    // A damaged journal is found before anything is copied, not after.
+    let journal_path = finish_journal_path();
+    open_journal(&journal_path)?;
+    stage(
+        progress,
+        "move_build",
+        "plan",
+        "re-planning against the current card",
+    )?;
+    let view = move_plan(target, title, to, progress)?;
+    check_confirm(&view.plan_hash, confirm, "move plan")?;
+    let timestamp = out.timestamp.unwrap_or_else(inst::unix_now);
+    let direct = !target.is_card && out.write_image_directly;
+    let (report, delta) = with_target(
+        target,
+        out,
+        &format!("move-{id:016x}-{to}"),
+        format!("move {id:016x} to {to}"),
+        |image| {
+            move_body(
+                image,
+                &sd_root,
+                id,
+                destination,
+                true,
+                options.fast,
+                false,
+                timestamp,
+                progress,
+            )
+        },
+    )?;
+    let mut note = if direct {
+        "The image file was written directly.".to_string()
+    } else {
+        "The game's files are already on the card; the console records only exist once the delta is applied. Then call move_finish to clean up the old storage.".to_string()
+    };
+    if let Err(message) = record_built_move(
+        &journal_path,
+        target.label.as_deref(),
+        &report,
+        to,
+        delta.as_ref(),
+        direct,
+    ) {
+        note.push_str(&format!(
+            " The move could not be written to the finish journal ({message}), so the undo file of this move will not be recognised as unsafe once the move is finished."
+        ));
+    }
+    Ok(BuildResult {
+        plan_hash: view.plan_hash,
+        delta,
+        report,
+        note: Some(note),
+    })
+}
+
+fn record_built_move(
+    journal_path: &Path,
+    label: Option<&str>,
+    report: &serde_json::Value,
+    to: &str,
+    delta: Option<&DeltaBuilt>,
+    finished: bool,
+) -> Result<(), String> {
+    let application = report["application"]
+        .as_str()
+        .ok_or("the move did not name its application")?;
+    let manifest = match delta {
+        Some(d) => Some(
+            ov::read_manifest(Path::new(&d.path))
+                .map_err(|e| e.to_string())?
+                .0,
+        ),
+        None => None,
+    };
+    let now = u64::from(inst::unix_now());
+    let mut journal = finishjournal::Journal::load(journal_path)?;
+    journal.record_move(
+        label,
+        application,
+        to,
+        delta
+            .zip(manifest.as_ref())
+            .map(|(d, m)| (d.path.as_str(), d.delta_id.as_str(), m)),
+        now,
+    );
+    if finished {
+        journal.record_move_finished(label, application, to, now);
+    }
+    journal.save(journal_path)
+}
+
+/// The second half of a move after its delta was applied: removes the old storage's files and
+/// list entries. Writes only the memory card's files (the console storage is opened read-only).
+/// `confirm` repeats the title id. When everything is already in place the answer is a success with
+/// `already_complete: true`, so the call can be repeated safely.
+pub fn move_finish(
+    target: &Target,
+    title: &str,
+    to: &str,
+    options: &MoveRunOptions,
+    confirm: &str,
+    progress: &dyn Progress,
+) -> ApiResult<serde_json::Value> {
+    let _guard = OperationGuard::acquire("move_finish")?;
+    target.refuse_main(MAIN_CARD_LABEL)?;
+    let id = parse_title_id(title)?;
+    if parse_title_id(confirm).ok() != Some(id) {
+        return Err(ApiError::new(
+            ErrorCode::ConfirmationRequired,
+            "confirm must repeat the title id",
+        )
+        .hint("pass the 16-digit title id as confirm"));
+    }
+    let destination = move_destination(to)?;
+    let sd_root = target
+        .sd_root
+        .clone()
+        .ok_or_else(|| ApiError::invalid("a move needs the mounted memory card (sd_root)"))?;
+    let journal_path = finish_journal_path();
+    open_journal(&journal_path)?;
+    let keys = target.keys()?;
+    let image = inst::Image::file(&target.image, target.base_offset, &keys);
+    let nand_writable = inst::check_image_target(&target.image).is_ok();
+    let mut value = move_body(
+        &image,
+        &sd_root,
+        id,
+        destination,
+        nand_writable,
+        options.fast,
+        true,
+        inst::unix_now(),
+        progress,
+    )?;
+    let application = value["application"].as_str().unwrap_or("").to_string();
+    let recorded = finishjournal::Journal::load(&journal_path).and_then(|mut journal| {
+        let found = journal.record_move_finished(
+            target.label.as_deref(),
+            &application,
+            to,
+            u64::from(inst::unix_now()),
+        );
+        if found.is_some() {
+            journal.save(&journal_path)?;
+        }
+        Ok(())
+    });
+    if let Err(message) = recorded {
+        value["journal_warning"] = serde_json::json!(message);
+    }
+    Ok(value)
+}
+
+/// Reads an icon from the icon cache as a `data:image/jpeg;base64,...` URL for the GUI. Only files
+/// inside the icon cache folder are served.
+pub fn icon_data_url(path: &Path) -> ApiResult<String> {
+    let dir = std::fs::canonicalize(default_icon_dir())
+        .map_err(|_| ApiError::new(ErrorCode::NotFound, "there is no icon cache yet"))?;
+    let file = std::fs::canonicalize(path).map_err(|_| {
+        ApiError::new(
+            ErrorCode::NotFound,
+            format!("{} does not exist", path.display()),
+        )
+    })?;
+    if !file.starts_with(&dir) {
+        return Err(ApiError::new(
+            ErrorCode::PathNotAllowed,
+            "only files in the icon cache are served",
+        ));
+    }
+    let bytes = std::fs::read(&file)?;
+    Ok(format!("data:image/jpeg;base64,{}", base64_encode(&bytes)))
+}
+
+fn base64_encode(data: &[u8]) -> String {
+    const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
+    for chunk in data.chunks(3) {
+        let n = (u32::from(chunk[0]) << 16)
+            | (u32::from(*chunk.get(1).unwrap_or(&0)) << 8)
+            | u32::from(*chunk.get(2).unwrap_or(&0));
+        out.push(T[(n >> 18) as usize & 63] as char);
+        out.push(T[(n >> 12) as usize & 63] as char);
+        out.push(if chunk.len() > 1 {
+            T[(n >> 6) as usize & 63] as char
+        } else {
+            '='
+        });
+        out.push(if chunk.len() > 2 {
+            T[n as usize & 63] as char
+        } else {
+            '='
+        });
+    }
+    out
 }
 
 #[cfg(test)]
@@ -2133,5 +3804,582 @@ mod tests {
         let status = helper_status();
         assert_eq!(status.setup_command, HELPER_SETUP_COMMAND);
         assert_eq!(status.platform_supported, cfg!(target_os = "linux"));
+    }
+
+    #[test]
+    fn base64_matches_the_standard_vectors() {
+        assert_eq!(base64_encode(b""), "");
+        assert_eq!(base64_encode(b"f"), "Zg==");
+        assert_eq!(base64_encode(b"fo"), "Zm8=");
+        assert_eq!(base64_encode(b"foo"), "Zm9v");
+        assert_eq!(base64_encode(b"foobar"), "Zm9vYmFy");
+    }
+
+    #[test]
+    fn move_destinations_are_nand_or_sd() {
+        assert!(move_destination("nand").is_ok() && move_destination("sd").is_ok());
+        assert_eq!(
+            move_destination("usb").unwrap_err().code,
+            ErrorCode::InvalidArgument
+        );
+    }
+
+    #[test]
+    fn keys_status_reports_facts_and_never_a_key() {
+        let dir =
+            std::env::temp_dir().join(format!("switch-sd-mgr-api-keys-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("keys")).unwrap();
+        std::fs::write(
+            dir.join("keys/prod.keys"),
+            "master_key_00 = 00112233445566778899aabbccddeeff\n",
+        )
+        .unwrap();
+        let status = keys_status(&dir, None);
+        let text = serde_json::to_string(&status).unwrap();
+        assert!(!text.contains("00112233445566778899aabbccddeeff"));
+        assert!(status.master_keys <= 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_icon_server_only_reads_the_icon_cache() {
+        let outside =
+            std::env::temp_dir().join(format!("switch-sd-mgr-api-icon-{}.jpg", std::process::id()));
+        std::fs::write(&outside, b"x").unwrap();
+        let e = icon_data_url(&outside).unwrap_err();
+        assert!(matches!(
+            e.code,
+            ErrorCode::PathNotAllowed | ErrorCode::NotFound
+        ));
+        let _ = std::fs::remove_file(&outside);
+    }
+
+    #[test]
+    fn firmware_plans_reject_unknown_hardware() {
+        let target = Target {
+            image: PathBuf::from("/nonexistent"),
+            base_offset: 0,
+            label: None,
+            keys_path: PathBuf::from("/nonexistent"),
+            sd_root: None,
+            is_card: false,
+        };
+        let e = firmware_plan(&target, Path::new("/x"), "switch2").unwrap_err();
+        assert_eq!(e.code, ErrorCode::InvalidArgument);
+    }
+
+    fn undo_file_for(delta: &Path) -> PathBuf {
+        let (manifest, _) = ov::read_manifest(delta).unwrap();
+        let undo = crate::core::deltaapply::undo_manifest(&manifest);
+        let path = delta.with_file_name("undo-t.delta");
+        let mut file = std::fs::File::create(&path).unwrap();
+        ov::write_header(&mut file, &undo).unwrap();
+        // The data region (its content does not matter here): the file must be as long as it says.
+        std::io::Write::write_all(&mut file, &vec![0u8; undo.total_bytes as usize]).unwrap();
+        path
+    }
+
+    fn built(delta: &Path) -> DeltaBuilt {
+        DeltaBuilt {
+            path: delta.display().to_string(),
+            ranges: 1,
+            bytes: 512,
+            delta_id: delta_id(delta).unwrap(),
+        }
+    }
+
+    #[test]
+    fn the_undo_file_of_a_finished_move_is_refused_in_plain_words_and_everything_else_passes() {
+        let delta = tiny_delta(Some("GATE1"));
+        let undo = undo_file_for(&delta);
+        let journal = delta.with_file_name("finish-journal.json");
+        // A delta that is not an undo file never reads the journal, even a damaged one.
+        std::fs::write(&journal, b"{bad").unwrap();
+        assert!(undo_gate(&delta, &journal).is_ok());
+        let damaged = undo_gate(&undo, &journal).unwrap_err();
+        assert_eq!(damaged.code, ErrorCode::Io);
+        assert!(damaged.message.contains("damaged"));
+        std::fs::remove_file(&journal).unwrap();
+        assert!(undo_gate(&undo, &journal).is_ok(), "no journal, no gate");
+        // A move that was built (and applied) but not finished can still be undone by its undo file.
+        let report = serde_json::json!({ "application": "0100000000001000" });
+        record_built_move(
+            &journal,
+            Some("GATE1"),
+            &report,
+            "nand",
+            Some(&built(&delta)),
+            false,
+        )
+        .unwrap();
+        assert!(undo_gate(&undo, &journal).is_ok());
+        // Once the move is finished the old storage's files are gone: refuse.
+        let mut file = finishjournal::Journal::load(&journal).unwrap();
+        file.record_move_finished(Some("GATE1"), "0100000000001000", "nand", 9)
+            .unwrap();
+        file.save(&journal).unwrap();
+        let refused = undo_gate(&undo, &journal).unwrap_err();
+        assert_eq!(refused.code, ErrorCode::Refused);
+        assert!(
+            refused.message.contains("already finished"),
+            "{}",
+            refused.message
+        );
+        assert!(
+            refused.message.contains("memory card")
+                && refused.message.contains("Move the game back")
+        );
+        assert_eq!(refused.hint.as_deref(), Some("move_plan"));
+        // The undo file of some other change (expecting other bytes) is not touched by the gate.
+        let (mut manifest, _) = ov::read_manifest(&undo).unwrap();
+        manifest.ranges[0].old_sha256 = "ab".repeat(32);
+        let other = delta.with_file_name("undo-other.delta");
+        let mut file = std::fs::File::create(&other).unwrap();
+        ov::write_header(&mut file, &manifest).unwrap();
+        std::io::Write::write_all(&mut file, &vec![0u8; manifest.total_bytes as usize]).unwrap();
+        assert!(undo_gate(&other, &journal).is_ok());
+        // A move written straight into an image is finished at once.
+        let image_delta = tiny_delta(Some("GATE4"));
+        record_built_move(
+            &journal,
+            None,
+            &report,
+            "sd",
+            Some(&built(&image_delta)),
+            true,
+        )
+        .unwrap();
+        let entries = finishjournal::Journal::load(&journal).unwrap();
+        assert!(entries.entries.last().unwrap().finished_at.is_some());
+    }
+
+    #[test]
+    fn the_undo_file_of_a_removal_is_refused_once_the_card_files_were_deleted() {
+        let delta = tiny_delta(Some("GATE3"));
+        let undo = undo_file_for(&delta);
+        let journal = delta.with_file_name("finish-journal.json");
+        let (manifest, _) = ov::read_manifest(&delta).unwrap();
+        let titles = vec!["0100000000001000".to_string()];
+        let mut file = finishjournal::Journal::default();
+        file.record_uninstall(
+            Some("GATE3"),
+            "0100000000001000",
+            titles.clone(),
+            vec!["ab".repeat(16)],
+            Some((delta.to_str().unwrap(), "id", &manifest)),
+            5,
+        );
+        file.save(&journal).unwrap();
+        // Built and applied, the card's files not deleted yet: nothing is lost, the safety net works.
+        assert!(undo_gate(&undo, &journal).is_ok());
+        let mut file = finishjournal::Journal::load(&journal).unwrap();
+        file.record_uninstall_finished(Some("GATE3"), &titles, 6);
+        file.save(&journal).unwrap();
+        let refused = undo_gate(&undo, &journal).unwrap_err();
+        assert_eq!(refused.code, ErrorCode::Refused);
+        assert!(
+            refused.message.contains("removal of a game") && refused.message.contains("deleted"),
+            "{}",
+            refused.message
+        );
+        assert!(refused.hint.is_none());
+    }
+
+    fn view_of(package: &str, needed: u64) -> PackagePlanView {
+        PackagePlanView {
+            package: package.into(),
+            shape: "nsp".into(),
+            size_bytes: needed,
+            needed_bytes: needed,
+            plan: installplan::InstallPlan {
+                needed_bytes: needed,
+                bytes_to_copy: needed,
+                ..Default::default()
+            },
+        }
+    }
+
+    #[test]
+    fn a_selection_that_does_not_fit_says_by_how_much_and_what_to_leave_out() {
+        let views = vec![
+            view_of("small.nsp", 10),
+            view_of("huge.nsp", 70),
+            view_of("middle.nsp", 30),
+        ];
+        // Each package fits alone (free 100), together they need 110: over by 10.
+        let (space, refusals, deselect) = space_of(&views, false, Some(100), Some(500));
+        assert_eq!(space.nand.needed_bytes, 110);
+        assert_eq!(
+            (space.nand.free_bytes, space.nand.over_by_bytes),
+            (Some(100), 10)
+        );
+        assert!(!space.nand.fits);
+        assert_eq!(
+            (space.sd.needed_bytes, space.sd.free_bytes, space.sd.fits),
+            (0, Some(500), true),
+            "the other storage only shows its free space"
+        );
+        assert_eq!(refusals.len(), 1);
+        assert_eq!(refusals[0].code, installplan::RefusalCode::NoSpace);
+        assert!(refusals[0].message.contains("110") && refusals[0].message.contains("over by 10"));
+        assert_eq!(
+            deselect,
+            vec!["huge.nsp"],
+            "the biggest first, just enough of them"
+        );
+        // It fits: no refusal, nothing to leave out.
+        let (space, refusals, deselect) = space_of(&views, false, Some(110), None);
+        assert!(space.nand.fits && space.nand.over_by_bytes == 0);
+        assert!(refusals.is_empty() && deselect.is_empty());
+        // For the memory card the numbers move to `sd`; an unknown free space never refuses.
+        let (space, refusals, _) = space_of(&views, true, Some(1), None);
+        assert_eq!(space.sd.needed_bytes, 110);
+        assert!(space.sd.fits && space.sd.free_bytes.is_none() && refusals.is_empty());
+        assert_eq!(space.nand.needed_bytes, 0);
+        // A package that is too big alone already carries its own no_space refusal: no second one.
+        let mut alone = view_of("one.nsp", 200);
+        alone.plan.refusals.push(installplan::Refusal {
+            code: installplan::RefusalCode::NoSpace,
+            title_id: None,
+            message: "x".into(),
+        });
+        let (space, refusals, deselect) = space_of(&[alone], false, Some(100), None);
+        assert_eq!(space.nand.over_by_bytes, 100);
+        assert!(refusals.is_empty());
+        assert_eq!(deselect, vec!["one.nsp"]);
+    }
+
+    fn game_inventory() -> titles::Inventory {
+        use crate::core::titles::{App, ContentRef, Record};
+        let record = |id: &str,
+                      kind: &'static str,
+                      storage: &str,
+                      version: u32,
+                      content: &str,
+                      size: u64| Record {
+            title_id: id.into(),
+            version,
+            kind,
+            storage: storage.into(),
+            in_content_db: Some(true),
+            contents: vec![ContentRef {
+                content_id: content.into(),
+                size,
+                content_type: 1,
+            }],
+            ticket: None,
+        };
+        let app = |id: &str, records: Vec<Record>| App {
+            application_id: id.into(),
+            registered_at: 1,
+            listed_version: None,
+            required_version: None,
+            records,
+        };
+        titles::Inventory {
+            apps: vec![
+                app(
+                    "0100000000001000",
+                    vec![
+                        record(
+                            "0100000000001000",
+                            "application",
+                            "built-in user",
+                            0,
+                            &"01".repeat(16),
+                            100,
+                        ),
+                        record(
+                            "0100000000001800",
+                            "patch",
+                            "built-in user",
+                            65536,
+                            &"02".repeat(16),
+                            20,
+                        ),
+                        record(
+                            "0100000000001001",
+                            "add-on",
+                            "built-in user",
+                            0,
+                            &"03".repeat(16),
+                            5,
+                        ),
+                    ],
+                ),
+                app(
+                    "0100000000002000",
+                    vec![record(
+                        "0100000000002000",
+                        "application",
+                        "sd card",
+                        0,
+                        &"04".repeat(16),
+                        300,
+                    )],
+                ),
+            ],
+            ticket_count: 0,
+            warnings: Vec::new(),
+            unreferenced_content_meta: Vec::new(),
+        }
+    }
+
+    fn item(id: &str, cascade: bool) -> UninstallItem {
+        UninstallItem {
+            title_id: id.into(),
+            cascade,
+        }
+    }
+
+    #[test]
+    fn a_bulk_removal_is_ordered_add_ons_then_updates_then_bases_without_repeats() {
+        let inventory = game_inventory();
+        let planned = plan_uninstall_items(
+            &inventory,
+            &[
+                item("0100000000002000", true),
+                item("0100000000001000", false),
+                item("0x0100000000001800", true),
+                item("0100000000001001", true),
+                item("0100000000001001", true),
+            ],
+            true,
+            true,
+        )
+        .unwrap();
+        let order: Vec<String> = planned.iter().map(|p| format!("{:016x}", p.id)).collect();
+        assert_eq!(
+            order,
+            [
+                "0100000000001001",
+                "0100000000001800",
+                "0100000000002000",
+                "0100000000001000"
+            ],
+            "add-on, update, then the bases in the order asked; the repeated title is dropped"
+        );
+        assert!(
+            planned
+                .iter()
+                .all(|p| p.plan.executable() && p.covered_by.is_none())
+        );
+        // The base without cascade removes only itself; the SD game's plan is allowed with the card.
+        assert_eq!(planned[3].plan.removes.len(), 1);
+        // A title nobody installed is refused for that item only.
+        let mixed = plan_uninstall_items(
+            &inventory,
+            &[
+                item("0100000000009000", true),
+                item("0100000000001001", true),
+            ],
+            true,
+            true,
+        )
+        .unwrap();
+        assert_eq!(mixed.iter().filter(|p| p.plan.executable()).count(), 1);
+        assert!(
+            !mixed
+                .iter()
+                .find(|p| p.id == 0x0100_0000_0000_9000)
+                .unwrap()
+                .plan
+                .executable()
+        );
+        assert_eq!(
+            plan_uninstall_items(&inventory, &[item("nope", true)], true, true)
+                .unwrap_err()
+                .code,
+            ErrorCode::InvalidArgument
+        );
+        // A game whose card is not mounted is refused: the card's files could not be removed later.
+        let without_card =
+            plan_uninstall_items(&inventory, &[item("0100000000002000", true)], true, false)
+                .unwrap();
+        assert!(!without_card[0].plan.executable());
+    }
+
+    #[test]
+    fn export_folders_are_safe_names_and_the_selection_is_spelled_out() {
+        assert_eq!(
+            export_folder_name(Some("Zelda: Breath/of*the Wild"), "0100000000001000"),
+            "Zelda_ Breath_of_the Wild [0100000000001000]"
+        );
+        assert_eq!(
+            export_folder_name(None, "0100000000001000"),
+            "0100000000001000"
+        );
+        assert_eq!(
+            export_folder_name(Some("  "), "0100000000001000"),
+            "0100000000001000"
+        );
+        assert!(export_folder_name(Some(&"x".repeat(300)), "01").len() < 100);
+        assert_eq!(
+            export_folder_name(Some("../../etc"), "01"),
+            ".._.._etc [01]"
+        );
+        let mut want = ExportWant::default();
+        assert_eq!(want.records(), "");
+        want.update = true;
+        want.dlc.insert("0100000000001001".into());
+        assert_eq!(want.records(), "update,dlc:0100000000001001");
+        want.all = true;
+        assert_eq!(want.records(), "all");
+        // The selector the export engine parses is the one spelled here.
+        assert!(nspwrite::Selection::parse("update,dlc:0100000000001001").is_ok());
+        assert!(nspwrite::Selection::parse("base,update").is_ok());
+    }
+
+    #[test]
+    fn an_export_that_does_not_verify_is_refused_with_the_reason() {
+        let keys = nand::Keys::parse("master_key_00 = 00112233445566778899aabbccddeeff\n");
+        assert!(
+            verify_export(&keys, &[], &[])
+                .unwrap_err()
+                .contains("no package")
+        );
+        let dir =
+            std::env::temp_dir().join(format!("switch-sd-mgr-api-export-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("a.nsp");
+        std::fs::write(&file, b"hello").unwrap();
+        let package = |bytes: u64, mismatches: Vec<String>| ExportedPackage {
+            path: file.display().to_string(),
+            bytes,
+            hash_mismatches: mismatches,
+        };
+        assert!(
+            verify_export(&keys, &[package(5, vec!["abc".into()])], &[])
+                .unwrap_err()
+                .contains("does not match")
+        );
+        assert!(
+            verify_export(&keys, &[package(6, Vec::new())], &[])
+                .unwrap_err()
+                .contains("wrong size")
+        );
+        // Right size, but five bytes are not a package.
+        assert!(
+            verify_export(&keys, &[package(5, Vec::new())], &[])
+                .unwrap_err()
+                .contains("does not read back as a package")
+        );
+        let missing = ExportedPackage {
+            path: dir.join("gone.nsp").display().to_string(),
+            bytes: 1,
+            hash_mismatches: Vec::new(),
+        };
+        assert!(
+            verify_export(&keys, &[missing], &[])
+                .unwrap_err()
+                .contains("cannot be read back")
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_safe_fix_plan_is_the_same_whatever_the_order_and_changes_with_the_work() {
+        let plan = |bits: &[&str], folders: &[&str]| cardhealth::SafeFixPlan {
+            archive_bits: bits.iter().map(|s| s.to_string()).collect(),
+            empty_hash_folders: folders.iter().map(|s| s.to_string()).collect(),
+        };
+        let a = fix_view(
+            Some("SWITCHTEST"),
+            plan(&["0000000C/b1.nca", "0000000D/c.nca"], &["00000099"]),
+            Vec::new(),
+        );
+        let b = fix_view(
+            Some("SWITCHTEST"),
+            plan(&["0000000D/c.nca", "0000000C/b1.nca"], &["00000099"]),
+            Vec::new(),
+        );
+        assert_eq!(a.plan_hash, b.plan_hash);
+        assert!(a.fixable && a.archive_bits == 2 && a.empty_folders == 1);
+        let more = fix_view(
+            Some("SWITCHTEST"),
+            plan(&["0000000C/b1.nca"], &["00000099", "0000009A"]),
+            Vec::new(),
+        );
+        assert_ne!(a.plan_hash, more.plan_hash);
+        assert_ne!(
+            a.plan_hash,
+            fix_view(
+                Some("OTHER"),
+                plan(&["0000000C/b1.nca", "0000000D/c.nca"], &["00000099"]),
+                Vec::new()
+            )
+            .plan_hash
+        );
+        let none = fix_view(Some("SWITCHTEST"), plan(&[], &[]), Vec::new());
+        assert!(!none.fixable);
+    }
+
+    #[test]
+    fn nothing_here_writes_the_main_card_and_every_confirmation_is_checked() {
+        let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let main = Target {
+            image: PathBuf::from("/nonexistent"),
+            base_offset: 0,
+            label: Some(MAIN_CARD_LABEL.to_string()),
+            keys_path: PathBuf::from("/nonexistent"),
+            sd_root: None,
+            is_card: true,
+        };
+        let out = BuildOutput::default();
+        let options = MoveRunOptions::default();
+        let items = [item("0100000000001000", true)];
+        for result in [
+            fix_build(&main, &out, "x", &NoProgress).map(|_| ()),
+            uninstall_bulk_build(
+                &main,
+                &items,
+                &UninstallOptions::default(),
+                &out,
+                "x",
+                &NoProgress,
+            )
+            .map(|_| ()),
+            uninstall_finish(&main, "0100000000001000", "0100000000001000", &NoProgress)
+                .map(|_| ()),
+            move_finish(
+                &main,
+                "0100000000001000",
+                "sd",
+                &options,
+                "0100000000001000",
+                &NoProgress,
+            )
+            .map(|_| ()),
+        ] {
+            assert_eq!(result.unwrap_err().code, ErrorCode::Refused);
+        }
+        // A finish that does not repeat the title id is stopped before the card is read.
+        let test_card = Target {
+            label: Some("SWITCHTEST".into()),
+            ..main
+        };
+        assert_eq!(
+            uninstall_finish(&test_card, "0100000000001000", "nope", &NoProgress)
+                .unwrap_err()
+                .code,
+            ErrorCode::ConfirmationRequired
+        );
+    }
+
+    #[test]
+    fn the_main_card_listing_carries_free_space_fields() {
+        let json = serde_json::to_value(cards::Card {
+            device: "/dev/sdx".into(),
+            size_bytes: 1,
+            model: None,
+            role: "test_card",
+            partitions: Vec::new(),
+            total_bytes: Some(2),
+            free_bytes: None,
+        })
+        .unwrap();
+        assert_eq!(json["total_bytes"], 2);
+        assert!(json["free_bytes"].is_null());
     }
 }

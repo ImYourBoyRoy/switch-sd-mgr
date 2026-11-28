@@ -6,6 +6,7 @@ pub mod configs;
 pub mod firmware;
 pub mod games;
 pub mod homebrew;
+pub mod keys;
 pub mod paths;
 pub mod sources;
 pub mod ssh;
