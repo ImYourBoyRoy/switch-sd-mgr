@@ -280,6 +280,14 @@ pub const TABLE: &[Entry] = &[
         ],
     ),
     e(
+        "clone-plan",
+        "Plan cloning a card to a new SD card: what is on it, what to keep, what fits where (read-only)",
+        &[
+            "switch-sd-mgr clone-plan --source card:SWITCHTEST --to-size 128000000000",
+            "switch-sd-mgr clone-plan --source card:SWITCHTEST --to card:NEWCARD --layout A --keep emummc,settings --skip-folder roms",
+        ],
+    ),
+    e(
         "self-update",
         "Look for a newer version of this program and install it",
         &[

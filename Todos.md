@@ -40,6 +40,13 @@ Status (2026-11-27, later): the CLI, the MCP server (21 read-only and 10 write t
 - **next** Firmware updater through the delta writer (today the offline install writes an image file only and the GUI shows status and a read-only plan); orphan and stale content cleanup actions; ticket manager.
 - **later** Scheduled automatic update/DLC runs from several sources (dry run first, pins, per-title ignore); platform strategy for Windows/macOS card writing (delta export for manual apply, privileged helper).
 
+## Clone to a new SD card
+
+- **done (plan, read-only)** `clone-plan` / `games clone-plan` / MCP `clone_plan` / `cmd_games_clone_plan` (`core/clonescan.rs`, `core/cloneplan.rs`): the source (card, folder or disk image) grouped in eight plain categories with sizes, items and details; three destination layouts (A partition-based emuMMC + FAT32, B file-based emuMMC, C files only) with what each carries; fit, over-by, reason and what-to-leave-out per layout; `requires` enforced; refusals (main card or the source as a destination, 4 GB files, unknown games); a stable `plan_hash`. Unit-tested on fake cards and disk images; nothing is written anywhere. Design: `docs/PRODUCT_DESIGN.md` 9.2, JSON: `docs/API_SURFACE.md`.
+- **next (owner)** Read-only check on a real card: `CLONE_SOURCE_LABEL=SWITCHTEST cargo test real_card_category_sizes -- --ignored --nocapture` (then on the main card as a source). It prints the category sizes and the top folders; compare with `card-health` and the folders on the card. Names and firmware of a partition-based emuMMC need the card's read access (`helper-status`).
+- **next (GUI)** The Clone screen from the plan JSON: category tiles, layout choice, Clone disabled with the over-space signal when `executable` is false.
+- **later (needs approval)** `clone_capture` / `clone_write` / `clone_verify` (whole-disk writes, never passwordless, typed size confirmation, verify, boot files last), the unregistering of skipped games in the copy, and a lab on the test card. Open questions 13 to 19 in the design file.
+
 ## Installer pathways
 
 - **done** Save writer (`save-edit`, core/savefs/edit.rs): create, delete, resize and patch files on any DISF save incl. version 0x50000, multi-block tables, one verified commit. Reproduces the console's Pokemon Quest update and DLC installs byte for byte in every touched save file; all 104 real saves pass the allocation-aware verify. Not yet shown to boot on the console.

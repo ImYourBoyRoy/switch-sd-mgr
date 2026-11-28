@@ -11,6 +11,8 @@ pub mod cardhealth;
 pub mod cards;
 pub mod catalogaudit;
 pub mod cleaninstall;
+pub mod cloneplan;
+pub mod clonescan;
 pub mod config;
 pub mod contents;
 pub mod deltaapply;

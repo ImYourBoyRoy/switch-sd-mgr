@@ -507,6 +507,33 @@ pub async fn cmd_games_card_health(
     .await
 }
 
+/// Read-only plan of cloning a card to a new SD card: the source grouped in plain categories with sizes
+/// (homebrew and system files, settings, the emuMMC, games on the memory card, saves and backups,
+/// screenshots and videos, files of the console's own storage, everything else), three destination
+/// layouts (A partition, B file, C files only) with what each carries and whether the selection fits,
+/// what to leave out to make it fit, and a `plan_hash`. `request` is `ClonePlanRequest`
+/// (`{ source, keep?, skip_game?, skip_folder?, layout?, to?, to_size?, margin_percent?, cluster_kib? }`);
+/// the keys are found by the app. Nothing is written to any card; the main card is refused as a
+/// destination. Progress arrives as `games://progress`.
+#[tauri::command]
+pub async fn cmd_games_clone_plan(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, crate::AppState>,
+    request: api::ClonePlanRequest,
+) -> ApiResult<serde_json::Value> {
+    let ws = workspace_of(&state);
+    blocking(move || {
+        let mut request = request;
+        if request.keys.is_none()
+            && let Some((path, _)) = crate::core::keyfile::locate(&ws.root, Some(&ws.sd))
+        {
+            request.keys = Some(path.display().to_string());
+        }
+        api::clone_plan(&request, api::MAIN_CARD_LABEL, &emitter(app))
+    })
+    .await
+}
+
 /// `{ installed: "23.5.0" | null }`.
 #[tauri::command]
 pub async fn cmd_games_firmware_status(

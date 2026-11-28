@@ -221,3 +221,178 @@ fn every_command_describes_itself_in_one_line_in_the_top_level_help() {
         assert!(line.trim().len() > command.len() + 10, "{line}");
     }
 }
+
+fn fake_card(dir: &std::path::Path) -> PathBuf {
+    let card = dir.join("card");
+    for (rel, size) in [
+        ("atmosphere/package3", 3_000_000u64),
+        ("atmosphere/config/system_settings.ini", 1_000),
+        ("bootloader/hekate_ipl.ini", 700),
+        ("switch/tool/tool.nro", 900_000),
+        ("JKSV/Game/save.bin", 600_000),
+        ("roms/gba/game.gba", 8_000_000),
+    ] {
+        let path = card.join(rel);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::File::create(path).unwrap().set_len(size).unwrap();
+    }
+    card
+}
+
+fn clone_json(args: &[&str]) -> (Option<i32>, serde_json::Value) {
+    let out = run(args);
+    let json = serde_json::from_slice(&out.stdout).unwrap_or(serde_json::Value::Null);
+    (out.status.code(), json)
+}
+
+#[test]
+fn clone_plan_reads_a_folder_plans_against_a_size_and_writes_nothing() {
+    let dir = scratch("clone-plan");
+    let card = fake_card(&dir);
+    let source = card.display().to_string();
+    let listing = |root: &std::path::Path| -> Vec<String> { walkdir_names(root) };
+    let before = listing(&card);
+    let (code, plan) = clone_json(&[
+        "clone-plan",
+        "--source",
+        &source,
+        "--to-size",
+        "64000000000",
+        "--layout",
+        "C",
+    ]);
+    assert_eq!(code, Some(0), "{plan:#}");
+    assert_eq!(plan["executable"], true, "{:#}", plan["refusals"]);
+    assert_eq!(plan["selection"]["layout"], "C");
+    let ids: Vec<&str> = plan["categories"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["id"].as_str().unwrap())
+        .collect();
+    assert!(ids.contains(&"homebrew_system") && ids.contains(&"saves_backups"));
+    let by_id = |id: &str| {
+        plan["categories"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["id"] == id)
+            .unwrap()
+            .clone()
+    };
+    assert_eq!(by_id("homebrew_system")["bytes"], 3_000_000 + 900_000);
+    assert_eq!(by_id("saves_backups")["bytes"], 600_000);
+    assert_eq!(by_id("other")["bytes"], 8_000_000);
+    assert_eq!(plan["layouts"].as_array().unwrap().len(), 3);
+
+    // `games clone-plan` is the same command with the same JSON (the time the scan took aside).
+    let (code, via_games) = clone_json(&[
+        "games",
+        "clone-plan",
+        "--source",
+        &source,
+        "--to-size",
+        "64000000000",
+        "--layout",
+        "C",
+    ]);
+    assert_eq!(code, Some(0));
+    let strip = |mut v: serde_json::Value| {
+        v["source"]["scan_ms"] = serde_json::Value::Null;
+        v
+    };
+    assert_eq!(strip(plan.clone()), strip(via_games));
+
+    // Too small a destination: the plan says by how much and the exit code is 1.
+    let (code, small) = clone_json(&[
+        "clone-plan",
+        "--source",
+        &source,
+        "--to-size",
+        "10000000",
+        "--layout",
+        "C",
+    ]);
+    assert_eq!(code, Some(1));
+    assert_eq!(small["executable"], false);
+    let fit = &small["layouts"][2]["fit"];
+    assert_eq!(fit["fits"], false);
+    assert!(fit["over_by_bytes"].as_u64().unwrap() > 0 || fit["reason"].is_string());
+    assert!(!small["deselect_to_fit"].as_array().unwrap().is_empty() || fit["reason"].is_string());
+
+    // Looking without a destination is not a problem.
+    let (code, look) = clone_json(&["clone-plan", "--source", &source]);
+    assert_eq!(code, Some(0));
+    assert_eq!(look["executable"], false);
+    assert_eq!(look["destination"]["kind"], "none");
+
+    assert_eq!(before, listing(&card), "the source card was changed");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+fn walkdir_names(root: &std::path::Path) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        for entry in std::fs::read_dir(dir).unwrap().flatten() {
+            let meta = entry.metadata().unwrap();
+            out.push(format!("{}:{}", entry.path().display(), meta.len()));
+            if meta.is_dir() {
+                stack.push(entry.path());
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+#[test]
+fn clone_plan_refuses_the_main_card_as_a_destination_and_a_missing_source() {
+    let dir = scratch("clone-refuse");
+    let card = fake_card(&dir);
+    let source = card.display().to_string();
+    // The main card is refused before any card is looked at, whatever its letter case.
+    for label in ["card:SWITCH SD", "card:switch sd"] {
+        let out = run(&["--json", "clone-plan", "--source", &source, "--to", label]);
+        assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
+        let json: serde_json::Value = serde_json::from_slice(&out.stdout).expect("JSON on stdout");
+        assert_eq!(json["error"]["code"], "refused");
+        assert!(
+            json["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("never offered as a clone destination")
+        );
+    }
+    // A source that does not exist is a plain not-found with the three parts.
+    let missing = dir.join("nothing").display().to_string();
+    let out = run(&[
+        "clone-plan",
+        "--source",
+        &missing,
+        "--to-size",
+        "1000000000",
+    ]);
+    assert_eq!(out.status.code(), Some(1));
+    let stderr = text(&out.stderr);
+    for part in ["What happened:", "What is still safe:", "What to do:"] {
+        assert!(stderr.contains(part), "missing {part:?} in: {stderr}");
+    }
+    // Wrong arguments are a usage error.
+    let out = run(&["clone-plan", "--source", &source, "--layout", "Z"]);
+    assert_eq!(out.status.code(), Some(2));
+    let out = run(&["clone-plan"]);
+    assert_eq!(out.status.code(), Some(2));
+    // Both a destination card and a size: refused as an argument problem.
+    let out = run(&[
+        "clone-plan",
+        "--source",
+        &source,
+        "--to",
+        "card:X",
+        "--to-size",
+        "5",
+    ]);
+    assert_eq!(out.status.code(), Some(2));
+    let _ = std::fs::remove_dir_all(dir);
+}

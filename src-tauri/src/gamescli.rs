@@ -23,7 +23,7 @@ fn kebab(name: &str) -> String {
 /// A believable value for an example line.
 fn example_value(key: &str) -> &'static str {
     match key {
-        "image" => "card:SWITCHTEST",
+        "image" | "source" => "card:SWITCHTEST",
         "title_id" => "0100000000001000",
         "confirm" => "<plan_hash, delta_id or title id from the previous step>",
         "to" => "sd",
@@ -269,6 +269,11 @@ pub fn problem_in(tool: &str, data: &Value) -> bool {
             .as_array()
             .is_some_and(|r| !r.is_empty()),
         "card_health" => data["overall"] == json!("problem"),
+        // A plan with a destination and a layout that cannot be carried out (it does not fit, or something
+        // is refused). Looking at a card without choosing a destination is not a problem.
+        "clone_plan" => {
+            data["destination"]["kind"] != json!("none") && data["executable"] == json!(false)
+        }
         "delta_verify" => {
             data["ready_to_apply"] == json!(false) && data["already_applied"] != json!(true)
         }

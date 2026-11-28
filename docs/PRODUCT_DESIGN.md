@@ -213,7 +213,8 @@ One row per capability, honest about how far each has been proven. The words:
 | System software: install through the delta writer | **designed** (next) | Boot regions are ordinary delta ranges; the plan is `firmware-install` emitting a delta. |
 | Homebrew and tools (catalog, update, overlay check, sysmodule audit, SD preflight, backups) | implemented (the original updater) | Backups exclude `Nintendo/` and emuMMC data by design; they are not a whole-card backup. |
 | Backups and undo: delta undo files, list, put back | implemented | Undo files exist and were written by the former helper; a restore through the Rust `delta-undo` is not yet proven on a card. |
-| Clone to a new SD card | **designed** (9.2) | |
+| Clone to a new SD card: the read-only plan (`clone-plan`: categories with sizes, three layouts, fit and over-by, what to leave out) | implemented | Unit-tested on fake cards (folders and sparse disk images). Reads a card by label, a folder or an image; the real-card read-only check is an ignored test the owner runs (`CLONE_SOURCE_LABEL`); not yet run on a real card. Writes nothing anywhere. |
+| Clone to a new SD card: capture, write and verify | **designed** (9.2) | Not built; needs its own approval. |
 
 ### 8.2 The card writer and the faces
 
@@ -243,7 +244,7 @@ One row per capability, honest about how far each has been proven. The words:
 
 ## 9. Designs for the two unbuilt features
 
-Both are specified to the level a builder can start from. Neither exists in code; section 8 says so. Both follow the contract:
+Both are specified to the level a builder can start from. The first does not exist in code; of the second only the read-only plan (`clone-plan`) is built; section 8 says so. Both follow the contract:
 plain words, one obvious next step, say before and show after, safe by default, three-part errors, never a password.
 
 ### 9.1 Automatic game updates and extra content
@@ -332,6 +333,76 @@ content of that game; whether `follow_policy` may ever run without the app open 
 memory card, the emuMMC with its games and saves, the system software, and the settings. Never touches the source card, never
 writes the main card as a destination unless the person explicitly chooses that.
 
+**Status.** The **plan** is built and read-only: `clone-plan` (command line `clone-plan` and `games clone-plan`, MCP tool
+`clone_plan`, Tauri command `cmd_games_clone_plan`, one JSON, see `docs/API_SURFACE.md`). Capturing, writing and verifying a card
+are designed below and **not built**; they need their own approval. Nothing in the plan writes to a card or device.
+
+#### The plan (built)
+
+The owner's screen: **category tiles with sizes**, tick or untick each, pick a destination layout, and see at once whether it
+fits. The Clone button is **greyed out whenever `executable` is false**, and when the reason is space the screen shows an
+unmissable over-space signal built from `fit.over_by_bytes` ("Too much space needed: over by 4.3 GB") together with the
+`deselect_to_fit` list (the smallest thing to leave out, or the biggest ones until it fits).
+
+*Source.* `card:LABEL` (read only; the main card `SWITCH SD` may be the source), a mounted **folder** (the FAT32 side only: the
+size of a partition-based emuMMC is not visible from a folder) or a **disk image file** (an MBR with a FAT32 partition and, if any,
+an emuMMC partition of type 0xE0; a bare FAT32 image works too). The walk streams the directory tree once, takes sizes from
+directory entries (no hashing), keeps bounded memory (folders near the top, game content files, a short oversize list) and reports
+progress and honours cancellation every few hundred entries. Content is told apart by what it is: folder roles, and for games the
+content ids and application ids from the console's own records, never file names alone.
+
+*Categories* (ids are stable; each has bytes, a count, a plain label and one-line explanation, `selectable`,
+`selected_by_default`, `requires`, `carried_by` layouts, `items` for the screen to expand and `details`):
+
+| Id | Plain label | What it holds | Unselect? | Default | Needs |
+| --- | --- | --- | --- | --- | --- |
+| `homebrew_system` | Homebrew and system files | `atmosphere/` (without config and hosts), `bootloader/` (without its ini files), `switch/` apps and overlays, sysmodules and mods in `atmosphere/contents`, `sept/`, `firmware/`, payloads and the boot files in the root | no (the card does not start without it) | kept | |
+| `settings` | Settings and configs | `atmosphere/config`, `atmosphere/hosts`, the ini files of `bootloader/` and `bootloader/ini`, `config/`, ini files in the root | yes | kept | |
+| `emummc` | The emuMMC | the partition (0xE0) or the `emuMMC/<name>` folder files of the active emuMMC: `bytes` is the raw size. Inside, with the console keys: system software version, the games on console storage with sizes, the save files (count and size; which game each belongs to is not decoded) | yes (layout A and B carry it; C does not) | kept | |
+| `games_on_card` | Games on the memory card | the active emuMMC's `Nintendo` folder (content, SD saves) without its Album; per game name and size when the keys allow | yes, per game too | kept | `emummc` (when the card has one) |
+| `saves_backups` | Saves and backups | `JKSV/`, `switch/Checkpoint/saves` and `extdata`, `switch/EdiZon/saves`, `Checkpoint/`, `EdiZon/`, and Hekate's `backup/` (which can hold the console's own NAND backups) | yes | kept | |
+| `captures` | Screenshots and videos | the Album | yes | kept | |
+| `sysnand_sd_content` | Files of the console's own storage | the root `Nintendo` folder when the emuMMC uses another one | yes | **not kept** (works only with that console's original storage) | |
+| `other` | Everything else | user files, ROMs, RetroArch, any folder not recognised, other emuMMC folders; the biggest folders are listed | yes | kept | |
+
+Folders can be left out one by one (`skip_folder`), games on the memory card one by one (`skip_game`, needs the keys). Games
+**inside** the emuMMC cannot be left out singly: they live in its own storage, which is copied as a whole.
+
+*Layouts* (all planned, none written). The first 16 MiB of the card are the partition table and alignment.
+
+| Layout | What is written | Carries | Does not carry |
+| --- | --- | --- | --- |
+| **A** `partition` | MBR, a FAT32 data partition, then an emuMMC partition (0xE0) of the source's emuMMC size rounded up to 16 MiB; `emummc.ini` points at it (its sector is rewritten) | everything selected, the emuMMC byte for byte | the console's internal storage, what is left out |
+| **B** `file` | One FAT32 partition. The emuMMC is files: `emuMMC/<name>/boot0`, `boot1`, the marker `file_based` and the NAND in `emuMMC/<name>/eMMC/00`, `01`, ... in parts below the FAT32 file limit; `emummc.ini` has `sector=0x0` | everything selected, the emuMMC as files | same |
+| **C** `files-only` | One FAT32 partition, no emuMMC | settings, homebrew, saves, captures, your own files | the emuMMC and, when the source has one, the games on the memory card |
+
+Layout C says in plain words that **games' registration lives in the console's storage or the emuMMC, so game files on this card
+alone will not show up on a different console or on one whose storage was reset**; it is for the card's files, not for moving games.
+Entries in Hekate and Atmosphere that start the emuMMC will not find one on a card made with C.
+
+*Fit.* For each layout and a destination (a card by label, an image file, or `to_size` bytes) the plan computes
+`needed_bytes`, `free_bytes`, `over_by_bytes`, `fits` and a plain `reason`, with a breakdown: the data takes whole clusters per
+file plus the clusters of the folders (the cluster size is a parameter, 4 to 64 KiB, default 64 as the former preparation script
+used); the volume loses two FAT tables and a reserved area; 16 MiB go to the partition table; a reserve of a few percent of the
+card stays free (`margin_percent`, default 3); the emuMMC partition of layout A takes the source's size. A card smaller than the
+emuMMC partition plus the files is impossible for A and says so. A file over 4 GB cannot exist on FAT32: a game content file is
+split in chunks as the console does, anything else is **refused with its path** (leave its folder out or split it first). A
+card over 2 TB is used up to the partition table's 2 TB limit.
+
+*Selection and dependencies.* `keep` names categories (omitted: the defaults, filtered by the layout); `requires` is enforced:
+games on the memory card need the emuMMC, so layout C refuses them with a reason and layouts A and B refuse a selection that
+leaves the emuMMC out. The result is `executable` only when a layout and a destination are chosen, nothing is refused and it fits.
+`plan_hash` covers the source (its sizes), the selection, the layout and the destination and will be the `confirm` of the build step.
+
+*Safety.* Read only everywhere (the FAT library is wrapped so that no write can go through it). A destination is a card by
+label, an image file or a number, never a device node; only USB or removable cards are listed, so an internal disk cannot be
+named; the **main card is refused as a destination, whatever its letter case, with the wording of this section** ("never offered as
+a clone destination ... Advanced step ... verified saved copy"); the source and the destination must be different cards (same
+label, same device, a destination image inside the source folder). The Advanced choice is not part of the plan. No key value is
+ever read into the result.
+
+#### Capture, write and verify (designed, not built)
+
 **What is copied.** Three parts, because that is how a card is made (the layout of a hekate-made card, which the former preparation script
 reproduced: an MBR with a FAT32 partition, 64 KiB clusters, and an emuMMC partition of type `0xe0` aligned to 16 MiB):
 
@@ -360,6 +431,12 @@ screen, and records a fingerprint of the console identity (a hash, never the key
    read back through a fresh reader) and only then made bootable (the files that start hekate and the `emummc.ini` entry are
    written **last**, so an interrupted clone never starts half-copied). The result per card: "Card 2: ready, checked. Put it in
    your console and start it as usual."
+
+   With the plan above the first screen of this flow becomes: choose the source, see the category tiles, choose the layout and the
+   destination, and only then **Save a copy** / **Write**; the written card follows the chosen layout and selection, and the
+   build step takes the plan's `plan_hash` as `confirm`. **Games left out** of a clone whose emuMMC is carried stay registered in
+   the copy's console storage: the build step must unregister them in the copy (the uninstall machinery run on the new card), or
+   they appear in the home menu without their data.
 
 **Data and state.**
 
@@ -399,19 +476,21 @@ screen, and records a fingerprint of the console identity (a hash, never the key
 
 **Faces.**
 
-- CLI and MCP: `clone_capture` (read-only plan and build of the package), `clone_plan` (package, destinations, what will be
-  erased; returns a `plan_hash`), `clone_write` (`confirm` = `plan_hash`, `confirmed_size` for each card), `clone_verify`
-  (re-check a card against a package, read-only). Example: `switch-sd-mgr games clone-capture --image card:SWITCHTEST --out
-  ~/switch-sd-backups/clones/my-card`.
-- GUI: a "Clone my card" wizard: choose the card, **Save a copy** with progress, choose new cards (the main card hidden), review,
-  typed confirmation, per-card progress, per-card result. Tauri commands `cmd_clone_capture`, `cmd_clone_plan`,
-  `cmd_clone_write`, `cmd_clone_verify`.
+- CLI and MCP: `clone_plan` (**built**: source, selection, layout, destination; returns the `plan_hash`), and designed:
+  `clone_capture` (read-only build of the package), `clone_write` (`confirm` = `plan_hash`, `confirmed_size` for each card),
+  `clone_verify` (re-check a card against a package, read-only). Example of the built step: `switch-sd-mgr clone-plan --source
+  card:SWITCHTEST --to-size 128000000000 --layout A`.
+- GUI: a "Clone my card" wizard: choose the card, category tiles and layout (from `cmd_games_clone_plan`), **Save a copy** with
+  progress, choose new cards (the main card hidden), review, typed confirmation, per-card progress, per-card result. Designed
+  commands: `cmd_clone_capture`, `cmd_clone_write`, `cmd_clone_verify`.
 - Platform: partitioning and formatting in Rust (the FAT library formats FAT32; the MBR is written by hand), on Linux, Windows
   (volume locking) and macOS (`diskutil` unmount); each platform is proven separately before it is offered.
 
-**Open questions** (also in section 10): the smallest destination that is safe (the emuMMC partition cannot shrink); cards over
-256 GB and the FAT32 format limit; whether a clone may keep the source card's label and volume id (two cards with the same
-label in one computer break the label-based addressing); how to prove "same console".
+**Open questions** (also in section 10): answered by the plan: the smallest destination that is safe (`fit.minimum_needed_bytes`:
+the required files plus the emuMMC partition, the 16 MiB head, the FAT tables and the reserve), and the 4 GB file limit. Still
+open: cards over 256 GB (the plan sizes FAT32 volumes up to the 2 TB partition table limit; a clone onto such a card is
+unproven), whether a clone may keep the source card's label and volume id (two cards with the same label in one computer break
+the label-based addressing), and how to prove "same console".
 
 ## 10. Open design questions and risks
 
@@ -457,3 +536,24 @@ Found while reading the code and writing this file. Each needs a decision or wor
     they live, how long they are kept and how the person is told are open.
 12. **The unattended path needs a notification surface** (a desktop notification, a badge) that does not exist yet; without it
     "ready to apply" is invisible.
+13. **Games left out of a clone stay registered.** `skip_game` removes a game's files from the plan, but the emuMMC that is copied
+    (A and B) still lists it, so the new card would show it in the home menu without its data. Proposal: the build step unregisters
+    the skipped games in the copy with the uninstall machinery (a delta on the new card); the alternative is to require removing
+    them on the source first. Decision needed.
+14. **The part size of a file-based emuMMC is assumed.** The plan writes the NAND in parts of 0xFFFF0000 bytes (the largest multiple
+    of 64 KiB below the FAT32 limit) unless the source is itself file-based, in which case it counts the source's parts. The size
+    Hekate itself writes, the exact marker file and whether `emummc.ini` needs `sector=0x0` for a file-based emuMMC on a card that
+    was cloned are to be confirmed against Hekate or in a lab; only the number of parts is affected, not the total.
+15. **Saves per game are not decoded.** The emuMMC's save files are sized (count and bytes) from the USER partition, but which
+    game each belongs to needs the save data index, which the code does not read yet. The screen shows the total.
+16. **The partition-based GPP size is derived.** For a partition-based source the plan takes the NAND data as the partition minus
+    24 MiB (16 MiB head, BOOT0, BOOT1), the layout `docs/FORMATS.md` describes; layout B uses it to size the files. Check it on a
+    real card (the ignored test `real_card_category_sizes` prints it).
+17. **Reading the emuMMC needs raw access.** Names, system software and games of a partition-based emuMMC are read from the card
+    device, which needs the read rule `helper-install` sets up (see `helper-status`); sizes, categories and the fit never need it.
+    A mounted folder shows no partition at all. The screen should say which numbers are exact and which are missing.
+18. **Hekate's `backup/` is one tile with the saves.** It can hold the console's own NAND backups (including the console-unique
+    PRODINFO) and 30 GB raw dumps. It is in "Saves and backups" because that is what it is, but the screen may want to show it
+    apart and warn before it is left out. Decision for the GUI.
+19. **Destination cluster size.** The plan assumes 64 KiB clusters (what the former preparation script made) and a 3 percent
+    reserve; both are parameters. Many small files cost more with large clusters; the real choice belongs to the writer.

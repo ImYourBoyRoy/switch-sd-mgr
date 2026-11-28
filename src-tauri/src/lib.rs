@@ -2572,6 +2572,7 @@ pub fn run() {
             commands::games::cmd_games_undo_files,
             commands::games::cmd_games_undo,
             commands::games::cmd_games_fix_plan,
+            commands::games::cmd_games_clone_plan,
             commands::games::cmd_games_fix_build,
             commands::games::cmd_games_uninstall_bulk_plan,
             commands::games::cmd_games_uninstall_bulk_build,

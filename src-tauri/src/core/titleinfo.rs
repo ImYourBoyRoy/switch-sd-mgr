@@ -517,6 +517,14 @@ fn read_sd_nca(nintendo: &Path, sd: &sdstorage::SdKeys, content_id: &str) -> Res
 
 /// Metadata for every installed application of an emuMMC (or the one in `only`), read-only.
 pub fn installed_titles_info(opts: &InstalledOptions) -> Result<Vec<TitleInfo>> {
+    installed_inventory_and_info(opts).map(|(_, infos)| infos)
+}
+
+/// Like `installed_titles_info`, and also the inventory (records with their storage and contents) the
+/// infos were built from, so a caller can split sizes by storage without reading the system saves twice.
+pub fn installed_inventory_and_info(
+    opts: &InstalledOptions,
+) -> Result<(Inventory, Vec<TitleInfo>)> {
     let source = nand::SplitImage::open(opts.image)?;
     let mut raw = titles::load_from_system(source, opts.base_offset, opts.keys)?;
     // SD-stored titles are listed in the SD card's own content database (encrypted with the SD seed).
@@ -537,7 +545,8 @@ pub fn installed_titles_info(opts: &InstalledOptions) -> Result<Vec<TitleInfo>> 
             Some((t.rights_id, bytes.to_vec()))
         })
         .collect();
-    infos_from_inventory(&inventory, &tickets, opts)
+    let infos = infos_from_inventory(&inventory, &tickets, opts)?;
+    Ok((inventory, infos))
 }
 
 fn infos_from_inventory(

@@ -8,6 +8,27 @@ that sector, BOOT1 at `+0x2000`, GPP (a GPT) at `+0x4000` (`nand::emummc_gpp_off
 PRODINFO, PRODINFOF, BCPKG2-1..6, SAFE, SYSTEM, USER. SYSTEM and USER are FAT32 under AES-XTS (BIS
 key 2, 0x4000-byte blocks, big-endian tweak). BCPKG2 partitions are not encrypted.
 
+**emuMMC (file-based) layout and how the code tells the two apart** (`core/clonescan.rs`, `core/preflight.rs`, `nand-info`).
+`emuMMC/emummc.ini` has `[emummc]` with `enabled`, `sector`, `path` (the emuMMC's folder, for example `emuMMC/RAW1` or
+`emuMMC/SD00`) and `nintendo_path` (the folder of the console's SD files for that emuMMC, `emuMMC/<name>/Nintendo_<id>`). A
+folder holding the file `raw_based` is **partition-based** (`sector` is the start of the partition plus 0x8000, see above). A folder
+holding a directory `eMMC` is **file-based**: `boot0` and `boot1` (4 MiB each) and `eMMC/00`, `01`, ... the raw NAND (the GPP) in
+numbered parts, which `nand::SplitImage` reads as one image with the GPP at offset 0 (so it reads like a Hekate rawnand dump);
+`sector` is 0. Every part is below the FAT32 file limit (0xFFFFFFFF bytes). Hekate also writes a marker file `file_based` in that
+folder (not read by this code). **Unverified:** the exact part size Hekate writes and whether a clone of a file-based card needs
+anything else; the clone plan counts a file-based source's own parts and, for a card it would make, assumes parts of 0xFFFF0000
+bytes (the largest multiple of 64 KiB below the limit), which changes only the number of parts. Several `emuMMC/*` folders can
+exist; only the one `emummc.ini` points at is active. The clone plan sizes a partition-based emuMMC from the partition itself and
+takes its NAND data as the partition less 24 MiB (16 MiB head, BOOT0, BOOT1), unconfirmed on a real card.
+
+**Space on a FAT32 card (the clone plan's model, `core/cloneplan.rs`).** Each file takes whole clusters; each folder takes the
+clusters its directory entries need (32 bytes per entry plus one per 13 UTF-16 units of a long name, plus `.` and `..`); two FAT
+tables of 4 bytes per cluster and a reserved area are lost; a FAT32 volume needs at least 65525 clusters (the cluster size
+shrinks to keep that); the first 16 MiB hold the partition table and alignment; a partition-based emuMMC partition is a multiple of
+16 MiB; an MBR disk addresses at most 2 TB. A content file over 4 GB on a source that allows it is stored the way the console does
+on FAT32: a folder `<id>.nca` with the archive attribute holding chunks `00`, `01` of at most 0xFFFF0000 bytes. These are planning
+numbers, not measured on a card.
+
 **Boot partitions.** `BCPKG2-1/2` (normal) hold 0x4000 zero bytes then the boot image package's
 `nx/package2`; `BCPKG2-3/4` (safe) the same with the safe package; a real install writes only that
 region. BOOT0 holds the normal `nx/package1` at +0x100000 and +0x140000; BOOT1 the safe-mode one at +0x0

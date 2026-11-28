@@ -1517,6 +1517,45 @@ pub fn with_partition_files<R: Read + Seek, T>(
     f(&FatFiles { fs: &fs })
 }
 
+/// Lists one folder of a BIS-encrypted FAT partition (`USER`, `SYSTEM`) with the size of each entry,
+/// without reading any file: `(name, is_dir, size)`. Read-only; used to size the console's save files.
+pub fn partition_folder_sizes<R: Read + Seek>(
+    source: R,
+    base: u64,
+    keys: &Keys,
+    partition: &str,
+    folder: &str,
+) -> Result<Vec<(String, bool, u64)>> {
+    let mut source = source;
+    let partitions = read_partitions(&mut source, base)?;
+    let part = partitions
+        .iter()
+        .find(|p| p.name == partition)
+        .ok_or_else(|| anyhow!("{partition} partition not found"))?;
+    let len = (part.last_lba + 1 - part.first_lba) * SECTOR;
+    let window = Window::new(source, base + part.first_lba * SECTOR, len);
+    let xts = keys.xts("bis_key_02").or_else(|_| keys.xts("bis_key_03"))?;
+    let fs = fatfs::FileSystem::new(BisXts::new(window, xts, len), fatfs::FsOptions::new())
+        .map_err(|e| anyhow!("{partition} is not a readable FAT volume: {e:?}"))?;
+    let root = fs.root_dir();
+    let dir = if folder.trim_matches('/').is_empty() {
+        root
+    } else {
+        root.open_dir(folder.trim_matches('/'))
+            .map_err(|e| anyhow!("{folder} not found in {partition}: {e:?}"))?
+    };
+    let mut out = Vec::new();
+    for entry in dir.iter() {
+        let entry = entry.map_err(|e| anyhow!("FAT read error: {e:?}"))?;
+        let name = entry.file_name();
+        if name == "." || name == ".." {
+            continue;
+        }
+        out.push((name, entry.is_dir(), entry.len()));
+    }
+    Ok(out)
+}
+
 /// Reads the firmware version out of an unpacked firmware folder (the `*.nca` files Daybreak
 /// installs from, for example `SD/firmware`). Read-only. When the keys are older than the
 /// firmware, the SystemVersion archive cannot be decrypted and `archive_errors` names the key.

@@ -832,6 +832,23 @@ enum Commands {
         )]
         args: Vec<String>,
     },
+    /// Read-only plan of cloning a card to a new SD card: groups what is on the source card (a card by
+    /// label, a folder of its files or a disk image) into plain categories with sizes, shows three
+    /// destination layouts (A: partition-based emuMMC plus FAT32, B: file-based emuMMC on one FAT32
+    /// partition, C: FAT32 files only) and whether the selection fits the destination (a card by label,
+    /// an image file or `--to-size` bytes), with what to leave out when it does not. The same arguments
+    /// and JSON as `games clone-plan` and the MCP tool `clone_plan`; run `games clone-plan --help` for
+    /// every flag. Nothing is written to any card or device; the main card is refused as a destination.
+    #[command(disable_help_flag = true)]
+    ClonePlan {
+        /// The flags of the plan (for example: --source card:SWITCHTEST --to-size 128000000000).
+        #[arg(
+            trailing_var_arg = true,
+            allow_hyphen_values = true,
+            value_name = "FLAGS"
+        )]
+        args: Vec<String>,
+    },
     /// Looks for a newer version of this program and installs it. `--check` only looks (read-only):
     /// it prints the current and the latest version, the release notes and whether this copy can
     /// update itself. Without it the newer version is shown, confirmed (`--yes`, or a typed yes) and
@@ -4667,6 +4684,11 @@ async fn main() {
         Commands::SelfUpdate { check, yes } => {
             std::process::exit(gamescli::self_update(*check, *yes, cli.json))
         }
+        Commands::ClonePlan { args } => {
+            let mut words = vec!["clone-plan".to_string()];
+            words.extend(args.iter().cloned());
+            std::process::exit(gamescli::run(&words, cli.json))
+        }
         _ => {}
     }
     let mut command = match run_workspace_free(command, cli.json) {
@@ -6665,7 +6687,9 @@ async fn main() {
                 exit_code = 1;
             }
         },
-        Commands::Games { .. } | Commands::SelfUpdate { .. } => unreachable!("handled above"),
+        Commands::Games { .. } | Commands::SelfUpdate { .. } | Commands::ClonePlan { .. } => {
+            unreachable!("handled above")
+        }
         Commands::Mcp {
             allow_write,
             allow_root,

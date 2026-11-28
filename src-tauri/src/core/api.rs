@@ -4326,6 +4326,258 @@ fn base64_encode(data: &[u8]) -> String {
     out
 }
 
+// ---------------------------------------------------------------------------------------------
+// Clone to a new SD card: the read-only plan (docs/PRODUCT_DESIGN.md section 9.2)
+
+/// What the person asks `clone_plan` for. The same fields on every face (`games clone-plan` flags, the
+/// MCP tool's arguments and the app's command).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct ClonePlanRequest {
+    /// `card:LABEL` (an attached card, read only), a mounted folder (the FAT32 side only) or a disk image file.
+    pub source: String,
+    /// prod.keys, to name the games inside the emuMMC; found automatically when not given.
+    #[serde(default)]
+    pub keys: Option<String>,
+    /// The categories to keep (ids, or lists of them separated by commas); the defaults when absent.
+    #[serde(default)]
+    pub keep: Option<Vec<String>>,
+    /// Games on the memory card to leave out, by application id.
+    #[serde(default)]
+    pub skip_game: Vec<String>,
+    /// Folders to leave out (paths from the card's root).
+    #[serde(default)]
+    pub skip_folder: Vec<String>,
+    /// `A`, `B` or `C`, or `partition`, `file`, `files-only`.
+    #[serde(default)]
+    pub layout: Option<String>,
+    /// The destination: `card:LABEL` or a disk image file (only its size is used).
+    #[serde(default)]
+    pub to: Option<String>,
+    /// The destination as a plain size in bytes, for planning.
+    #[serde(default)]
+    pub to_size: Option<u64>,
+    /// Free space to keep, as a percent of the card (default 3).
+    #[serde(default)]
+    pub margin_percent: Option<u64>,
+    /// Cluster size of the new FAT32 volume in KiB: 4, 8, 16, 32 or 64 (default 64).
+    #[serde(default)]
+    pub cluster_kib: Option<u64>,
+}
+
+/// The wording of design section 9.2 for a clone that would write the main card.
+fn refuse_main_destination(main_label: &str) -> ApiError {
+    ApiError::refused(format!(
+        "The main card ({main_label}) is never offered as a clone destination. It can be chosen only in an Advanced step that asks for the card's label and size and needs a verified saved copy of that card made in this session."
+    ))
+    .hint("choose another card, an image file, or a size in bytes")
+    .safe("Nothing was read from or written to either card.")
+}
+
+fn refuse_same_card() -> ApiError {
+    ApiError::refused(
+        "The destination is the same card as the source: a clone copies from one card to another.",
+    )
+    .hint("choose a different card as the destination")
+    .safe("Nothing was written; the source is only ever read.")
+}
+
+fn clone_destination(
+    request: &ClonePlanRequest,
+    main_label: &str,
+) -> ApiResult<(super::cloneplan::Destination, Vec<String>, Option<String>)> {
+    use super::cloneplan::{DestKind, Destination};
+    if request.to.is_some() && request.to_size.is_some() {
+        return Err(ApiError::invalid(
+            "give the destination once: either `to` (a card or an image file) or `to_size`",
+        ));
+    }
+    if let Some(size) = request.to_size {
+        if size == 0 {
+            return Err(ApiError::invalid("to_size must be more than zero bytes"));
+        }
+        return Ok((Destination::size(size), Vec::new(), None));
+    }
+    let Some(to) = request
+        .to
+        .as_deref()
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+    else {
+        return Ok((Destination::none(), Vec::new(), None));
+    };
+    if let Some(label) = cards::card_ref(to) {
+        if label.eq_ignore_ascii_case(main_label) {
+            return Err(refuse_main_destination(main_label));
+        }
+        let all = cards::list_cards(main_label)?;
+        let card = all
+            .iter()
+            .find(|c| {
+                c.partitions.iter().any(|p| {
+                    p.label
+                        .as_deref()
+                        .is_some_and(|l| l.eq_ignore_ascii_case(label))
+                })
+            })
+            .ok_or_else(|| {
+                ApiError::new(
+                    ErrorCode::NotFound,
+                    format!("No attached USB card has a partition labelled \"{label}\""),
+                )
+                .hint("only USB or removable cards are listed (see `cards`); an internal disk is never a destination")
+            })?;
+        if card.role == "main_card"
+            || card.partitions.iter().any(|p| {
+                p.label
+                    .as_deref()
+                    .is_some_and(|l| l.eq_ignore_ascii_case(main_label))
+            })
+        {
+            return Err(refuse_main_destination(main_label));
+        }
+        let mounts: Vec<String> = card
+            .partitions
+            .iter()
+            .flat_map(|p| p.mounted_at.iter().cloned())
+            .collect();
+        let dest = Destination {
+            kind: DestKind::Card,
+            label: card
+                .partitions
+                .iter()
+                .filter_map(|p| p.label.clone())
+                .find(|l| l.eq_ignore_ascii_case(label)),
+            path: None,
+            size_bytes: Some(card.size_bytes),
+            model: card.model.clone(),
+            partitions: card
+                .partitions
+                .iter()
+                .map(|p| (p.label.clone(), p.fstype.clone(), p.size_bytes))
+                .collect(),
+        };
+        return Ok((dest, mounts, Some(card.device.clone())));
+    }
+    let path = std::fs::canonicalize(to).map_err(|e| {
+        ApiError::new(
+            if e.kind() == std::io::ErrorKind::NotFound {
+                ErrorCode::NotFound
+            } else {
+                ErrorCode::Io
+            },
+            format!("the destination {to} cannot be opened: {e}"),
+        )
+        .hint("use card:LABEL, an existing image file, or to_size for a plain size")
+    })?;
+    let meta = std::fs::metadata(&path)?;
+    if !meta.is_file() {
+        return Err(ApiError::refused(format!(
+            "{} is not an image file: a destination is a card by label, an image file or a size, never a device or a folder",
+            path.display()
+        ))
+        .safe("Nothing was read from or written to it."));
+    }
+    let dest = Destination {
+        kind: DestKind::Image,
+        label: None,
+        path: Some(path.display().to_string()),
+        size_bytes: Some(meta.len()),
+        model: None,
+        partitions: Vec::new(),
+    };
+    Ok((dest, Vec::new(), None))
+}
+
+/// Read-only plan of cloning a card: what is on the source grouped in plain categories, what is kept,
+/// three destination layouts and whether the selection fits the destination. Reads the source (a card,
+/// a folder or an image) and writes nothing anywhere; the destination is only looked at (a card's
+/// identity and size, an image file's length, or a number). The main card may be the source and is
+/// refused as a destination; the source and the destination must be different. The `plan_hash` in the
+/// result covers the source, the selection, the layout and the destination (it will be the `confirm`
+/// of the later build step).
+pub fn clone_plan(
+    request: &ClonePlanRequest,
+    main_label: &str,
+    progress: &dyn Progress,
+) -> ApiResult<serde_json::Value> {
+    use super::{cloneplan, clonescan};
+    // Everything that can be wrong in the request itself, before anything is read.
+    let layout = match request
+        .layout
+        .as_deref()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+    {
+        Some(text) => Some(cloneplan::Layout::parse(text).ok_or_else(|| {
+            ApiError::invalid(format!(
+                "`{text}` is not a layout: use A, B or C (partition, file, files-only)"
+            ))
+        })?),
+        None => None,
+    };
+    let plan_request = cloneplan::PlanRequest {
+        keep: request.keep.clone(),
+        skip_games: request.skip_game.clone(),
+        skip_folders: request.skip_folder.clone(),
+        layout,
+        margin_percent: request
+            .margin_percent
+            .unwrap_or(cloneplan::DEFAULT_MARGIN_PERCENT),
+        cluster_kib: request
+            .cluster_kib
+            .unwrap_or(cloneplan::DEFAULT_CLUSTER_KIB),
+    };
+    let watch = cloneplan::prepare_skip_folders(&request.skip_folder)?;
+    let (destination, dest_mounts, dest_device) = clone_destination(request, main_label)?;
+    let _guard = OperationGuard::acquire("clone_plan")?;
+    stage(progress, "clone_plan", "open", "opening the source card")?;
+    let opened = clonescan::open_source(&request.source, main_label)?;
+    // The source and the destination must be different things.
+    let same = match destination.kind {
+        cloneplan::DestKind::Card => {
+            let by_device = opened.device.is_some() && opened.device == dest_device;
+            let by_label = opened.kind == clonescan::SourceKind::Card
+                && match (opened.label.as_deref(), destination.label.as_deref()) {
+                    (Some(a), Some(b)) => a.eq_ignore_ascii_case(b),
+                    _ => false,
+                };
+            let by_mount = opened.path.as_ref().is_some_and(|source| {
+                dest_mounts
+                    .iter()
+                    .any(|mount| source.starts_with(std::path::Path::new(mount)))
+            });
+            by_device || by_label || by_mount
+        }
+        cloneplan::DestKind::Image => {
+            let dest = destination.path.as_deref().map(std::path::Path::new);
+            match (opened.path.as_deref(), dest) {
+                (Some(source), Some(dest)) => dest == source || dest.starts_with(source),
+                _ => false,
+            }
+        }
+        _ => false,
+    };
+    if same {
+        return Err(refuse_same_card());
+    }
+    let keys = {
+        let spec = TargetSpec {
+            keys: request.keys.clone(),
+            ..TargetSpec::default()
+        };
+        find_keys(&spec, opened.sd_root.as_deref()).ok()
+    };
+    let options = clonescan::ScanOptions {
+        source: request.source.clone(),
+        main_label: main_label.to_string(),
+        keys,
+        watch,
+    };
+    let scan = clonescan::scan_opened(opened, &options, progress)?;
+    stage(progress, "clone_plan", "plan", "working out what fits")?;
+    cloneplan::build_plan(&scan, &destination, &plan_request)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -5602,5 +5854,126 @@ mod tests {
         .unwrap();
         assert_eq!(json["total_bytes"], 2);
         assert!(json["free_bytes"].is_null());
+    }
+
+    fn clone_card(name: &str) -> PathBuf {
+        let root = std::env::temp_dir().join(format!(
+            "switch-sd-mgr-api-clone-{}-{name}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        for (rel, size) in [
+            ("atmosphere/package3", 3_000_000u64),
+            ("switch/tool/tool.nro", 900_000),
+            ("roms/a.gba", 8_000_000),
+        ] {
+            let path = root.join(rel);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::File::create(path).unwrap().set_len(size).unwrap();
+        }
+        root
+    }
+
+    #[test]
+    fn a_clone_plan_reads_a_folder_and_one_runs_at_a_time() {
+        let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let root = clone_card("plan");
+        let request = ClonePlanRequest {
+            source: root.display().to_string(),
+            to_size: Some(64_000_000_000),
+            layout: Some("files-only".into()),
+            ..Default::default()
+        };
+        let plan = clone_plan(&request, MAIN_CARD_LABEL, &NoProgress).unwrap();
+        assert_eq!(plan["executable"], true, "{:#}", plan["refusals"]);
+        assert_eq!(plan["selection"]["layout"], "C");
+        // Another heavy operation running: the plan waits its turn as an error, never in parallel.
+        let held = OperationGuard::acquire("install_build").unwrap();
+        let busy = clone_plan(&request, MAIN_CARD_LABEL, &NoProgress).unwrap_err();
+        assert_eq!(busy.code, ErrorCode::Busy);
+        drop(held);
+        // The scan saw a stop request.
+        struct Stop;
+        impl Progress for Stop {
+            fn report(&self, _event: &ProgressEvent) {}
+            fn is_cancelled(&self) -> bool {
+                true
+            }
+        }
+        let cancelled = clone_plan(&request, MAIN_CARD_LABEL, &Stop).unwrap_err();
+        assert_eq!(cancelled.code, ErrorCode::Cancelled);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_clone_plan_refuses_the_main_card_the_source_itself_and_contradictory_arguments() {
+        let root = clone_card("refuse");
+        let base = ClonePlanRequest {
+            source: root.display().to_string(),
+            ..Default::default()
+        };
+        // The main card is never a destination, in any letter case, before anything is read.
+        for label in ["card:SWITCH SD", "card:Switch Sd"] {
+            let request = ClonePlanRequest {
+                to: Some(label.into()),
+                ..base.clone()
+            };
+            let error = clone_plan(&request, MAIN_CARD_LABEL, &NoProgress).unwrap_err();
+            assert_eq!(error.code, ErrorCode::Refused);
+            assert!(
+                error
+                    .message
+                    .contains("never offered as a clone destination")
+            );
+        }
+        // A destination image inside the source folder would change the source: refused.
+        let inside = root.join("copy.img");
+        std::fs::write(&inside, vec![0u8; 4096]).unwrap();
+        let request = ClonePlanRequest {
+            to: Some(inside.display().to_string()),
+            ..base.clone()
+        };
+        let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let error = clone_plan(&request, MAIN_CARD_LABEL, &NoProgress).unwrap_err();
+        assert_eq!(error.code, ErrorCode::Refused);
+        assert!(error.message.contains("same card as the source"));
+        // A device is not an image file.
+        if cfg!(unix) {
+            let request = ClonePlanRequest {
+                to: Some("/dev/null".into()),
+                ..base.clone()
+            };
+            assert_eq!(
+                clone_plan(&request, MAIN_CARD_LABEL, &NoProgress)
+                    .unwrap_err()
+                    .code,
+                ErrorCode::Refused
+            );
+        }
+        // Contradictions and nonsense are argument errors.
+        for request in [
+            ClonePlanRequest {
+                to: Some("card:X".into()),
+                to_size: Some(5),
+                ..base.clone()
+            },
+            ClonePlanRequest {
+                to_size: Some(0),
+                ..base.clone()
+            },
+            ClonePlanRequest {
+                layout: Some("Z".into()),
+                ..base.clone()
+            },
+            ClonePlanRequest {
+                source: String::new(),
+                to_size: Some(5),
+                ..base.clone()
+            },
+        ] {
+            let error = clone_plan(&request, MAIN_CARD_LABEL, &NoProgress).unwrap_err();
+            assert_eq!(error.code, ErrorCode::InvalidArgument, "{error:?}");
+        }
+        let _ = std::fs::remove_dir_all(root);
     }
 }

@@ -350,6 +350,84 @@ pub fn all_tools() -> Vec<Tool> {
             write: false,
         },
         Tool {
+            name: "clone_plan",
+            title: "Plan cloning a card to a new SD card",
+            description: "Read-only. Reads a source card (a card by label, a folder of its FAT32 side or a disk image file; the main card may be the source and is only read) and groups what is on it into plain categories with sizes: homebrew and system files, settings, the emuMMC (with its system software, games and saves where the console keys allow), games on the memory card, saves and backups, screenshots and videos, files of the console's own storage, and everything else. Then it shows, for three destination layouts (A: a partition-based emuMMC plus a FAT32 partition, B: one FAT32 partition with a file-based emuMMC in parts below 4 GB, C: FAT32 files only with no emuMMC), what each carries and does not carry and whether the selection fits the destination (a card by label, an image file or `to_size` bytes): needed and free bytes, how much it is over by, why, and what to leave out to make it fit. `keep` chooses categories (the defaults when absent), `skip_game` and `skip_folder` leave single games and folders out; a category that needs another one is refused without it. `executable` is true only when a layout and a destination are chosen, nothing is refused and it fits; the returned `plan_hash` covers the source, the selection, the layout and the destination. Nothing is written to any card or device; a destination that is the main card or the source is refused.",
+            schema: schema(
+                &[
+                    (
+                        "source",
+                        s(
+                            "The card to read: `card:LABEL`, a folder of the card (its FAT32 side only) or a disk image file inside an allowed folder. Device nodes are never accepted.",
+                        ),
+                    ),
+                    (
+                        "keys",
+                        s(
+                            "Path of prod.keys, to name the games inside the emuMMC (optional: found automatically).",
+                        ),
+                    ),
+                    (
+                        "keep",
+                        json!({"type": "array", "items": {"type": "string"},
+                            "description": "Categories to keep: homebrew_system, settings, emummc, games_on_card, saves_backups, captures, sysnand_sd_content, other, or all (each entry may hold several, separated by commas). Absent means the defaults; homebrew_system is always kept."}),
+                    ),
+                    (
+                        "skip_game",
+                        json!({"type": "array", "items": {"type": "string"},
+                            "description": "Games stored on the memory card to leave out, by application id (16 hex digits). A game inside the emuMMC's own storage cannot be left out."}),
+                    ),
+                    (
+                        "skip_folder",
+                        json!({"type": "array", "items": {"type": "string"},
+                            "description": "Folders of the card to leave out, as paths from its root (for example roms/gba)."}),
+                    ),
+                    (
+                        "layout",
+                        e(
+                            &[
+                                "A",
+                                "B",
+                                "C",
+                                "a",
+                                "b",
+                                "c",
+                                "partition",
+                                "file",
+                                "files-only",
+                            ],
+                            "The destination layout: A (partition), B (file) or C (files-only), by letter or name. Without it the plan shows all three and is not executable.",
+                        ),
+                    ),
+                    (
+                        "to",
+                        s(
+                            "The destination: `card:LABEL` of an attached card or an existing image file inside an allowed folder (only its identity and size are read). The main card is refused.",
+                        ),
+                    ),
+                    (
+                        "to_size",
+                        n("The destination as a plain size in bytes, to plan without a card."),
+                    ),
+                    (
+                        "margin_percent",
+                        n(
+                            "Free space kept on the new card, as a percent of its size (0 to 50, default 3).",
+                        ),
+                    ),
+                    (
+                        "cluster_kib",
+                        n(
+                            "Cluster size of the new FAT32 volume in KiB: 4, 8, 16, 32 or 64 (default 64).",
+                        ),
+                    ),
+                ],
+                &["source"],
+                false,
+            ),
+            write: false,
+        },
+        Tool {
             name: "uninstall_bulk_plan",
             title: "Plan removing several games",
             description: "Read-only. One plan for removing many titles at once: `items` is a list of `{ title_id, cascade }`. Returns one `plan_hash`, each item's plan with the game's name, sizes, whether it has an update or add-ons, what it frees and whether it is exported first (`export_first` with `export_dir` plans an NSP export of every game before anything is removed), overlapping items (`covered_by`), per-title refusals and totals. The plan is `executable` only when every item can be removed.",
@@ -1215,6 +1293,44 @@ impl McpServer {
         api::resolve_target(&self.target_spec(args)?, &self.options.main_label)
     }
 
+    /// The arguments of `clone_plan`: a card is named `card:LABEL`, every path must be inside an allowed folder.
+    fn clone_request(&self, args: &Value) -> ApiResult<api::ClonePlanRequest> {
+        let checked = |text: &str| -> ApiResult<String> {
+            if text.is_empty() || text.starts_with("card:") {
+                Ok(text.to_string())
+            } else {
+                Ok(self.check_path(text)?.display().to_string())
+            }
+        };
+        let list = |key: &str| -> Option<Vec<String>> {
+            args[key].as_array().map(|items| {
+                items
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_string)
+                    .collect()
+            })
+        };
+        Ok(api::ClonePlanRequest {
+            source: checked(args["source"].as_str().unwrap_or(""))?,
+            keys: match args["keys"].as_str() {
+                Some(k) => Some(self.check_path(k)?.display().to_string()),
+                None => self.options.default_keys.clone(),
+            },
+            keep: list("keep"),
+            skip_game: list("skip_game").unwrap_or_default(),
+            skip_folder: list("skip_folder").unwrap_or_default(),
+            layout: args["layout"].as_str().map(str::to_string),
+            to: match args["to"].as_str() {
+                Some(t) => Some(checked(t)?),
+                None => None,
+            },
+            to_size: args["to_size"].as_u64(),
+            margin_percent: args["margin_percent"].as_u64(),
+            cluster_kib: args["cluster_kib"].as_u64(),
+        })
+    }
+
     fn keys_path(&self, args: &Value) -> ApiResult<PathBuf> {
         match args["keys"].as_str() {
             Some(k) => self.check_path(k),
@@ -1687,6 +1803,23 @@ impl McpServer {
                     text,
                     data: json!({ "undo_files": to_data(&files)? }),
                 })
+            }
+            "clone_plan" => {
+                let request = self.clone_request(args)?;
+                let view = api::clone_plan(&request, &self.options.main_label, progress)?;
+                let text = format!(
+                    "clone plan: {} (plan_hash {})",
+                    if view["executable"] == json!(true) {
+                        "ready".to_string()
+                    } else {
+                        format!(
+                            "not executable, {} reason(s)",
+                            view["refusals"].as_array().map_or(0, Vec::len)
+                        )
+                    },
+                    view["plan_hash"].as_str().unwrap_or("")
+                );
+                Ok(ToolOutput { text, data: view })
             }
             "fix_plan" => {
                 let view = api::fix_plan(&self.target(args)?, progress)?;
@@ -2220,6 +2353,7 @@ mod tests {
             "title_detail",
             "helper_status",
             "fix_plan",
+            "clone_plan",
             "uninstall_bulk_plan",
         ] {
             assert!(names.contains(&read), "{read} is missing");
@@ -2729,6 +2863,7 @@ mod tests {
         ("card_health", "cmd_games_card_health"),
         ("fix_plan", "cmd_games_fix_plan"),
         ("fix_build", "cmd_games_fix_build"),
+        ("clone_plan", "cmd_games_clone_plan"),
         ("firmware_status", "cmd_games_firmware_status"),
         ("firmware_plan", "cmd_games_firmware_plan"),
         ("delta_info", "cmd_games_delta_info"),

@@ -207,6 +207,90 @@ to apply" unless the caller asks to apply.
 | `cmd_queue_clear` | `all?: bool` | number of items removed (finished ones, or everything) |
 | `cmd_queue_run` | `dry_run?, apply?, confirmed?` | `{ dry_run, batches[{ items, outcome, summary }], waiting_for_apply[{ item_ids, delta, delta_id }], failed[], cancelled, finished }`. `apply: true` writes prepared deltas to the card and **needs `confirmed: true`** (the person said yes), else `confirmation_required`. Progress arrives as `games://progress`. |
 
+### Clone to a new SD card (read-only plan)
+
+| Command | Arguments | Result |
+| --- | --- | --- |
+| `cmd_games_clone_plan` | `request: ClonePlanRequest` | the plan below. Read-only: nothing is written to any card or device; the main card may be the **source** and is refused as a **destination**. Progress arrives as `games://progress` (`done` = files read so far). The app finds the keys itself. |
+
+`ClonePlanRequest` (the same fields everywhere; the command line flags and the MCP arguments are the field names with dashes or
+underscores): `{ source, keys?, keep?, skip_game?, skip_folder?, layout?, to?, to_size?, margin_percent?, cluster_kib? }`.
+`source` is `card:LABEL`, a mounted folder (the FAT32 side only) or a disk image file; `keep` is a list of category ids (an
+entry may hold several separated by commas; `all` means every category the layout can carry; absent means the defaults);
+`skip_game` application ids of games stored on the memory card; `skip_folder` paths from the card's root; `layout` is `A`, `B`
+or `C` (or `partition`, `file`, `files-only`); `to` is `card:LABEL` or an image file (only identity and size are read),
+`to_size` a number of bytes (not with `to`); `margin_percent` (default 3, 0 to 50) is the free space kept; `cluster_kib` (default
+64) one of 4, 8, 16, 32, 64. Command line: `switch-sd-mgr clone-plan --source card:SWITCHTEST --to-size 128000000000 --layout A
+--keep emummc,settings --skip-folder roms` (also `games clone-plan`, same flags and JSON); exit code 1 when a destination and a
+layout were given and the plan cannot be carried out, 0 for a plan or a look at a card without a destination, 2 for wrong arguments.
+
+```json
+{
+  "version": 1,
+  "source": { "kind": "card|folder|image", "label": "SWITCH SD"|null, "path": null, "model": null, "size_bytes": 0|null,
+              "is_main_card": false, "has_emummc": true,
+              "emummc": { "kind": "partition|file|unknown", "enabled": true, "folder": "emuMMC/RAW1",
+                          "raw_partition_bytes": 0|null, "system_software": "23.5.0"|null } | null,
+              "used_bytes": 0, "files": 0, "folders": 0, "unreadable_folders": 0, "scan_ms": 0, "folders_truncated": false },
+  "destination": { "kind": "none|card|size|image", "label": null, "path": null, "model": null, "size_bytes": 0|null,
+                   "is_main_card": false, "existing_partitions": [{ "label": null, "fstype": null, "size_bytes": 0 }],
+                   "note": "Everything on this card would be erased."|null },
+  "layouts": [{
+    "id": "A|B|C", "name": "partition|file|files-only", "label": "…", "plain_summary": "…",
+    "available": true, "unavailable_reason": null, "recommended": false,
+    "carries": ["…"], "does_not_carry": ["…"],
+    "fit": { "needed_bytes": 0, "free_bytes": 0|null, "over_by_bytes": 0|null, "fits": true|false|null, "reason": null|"Too much space needed: … over by 4.3 GB …",
+             "minimum_needed_bytes": 0,
+             "breakdown": { "data_bytes": 0, "slack_bytes": 0, "directory_bytes": 0, "emummc_partition_bytes": 0, "emummc_file_bytes": 0,
+                            "filesystem_tables_bytes": 0|null, "partition_overhead_bytes": 16777216, "reserved_margin_bytes": 0|null,
+                            "capacity_bytes": 0|null, "cluster_bytes": 65536, "by_category": { "settings": 0 } } },
+    "warnings": ["…"], "deselect_to_fit": [ same items as below, for this layout ]
+  }],
+  "categories": [{
+    "id": "homebrew_system|settings|emummc|games_on_card|saves_backups|captures|sysnand_sd_content|other",
+    "label": "…", "explanation": "…", "bytes": 0, "count": 0|null, "files": 0, "allocated_bytes": 0, "size_known": true, "present": true,
+    "selectable": true, "selected_by_default": true, "selected": true, "selected_bytes": 0, "skipped_bytes": 0,
+    "requires": ["emummc"], "carried_by": ["A","B"], "unavailable_reason": null,
+    "items": [{ "id": "folder:roms", "kind": "folder|game|emummc_game|files", "label": "roms", "path": "roms", "bytes": 0, "count": 0,
+                "selectable": true, "skipped": false, "children": [{ "path": "roms/gba", "bytes": 0, "count": 0, "skipped": false }] }],
+    "more": { "count": 0, "bytes": 0 },
+    "details": { }
+  }],
+  "selection": { "layout": "A"|null, "layout_name": null, "viewed_layout": "A", "keep": ["settings"], "keep_requested": ["settings"]|null,
+                 "explicit_keep": false, "skip_games": [], "skip_folders": [], "margin_percent": 3, "cluster_kib": 64 },
+  "deselect_to_fit": [{ "kind": "category|game|folder", "id": "other", "label": "Everything else", "category": "other", "frees_bytes": 0 }],
+  "executable": false,
+  "refusals": [{ "code": "does_not_fit", "message": "…" }],
+  "warnings": ["…"], "notes": ["…"],
+  "plan_hash": "16 hex digits"
+}
+```
+
+How to read it. `categories` are always all eight, in screen order; `bytes` of `emummc` is the raw partition size (a folder
+source cannot know it: `size_known` is false). `count` is games where they are listed, files otherwise (`null` for the emuMMC
+without the keys). `items` are the biggest folders of the category (`children` one level down), `game` items (games on the memory
+card, `selectable`, with `details.has_update`, `dlc_count`), `emummc_game` items (games on console storage, **never**
+selectable) or loose files; `more` totals what is not listed. `details` is per category: `homebrew_system`
+`{ apps, overlays, sysmodules, game_mods, required_to_start }`; `emummc` `{ kind, folder, enabled, size_known, raw_partition_bytes,
+gpp_bytes, nand_parts, system_software, games_listed, games_on_console_storage, games_bytes, saves: { files, bytes,
+per_game_decodable: false, note }, other_emummc_folders, inseparable }`; `games_on_card` `{ games_listed, folder, content_files, note }`.
+`selected`, `selected_bytes` and `keep` describe the layout being viewed (`selection.viewed_layout`: the chosen layout, else the
+recommended one). Every layout's `fit` uses the same selection, filtered by what that layout can carry, so a screen can show the
+three side by side; a layout with `available: false` (no emuMMC on the source for A and B) has no meaning for this card.
+
+`executable` is true only when `selection.layout` and a destination are set, `refusals` is empty and `fit.fits` is true for that
+layout: the Clone button is disabled otherwise, and when a refusal has code `does_not_fit` the screen shows the over-space signal
+from `layouts[].fit.over_by_bytes` and `reason`, plus `deselect_to_fit`. Refusal codes: `no_layout`, `no_destination`,
+`layout_unavailable`, `layout_needs_emummc`, `layout_cannot_carry`, `requires_missing`, `item_not_selectable`, `unknown_game`,
+`keys_needed_for_games`, `emummc_size_unknown`, `file_too_big_for_fat32`, `does_not_fit`. Errors (the usual
+`{ code, message, hint }`): `refused` for a destination that is the main card (the section 9.2 wording) or the same card as the
+source or not an image file; `not_found` for a card or file that is not there; `invalid_argument` for an unknown category, layout,
+game id or contradictory arguments; `busy`; `cancelled`. The plan is `fit.fits: null` until a destination is given.
+
+The `plan_hash` covers the source's sizes, the selection (categories, skipped games and folders, margin, cluster size), the
+layout and the destination, and is the same for the same inputs whatever order or spelling they come in; it will be the `confirm`
+of the later build step (not built).
+
 ### Card health and firmware
 
 | Command | Arguments | Result |
@@ -222,7 +306,7 @@ to apply" unless the caller asks to apply.
 Read-only (always): `cards`, `helper_status`, `keys_status`, `installed_titles` (`metadata: false` skips names
 and icons), `title_detail`, `install_plan`, `uninstall_plan`, `uninstall_bulk_plan`, `move_plan`,
 `move_repair_plan`, `library_config`, `library_scan`, `library_plan` (takes `pin`), `package_inspect`, `delta_info`,
-`delta_verify`, `sd_ls`, `card_health`, `fix_plan`, `firmware_status`, `firmware_plan`, `undo_files`, `queue_list`,
+`delta_verify`, `sd_ls`, `card_health`, `fix_plan`, `clone_plan`, `firmware_status`, `firmware_plan`, `undo_files`, `queue_list`,
 `app_update_check`. With `--allow-write`: `install_build`, `uninstall_build`, `uninstall_bulk_build`, `uninstall_finish`,
 `fix_build`, `move_build`, `move_repair_build`, `move_finish`, `apply_delta` (also used to undo), `export_nsp`, and the
 tools that change only the app's own files: `library_set_config`, `queue_add_install`, `queue_add_uninstall`,
@@ -280,6 +364,7 @@ tree). `games <command>` is the tool name with dashes.
 | `move_plan` / `move_build` / `move_finish` | `cmd_games_move_plan` / `cmd_games_move_build` / `cmd_games_move_finish` | build: delta + card files; finish: card files |
 | `move_repair_plan` / `move_repair_build` (then `move_finish`) | `cmd_games_move_repair_plan` / `cmd_games_move_repair_build` | build: delta + card files |
 | `card_health`, `fix_plan` / `fix_build` | `cmd_games_card_health`, `cmd_games_fix_plan` / `cmd_games_fix_build` | build: delta |
+| `clone_plan` | `cmd_games_clone_plan` | no (reads the source card, writes nothing) |
 | `firmware_status`, `firmware_plan` | `cmd_games_firmware_status`, `cmd_games_firmware_plan` | no |
 | `delta_info`, `delta_verify`, `undo_files` | `cmd_games_delta_info`, `cmd_games_delta_verify`, `cmd_games_undo_files` | no |
 | `apply_delta` (also undoes) | `cmd_games_delta_apply`, `cmd_games_undo` | the card (helper) |
@@ -287,6 +372,8 @@ tree). `games <command>` is the tool name with dashes.
 | `queue_list` | `cmd_queue_list` | no |
 | `queue_add_install`, `queue_add_uninstall`, `queue_add_move`, `queue_clear`, `queue_run` | `cmd_queue_add_install`, `cmd_queue_add_uninstall`, `cmd_queue_add_move`, `cmd_queue_clear`, `cmd_queue_run` | queue file; `queue_run --apply` the card |
 | `app_update_check` / `app_update_apply` | `cmd_app_update_check` / `cmd_app_update_apply` | apply: the program file |
+
+`clone-plan` is also a top-level command (an alias of `games clone-plan`: same flags, same JSON).
 
 Only one face has: `cmd_games_icon` (artwork as a data URL for a screen), `cmd_games_operation` and `cmd_games_cancel`
 (stopping a running call: an MCP client cancels the request, the command line is stopped with Ctrl-C), and the older flat
