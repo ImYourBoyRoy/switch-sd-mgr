@@ -45,19 +45,26 @@ describe("folders", () => {
     expect(screen.getAllByRole("button", { name: t("library.look") }).length).toBeGreaterThan(0);
   });
 
-  it("says each folder's state in words and what it holds, and shows no path (only a tooltip)", async () => {
+  it("is one compact strip of chips with each folder's games or state in words, and no path (only a tooltip); Manage folders shows the rows", async () => {
     render(
       <Providers api={mock({ libraryGames: 30 })}>
         <GameLibraryView openAdd={() => undefined} />
       </Providers>,
     );
     expect(await screen.findByText("Games on my server")).toBeTruthy();
-    expect(screen.getAllByText(t("library.folder.state.ready")).length).toBe(2);
+    await waitFor(() => expect(document.querySelectorAll(".folder-chip").length).toBe(3));
     expect(screen.getByText(t("library.folder.state.unreachable"))).toBeTruthy();
+    expect(screen.queryByText(t("library.folders.purpose.firmware"))).toBeNull();
+    expect(document.querySelector(".folder-chip")?.getAttribute("title")).toBe("/mnt/server/Games/Switch");
+    expect(document.body.textContent).not.toContain("/mnt/server");
+    fireEvent.click(screen.getByRole("button", { name: t("library.folders.manage") }));
+    expect(screen.getAllByText(t("library.folder.state.ready")).length).toBe(2);
     expect(screen.getByText(t("library.folders.purpose.firmware"))).toBeTruthy();
     expect(screen.getAllByText(/\d+ games, .* updates, .* extras/, { selector: ".folder-meta" }).length).toBe(2);
     expect(document.body.textContent).not.toContain("/mnt/server");
-    expect(screen.getByText("Games on my server").getAttribute("title")).toBe("/mnt/server/Games/Switch");
+    expect(screen.getByText("Games on my server", { selector: ".folder-name" }).getAttribute("title")).toBe("/mnt/server/Games/Switch");
+    fireEvent.click(screen.getByRole("button", { name: t("library.folders.done") }));
+    expect(document.querySelectorAll(".folder-chip").length).toBe(3);
   });
 
   it("removes a folder from the list after saying the files are not deleted, and pauses and resumes one", async () => {
@@ -66,6 +73,7 @@ describe("folders", () => {
         <GameLibraryView openAdd={() => undefined} />
       </Providers>,
     );
+    fireEvent.click(await screen.findByRole("button", { name: t("library.folders.manage") }));
     fireEvent.click(await screen.findByRole("button", { name: t("library.folder.menu", { name: "Old downloads" }) }));
     fireEvent.click(screen.getByRole("button", { name: t("library.folder.pause") }));
     expect(await screen.findByText(t("library.folder.state.paused"))).toBeTruthy();
@@ -91,7 +99,7 @@ describe("the list", () => {
     expect(await screen.findByText(t("library.nothing.title"))).toBeTruthy();
     fireEvent.click(screen.getAllByRole("button", { name: t("library.look") })[0]);
     await waitFor(() => expect(items().length).toBeGreaterThan(5));
-    expect(await screen.findByText(/^\d+ games$/, { selector: ".toolbar-meta span" })).toBeTruthy();
+    expect(await screen.findByText(/^\d+ games in your folders$/)).toBeTruthy();
     const row = items()[0] as HTMLElement;
     expect(row.querySelector(".kit-art")).not.toBeNull();
     expect(row.querySelector(".lib-name")?.textContent).toBeTruthy();
@@ -111,7 +119,7 @@ describe("the list", () => {
       </Providers>,
     );
     await waitFor(() => expect(items().length).toBeGreaterThan(5), { timeout: 5000 });
-    expect(await screen.findByText(t("library.count", { count: 2000 }))).toBeTruthy();
+    expect(await screen.findByText(t("library.subtitle.count", { count: 2000 }))).toBeTruthy();
     expect(items().length).toBeLessThan(60);
     // Letters head the groups.
     expect(document.querySelectorAll(".lib-group h3").length).toBeGreaterThan(0);
@@ -172,7 +180,9 @@ describe("the detail drawer and adding", () => {
     // A game the card does not hold yet, so it can be added.
     fireEvent.click(screen.getByRole("button", { name: new RegExp(t("library.filter.button")) }));
     fireEvent.click(await screen.findByRole("checkbox", { name: new RegExp(t("library.filter.not_on_card")) }));
-    fireEvent.click(await screen.findAllByRole("button", { name: /^Open / }).then((all) => all[0]));
+    await screen.findByText(/^\d+ of \d+ games$/, { selector: ".lib-count" });
+    await waitFor(() => expect(screen.getAllByRole("button", { name: /^Open / }).length).toBeGreaterThan(0));
+    fireEvent.click(screen.getAllByRole("button", { name: /^Open / })[0]);
     const drawer = await screen.findByRole("dialog");
     expect(await within(drawer).findByText(t("library.parts.title"))).toBeTruthy();
     expect(within(drawer).getByText(t("library.drawer.missing"))).toBeTruthy();
@@ -222,7 +232,7 @@ describe("Add games: one row per game", () => {
     // Each game appears once, with its tag in words.
     expect(screen.getAllByText(t("library.tag.new_to_card")).length).toBeGreaterThan(0);
     // What cannot be added is listed under its own chip with the reason, and cannot be ticked.
-    fireEvent.click(screen.getByRole("button", { name: new RegExp(t("library.filter.cant_add")) }));
+    fireEvent.click(screen.getByRole("button", { name: new RegExp(t("add.chip.cant_add")) }));
     await waitFor(() => expect(items().length).toBe(2));
     expect(screen.getAllByText(t("library.cant.damaged")).length).toBeGreaterThan(0);
     expect(screen.getAllByText(t("library.cant.no_game")).length).toBeGreaterThan(0);

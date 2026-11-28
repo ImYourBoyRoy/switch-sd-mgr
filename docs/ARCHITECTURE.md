@@ -404,7 +404,9 @@ external tool is required to use any feature; shell scripts exist only for build
 | `src/styles/dialogs.css` | Dialogs, the side panel, toasts, three-part errors and the undo bar: the only things that float. |
 | `src/styles/flows.css` | Flows: footer bar, stepper, plan review, space check and space map. |
 | `src/styles/library-panels.css` | My Games continued: filter menu, bulk bar, detail panel and the narrow-list rules. |
-| `src/styles/library-screen.css` | The Game library screen and the per-game Add games list: folders, the windowed rows, group headers, the sticky bar, the narrow rules and the parts drawer. |
+| `src/styles/library-add.css` | Add games, Choose: the per-game list, one toolbar row with compact chips, a slim summary and the running total pinned above Back and Next; the sticky library toolbar; the parts-drawer and phone rules. |
+| `src/styles/library-folders.css` | The game folders of the Game library: the compact strip (a chip per folder, Manage folders) and the managed rows with their menu. |
+| `src/styles/library-screen.css` | The Game library screen and the per-game Add games list: the list filling the page, the sticky toolbar, the windowed rows, group headers, the sticky bar, the narrow rules, the parts drawer and the Add games bar pinned above Back and Next. |
 | `src/styles/library.css` | My Games: art tile, list rows, picture tiles, status marks. |
 | `src/styles/loader-gallery.css` | The hidden loader gallery page: a reading column with every loading scene in a grid. |
 | `src/styles/loader-motion.css` | The moving version of the loading scenes: every animation, only inside `prefers-reduced-motion: no-preference` and only for `data-motion="alive"`, transform and opacity only. |

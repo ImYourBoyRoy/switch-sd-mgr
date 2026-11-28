@@ -111,6 +111,8 @@ export function AddGamesView({ openGames, openLibrary, preselected }: AddGamesPr
     [],
   );
 
+  // Why Next is off, in words (null when it can go on).
+  const nextBlocked: string | null = items.length === 0 ? t("add.pick.disabled.none") : space !== null && !space.fits ? t("add.pick.disabled.over") : selection !== null && selection.games.length === 0 ? t("add.pick.disabled.refused") : null;
   const gameFolders = (folders.data?.folders ?? []).filter((f) => f.purpose === "games");
   const hasLibrary = (folders.data?.packages ?? 0) > 0;
   const look = useCallback(async () => {
@@ -211,33 +213,41 @@ export function AddGamesView({ openGames, openLibrary, preselected }: AddGamesPr
         {step === "pick" && card ? (
           <>
             <h2>{t("add.pick.title")}</h2>
-            <p>{t("add.pick.body")}</p>
             <AddPicker cardId={card.id} cardLabel={card.label} choices={choices} onChoices={setChoices} initialIds={preselected} version={version} />
-            <fieldset className="where-fieldset">
-              <legend>{t("add.pick.where")}</legend>
-              <label>
-                <input type="radio" name="storage" checked={storage === "card"} onChange={() => setStorage("card")} /> {t("add.pick.whereCard")}
-              </label>
-              <label>
-                <input type="radio" name="storage" checked={storage === "console"} onChange={() => setStorage("console")} /> {t("add.pick.whereConsole")}
-              </label>
-            </fieldset>
-            <p aria-live="polite" className="add-total">
-              {items.length === 0 ? t("add.pick.none") : totalLine(items.length, selection?.sizeBytes ?? 0, space)}
-            </p>
-            {selection && selection.refused.length > 0 ? (
-              <p className="drawer-note">
-                {selection.refused.map((r) => r.label).join(", ")}: {t("library.cant.damaged")}
-              </p>
-            ) : null}
-            {space ? <SpaceCheckBar check={space} onDeselect={(ids) => setChoices((current) => dropKeys(current, ids))} /> : null}
-            <div className="wizard-footer">
-              <button type="button" className="btn-secondary" onClick={() => setStep("where")}>
-                {t("common.back")}
-              </button>
-              <button type="button" className="btn-primary" onClick={() => void check()} disabled={items.length === 0 || (space !== null && !space.fits) || (selection !== null && selection.games.length === 0)}>
-                {t("common.next")}
-              </button>
+            <div className="wizard-footer add-footer">
+              <div className="add-bar">
+                <p aria-live="polite" className="add-total">
+                  {items.length === 0 ? t("add.pick.none") : totalLine(items.length, selection?.sizeBytes ?? 0, space)}
+                </p>
+                <fieldset className="where-fieldset where-inline">
+                  <legend>{t("add.pick.where")}</legend>
+                  <label>
+                    <input type="radio" name="storage" checked={storage === "card"} onChange={() => setStorage("card")} /> {t("add.pick.whereCard")}
+                  </label>
+                  <label>
+                    <input type="radio" name="storage" checked={storage === "console"} onChange={() => setStorage("console")} /> {t("add.pick.whereConsole")}
+                  </label>
+                </fieldset>
+                {selection && selection.refused.length > 0 ? (
+                  <p className="drawer-note">
+                    {selection.refused.map((r) => r.label).join(", ")}: {t("library.cant.damaged")}
+                  </p>
+                ) : null}
+                {space ? <SpaceCheckBar check={space} onDeselect={(ids) => setChoices((current) => dropKeys(current, ids))} /> : null}
+              </div>
+              <div className="add-actions">
+                <button type="button" className="btn-secondary" onClick={() => setStep("where")}>
+                  {t("common.back")}
+                </button>
+                {nextBlocked ? (
+                  <span className="add-why" id="add-why">
+                    {nextBlocked}
+                  </span>
+                ) : null}
+                <button type="button" className="btn-primary" onClick={() => void check()} disabled={nextBlocked !== null} aria-describedby={nextBlocked ? "add-why" : undefined}>
+                  {t("common.next")}
+                </button>
+              </div>
             </div>
           </>
         ) : null}

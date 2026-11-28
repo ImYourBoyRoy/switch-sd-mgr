@@ -187,8 +187,8 @@ export function shouldUseMock(): boolean {
 export function createDefaultApi(): GamesApi {
   // In the browser preview the mock paces its scans so the loading scenes can be seen (tests build their own, unpaced mock).
   const search = typeof window === "undefined" ? "" : (window.location?.search ?? "");
-  // `?mock=1&library=empty` starts the preview with no game folders at all (the centred "Add a folder" state).
-  return shouldUseMock() ? createMockApi({ paced: true, libraryEmpty: /[?&]library=empty\b/.test(search) }) : createRealApi();
+  // `?mock=1&library=empty` starts the preview with no game folders at all (the centred "Add a folder" state); `&library=scanned` starts with the library already looked through.
+  return shouldUseMock() ? createMockApi({ paced: true, libraryEmpty: /[?&]library=empty\b/.test(search), libraryScanned: /[?&]library=scanned\b/.test(search) ? true : undefined }) : createRealApi();
 }
 
 export function GamesApiProvider({ api, children }: { api?: GamesApi; children: ReactNode }) {

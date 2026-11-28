@@ -30,22 +30,16 @@ const PALETTES: Array<[string, string]> = [
   ["#577590", "#90be6d"],
 ];
 
-/** A friendly generated cover: gradient, soft shapes and the title's initials. */
+/** A friendly generated cover: gradient and soft shapes, never letters (a game with no real picture gets the neutral tile, never initials). */
 export function artwork(name: string, seed: number): string {
   const [a, b] = PALETTES[seed % PALETTES.length];
-  const initials = name
-    .split(/\s+/)
-    .filter(Boolean)
-    .slice(0, 2)
-    .map((w) => w[0]?.toUpperCase() ?? "")
-    .join("");
+  void name;
   const svg =
     `<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 256 256'>` +
     `<defs><linearGradient id='g' x1='0' y1='0' x2='1' y2='1'><stop offset='0' stop-color='${a}'/><stop offset='1' stop-color='${b}'/></linearGradient></defs>` +
     `<rect width='256' height='256' rx='36' fill='url(#g)'/>` +
     `<circle cx='${60 + (seed % 5) * 30}' cy='70' r='64' fill='white' fill-opacity='.14'/>` +
     `<circle cx='210' cy='${190 - (seed % 4) * 12}' r='80' fill='black' fill-opacity='.10'/>` +
-    `<text x='128' y='152' font-family='Inter,Arial,sans-serif' font-size='96' font-weight='800' text-anchor='middle' fill='white'>${initials}</text>` +
     `</svg>`;
   return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
 }

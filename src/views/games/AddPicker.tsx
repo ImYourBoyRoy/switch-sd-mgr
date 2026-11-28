@@ -96,23 +96,14 @@ export function AddPicker({ cardId, cardLabel, choices, onChoices, initialIds, v
   };
   const counts = list?.counts;
   const chips: Chip[] = ["ready", ...ADD_FILTERS.filter((id) => id !== "ready"), "all"];
-  const chipLabel = (id: Chip) => (id === "all" ? t("library.filter.all") : t(`library.filter.${id}` as StringKey));
+  const chipLabel = (id: Chip) => t(`add.chip.${id}` as StringKey);
   const rows = list?.rows ?? [];
   const manyReady = (counts?.ready ?? 0) > AUTO_TICK_LIMIT && choices.size === 0;
   return (
     <div className="add-picker">
-      <div className="button-row">
-        <button type="button" className="btn-ghost" onClick={() => void chooseEverything()}>
-          {t("add.pick.selectAll")}
-        </button>
-        <button type="button" className="btn-ghost" onClick={() => onChoices(new Map())}>
-          {t("add.pick.clear")}
-        </button>
-      </div>
-      {manyReady ? <p className="drawer-note">{t("add.pick.many", { count: counts?.ready ?? 0 })}</p> : null}
-      <div className="toolbar lib-toolbar">
+      <div className="toolbar lib-toolbar add-toolbar">
         <SearchBox value={query} onChange={setQuery} placeholder={t("library.search")} />
-        <div className="seg" role="group" aria-label={t("library.filter.button")}>
+        <div className="seg seg-compact" role="group" aria-label={t("library.filter.button")}>
           {chips.map((id) => {
             const count = id === "all" ? counts?.all : counts?.[id];
             return (
@@ -124,14 +115,25 @@ export function AddPicker({ cardId, cardLabel, choices, onChoices, initialIds, v
           })}
         </div>
       </div>
+      <div className="add-summary">
+        <span className="add-summary-count" aria-live="polite">
+          {list ? t("add.pick.summary", { shown: list.matched, total: list.total }) : ""}
+        </span>
+        {manyReady ? <span className="add-summary-note">{t("add.pick.many", { count: counts?.ready ?? 0 })}</span> : null}
+        <span className="add-summary-actions">
+          <button type="button" className="btn-ghost" onClick={() => void chooseEverything()}>
+            {t("add.pick.selectAll")}
+          </button>
+          <button type="button" className="btn-ghost" onClick={() => onChoices(new Map())}>
+            {t("add.pick.clear")}
+          </button>
+        </span>
+      </div>
       {error ? <ErrorPanel error={error} onRetry={() => setError(null)} /> : null}
       {!list && !error ? <SkeletonRows kind="found" count={5} /> : null}
       {list && rows.length === 0 ? <EmptyState title={t("add.pick.empty.title")} body={t(query ? "games.noMatch.body" : "add.pick.empty.body")} /> : null}
       {list && rows.length > 0 ? (
         <>
-          <p className="toolbar-meta" aria-live="polite">
-            {t("add.pick.counts", { shown: list.matched, total: list.total })}
-          </p>
           <LibraryListView list={list} group="none" mode="add" cardLabel={cardLabel} selectable selectedIds={new Set(choices.keys())} isDisabled={(g) => !isAddable(g)} onOpen={openParts} onToggle={toggle} onParts={openParts} label={t("add.pick.title")} />
         </>
       ) : null}

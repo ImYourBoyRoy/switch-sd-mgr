@@ -91,18 +91,25 @@ function FolderMenu({ folder, onRescan, onPause, onRemove, disabled }: { folder:
 export interface LibraryFoldersProps {
   folders: LibraryFolder[];
   busy: boolean;
+  /** Show every folder with its menu and the Add a folder controls (otherwise one compact strip). */
+  open: boolean;
+  onToggleOpen: () => void;
   onAdd: (purpose: FolderPurpose) => void;
   onRescan: (folder: LibraryFolder) => void;
   onSetEnabled: (folder: LibraryFolder, enabled: boolean) => void;
   onRemove: (folder: LibraryFolder) => void;
 }
 
-/** The folders section of the Game library screen (not the empty state: that one is `AddFolderEmpty`). */
-export function LibraryFolders({ folders, busy, onAdd, onRescan, onSetEnabled, onRemove }: LibraryFoldersProps) {
+/**
+ * The folders section of the Game library screen. Collapsed it is one compact strip (a chip per games folder with its game count or state in
+ * words, and "Manage folders"); expanded it is the full list with each folder's menu, the other-purpose folders and Add a folder.
+ */
+export function LibraryFolders({ folders, busy, open, onToggleOpen, onAdd, onRescan, onSetEnabled, onRemove }: LibraryFoldersProps) {
   const [purpose, setPurpose] = useState<FolderPurpose>("games");
   const [removing, setRemoving] = useState<LibraryFolder | null>(null);
   const [others, games] = [folders.filter((f) => f.purpose !== "games"), folders.filter((f) => f.purpose === "games")];
   const purposeId = useId();
+  const stripId = useId();
   const row = (folder: LibraryFolder) => {
     const state = folderState(folder);
     const hasCounts = folder.purpose === "games" && folder.counts.files > 0;
@@ -124,32 +131,58 @@ export function LibraryFolders({ folders, busy, onAdd, onRescan, onSetEnabled, o
     );
   };
   return (
-    <section className="library-folders" aria-labelledby="library-folders-title">
-      <div className="library-folders-head">
-        <h2 id="library-folders-title">{t("library.folders.title")}</h2>
-        <span className="library-folders-add">
-          <label htmlFor={purposeId} className="sr-only">
-            {t("library.folders.purpose")}
-          </label>
-          <select id={purposeId} className="sort-select" value={purpose} onChange={(e) => setPurpose(e.target.value as FolderPurpose)}>
-            {PURPOSES.map((p) => (
-              <option key={p} value={p}>
-                {`${t("library.folders.purpose")}: ${t(`library.folders.purpose.${p}` as StringKey)}`}
-              </option>
-            ))}
-          </select>
-          <button type="button" className="btn-secondary" onClick={() => onAdd(purpose)} disabled={busy}>
-            <FolderPlus size={18} aria-hidden="true" /> {t("library.folders.add")}
-          </button>
-        </span>
+    <section className="library-folders" data-open={open ? "true" : "false"} aria-labelledby="library-folders-title">
+      <div className="folder-strip">
+        <h2 id="library-folders-title" className="folder-strip-title">
+          {t("library.folders.strip")}
+        </h2>
+        {open ? null : (
+          <ul className="folder-chips" aria-label={t("library.folders.title")}>
+            {games.map((folder) => {
+              const state = folderState(folder);
+              const hasCounts = folder.purpose === "games" && folder.counts.games > 0 && (folder.state === "ready" || folder.state === "unreachable");
+              return (
+                <li key={folder.id} className="folder-chip" data-state={folder.state} title={folder.path}>
+                  <span className="folder-chip-dot" data-tone={state.tone} aria-hidden="true" />
+                  <strong>{folder.label}</strong>
+                  <span className="folder-chip-meta">{folder.state === "ready" && hasCounts ? t("library.folder.games", { count: folder.counts.games }) : state.text}</span>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+        <button type="button" className="btn-ghost folder-strip-toggle" aria-expanded={open} aria-controls={stripId} onClick={onToggleOpen}>
+          {open ? t("library.folders.done") : t("library.folders.manage")}
+        </button>
       </div>
-      <ul className="folder-list">{games.map(row)}</ul>
-      {others.length > 0 ? (
-        <>
-          <h3 className="folder-others">{t("library.folders.other")}</h3>
-          <p className="drawer-note">{t("library.folders.other.body")}</p>
-          <ul className="folder-list">{others.map(row)}</ul>
-        </>
+      {open ? (
+        <div id={stripId} className="folder-manage">
+          <div className="library-folders-head">
+            <span className="library-folders-add">
+              <label htmlFor={purposeId} className="sr-only">
+                {t("library.folders.purpose")}
+              </label>
+              <select id={purposeId} className="sort-select" value={purpose} onChange={(e) => setPurpose(e.target.value as FolderPurpose)}>
+                {PURPOSES.map((p) => (
+                  <option key={p} value={p}>
+                    {`${t("library.folders.purpose")}: ${t(`library.folders.purpose.${p}` as StringKey)}`}
+                  </option>
+                ))}
+              </select>
+              <button type="button" className="btn-secondary" onClick={() => onAdd(purpose)} disabled={busy}>
+                <FolderPlus size={18} aria-hidden="true" /> {t("library.folders.add")}
+              </button>
+            </span>
+          </div>
+          <ul className="folder-list">{games.map(row)}</ul>
+          {others.length > 0 ? (
+            <>
+              <h3 className="folder-others">{t("library.folders.other")}</h3>
+              <p className="drawer-note">{t("library.folders.other.body")}</p>
+              <ul className="folder-list">{others.map(row)}</ul>
+            </>
+          ) : null}
+        </div>
       ) : null}
       {removing ? (
         <ConfirmDialog

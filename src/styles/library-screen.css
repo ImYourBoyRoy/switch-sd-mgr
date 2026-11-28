@@ -3,17 +3,22 @@
 
 /* ---- The page: it scrolls as a whole; the list has its own height so the folders and the loader never squeeze it ---- */
 .library-view {
-  height: auto;
-  gap: var(--space-4);
+  gap: var(--space-3);
 }
 
 .library-view > * {
   flex-shrink: 0;
 }
 
+/* The list is the hero: it takes all the height the header, folder strip and toolbar leave, and scrolls inside the page. */
+.library-view > .lib-scroll {
+  flex: 1 1 0;
+  height: auto;
+}
+
 .lib-toolbar .kit-search {
-  flex: 1 1 16rem;
-  min-width: 12rem;
+  flex: 1 1 12rem;
+  min-width: 10rem;
 }
 
 /* The empty state of a library with no folder: one sentence and one button, centred in the page. */
@@ -38,121 +43,11 @@
   align-items: center;
 }
 
-/* ---- Folders: rows with a hairline, never boxes in boxes ---- */
-.library-folders {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-}
-
-.library-folders-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-3);
-}
-
-.library-folders-head h2 {
-  margin: 0;
-  font-size: var(--text-section);
-}
-
-.library-folders-add {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2);
-}
-
-.folder-list {
-  display: flex;
-  flex-direction: column;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  border-top: 1px solid var(--border);
-}
-
-.folder-row {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto auto;
-  align-items: center;
-  column-gap: var(--space-3);
-  min-height: var(--row-h);
-  border-bottom: 1px solid var(--border);
-}
-
-.folder-icon {
-  color: var(--muted);
-}
-
-.folder-text {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-}
-
-.folder-name {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.folder-meta {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--muted);
-  font-size: var(--text-caption);
-}
-
-.folder-meta:empty {
-  display: none;
-}
-
-.folder-row[data-state="paused"] .folder-name,
-.folder-row[data-state="not_scanned_here"] .folder-name {
-  color: var(--muted);
-}
-
-.folder-others {
-  margin: var(--space-3) 0 0;
-  font-size: var(--text-body);
-}
-
-.folder-menu {
-  position: relative;
-}
-
-.folder-menu-panel {
-  position: absolute;
-  top: 100%;
-  right: 0;
-  z-index: 5;
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  gap: var(--space-1);
-  min-width: 14rem;
-  max-width: 18rem;
-  padding: var(--space-2);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  background: var(--surface);
-  box-shadow: var(--elev);
-}
-
-.folder-menu-panel .btn-ghost {
-  justify-content: flex-start;
-  text-align: left;
-}
-
 /* ---- The list: sticky column labels, a sticky group bar, rows of one fixed height ---- */
 .lib-scroll {
   position: relative;
-  flex: none;
-  height: clamp(18rem, 68vh, 50rem);
+  flex: 1 1 0;
+  min-height: 14rem;
   overflow-x: hidden;
   overflow-y: auto;
   border-top: 1px solid var(--border);
@@ -431,66 +326,4 @@
   gap: var(--space-1);
   color: var(--danger);
   font-size: var(--text-caption);
-}
-
-/* ---- The Add games step ---- */
-.add-picker {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
-}
-
-.add-picker .lib-scroll {
-  flex: none;
-  height: min(32rem, 60vh);
-}
-
-.add-total {
-  font-weight: var(--weight-medium);
-}
-
-/* The Add games step is wider than the reading column so the version columns fit. */
-.add-view .flow-column {
-  max-width: 62rem;
-}
-
-.lib-toolbar .sort-select {
-  min-width: 9rem;
-}
-
-/* A part line with a tick in front (choosing parts) has three columns, like an extra's row. */
-.part-line.lib-part[data-choosing="true"] {
-  grid-template-columns: auto minmax(0, 1fr) auto;
-}
-
-.lib-row .lib-parts {
-  display: grid;
-  place-items: center;
-  width: 2.25rem;
-  min-width: 0;
-  padding: 0;
-}
-
-/* On a phone the state badge drops under the folder's name so the name is never cut to a few letters. */
-@media (max-width: 560px) {
-  .folder-row {
-    grid-template-columns: auto minmax(0, 1fr) auto;
-    row-gap: var(--space-1);
-    padding: var(--space-2) 0;
-  }
-
-  .folder-row > .kit-badge {
-    grid-column: 2;
-    grid-row: 2;
-    justify-self: start;
-  }
-
-  .folder-row > .folder-menu {
-    grid-column: 3;
-    grid-row: 1 / span 2;
-  }
-
-  .library-folders-add {
-    width: 100%;
-  }
 }

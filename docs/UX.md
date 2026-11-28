@@ -119,7 +119,7 @@ the stand-in. Opening My Games with the setting on reads the list in the backgro
 Nav name **Game library**. It needs no card: the folders and the games in them belong to the computer. It never changes a card or a file.
 1. Header "Game library" - "Your game files, one row for each game." (with games: "520 games in your folders"). Right side: **Choose games** (secondary; needs a card
    that can be changed) and the one primary **Look for games** ("Look again" once games are listed).
-2. **Your game folders**. With no folder at all the page holds one centred sentence and one button: "Where are your game files?" - "Tell us where your game files
+2. **Your game folders** are one compact strip (a chip per games folder with its game count or its state in words, and **Manage folders**): the list is the hero of the page and fills the height that is left, scrolling inside it. **Manage folders** opens the full rows (and the folders of other purposes, apart). With no folder at all the page holds one centred sentence and one button: "Where are your game files?" - "Tell us where your game files
    are. We only read them." - **Add a folder**. Otherwise one row per folder: its name (the path only in a tooltip), what it holds from the saved index ("142 games,
    59 updates, 186 extras, 1 damaged · looked through 2 hours ago", right even before any scan in this session), its state in words (Ready, Not looked through
    yet, Paused, Can't reach this right now) and a menu: **Look through it again**, **Pause** / **Use it again**, **Remove from list** (a dialog says "Your files are
@@ -131,8 +131,8 @@ Nav name **Game library**. It needs no card: the folders and the games in them b
 4. **The list**, one row per GAME, windowed (only what is on screen is drawn; 2,000 games stay inside a few dozen elements): cover, name with the maker under it,
    **Game version**, **Update**, **Extras** (have of known), **Size** and state tags (**Damaged**, **Game file missing**, **Missing update**, **Missing extra content**,
    **In several folders**, **On SWITCHTEST** / **Not on SWITCHTEST**, **Complete**); at most two tags. Group headers (a letter, a folder or a status) are real
-   headings with a sticky bar naming the group in force. Toolbar: search (name, maker, id), **Show** (filters with live counts), folder, **Sort by** (Name,
-   Newest first, Biggest first), **Group by** (No groups, Letter, Folder, Status; remembered). On a phone the versions move under the name and one tag is shown.
+   headings with a sticky bar naming the group in force. Toolbar, one sticky row: search (name, maker, id), **Show** (filters with live counts), folder, **Sort by** (Name,
+   Newest first, Biggest first), **Group by** (No groups, Letter, Folder, Status; remembered); "12 of 520 games" appears only while filtered. The base is the game's own version label ("1.0.7") or **Base**; a game with no picture gets the neutral tile, never initials. On a phone the versions move under the name and one tag is shown.
 5. **The drawer** (click a row): the cover, maker, versions and size; **What your folders are missing** (an update or extras whose game is not there, an update the
    card has that the folders lack, extras only the card has); **On the card**; the **Parts of this game** (the game, its update, every extra on its own row with
    number, name or stand-in, copyable id, size and "Will be added" / "Already on the card" / "Only on the card"); **Where the files are** ("Found in folder Switch as
@@ -156,11 +156,9 @@ through them, so the same list serves everything.
    damaged.", "The game itself is not in your folders."). A file name is never shown as a name (a game nothing can name shows "Game 0100...", built from its
    title id); files appear only in the detail as "Found in folder X as ...". The row's checkbox chooses the game with its sensible parts (what the card
    lacks or has older); **Choose parts** opens the game's parts (the game, its update, every extra on its own row with its number, name or stand-in and id)
-   each with a tick, so the person can add only the update or only some extras. Filter chips with counts (Ready to add, New to this card, Update ready, Extras
-   to add, Can't be added, Everything), search, **Choose everything new**, **Clear choices**. Up to 30 ready games are ticked for the person when the step
+   each with a tick, so the person can add only the update or only some extras. One toolbar row: search and compact filter chips with counts (Ready to add, New, Updates, Extras, Can't add, All); a slim line "508 of 520 games" with **Choose everything new** and **Clear choices**. Up to 30 ready games are ticked for the person when the step
    opens; with more, nothing is ticked on its own and a sentence says so. "Put new games on: The memory card / Console storage" (a game already on the card
-   keeps the storage it lives on). A running total: "12 games, 38.2 GB; 20.1 GB free after" (or "...; 4.1 GB too big for the card"). Primary **Next** (disabled
-   until something is chosen **or while it does not fit**).
+   keeps the storage it lives on). The total sits in a bar pinned above Back and Next, always visible: "12 games, 38.2 GB; 20.1 GB free after" (or "...; 4.1 GB too big for the card") with the storage choice and the space bar. **Next** says in words why it is off ("Choose at least one game to go on.", "It does not fit on the card: leave something out.").
    **Space check, before anything is installed** (engine: `install_plan.space`, `deselect_to_fit`; `library_plan.space` and the per-action
    `no_space` verdict mark what cannot fit at all as "This does not fit on the card"): a bar for the chosen storage showing needed against
    free with the part that is over in red ("You need 4.2 GB more." and the legend Needed / Free / Over by, so colour is never the only signal),

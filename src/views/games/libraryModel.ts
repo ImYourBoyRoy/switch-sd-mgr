@@ -134,7 +134,7 @@ export function cardVersionText(kind: "base" | "update", version: number | undef
 /** The tags worth showing on a row, most important first, at most `max`. "Complete" and the plain card tags only appear when nothing needs a look. */
 export function visibleTags(game: LibraryGame, mode: "library" | "add", max = 2): LibraryTag[] {
   // The library says what is wrong with a game's files and where it stands against the card; the add step says what adding would do.
-  const order: LibraryTag[] = mode === "add" ? ["cant_add", "damaged", "new_to_card", "update_ready", "extras_ready", "no_base", "missing_update", "missing_extras", "duplicate"] : ["damaged", "no_base", "missing_update", "missing_extras", "duplicate", "on_card", "not_on_card", "complete"];
+  const order: LibraryTag[] = mode === "add" ? ["cant_add", "damaged", "new_to_card", "update_ready", "extras_ready", "no_base", "missing_update", "missing_extras", "duplicate"] : ["damaged", "no_base", "missing_update", "missing_extras", "duplicate", "complete", "on_card", "not_on_card"];
   return order.filter((tag) => game.tags.includes(tag)).slice(0, max);
 }
 

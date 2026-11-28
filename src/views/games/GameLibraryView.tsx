@@ -54,6 +54,7 @@ export function GameLibraryView({ openAdd }: { openAdd: (applicationIds: string[
   const [selecting, setSelecting] = useState(false);
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   const [compare, setCompare] = useState(false);
+  const [manage, setManage] = useState(false);
   const [tick, setTick] = useState(0);
   const run = useRef(0);
 
@@ -175,6 +176,8 @@ export function GameLibraryView({ openAdd }: { openAdd: (applicationIds: string[
         <LibraryFolders
           folders={folders.data.folders}
           busy={scanning}
+          open={manage || (list !== null && list.total === 0 && !scanning)}
+          onToggleOpen={() => setManage((v) => !v)}
           onAdd={(purpose) => void folders.add(purpose)}
           onRescan={() => look(true)}
           onSetEnabled={(f, enabled) => void folders.setEnabled(f.label, enabled).then(() => setTick((n) => n + 1))}
@@ -204,7 +207,7 @@ export function GameLibraryView({ openAdd }: { openAdd: (applicationIds: string[
       ) : null}
       {hasFolders && list && list.total > 0 && counts ? (
         <>
-          <LibraryToolbar query={query} onQuery={setQuery} filters={filters} onToggleFilter={toggleFilter} onClearFilters={() => setFilters(new Set())} counts={counts} withCard={withCard} sort={sort} onSort={setSort} group={group} onGroup={setGroup} folders={list.folders} folder={folder} onFolder={setFolder} />
+          <LibraryToolbar query={query} onQuery={setQuery} filters={filters} onToggleFilter={toggleFilter} onClearFilters={() => setFilters(new Set())} counts={counts} withCard={withCard} sort={sort} onSort={setSort} group={group} onGroup={setGroup} folders={list.folders} folder={folder} onFolder={setFolder} countText={filtered ? t("library.count.filtered", { shown: list.matched, total: list.total }) : ""} />
           {selecting ? (
             <div className="select-bar" role="group" aria-label={t("library.choose.bar")}>
               <span className="select-count" aria-live="polite">
@@ -220,9 +223,6 @@ export function GameLibraryView({ openAdd }: { openAdd: (applicationIds: string[
               </span>
             </div>
           ) : null}
-          <div className="toolbar-meta">
-            <span aria-live="polite">{filtered ? t("library.count.filtered", { shown: list.matched, total: list.total }) : t("library.count", { count: list.matched })}</span>
-          </div>
           {rows.length === 0 ? (
             <EmptyState title={t("games.noMatch.title")} body={t("games.noMatch.body")} action={<button type="button" className="btn-secondary" onClick={() => { setQuery(""); setFilters(new Set()); setFolder(""); }}>{t("games.noMatch.action")}</button>} />
           ) : (

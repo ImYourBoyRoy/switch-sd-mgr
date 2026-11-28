@@ -22,9 +22,11 @@ export interface LibraryToolbarProps {
   folders: Array<{ label: string; games: number }>;
   folder: string;
   onFolder: (value: string) => void;
+  /** "520 games" or "12 of 520 games", kept in the toolbar's own row. */
+  countText: string;
 }
 
-export function LibraryToolbar({ query, onQuery, filters, onToggleFilter, onClearFilters, counts, withCard, sort, onSort, group, onGroup, folders, folder, onFolder }: LibraryToolbarProps) {
+export function LibraryToolbar({ query, onQuery, filters, onToggleFilter, onClearFilters, counts, withCard, sort, onSort, group, onGroup, folders, folder, onFolder, countText }: LibraryToolbarProps) {
   const options = LIBRARY_FILTERS.filter((id) => withCard || !CARD_FILTERS.includes(id))
     .filter((id) => counts[id] > 0 || filters.has(id))
     .map((id) => ({ id, label: t(`library.filter.${id}` as StringKey), count: counts[id] }));
@@ -57,7 +59,10 @@ export function LibraryToolbar({ query, onQuery, filters, onToggleFilter, onClea
           { id: "size", label: t("library.sort.size") },
         ]}
       />
-      <span className="toolbar-end">
+      <span className="toolbar-end lib-toolbar-end">
+        <span className="lib-count" aria-live="polite">
+          {countText}
+        </span>
         <SortSelect<LibraryGroup>
           label={t("library.group.label")}
           value={group}

@@ -44,7 +44,7 @@ export interface MockGame {
   id: string;
   name: string;
   publisher: string;
-  iconUrl: string;
+  iconUrl?: string;
   base?: MockPart;
   update?: MockPart;
   extras: MockPart[];
@@ -80,7 +80,8 @@ export function buildMockLibrary(count: number): MockGame[] {
       id,
       name,
       publisher: MAKERS[Math.floor(random() * MAKERS.length)],
-      iconUrl: artwork(name, i),
+      // Most games have the package's own picture; the rest show the neutral tile, as the real data will.
+      iconUrl: random() < 0.72 ? artwork(name, i) : undefined,
       base,
       update: hasUpdate ? { titleId: `${prefix}0800`, version: release * 65536, sizeBytes: Math.round((0.05 + random() * 0.8) * GB) } : undefined,
       extras,

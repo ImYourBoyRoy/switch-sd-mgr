@@ -67,7 +67,7 @@ describe("words", () => {
 
   it("shows at most two tags, the problems first in the library and what adding does in the Add step", () => {
     const g = game("1", "A", { tags: ["complete", "not_on_card", "damaged", "new_to_card", "update_ready"] });
-    expect(visibleTags(g, "library")).toEqual(["damaged", "not_on_card"]);
+    expect(visibleTags(g, "library")).toEqual(["damaged", "complete"]);
     expect(visibleTags(g, "add")).toEqual(["damaged", "new_to_card"]);
   });
 });

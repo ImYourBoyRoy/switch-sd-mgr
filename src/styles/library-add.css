@@ -1,0 +1,312 @@
+/* ./src/styles/library-add.css */
+/* Add games, Choose: the per-game list, one toolbar row, a slim summary and the total pinned above Back and Next; plus a few narrow-screen rules of the library. */
+
+/* ---- The Add games step ---- */
+.add-picker {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.add-toolbar .kit-search {
+  flex: 0 1 15rem;
+}
+
+.add-toolbar .seg {
+  flex: 1 1 auto;
+}
+
+.add-picker .lib-scroll {
+  flex: none;
+  height: clamp(14rem, calc(100vh - 31rem), 60rem);
+}
+
+/* One tight toolbar row, sticky so it never scrolls away with the page. */
+.lib-toolbar {
+  position: sticky;
+  top: 0;
+  z-index: 4;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  padding: var(--space-1) 0;
+  background: var(--bg);
+}
+
+.lib-toolbar-end {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.lib-count {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--text-caption);
+  white-space: nowrap;
+}
+
+/* Add games, Choose: a toolbar row with compact filter chips, a slim summary line, and the total pinned above Back and Next. */
+.seg-compact .btn-secondary {
+  min-height: 2rem;
+  padding: 0 var(--space-2);
+  font-size: var(--text-caption);
+}
+
+.seg-compact .count-badge {
+  margin-left: var(--space-1);
+}
+
+.add-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-3);
+  color: var(--muted);
+  font-size: var(--text-caption);
+}
+
+.add-summary-actions {
+  display: inline-flex;
+  gap: var(--space-1);
+  margin-left: auto;
+}
+
+.wizard-footer.add-footer {
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-start;
+  gap: var(--space-2);
+}
+
+.add-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-4);
+}
+
+.add-bar .add-total {
+  margin: 0;
+  font-weight: var(--weight-strong);
+}
+
+.add-bar .where-fieldset {
+  gap: 0 var(--space-4);
+}
+
+.add-bar .where-fieldset legend {
+  float: left;
+  margin: 0 var(--space-3) 0 0;
+  padding-top: var(--space-2);
+  font-weight: var(--weight-regular);
+  color: var(--muted);
+}
+
+.add-bar .where-fieldset label {
+  min-height: 2rem;
+}
+
+.add-bar .space-check {
+  flex: 1 1 100%;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-3);
+}
+
+.add-bar .space-check .space-bar {
+  flex: 1 1 8rem;
+  min-width: 8rem;
+}
+
+.add-bar .space-check .space-legend {
+  display: none;
+}
+
+.add-bar .space-check p {
+  margin: 0;
+}
+
+.add-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.add-actions .btn-primary {
+  margin-left: auto;
+}
+
+.add-why {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: var(--text-caption);
+  text-align: right;
+}
+
+.add-why + .btn-primary {
+  margin-left: 0;
+}
+
+/* The Add games step is wider than the reading column so the version columns fit. */
+.add-view .flow-column {
+  max-width: 62rem;
+}
+
+.lib-toolbar .sort-select {
+  min-width: 8rem;
+}
+
+/* A part line with a tick in front (choosing parts) has three columns, like an extra's row. */
+.part-line.lib-part[data-choosing="true"] {
+  grid-template-columns: auto minmax(0, 1fr) auto;
+}
+
+.lib-row .lib-parts {
+  display: grid;
+  place-items: center;
+  width: 2.25rem;
+  min-width: 0;
+  padding: 0;
+}
+
+/* On a phone the state badge drops under the folder's name so the name is never cut to a few letters. */
+@media (max-width: 560px) {
+  .folder-row {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    row-gap: var(--space-1);
+    padding: var(--space-2) 0;
+  }
+
+  .folder-row > .kit-badge {
+    grid-column: 2;
+    grid-row: 2;
+    justify-self: start;
+  }
+
+  .folder-row > .folder-menu {
+    grid-column: 3;
+    grid-row: 1 / span 2;
+  }
+
+  .library-folders-add {
+    width: 100%;
+  }
+}
+
+.lib-count:empty {
+  display: none;
+}
+
+/* With hundreds of games over the limit the list of names to leave out would cover the page: two lines, the button does the work. */
+.add-bar .space-check .space-suggest {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  max-height: 2.6em;
+  overflow: hidden;
+  flex: 1 1 100%;
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--text-caption);
+}
+
+.add-bar .space-check > div {
+  flex: none;
+}
+
+/* A phone: the folder chips scroll sideways on their own line, the toolbar is a search row and two rows of two controls, so the list gets the screen. */
+@media (max-width: 560px) {
+  .folder-chips {
+    order: 3;
+    flex: 1 1 100%;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    padding-bottom: 2px;
+  }
+
+  .folder-chip {
+    flex: none;
+  }
+
+  .lib-toolbar > * {
+    flex: 1 1 calc(50% - var(--space-2));
+    min-width: 0;
+  }
+
+  .lib-toolbar > .kit-search {
+    flex-basis: 100%;
+  }
+
+  .lib-toolbar .filter-menu > button,
+  .lib-toolbar select,
+  .lib-toolbar .sort-select {
+    width: 100%;
+    min-width: 0;
+  }
+
+  .lib-toolbar-end {
+    margin-left: 0;
+  }
+
+  .add-toolbar .seg {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+  }
+}
+
+@media (max-width: 800px) {
+  .library-view {
+    height: auto;
+  }
+
+  .library-view > .lib-scroll {
+    flex: none;
+    height: max(20rem, calc(100vh - 17rem));
+  }
+}
+
+/* A phone, Add games: a one-line storage choice, names that keep some room (tags wrap in their own column). */
+@media (max-width: 560px) {
+  .add-bar .where-fieldset legend {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .add-bar .where-fieldset {
+    gap: 0 var(--space-3);
+  }
+
+  .add-bar .where-fieldset label {
+    min-height: 1.75rem;
+    font-size: var(--text-caption);
+  }
+
+  .lib-head[data-mode="add"],
+  .lib-row[data-mode="add"] {
+    grid-template-columns: 1.5rem var(--art-sm) minmax(0, 1fr) minmax(4.5rem, 5.5rem) 2rem;
+    column-gap: var(--space-2);
+  }
+
+  .lib-row[data-mode="add"] .kit-art {
+    width: var(--art-sm);
+  }
+
+  .lib-col-tags .kit-badge {
+    white-space: normal;
+    text-align: left;
+  }
+}
+
+@media (max-width: 560px) {
+  .add-picker .lib-scroll {
+    height: max(22rem, calc(100vh - 22rem));
+  }
+
+  .add-summary-note {
+    display: none;
+  }
+}

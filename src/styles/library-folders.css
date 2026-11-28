@@ -1,0 +1,188 @@
+/* ./src/styles/library-folders.css */
+/* ---- Folders: a compact strip, or rows with a hairline when managed; never boxes in boxes ---- */
+.library-folders {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.library-folders-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-3);
+}
+
+/* Collapsed: the title, one chip per folder, and "Manage folders", all on one line (wrapping on a phone). */
+.folder-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-3);
+  min-height: 2.25rem;
+}
+
+.folder-strip-title {
+  margin: 0;
+  font-size: var(--text-body);
+  font-weight: var(--weight-strong);
+}
+
+.folder-chips {
+  display: flex;
+  flex: 0 1 auto;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.folder-chip {
+  display: inline-flex;
+  min-width: 0;
+  align-items: baseline;
+  gap: var(--space-2);
+  max-width: 100%;
+  padding: 2px var(--space-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  font-size: var(--text-caption);
+}
+
+.folder-chip strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: var(--weight-medium);
+}
+
+.folder-chip-meta {
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.folder-chip-dot {
+  align-self: center;
+  width: 8px;
+  height: 8px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--muted);
+}
+
+.folder-chip-dot[data-tone="good"] {
+  background: var(--good);
+}
+
+.folder-chip-dot[data-tone="warn"] {
+  background: var(--warn);
+}
+
+.folder-chip[data-state="unreachable"] .folder-chip-meta {
+  color: var(--warn);
+}
+
+.folder-strip-toggle {
+  margin-left: auto;
+  min-height: 2rem;
+  padding: 0 var(--space-2);
+  white-space: nowrap;
+}
+
+.folder-manage {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.library-folders-add {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.folder-list {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-top: 1px solid var(--border);
+}
+
+.folder-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  align-items: center;
+  column-gap: var(--space-3);
+  min-height: var(--row-h);
+  border-bottom: 1px solid var(--border);
+}
+
+.folder-icon {
+  color: var(--muted);
+}
+
+.folder-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.folder-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.folder-meta {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+  font-size: var(--text-caption);
+}
+
+.folder-meta:empty {
+  display: none;
+}
+
+.folder-row[data-state="paused"] .folder-name,
+.folder-row[data-state="not_scanned_here"] .folder-name {
+  color: var(--muted);
+}
+
+.folder-others {
+  margin: var(--space-3) 0 0;
+  font-size: var(--text-body);
+}
+
+.folder-menu {
+  position: relative;
+}
+
+.folder-menu-panel {
+  position: absolute;
+  top: 100%;
+  right: 0;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--space-1);
+  min-width: 14rem;
+  max-width: 18rem;
+  padding: var(--space-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  box-shadow: var(--elev);
+}
+
+.folder-menu-panel .btn-ghost {
+  justify-content: flex-start;
+  text-align: left;
+}
