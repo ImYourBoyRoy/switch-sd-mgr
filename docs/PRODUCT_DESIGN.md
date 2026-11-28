@@ -214,6 +214,7 @@ One row per capability, honest about how far each has been proven. The words:
 | Homebrew and tools (catalog, update, overlay check, sysmodule audit, SD preflight, backups) | implemented (the original updater) | Backups exclude `Nintendo/` and emuMMC data by design; they are not a whole-card backup. |
 | Backups and undo: delta undo files, list, put back | implemented | Undo files exist and were written by the former helper; a restore through the Rust `delta-undo` is not yet proven on a card. |
 | Clone to a new SD card: the read-only plan (`clone-plan`: categories with sizes, three layouts, fit and over-by, what to leave out) | implemented | Unit-tested on fake cards (folders and sparse disk images). Reads a card by label, a folder or an image; the real-card read-only check is an ignored test the owner runs (`CLONE_SOURCE_LABEL`); not yet run on a real card. Writes nothing anywhere. |
+| Clone to a new SD card: the screen over the plan (tiles, layouts, live space bar, Clone greyed out unless `executable`) | implemented (plan only) | Pressing Clone only shows what the writing step will do; it calls nothing that writes. Tested on the mock engine; not looked at on a real card. |
 | Clone to a new SD card: capture, write and verify | **designed** (9.2) | Not built; needs its own approval. |
 
 ### 8.2 The card writer and the faces

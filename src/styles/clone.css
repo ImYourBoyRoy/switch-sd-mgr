@@ -1,0 +1,384 @@
+/* ./src/styles/clone.css */
+/* Clone to a new SD: the choices, the category tiles, the layout cards, the sticky space bar and the Clone button. */
+.clone-column {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+  width: 100%;
+  max-width: 62rem;
+  --panel-bg: var(--bg);
+}
+
+.clone-column h2 {
+  font-size: var(--text-section);
+}
+
+.clone-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  max-width: 30rem;
+}
+
+/* ---- Category tiles: a tick, the size, one plain sentence. Off and locked tiles are sunken and say why in words. ---- */
+.clone-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 19rem), 1fr));
+  align-items: start;
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.clone-tile {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+  padding: var(--space-4);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+}
+
+.clone-tile[data-state="on"],
+.clone-tile[data-state="required"] {
+  border-color: var(--control-border);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
+.clone-tile[data-state="off"],
+.clone-tile[data-state="locked"] {
+  background: var(--sunken);
+}
+
+.clone-tile[data-state="off"] .clone-tile-explain,
+.clone-tile[data-state="locked"] .clone-tile-explain {
+  color: var(--muted);
+}
+
+.clone-tile-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.clone-tile-check,
+.clone-item-check {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  min-width: 0;
+  cursor: pointer;
+}
+
+.clone-tile-check {
+  min-height: var(--target-min);
+  align-items: center;
+}
+
+.clone-tile[data-state="required"] .clone-tile-check,
+.clone-tile[data-state="locked"] .clone-tile-check {
+  cursor: not-allowed;
+}
+
+.clone-tile-name {
+  font-size: var(--text-lead);
+  font-weight: var(--weight-strong);
+  overflow-wrap: anywhere;
+}
+
+.clone-tile-size,
+.clone-item-size {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.clone-tile-size {
+  font-weight: var(--weight-strong);
+  min-height: var(--target-min);
+  display: inline-flex;
+  align-items: center;
+}
+
+.clone-tile-explain {
+  color: var(--text);
+}
+
+.clone-tile-note {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  color: var(--muted);
+  font-size: var(--text-caption);
+}
+
+.clone-tile-note svg {
+  flex: none;
+  margin-top: 2px;
+}
+
+/* What is inside: the biggest folders and games, each with a tick. A left-out one is struck through as well as unticked. */
+.clone-items,
+.clone-children {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.clone-items {
+  margin-top: var(--space-2);
+  border-top: 1px solid var(--border);
+}
+
+.clone-children {
+  padding-left: var(--space-5);
+}
+
+.clone-item {
+  padding: var(--space-1) 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.clone-item-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  min-height: 2.25rem;
+}
+
+.clone-item-check {
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.clone-item-check span {
+  overflow-wrap: anywhere;
+}
+
+.clone-item-size {
+  color: var(--muted);
+}
+
+[data-skipped="true"] > .clone-item-row .clone-item-check span,
+.clone-item-row[data-skipped="true"] .clone-item-check span {
+  text-decoration: line-through;
+  color: var(--muted);
+}
+
+/* ---- Layout cards: a radio, what it is, whether it fits, what it carries ---- */
+.clone-layouts {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.clone-layout {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-4);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+}
+
+.clone-layout[data-selected="true"] {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+.clone-layout[data-unavailable="true"] {
+  background: var(--sunken);
+  color: var(--muted);
+}
+
+.clone-layout-pick {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+}
+
+.clone-layout-name {
+  font-weight: var(--weight-strong);
+  cursor: pointer;
+}
+
+.clone-layout[data-unavailable="true"] .clone-layout-name {
+  cursor: not-allowed;
+}
+
+.clone-layout-pick input {
+  margin-top: 2px;
+}
+
+.clone-layout-text {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.clone-layout-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.clone-layout-summary {
+  color: var(--muted);
+}
+
+.clone-fit {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-weight: var(--weight-medium);
+}
+
+.clone-fit[data-fit="yes"] svg {
+  color: var(--good);
+}
+
+.clone-fit[data-fit="no"] {
+  color: var(--danger);
+}
+
+.clone-fit[data-fit="unknown"] {
+  color: var(--muted);
+  font-weight: var(--weight-regular);
+}
+
+.clone-cannot {
+  padding: var(--space-3);
+  border-left: 3px solid var(--warn);
+  border-radius: var(--radius-sm);
+  background: var(--warn-tint);
+}
+
+.clone-carries {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+  gap: var(--space-4);
+  margin-top: var(--space-2);
+}
+
+.clone-carries h4 {
+  margin-bottom: var(--space-1);
+  color: var(--muted);
+  font-size: var(--text-caption);
+}
+
+.clone-carries ul {
+  margin: 0;
+  padding-left: var(--space-4);
+}
+
+/* ---- The bar at the bottom: space needed against the new card, what to leave out, and the Clone button ---- */
+.clone-footer {
+  position: sticky;
+  bottom: calc(var(--main-pad-b, 0px) * -1);
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  max-height: 50vh;
+  padding: var(--space-3) 0;
+  border-top: 1px solid var(--border);
+  background: var(--panel-bg, var(--bg));
+}
+
+/* The space and what to leave out scroll when there is a lot; the Clone button below always stays in view. */
+.clone-footer-info {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.clone-footer .space-check .space-bar {
+  height: 16px;
+}
+
+.space-check[data-variant="clone"] [data-part="over"] {
+  border-left: 2px solid var(--surface);
+}
+
+.space-check[data-variant="clone"][data-fits="false"] p[role="alert"] {
+  color: var(--danger);
+  font-weight: var(--weight-strong);
+}
+
+.clone-reason {
+  color: var(--muted);
+  font-size: var(--text-caption);
+}
+
+.clone-suggest {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.clone-suggest button {
+  min-height: var(--target-min);
+}
+
+.clone-suggest-frees {
+  margin-left: var(--space-2);
+  color: var(--muted);
+  font-weight: var(--weight-regular);
+}
+
+.clone-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}
+
+.clone-actions .btn-primary {
+  min-height: var(--target-min);
+  min-width: 8rem;
+}
+
+.clone-engine-says {
+  padding-left: var(--space-3);
+  border-left: 3px solid var(--control-border);
+  color: var(--muted);
+}
+
+@media (max-width: 800px) {
+  .clone-footer {
+    max-height: 46vh;
+    gap: var(--space-2);
+  }
+
+  .clone-suggest button {
+    width: 100%;
+    justify-content: space-between;
+  }
+}
+
+.clone-summary {
+  max-width: 38rem;
+}
+
+.clone-steps {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding-left: var(--space-5);
+}

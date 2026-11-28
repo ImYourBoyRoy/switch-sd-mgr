@@ -15,6 +15,7 @@ Sidebar (top to bottom)                      What the person wants
   Make room                                  "I am running out of space"
   Card health                                "Is my card OK?"
   Backups and undo                           "Put it back" (installs, updates, tidy-ups)
+  Clone to a new SD                          "Copy my card to a new one" (plan only for now)
   Waiting list                               "Run the jobs I lined up"
   ---
   System software       (existing Firmware)  "Update the console's system"
@@ -168,6 +169,24 @@ A confirm dialog says "This undoes: ... Games added after it stay safe." Finishe
 Empty: "Nothing to undo". A finished move or removal is not listed: the engine refuses its raw undo file. If such a file is applied anyway
 the message says **"To go back, move the game back."** with a button **Open My Games**; for a removal: "That removal is final, so it can't be undone."
 
+### 3.9a Clone to a new SD
+One column, four steps in plain words. **Copy from**: a dropdown of the cards (the main card is allowed here, "only read"); one line says what the card holds
+("480 GB used of 513 GB. It has an emuMMC (a partition). System software 23.5.0."). **Copy to**: "A card that is plugged in" (never the main card; "Everything on
+this card would be erased") or "Just plan for a card size" (GB, with 64, 128, 256, 512 and 1000 as buttons). **What to copy**: a tile for each kind of content that is on
+the card, each with a tick, its size and one plain sentence: always-copied (locked, with the reason), unticked on purpose (the console's own storage), locked because
+something it needs is unticked ("Needs The emuMMC. Tick that first.") or because the layout cannot carry it. "What is inside" lists the biggest folders (and games, when the keys
+allow) with a tick each; the games inside the emuMMC are listed without a tick and say they are copied with it. **How the new card is set up**: three cards (A, B, C) with the
+engine's plain summary, a "Suggested" tag, whether it fits ("Fits, with 308 GB to spare" or "Too much space needed: over by 395 GB", never colour alone) and, behind "What it carries
+and what it leaves out", the two lists. Layout C always says in plain words that it cannot carry the emuMMC, the games installed in it or the games on the memory card, and that game
+files on a card alone will not show up on another console: for files, not for moving games.
+
+A bar stays at the bottom of the window: needed against what the new card has room for, the part that does not fit in red with the words "Too much space needed: over by X", one button
+per suggestion ("Leave out Games on the memory card to make it fit", "frees 267 GB") and the **Clone** button. Clone is **greyed out whenever the plan is not executable** (no destination or
+layout yet, it does not fit, the engine refused something) and while the plan is being updated; the line next to it says why. Pressing it when it is enabled opens "Clone writing is coming next",
+which lists exactly what the writing step will do (read from X, erase and set up Y as layout Z, copy these, leave out those, the space, check every file afterwards); nothing is written. Every change of
+a tick, a folder, the layout or the destination asks the engine again after a short pause (the plan is read-only). Errors are the usual three parts; the main card as a destination and the same card twice have their
+own sentences, and the engine's wording is shown under them. Engine: `cmd_games_clone_plan`.
+
 ### 3.10 Waiting list
 Jobs lined up from other tools (command line, assistant) with a plain state tag: Waiting, Working on it, Ready to write, **Almost done: finishing up
 on the memory card** (a move or a removal whose console side is done; only the memory card's half is left), Done, Needs a look, Stopped. One primary button
@@ -284,6 +303,7 @@ reference: `docs/API_SURFACE.md`.
 | undo | `cmd_games_undo { undoFile, confirm }` | the engine refuses a finished move's or removal's file (hint `move_plan`): shown as "To go back, move the game back" with a button to My Games |
 | safe fixes | `cmd_games_fix_plan` -> `cmd_games_fix_build` (confirm = `plan_hash`) -> `cmd_games_delta_apply` | no finish step; undo is the plain undo file |
 | waiting list | `cmd_queue_list`, `cmd_queue_run { apply: true, confirmed: true }`, `cmd_queue_clear` | `finishing` items (moves and removals) are shown as "finishing up on the memory card"; running again retries only that step |
+| clone plan | `cmd_games_clone_plan { request }` (`source`, `to` or `to_size`, `layout`, `keep`, `skip_game`, `skip_folder`) | read-only; one question at a time (the engine reads the whole card for each), the answer is dropped when the choices have changed; `keep` is sent only after a tick was changed and never lists what the layout cannot carry; the Clone button follows `executable` |
 | card health / make room | `cmd_games_card_health { target }` | one cached report (30 s) serves both screens; the three sentences of a finding are shown as written |
 | system software | `cmd_games_firmware_status`, `cmd_games_firmware_plan` | read-only; writing firmware to a card is not offered |
 | plan move repair | `cmd_games_move_repair_plan { target, titleId }` | read-only; the two choices of a half-done move, each its own review (see 3.8) |

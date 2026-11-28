@@ -110,7 +110,7 @@ describe("ErrorPanel", () => {
   });
 
   it("has all three parts for every error kind", () => {
-    const kinds: UiError["kind"][] = ["card_removed", "no_space", "damaged", "needs_newer_system", "personal_ticket", "helper_missing", "busy", "cancelled", "protected", "unsupported", "card_changed", "move_back", "removal_final", "export_failed", "not_found", "keys_missing", "refused", "io", "path_not_allowed", "invalid", "update_offline", "update_refused", "update_stale", "update_failed", "unknown"];
+    const kinds: UiError["kind"][] = ["card_removed", "no_space", "damaged", "needs_newer_system", "personal_ticket", "helper_missing", "busy", "cancelled", "protected", "unsupported", "card_changed", "move_back", "removal_final", "export_failed", "not_found", "keys_missing", "refused", "io", "path_not_allowed", "invalid", "update_offline", "update_refused", "update_stale", "update_failed", "clone_main_card", "clone_same_card", "unknown"];
     for (const kind of kinds) {
       for (const part of ["what", "safe", "next"]) {
         const key = `error.${kind}.${part}` as Parameters<typeof t>[0];

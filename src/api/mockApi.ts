@@ -5,6 +5,9 @@ import { UiErrorException } from "./gamesApi";
 import { t } from "../i18n";
 import type { StringKey } from "../i18n";
 import { moveSteps } from "./realMap";
+import { mapClonePlan, toRustCloneRequest } from "./cloneMap";
+import { MockCloneRefusal, mockClonePlan } from "./cloneMock";
+import { mapCloneError } from "./errors";
 import { artwork, buildCards, buildGames, buildHealth, buildSources, MOCK_NOW } from "./mockData";
 import type {
   AppUpdateInfo,
@@ -12,6 +15,7 @@ import type {
   RepairChoice,
   RepairPlan,
   CardInfo,
+  ClonePlan,
   FoundGame,
   Game,
   GameDetail,
@@ -361,6 +365,18 @@ export function createMockApi(options: MockOptions = {}): GamesApi {
         report.findings = report.findings.filter((f) => !f.fixId);
       }
       return report;
+    },
+    async clonePlan(request, onProgress): Promise<ClonePlan> {
+      onProgress?.({ stage: "clone-scan", message: t("clone.progress.reading"), done: 0, total: 1 });
+      await sleep(delay);
+      try {
+        const plan = mapClonePlan(mockClonePlan(toRustCloneRequest(request), cards));
+        onProgress?.({ stage: "clone-scan", message: t("clone.progress.reading"), done: 1, total: 1 });
+        return plan;
+      } catch (raw) {
+        if (raw instanceof MockCloneRefusal) throw new UiErrorException(mapCloneError({ code: raw.code, message: raw.message }));
+        throw raw;
+      }
     },
     async firmwareStatus(cardId) {
       card(cardId);

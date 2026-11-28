@@ -384,6 +384,8 @@ export type ErrorKind =
   | "update_refused"
   | "update_stale"
   | "update_failed"
+  | "clone_main_card"
+  | "clone_same_card"
   | "unknown";
 
 export interface UiError {
@@ -450,4 +452,159 @@ export interface RepairPlan {
   evidence: string[];
   note?: string;
   choices: RepairChoice[];
+}
+
+// ---- Clone to a new SD card (read-only plan; docs/API_SURFACE.md "Clone to a new SD card") --------
+
+export type CloneLayoutId = "A" | "B" | "C";
+
+/** Where the clone would go: nowhere yet, a card that is plugged in (by its card id), or just a size to plan for. */
+export type CloneDestination = { kind: "none" } | { kind: "card"; cardId: string } | { kind: "size"; bytes: number };
+
+/** What the screen asks the engine. `keep` omitted means the engine's own defaults. */
+export interface CloneRequest {
+  /** The id of the card to copy from (the main card is allowed here; it is only read). */
+  source: string;
+  destination: CloneDestination;
+  layout?: CloneLayoutId;
+  /** Category ids to carry; omitted: the defaults. */
+  keep?: string[];
+  /** Application ids of games on the memory card to leave out. */
+  skipGames: string[];
+  /** Folders (paths from the card's root) to leave out. */
+  skipFolders: string[];
+  marginPercent?: number;
+  clusterKib?: number;
+}
+
+export interface CloneItemChild {
+  path: string;
+  bytes: number;
+  count: number;
+  skipped: boolean;
+}
+
+export interface CloneItem {
+  id: string;
+  /** `emummc_game` is a game on console storage inside the emuMMC: never selectable on its own. */
+  kind: "folder" | "game" | "emummc_game" | "files";
+  label: string;
+  path: string | null;
+  applicationId?: string;
+  bytes: number;
+  count: number | null;
+  selectable: boolean;
+  skipped: boolean;
+  children: CloneItemChild[];
+  hasUpdate?: boolean;
+  dlcCount?: number;
+}
+
+export interface CloneCategory {
+  id: string;
+  label: string;
+  explanation: string;
+  bytes: number;
+  count: number | null;
+  files: number;
+  sizeKnown: boolean;
+  present: boolean;
+  selectable: boolean;
+  selectedByDefault: boolean;
+  selected: boolean;
+  selectedBytes: number;
+  skippedBytes: number;
+  requires: string[];
+  carriedBy: CloneLayoutId[];
+  unavailableReason: string | null;
+  items: CloneItem[];
+  moreCount: number;
+  moreBytes: number;
+  /** Per-category facts: for the emuMMC the system software, the games on console storage and the saves. */
+  details: Record<string, unknown>;
+}
+
+export interface CloneFit {
+  neededBytes: number;
+  freeBytes: number | null;
+  overByBytes: number | null;
+  /** Null until a destination is given. */
+  fits: boolean | null;
+  /** The engine's plain sentence, for example "Too much space needed: ... over by 4.3 GB". */
+  reason: string | null;
+  minimumNeededBytes: number;
+}
+
+export interface CloneDeselect {
+  kind: "category" | "game" | "folder";
+  /** A category id, an application id or a folder path. */
+  id: string;
+  label: string;
+  category: string;
+  freesBytes: number;
+}
+
+export interface CloneLayout {
+  id: CloneLayoutId;
+  name: string;
+  label: string;
+  plainSummary: string;
+  available: boolean;
+  unavailableReason: string | null;
+  recommended: boolean;
+  carries: string[];
+  doesNotCarry: string[];
+  fit: CloneFit;
+  warnings: string[];
+  deselectToFit: CloneDeselect[];
+}
+
+export interface CloneSource {
+  kind: "card" | "folder" | "image";
+  label: string | null;
+  sizeBytes: number | null;
+  isMainCard: boolean;
+  hasEmummc: boolean;
+  emummcKind: "partition" | "file" | "unknown" | null;
+  emummcBytes: number | null;
+  systemSoftware: string | null;
+  usedBytes: number;
+  files: number;
+}
+
+export interface CloneDestinationInfo {
+  kind: "none" | "card" | "size" | "image";
+  label: string | null;
+  sizeBytes: number | null;
+  note: string | null;
+}
+
+export interface CloneRefusal {
+  /** `does_not_fit` is the space case; the others are shown as the engine words them. */
+  code: string;
+  message: string;
+}
+
+export interface ClonePlan {
+  source: CloneSource;
+  destination: CloneDestinationInfo;
+  layouts: CloneLayout[];
+  categories: CloneCategory[];
+  selection: {
+    /** The chosen layout; null until the person chooses one. */
+    layout: CloneLayoutId | null;
+    /** The layout the categories describe: the chosen one, else the recommended one. */
+    viewedLayout: CloneLayoutId;
+    keep: string[];
+    skipGames: string[];
+    skipFolders: string[];
+  };
+  /** What to leave out to make the viewed layout fit, smallest sufficient first. */
+  deselectToFit: CloneDeselect[];
+  /** True only when a layout and a destination are chosen, nothing is refused and it fits. The Clone button follows this. */
+  executable: boolean;
+  refusals: CloneRefusal[];
+  warnings: string[];
+  notes: string[];
+  planHash: string;
 }

@@ -285,6 +285,9 @@ external tool is required to use any feature; shell scripts exist only for build
 | File | What it does |
 | --- | --- |
 | `src/api/api.test.ts` | Tests for the front-end API layer and adapter selection. |
+| `src/api/cloneMap.test.ts` | Tests for the clone plan mapping (engine JSON to the UI model, the request to the engine's field names), the clone errors in three parts, and that the mock engine answers like the real one. |
+| `src/api/cloneMap.ts` | Pure mapping for "Clone to a new SD": the engine's `clone-plan` JSON to the UI model, and the UI request to the engine's `ClonePlanRequest` (`to`, `to_size`, `skip_game`, `skip_folder`, `keep`); the engine's own plain sentences pass through as written. |
+| `src/api/cloneMock.ts` | The mock engine of the clone plan: answers like `clone-plan` for the demo cards (a 512 GB card with an emuMMC, categories, games and folders, the three layouts, fit and what to leave out, the main-card refusals) so the screen can be looked at without hardware. Plans only; writes nothing. |
 | `src/api/errors.ts` | The error codes of docs/API_SURFACE.md, in one list so a test can prove every one is mapped. |
 | `src/api/folderPicker.ts` | Asks the user for a folder: the native dialog inside the app, a fixed demo folder in the browser/mock. |
 | `src/api/devTauriShim.ts` | Development only (`?mock=1` on the dev server): demo answers for the older tool screens' Tauri commands. |
@@ -323,7 +326,7 @@ external tool is required to use any feature; shell scripts exist only for build
 | `src/components/kit/PlanReview.tsx` | The "say before" screen: one plain sentence, what changes, space, good-to-know notes, then one primary button. |
 | `src/components/kit/Search.tsx` | SearchBox, FilterMenu, SortSelect and ViewToggle: the one quiet toolbar above any list of games. |
 | `src/components/kit/SpaceBar.tsx` | Segmented space map: one segment per game (series colours from the tokens), "other" and free space, with a plain legend. |
-| `src/components/kit/SpaceCheck.tsx` | Space bar: needed, free and over by, with deselect suggestions. |
+| `src/components/kit/SpaceCheck.tsx` | Space bar: needed, free and over by, with deselect suggestions (install, export and clone wording). |
 | `src/components/kit/Wizard.tsx` | Stepper header for guided flows. The body and the footer buttons are owned by the flow itself. |
 
 ### `src/hooks`
@@ -356,6 +359,7 @@ external tool is required to use any feature; shell scripts exist only for build
 | File | What it does |
 | --- | --- |
 | `src/styles/base.css` | Reset, document type scale and native form controls. |
+| `src/styles/clone.css` | Clone to a new SD: the category tiles, the layout cards, the sticky space bar with the red overflow, the "Leave out X" buttons and the greyed-out Clone button. |
 | `src/styles/controls.css` | Buttons, tags, toggles, segmented control, search, disclosure, empty and loading states, forms, progress bar. |
 | `src/styles/dialogs.css` | Dialogs, the side panel, toasts, three-part errors and the undo bar: the only things that float. |
 | `src/styles/flows.css` | Flows: footer bar, stepper, plan review, job progress, space check and space map. |
@@ -406,6 +410,11 @@ external tool is required to use any feature; shell scripts exist only for build
 | `src/views/games/BackupsView.tsx` | Backups and undo: undo files that are still valid. |
 | `src/views/games/CardHealthView.tsx` | Card health: findings in three parts, fixes and system software version. |
 | `src/views/games/CardSwitcher.tsx` | The compact card selector at the top of the sidebar and one line about the chosen card. The main card is always look-only. |
+| `src/views/games/CloneParts.tsx` | The pieces of the Clone screen: a category tile (tick, size, plain sentence, what is inside with a tick per folder or game), a layout choice, the one-click "Leave out X" buttons and the "Clone writing is coming next" summary. |
+| `src/views/games/cloneState.test.ts` | Tests for the Clone screen's rules: selection to request, locked tiles, the greyed-out Clone button, the over-space numbers and "Leave out X". |
+| `src/views/games/cloneState.ts` | The pure rules of the Clone screen: what the person chose becomes the engine request, which tile is locked and why, when the Clone button is greyed out, how far over the space is and what one click on "Leave out X" does. |
+| `src/views/games/CloneView.test.tsx` | The Clone screen against the mock engine: tiles, layouts, the live space bar, the greyed-out Clone button, "Leave out X", and that pressing Clone only plans. |
+| `src/views/games/CloneView.tsx` | Clone to a new SD: pick the card to copy from and where the clone goes, tick what to copy, choose the layout and see at once whether it fits. Clone stays grey until the plan can be carried out and, for now, only shows what it will do. |
 | `src/views/games/flows.test.tsx` | End-to-end flows against the mock engine: the screens a person actually uses. |
 | `src/views/games/gameFilters.test.ts` | Tests for game search, sort and filter. |
 | `src/views/games/gameFilters.ts` | Pure search, filter and sort for the My Games screen (kept separate so it is unit tested). |
@@ -416,6 +425,7 @@ external tool is required to use any feature; shell scripts exist only for build
 | `src/views/games/QueueView.tsx` | Waiting list: queued installs, removals and moves with plain states and retry. |
 | `src/views/games/RepairFlow.tsx` | A game whose move was left half done: the plain two-choice screen, then the usual review, progress and checks. |
 | `src/views/games/RemoveFlow.tsx` | Remove games: multi-select, confirmation by name, optional NSP copy first. |
+| `src/views/games/useClonePlan.ts` | Keeps the clone plan current: asks the engine again after a short pause when the choices change, one question at a time, and drops an answer that is no longer about the current choices. |
 | `src/views/games/UpdateGamesView.tsx` | Update my games: what is newer in the library, one button, and the saved update policy. |
 
 ### `src/views/utilities`

@@ -118,3 +118,19 @@ export function mapUpdateError(raw: unknown): UiError {
   const kind: ErrorKind = code === "io" ? "update_offline" : code === "confirmation_required" ? "update_stale" : code === "refused" ? "update_refused" : code === "busy" || code === "cancelled" ? base.kind : "update_failed";
   return { ...base, kind };
 }
+
+/**
+ * Errors of the clone plan in the app's three-part voice. The engine refuses the main card as a destination and the same card as both
+ * source and destination with `refused`; those two get their own sentences (the main card is never a place to copy to), every other
+ * failure keeps the usual mapping.
+ */
+export function mapCloneError(raw: unknown): UiError {
+  const base = mapRustError(raw);
+  const code = typeof raw === "object" && raw !== null ? (raw as RustApiError).code : undefined;
+  if (code === "refused") {
+    const lower = base.detail?.toLowerCase() ?? "";
+    if (has(lower, "never offered as a clone destination")) return { ...base, kind: "clone_main_card" };
+    if (has(lower, "same card as the source")) return { ...base, kind: "clone_same_card" };
+  }
+  return base;
+}

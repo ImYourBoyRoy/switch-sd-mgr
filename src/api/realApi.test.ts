@@ -846,3 +846,25 @@ describe("the app's own update", () => {
     stop();
   });
 });
+
+describe("clone plan", () => {
+  it("asks cmd_games_clone_plan with the engine's field names and maps the plan, writing nothing", async () => {
+    const { buildCards } = await import("./mockData");
+    const { mockClonePlan } = await import("./cloneMock");
+    handlers.cmd_games_clone_plan = (args) => mockClonePlan(args.request as never, buildCards());
+    const plan = await createRealApi().clonePlan({ source: "card-main", destination: { kind: "size", bytes: 256_000_000_000 }, layout: "C", keep: ["homebrew_system", "settings"], skipGames: [], skipFolders: ["roms"] });
+    expect(callOf("cmd_games_clone_plan")?.args).toEqual({ request: { source: "card-main", keep: ["homebrew_system", "settings"], skip_folder: ["roms"], layout: "C", to_size: 256_000_000_000 } });
+    expect(plan.selection.layout).toBe("C");
+    expect(plan.layouts.map((l) => l.id)).toEqual(["A", "B", "C"]);
+    expect(plan.executable).toBe(true);
+    // Only the plan command ran: nothing that builds, applies or writes.
+    expect(names().filter((n) => /build|apply|finish|undo|write/.test(n))).toEqual([]);
+  });
+
+  it("tells the main card as a destination apart from any other refusal, in three parts", async () => {
+    handlers.cmd_games_clone_plan = () => reject("refused", "The main card (SWITCH SD) is never offered as a clone destination. It can be chosen only in an Advanced step.", "choose another card, an image file, or a size in bytes");
+    await expect(createRealApi().clonePlan({ source: "card:SWITCHTEST", destination: { kind: "card", cardId: "card:SWITCH SD" }, skipGames: [], skipFolders: [] })).rejects.toMatchObject({ error: { kind: "clone_main_card" } });
+    handlers.cmd_games_clone_plan = () => reject("not_found", 'No attached USB card has a partition labelled "NOPE"');
+    await expect(createRealApi().clonePlan({ source: "card:NOPE", destination: { kind: "none" }, skipGames: [], skipFolders: [] })).rejects.toMatchObject({ error: { kind: "card_removed" } });
+  });
+});

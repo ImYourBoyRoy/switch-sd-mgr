@@ -291,6 +291,14 @@ The `plan_hash` covers the source's sizes, the selection (categories, skipped ga
 layout and the destination, and is the same for the same inputs whatever order or spelling they come in; it will be the `confirm`
 of the later build step (not built).
 
+**How the desktop screen uses it** (`src/views/games/CloneView.tsx`, `src/api/cloneMap.ts`): the screen calls `cmd_games_clone_plan` once for every change of its choices
+(after a pause of about half a second, one call at a time, and it drops an answer that is no longer about the current choices), so each tick reads the source card again. The
+source and a destination card are sent as the card ids of `cmd_games_cards` (`card:LABEL`); a destination typed as a size is `to_size` in bytes (GB times 10^9, as card makers count).
+`keep` is omitted until the person changes a tick, and then lists only categories the viewed layout can carry (`carried_by`) with their `requires` met, so the engine's
+`layout_cannot_carry` and `requires_missing` refusals do not come from the screen itself. The Clone button is disabled unless `executable` is true; the screen
+never offers the main card as a destination, and if the engine's refusal comes back it is shown in three parts with the engine's sentence under it. `mapCloneError` gives
+the two destination refusals (main card, same card) their own sentences and leaves every other error to the usual mapping.
+
 ### Card health and firmware
 
 | Command | Arguments | Result |

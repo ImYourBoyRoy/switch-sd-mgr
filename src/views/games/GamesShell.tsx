@@ -8,13 +8,14 @@ import { EmptyState } from "../../components/kit";
 import { AddGamesView } from "./AddGamesView";
 import { BackupsView } from "./BackupsView";
 import { CardHealthView } from "./CardHealthView";
+import { CloneView } from "./CloneView";
 import { useGames } from "./GamesContext";
 import { MakeRoomView } from "./MakeRoomView";
 import { MyGamesView } from "./MyGamesView";
 import { QueueView } from "./QueueView";
 import { UpdateGamesView } from "./UpdateGamesView";
 
-export const GAME_TABS = ["mygames", "addgames", "updategames", "makeroom", "cardhealth", "backups", "queue"] as const;
+export const GAME_TABS = ["mygames", "addgames", "updategames", "makeroom", "cardhealth", "backups", "clone", "queue"] as const;
 export type GameTab = (typeof GAME_TABS)[number];
 
 export function isGameTab(tab: ActiveTab): tab is GameTab {
@@ -34,6 +35,7 @@ export const GAME_NAV: NavEntry[] = [
   { id: "makeroom", label: "nav.room" },
   { id: "cardhealth", label: "nav.health" },
   { id: "backups", label: "nav.backups" },
+  { id: "clone", label: "nav.clone" },
   { id: "queue", label: "nav.queue" },
 ];
 
@@ -77,6 +79,8 @@ export function GamesRoutes({ tab, setTab }: { tab: GameTab; setTab: (tab: Activ
       {tab === "cardhealth" ? <CardHealthView key={key} /> : null}
       {tab === "backups" ? <BackupsView key={key} openGames={() => setTab("mygames")} /> : null}
       {tab === "queue" ? <QueueView key={key} /> : null}
+      {/* Clone picks its own cards, so it keeps its choices when the card at the top changes. */}
+      {tab === "clone" ? <CloneView /> : null}
     </>
   );
 }

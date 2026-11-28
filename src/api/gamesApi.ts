@@ -11,6 +11,8 @@ import type {
   AppUpdateInfo,
   AppUpdateResult,
   CardInfo,
+  ClonePlan,
+  CloneRequest,
   FoundGame,
   Game,
   GameDetail,
@@ -92,6 +94,12 @@ export interface GamesApi {
   cardHealth(cardId: string): Promise<HealthReport>;
   /** What the safe clean-ups would do (read-only); run it with runPlan, then undo it like any change. */
   planFix(cardId: string): Promise<Plan>;
+
+  /**
+   * Clone to a new SD card: the read-only plan (categories with sizes, the three layouts, whether it fits, what to leave out). It writes
+   * nothing to any card. The main card may be the source and is refused as a destination (an error of kind `clone_main_card`).
+   */
+  clonePlan(request: CloneRequest, onProgress?: ProgressListener): Promise<ClonePlan>;
 
   /** The system software on the card (read-only). */
   firmwareStatus(cardId: string): Promise<FirmwareInfo>;

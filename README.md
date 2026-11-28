@@ -14,7 +14,7 @@ Created by **Roy Dawson IV** · [GitHub](https://github.com/imyourboyroy)
 - **CFW utilities:** bootlogo conversion, hosts/DNS diagnostics, storage throughput plus read-back testing, versioned RetroArch BIOS hash checks, sysmodule inspection, and core-folder backup/restore.
 - **Remote workflow:** SSH transfers use known-hosts verification by default, timeouts, remote-root confinement, and an explicit advanced option for unrestricted roots.
 - **Headless automation:** the executable supports stable CLI commands and JSON output for scripts and agentic workflows.
-- **Game manager (offline install toolkit):** list, add, update, move and remove games, updates and DLC on an emuMMC card from the computer, with a read-only plan first, a delta file as the only thing that reaches the card, and a read-back check afterwards. It runs from the desktop app (My Games, Add games, Update my games, Make room, Card health, Waiting list), the command line and the MCP server, all over one engine (`src-tauri/src/core/api.rs`). Console keys are found automatically (`keys/prod.keys`, never printed or committed).
+- **Game manager (offline install toolkit):** list, add, update, move and remove games, updates and DLC on an emuMMC card from the computer, with a read-only plan first, a delta file as the only thing that reaches the card, and a read-back check afterwards. It runs from the desktop app (My Games, Add games, Update my games, Make room, Card health, Clone to a new SD (the plan: nothing is written yet), Waiting list), the command line and the MCP server, all over one engine (`src-tauri/src/core/api.rs`). Console keys are found automatically (`keys/prod.keys`, never printed or committed).
 
 ### Status of the game manager (2026-11-27)
 
@@ -300,7 +300,7 @@ Builds, lint and tests run on the remote build server (`make ci`: format, clippy
 
 ```text
 src/                         React UI, views, hooks, and shared styles
-src/views/games/             Game manager screens (My Games, Add, Update, Make room, Card health, Waiting list)
+src/views/games/             Game manager screens (My Games, Add, Update, Make room, Card health, Clone to a new SD, Waiting list)
 src/api/                     Typed engine adapter for the screens (real Tauri commands, mock for browser dev and tests)
 src/views/utilities/         Utilities service hook, dashboard, panel, and data types
 src-tauri/src/commands/      Tauri IPC command controllers

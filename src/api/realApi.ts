@@ -20,6 +20,7 @@
  *   planFix / runPlan    -> cmd_games_fix_plan -> cmd_games_fix_build (confirm = plan_hash) -> cmd_games_delta_apply (no finish step)
  *   spaceReport/cardHealth -> cmd_games_card_health (one cached report serves both screens)
  *   firmwareStatus/Plan  -> cmd_games_firmware_status / cmd_games_firmware_plan
+ *   clonePlan            -> cmd_games_clone_plan { request } (read-only; the engine finds the keys; progress on games://progress)
  *   listUndo/undo        -> cmd_games_undo_files, cmd_games_delta_verify, cmd_games_undo (installs and fixes only: a finished move or
  *                           removal has no undo; going back from a move is moving the game back)
  *   planRemoveMany/runPlan -> cmd_games_uninstall_bulk_plan -> cmd_games_uninstall_bulk_build (confirm = plan_hash, ONE delta,
@@ -36,7 +37,9 @@ import { getVersion } from "@tauri-apps/api/app";
 import { listen } from "@tauri-apps/api/event";
 import { t } from "../i18n";
 import type { StringKey } from "../i18n";
-import { mapRustError, mapUpdateError } from "./errors";
+import { mapCloneError, mapRustError, mapUpdateError } from "./errors";
+import { mapClonePlan, toRustCloneRequest } from "./cloneMap";
+import type { RustClonePlan } from "./cloneMap";
 import type { AddSelection, GamesApi, ProgressListener } from "./gamesApi";
 import { UiErrorException } from "./gamesApi";
 import {
@@ -64,6 +67,7 @@ import type {
   InstallKind,
   RepairPlan,
   CardInfo,
+  ClonePlan,
   FoundGame,
   Game,
   GameDetail,
@@ -784,6 +788,19 @@ export function createRealApi(): GamesApi & { setKeysPath: (path: string) => voi
       // Nothing to tidy: no plan to run (the screen says everything is tidy).
       if (view.fixable) registry.set(plan.id, { kind: "fix", hash: view.plan_hash, description: t("fix.item.all") });
       return plan;
+    },
+
+    async clonePlan(request, onProgress): Promise<ClonePlan> {
+      // The plan reads the whole source card, so it waits its turn behind scans and builds (the engine allows one operation at a time).
+      return withProgress(onProgress, () =>
+        serial(async () => {
+          try {
+            return mapClonePlan(await invoke<RustClonePlan>("cmd_games_clone_plan", { request: toRustCloneRequest(request) }));
+          } catch (raw) {
+            throw new UiErrorException(mapCloneError(raw));
+          }
+        }),
+      );
     },
 
     async firmwareStatus(cardId) {
