@@ -5,6 +5,7 @@ import { useState, useEffect, useCallback } from "react";
 import type { Dispatch, SetStateAction } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { PageHeader, PathValue } from "../components/ui";
+import { InlineLoader } from "../components/kit";
 import {
   Upload,
   Wifi,
@@ -429,7 +430,7 @@ export function RemoteView({
 
             <div className="file-list-container">
               {localLoading ? (
-                <div className="loading-copy py-4">Scanning local files...</div>
+                <div className="loading-copy py-4"><InlineLoader label="Scanning local files..." /></div>
               ) : localFiles.length === 0 ? (
                 <div className="loading-copy py-4 text-muted">Folder is empty.</div>
               ) : (
@@ -537,7 +538,7 @@ export function RemoteView({
             ) : (
               <div className="file-list-container">
                 {remoteLoading ? (
-                  <div className="loading-copy py-4">Scanning Switch files over WiFi...</div>
+                  <div className="loading-copy py-4"><InlineLoader label="Scanning Switch files over WiFi..." /></div>
                 ) : remoteFiles.length === 0 ? (
                   <div className="loading-copy py-4 text-muted">Folder is empty.</div>
                 ) : (

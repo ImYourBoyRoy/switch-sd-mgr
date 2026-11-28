@@ -115,16 +115,14 @@
 }
 
 /* ---- Plan review: the sentence, what changes, the space, the notes ---- */
-.plan-review,
-.job-card {
+.plan-review {
   display: flex;
   flex-direction: column;
   gap: var(--space-4);
   --panel-bg: inherit;
 }
 
-.plan-headline,
-.job-title {
+.plan-headline {
   font-size: var(--text-lead);
   font-weight: var(--weight-strong);
   line-height: var(--leading-tight);
@@ -208,35 +206,6 @@
 .job-note {
   color: var(--muted);
   font-size: var(--text-caption);
-}
-
-.job-steps {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.job-step {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  color: var(--muted);
-}
-
-.job-step[data-state="doing"] {
-  color: var(--text);
-  font-weight: var(--weight-medium);
-}
-
-.job-step[data-state="doing"] svg {
-  animation: spin 900ms linear infinite;
-}
-
-.job-step[data-state="done"] svg {
-  color: var(--good);
 }
 
 /* ---- Space check and the space map ---- */

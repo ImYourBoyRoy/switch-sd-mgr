@@ -95,6 +95,7 @@ pub async fn cmd_uninstall_homebrew(
         .map_err(|_| "Another workspace operation is running".to_string())?;
     let cm = state.config_mgr.lock().unwrap();
     let sd_root = cm.sd_root.clone();
+    crate::core::guard::refuse_folder_on_main_card_text(&sd_root)?;
 
     let relative = crate::core::utils::safe_relative_path(&path).map_err(|e| e.to_string())?;
     if !is_removable_homebrew_path(&relative) {
@@ -129,6 +130,7 @@ pub async fn cmd_uninstall_homebrew_bulk(
         .map_err(|_| "Another workspace operation is running".to_string())?;
     let cm = state.config_mgr.lock().unwrap();
     let sd_root = cm.sd_root.clone();
+    crate::core::guard::refuse_folder_on_main_card_text(&sd_root)?;
     let _ = std::fs::create_dir_all(&sd_root);
     let mut deleted = 0;
 

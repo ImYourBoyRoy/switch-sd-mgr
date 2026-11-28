@@ -28,6 +28,7 @@ pub async fn cmd_toggle_sysmodule(
         .map_err(|_| "Another workspace operation is running".to_string())?;
     let cm = state.config_mgr.lock().unwrap();
     let paths = cm.workspace_paths();
+    crate::core::guard::refuse_folder_on_main_card_text(&paths.sd_root)?;
     let mgr = SysmoduleManager::new(paths.sd_root.clone());
     let result = mgr
         .toggle_sysmodule(&title_id, enabled)

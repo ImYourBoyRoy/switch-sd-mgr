@@ -8,7 +8,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { t } from "../../i18n";
 import { toUiError, useGamesApi } from "../../api/gamesApi";
 import type { Game, Plan, StorageKind, UiError } from "../../api/types";
-import { Drawer, ErrorPanel, JobProgress, PlanReview, Skeleton, UndoBar, useToast } from "../../components/kit";
+import { Drawer, ErrorPanel, JobProgress, PlanReview, LoadingPanel, UndoBar, useToast } from "../../components/kit";
 import { useGames, useJob } from "./GamesContext";
 
 export type ActionRequest = { kind: "move"; game: Game; to: StorageKind } | { kind: "update"; game: Game } | { kind: "fix" };
@@ -75,7 +75,7 @@ export function ActionFlow({ request, onClose, onFollowUp }: { request: ActionRe
   return (
     <Drawer label={labelFor(request)} onClose={onClose}>
       {planError ? <ErrorPanel error={planError} onRetry={makePlan} /> : null}
-      {!plan && !planError ? <Skeleton height={140} /> : null}
+      {!plan && !planError ? <LoadingPanel scene="card" size="sm" topic="plan" /> : null}
       {plan && job.state === "idle" ? <PlanReview plan={plan} onConfirm={() => void start()} onBack={onClose} /> : null}
       {job.state === "running" ? <JobProgress title={labelFor(request)} progress={job.progress} onCancel={job.cancel} /> : null}
       {job.state === "error" && job.error ? (

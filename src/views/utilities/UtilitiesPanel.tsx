@@ -4,7 +4,9 @@
  * It receives state and actions from useUtilities and performs no direct IPC.
  */
 
+import { useMemo } from "react";
 import type { ChangeEvent, DragEvent, RefObject } from "react";
+import { LiveLoader, snapshotOf } from "../../components/kit";
 import {
   AlertCircle,
   CheckCircle2,
@@ -99,6 +101,8 @@ export function UtilitiesPanel({
   preflightReport,
   runPreflight,
 }: UtilitiesPanelProps) {
+  // The archive run reports a percentage only; the loader shows it as a real bar with that number.
+  const backupSnapshot = useMemo(() => snapshotOf({ stage: "backup", message: backupProgress === null ? "Working on your SD archive..." : `${backupProgress}% complete`, done: backupProgress ?? undefined, total: backupProgress === null ? undefined : 100 }), [backupProgress]);
   return (    <div className="utility-panel-shell animate-fade-in">
       <div className="utility-back-bar">
         <button className="btn-secondary utility-back-btn flex-row items-center gap-2" onClick={onBack}>
@@ -931,24 +935,8 @@ export function UtilitiesPanel({
             </div>
 
             {backupLoading && (
-              <div className="backup-progress-container mt-4 p-4 flex-col gap-2">
-                <strong className="text-sm">Processing SD Archive Operations...</strong>
-                {backupProgress !== null && (
-                  <>
-                    <div className="progress-bar-bg w-full" style={{ height: "8px", borderRadius: "var(--radius)", background: "var(--sunken)", overflow: "hidden" }}>
-                      <div
-                        className="progress-bar-fill"
-                        style={{
-                          height: "100%",
-                          width: `${backupProgress}%`,
-                          background: "var(--accent)",
-                          transition: "width 0.2s ease-out",
-                        }}
-                      ></div>
-                    </div>
-                    <small className="opacity-75">{backupProgress}% Complete</small>
-                  </>
-                )}
+              <div className="mt-4">
+                <LiveLoader scene="bar" size="sm" snapshot={backupSnapshot} title="Processing SD Archive Operations..." />
               </div>
             )}
           </div>

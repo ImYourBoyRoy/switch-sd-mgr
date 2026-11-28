@@ -219,6 +219,77 @@ pub fn all_tools() -> Vec<Tool> {
             write: false,
         },
         Tool {
+            name: "care_cards",
+            title: "Classify every attached card",
+            description: "Read-only. Lists every attached card and classifies it by what is ON it, never by its name alone: a Switch card (Atmosphere, Hekate, an emuMMC, the Homebrew Menu or the console's own folders), an empty card, a card that needs formatting first, a card with the person's own files, a payload dongle, or a card that is plugged in but not open on this computer. Each card shows its size and free space, whether this app may change it (`writable`, with the reason when not: the main card is look-only while the product is being tested) and the facts read from its own files: the Atmosphere and Hekate versions, the emuMMC, the firmware folder and how signature patches are provided. A few small file reads per card; nothing is written and the network is not used. Use the `id` as `card:LABEL`.",
+            schema: schema(&[], &[], false),
+            write: false,
+        },
+        Tool {
+            name: "care_status",
+            title: "What is on a card and what is out of date",
+            description: "Read-only. The truth about one card (or every attached card when `card` is left out): its kind, the Atmosphere version read from `atmosphere/package3` and the Hekate version read from the payload's own version block (never from a file name when the payload says), Home Menu themes and background modules, the card's own install records (`switch/switch-sd-mgr/installed.json` and the Homebrew App Store's records in `switch/.get`), the system software verdict (the newest official version, what the latest Atmosphere and Hekate support, what to stay on, whether the firmware folder is missing) and `issues`: everything missing or out of date, each with a stable code, a category (`missing`, `out_of_date`, `attention`, `unknown`) and the three plain parts (what happened, what is still safe, what to do). The network is used only with `refresh` (conditional requests to GitHub and NinUpdates); without it the last cached answers are shown with their age, and offline the result says so. Nothing is written to any card. `deep` also reads the system software of the emuMMC and the firmware folder, which needs the console keys.",
+            schema: schema(
+                &[
+                    (
+                        "card",
+                        s(
+                            "`card:LABEL` of one attached card (for example card:SWITCHTEST). Leave it out for every attached card.",
+                        ),
+                    ),
+                    (
+                        "refresh",
+                        b(
+                            "Look again: ask the online sources for the newest versions. Without it the network is not used.",
+                        ),
+                    ),
+                    (
+                        "deep",
+                        b(
+                            "Also read the system software of the card's emuMMC and its firmware folder (needs the console keys and read access to the card; slower).",
+                        ),
+                    ),
+                    (
+                        "keys",
+                        s("Path of prod.keys for `deep` (optional: found automatically)."),
+                    ),
+                    (
+                        "firmware_repo",
+                        s(
+                            "The firmware source as owner/name (optional: the project's earlier source).",
+                        ),
+                    ),
+                ],
+                &[],
+                false,
+            ),
+            write: false,
+        },
+        Tool {
+            name: "firmware_latest",
+            title: "Newest system software and what supports it",
+            description: "Read-only. With no card: the newest official system software (the NinUpdates feed), what the latest Atmosphere release supports (read from its own source headers at the release tag, the release notes only as a fallback) and what the latest Hekate release supports (its release notes), the most a current card can use (`wanted`: the lowest of the three), who limits it, and the newest copy the firmware source offers that has a published SHA-256 (`recommended`; key files are never listed or downloaded). No version list is built in. The network is used only with `refresh`; offline the last cached answers are used and the result says so. Nothing is downloaded or written to a card.",
+            schema: schema(
+                &[
+                    (
+                        "refresh",
+                        b(
+                            "Look again: ask the online sources. Without it the network is not used.",
+                        ),
+                    ),
+                    (
+                        "firmware_repo",
+                        s(
+                            "The firmware source as owner/name (optional: the project's earlier source).",
+                        ),
+                    ),
+                ],
+                &[],
+                false,
+            ),
+            write: false,
+        },
+        Tool {
             name: "helper_status",
             title: "Card-write helper status",
             description: "Reports how a card write is authorised on this computer: the root-owned passwordless helper (Linux, installed once with `sudo switch-sd-mgr helper-install`) or the operating system's own prompt, and whether the helper is installed, up to date and working. Read-only.",
@@ -1454,6 +1525,81 @@ impl McpServer {
                     data: json!({ "cards": to_data(&cards)? }),
                 })
             }
+            "care_cards" => {
+                let view = api::care_cards(&self.options.main_label)?;
+                let text = if view.cards.is_empty() {
+                    "No USB cards attached.".to_string()
+                } else {
+                    view.cards
+                        .iter()
+                        .map(|c| {
+                            format!(
+                                "{} {} ({}){}",
+                                c.id.clone().unwrap_or_else(|| c.device.clone()),
+                                c.kind,
+                                if c.writable {
+                                    "may be changed"
+                                } else {
+                                    "look only"
+                                },
+                                c.facts
+                                    .as_ref()
+                                    .map(|f| format!(
+                                        ", Atmosphere {}, Hekate {}",
+                                        f.atmosphere
+                                            .version
+                                            .map_or("-".to_string(), |v| v.to_string()),
+                                        f.hekate.version.map_or("-".to_string(), |v| v.to_string())
+                                    ))
+                                    .unwrap_or_default()
+                            )
+                        })
+                        .collect::<Vec<_>>()
+                        .join("\n")
+                };
+                Ok(ToolOutput {
+                    text,
+                    data: to_data(&view)?,
+                })
+            }
+            "care_status" => {
+                let keys = match args["keys"].as_str() {
+                    Some(k) => Some(self.check_path(k)?.display().to_string()),
+                    None => self.options.default_keys.clone(),
+                };
+                let request = api::CareStatusRequest {
+                    card: args["card"].as_str().map(str::to_string),
+                    refresh: args["refresh"].as_bool().unwrap_or(false),
+                    deep: args["deep"].as_bool().unwrap_or(false),
+                    keys,
+                    firmware_repo: args["firmware_repo"].as_str().map(str::to_string),
+                };
+                let view = api::care_status(&request, &self.options.main_label, progress)?;
+                let text = format!(
+                    "{} card(s); {}; {} thing(s) missing or out of date",
+                    view.cards.len(),
+                    view.online.message,
+                    view.cards
+                        .iter()
+                        .map(|c| c.summary.out_of_date + c.summary.missing)
+                        .sum::<usize>()
+                );
+                Ok(ToolOutput {
+                    text,
+                    data: to_data(&view)?,
+                })
+            }
+            "firmware_latest" => {
+                let request = api::FirmwareLatestRequest {
+                    refresh: args["refresh"].as_bool().unwrap_or(false),
+                    firmware_repo: args["firmware_repo"].as_str().map(str::to_string),
+                };
+                let view = api::firmware_latest(&request)?;
+                Ok(ToolOutput {
+                    text: view.message.clone(),
+                    data: to_data(&view)?,
+                })
+            }
             "helper_status" => {
                 let status = api::helper_status();
                 let text = format!(
@@ -2390,6 +2536,9 @@ mod tests {
             .collect();
         for read in [
             "cards",
+            "care_cards",
+            "care_status",
+            "firmware_latest",
             "installed_titles",
             "install_plan",
             "uninstall_plan",
@@ -2916,6 +3065,9 @@ mod tests {
     /// (or the reverse) fails here. Documented in docs/API_SURFACE.md ("Parity matrix").
     const TAURI_PARITY: &[(&str, &str)] = &[
         ("cards", "cmd_games_cards"),
+        ("care_cards", "cmd_care_cards"),
+        ("care_status", "cmd_care_status"),
+        ("firmware_latest", "cmd_firmware_latest"),
         ("helper_status", "cmd_games_helper_status"),
         ("keys_status", "cmd_keys_status"),
         ("setup_status", "cmd_setup_status"),

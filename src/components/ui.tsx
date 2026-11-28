@@ -1,9 +1,12 @@
 // ./src/components/ui.tsx
 /** Shared visual primitives used by the desktop dashboard and feature views. */
+import { useMemo } from "react";
 import type { ReactNode } from "react";
 import { Monitor, Moon, Sun } from "lucide-react";
 import { t } from "../i18n";
 import type { ThemeChoice } from "../theme";
+import { LiveLoader } from "./kit/LiveLoader";
+import { useSnapshotOf } from "./kit/loaderModel";
 
 export function StatCard({
   label,
@@ -117,6 +120,7 @@ export function PathValue({
   );
 }
 
+/** The older tool screens' progress (a source check or an install run): the shared loading scene, fed by the same `current / total` numbers. */
 export function ProgressPanel({
   isUpdating,
   isSearching,
@@ -132,30 +136,15 @@ export function ProgressPanel({
     total?: number;
   } | null;
 }) {
+  const active = isUpdating || isSearching;
+  const stage = progress?.stage ?? "";
+  const message = progress?.message || (isUpdating ? t("progress.panel.preparing") : t("progress.panel.starting"));
+  const done = progress?.current;
+  const total = progress?.total;
+  const event = useMemo(() => (active ? { stage, message, done, total } : null), [active, stage, message, done, total]);
+  const snapshot = useSnapshotOf(event);
   if (!isUpdating && !isSearching) return null;
-
-  const current = progress?.current ?? 0;
-  const total = progress?.total ?? 0;
-  const percent = total > 0 ? Math.round((current / total) * 100) : 0;
-  const stageLabel = progress?.stage === "post_install" ? t("progress.panel.post") : isUpdating ? t("progress.panel.install") : t("progress.panel.scan");
-  const statusMessage = progress?.message || (isUpdating ? t("progress.panel.preparing") : t("progress.panel.starting"));
-
-  return (
-    <section className="progress-panel" aria-live="polite" aria-busy="true">
-      <div className="progress-panel-header">
-        <h2 className="job-title">{stageLabel}</h2>
-        {total > 0 ? (
-          <span className="num">
-            {current} / {total} · {percent}%
-          </span>
-        ) : null}
-      </div>
-      {total > 0 ? (
-        <div className="progress-bar-container" role="progressbar" aria-label={stageLabel} aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}>
-          <div className="progress-bar-fill" style={{ width: `${percent}%` }} />
-        </div>
-      ) : null}
-      <small>{statusMessage}</small>
-    </section>
-  );
+  const title = progress?.stage === "post_install" ? t("progress.panel.post") : isUpdating ? t("progress.panel.install") : t("progress.panel.scan");
+  // Checking sources is the "newer versions" scene; installing is one wait with a real bar.
+  return <LiveLoader scene={isSearching && !isUpdating ? "updates" : "bar"} snapshot={snapshot} title={title} />;
 }

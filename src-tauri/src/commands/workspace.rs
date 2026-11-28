@@ -58,6 +58,7 @@ pub async fn cmd_wipe_sd(state: tauri::State<'_, AppState>) -> Result<(), String
         .try_lock()
         .map_err(|_| "Another workspace operation is running".to_string())?;
     let config_mgr = state.config_mgr.lock().unwrap();
+    crate::core::guard::refuse_folder_on_main_card_text(&config_mgr.sd_root)?;
     std::fs::create_dir_all(&config_mgr.sd_root).map_err(|e| e.to_string())?;
     std::fs::create_dir_all(&config_mgr.rcm_root).map_err(|e| e.to_string())?;
     let app_config = state.app_config.lock().unwrap();

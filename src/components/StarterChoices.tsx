@@ -10,7 +10,7 @@ import { t } from "../i18n";
 import { mapSourcesError } from "../api/errors";
 import { UiErrorException } from "../api/gamesApi";
 import type { UiError } from "../api/types";
-import { ErrorPanel } from "./kit";
+import { ErrorPanel, InlineLoader } from "./kit";
 
 interface StarterChoicesProps {
   /** How many sources the starter set holds, when known (said before the person chooses). */
@@ -66,9 +66,7 @@ export function StarterChoices({ starterCount, useStarter, importFile, startFres
     <div className="starter-choices">
       {error ? <ErrorPanel error={error} onRetry={() => setError(null)} /> : null}
       {working ? (
-        <p className="job-note" role="status">
-          {t("starter.working")}
-        </p>
+        <InlineLoader label={t("starter.working")} />
       ) : null}
       <div className="starter-choice-grid">
         <button type="button" className="starter-choice-card" disabled={working} onClick={() => void run(useStarter)}>

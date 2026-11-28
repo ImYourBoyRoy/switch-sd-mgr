@@ -1435,6 +1435,7 @@ async fn install_single_source(
     manifest_mgr: &mut crate::core::manifest::ManifestManager,
     app: Option<&tauri::AppHandle>,
 ) -> Result<(), String> {
+    crate::core::guard::refuse_folder_on_main_card_text(sd_root)?;
     std::fs::create_dir_all(sd_root).map_err(|e| e.to_string())?;
     let sd_root = sd_root.canonicalize().map_err(|e| e.to_string())?;
     let id = source.id.clone();
@@ -2534,6 +2535,9 @@ pub fn run() {
             commands::paths::cmd_get_paths,
             commands::keys::cmd_keys_status,
             commands::setup::cmd_setup_status,
+            commands::care::cmd_care_cards,
+            commands::care::cmd_care_status,
+            commands::care::cmd_firmware_latest,
             commands::setup::cmd_setup_keys_folder,
             commands::paths::cmd_set_paths,
             commands::paths::cmd_list_local_dir,

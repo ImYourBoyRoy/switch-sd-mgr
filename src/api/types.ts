@@ -231,12 +231,29 @@ export interface HelperStatus {
   setupCommand?: string;
 }
 
+/** How one checked item came out (the "checking for updates" scene settles each tile into one of these). */
+export type DiscoveryResult = "current" | "update" | "missing";
+
+/** Something found while loading ("Garden Friends", "Atmosphere 1.12.2"). The loading scenes react to it; the words always say it too. */
+export interface Discovery {
+  id: string;
+  label: string;
+  /** For games: "game", "update" or "extra". Free for other scenes. */
+  kind?: string;
+  result?: DiscoveryResult;
+}
+
 export interface JobProgress {
+  /** `topic:step` when a loader should only listen to its own topic (for example `health:read`); engine stages without a colon reach every loader. */
   stage: string;
   /** Plain-language sentence. */
   message: string;
   done?: number;
   total?: number;
+  /** Running counts by category (absolute, not increments), for example `{ games: 47, updates: 3 }`. */
+  found?: Record<string, number>;
+  /** Things found since the last event (the scenes keep the most recent ones). */
+  discovered?: Discovery[];
 }
 
 export interface RunResult {

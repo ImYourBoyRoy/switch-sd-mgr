@@ -6,7 +6,7 @@ section "MCP server") and the command line. A GUI view never reads a card, parse
 safe: it calls a command, shows the result, and passes a confirmation token back. Everything below was written
 from the code; where a type is described as "see X" the Rust struct is the exact reference.
 
-**Scope.** This document covers the game manager: every `cmd_games_*` and `cmd_queue_*` command and `cmd_keys_status`
+**Scope.** This document covers the game manager: every `cmd_games_*` and `cmd_queue_*` command, `cmd_keys_status` and the card care commands (`cmd_care_*`, `cmd_firmware_latest`)
 (all registered in `generate_handler!` in `src-tauri/src/lib.rs`), and every MCP tool. The older workspace commands of the
 homebrew updater (`cmd_check_updates`, `cmd_run_update`, configs, sources, SSH, utilities, firmware download and so on) are
 not repeated here. The command line has the `games` group (one command per MCP tool, see "Command line") and the older
@@ -313,9 +313,117 @@ the two destination refusals (main card, same card) their own sentences and leav
 | `cmd_games_firmware_status` | `target` | `{ installed: "23.5.0"\|null }` |
 | `cmd_games_firmware_plan` | `target, firmware_dir, hardware: "mariko"\|"erista"` | `{ nca_to_add, bytes_to_add, nca_to_remove, … }` (read-only). Writing a firmware is only available on an image file through the `firmware-install` command line tool; it is not offered for a card here. |
 
+### Card care (read-only): `care_cards`, `care_status`, `firmware_latest`
+
+Phase 1 of `docs/DESIGN_SD_CARE.md` ("Card truth"). The three commands read files and, only when `refresh` is asked, the network;
+they write no card and no device (the only thing written is the app's own online cache `care-online.json` in the user cache folder).
+The same JSON on every face: MCP tools `care_cards`, `care_status`, `firmware_latest`; command line `switch-sd-mgr games care-cards`,
+`care-status`, `firmware-latest`; Tauri commands below. Mock-ready: every field below is plain JSON; versions are strings (`"23.5.0"`),
+`null` means "could not be found out" (never zero or an empty string).
+
+| Command | Arguments | Result |
+| --- | --- | --- |
+| `cmd_care_cards` | none | `CareCardsView`: `{ looked_at, write_lock, cards: CareCard[] }` |
+| `cmd_care_status` | `request: { card?: "card:LABEL", refresh?: bool, deep?: bool, keys?: string, firmware_repo?: "owner/name" }` | `CareStatusView`: `{ looked_at, write_lock, online, latest, cards: CardStatus[] }`; progress on `games://progress` (`operation: "care_status"`, stages `online` and `card`) |
+| `cmd_firmware_latest` | `request: { refresh?: bool, firmware_repo?: "owner/name" }` | `FirmwareLatestView` |
+
+`card` empty means every attached card; a label that no card has is `not_found`, a label two cards share is `refused` (nothing is guessed). `refresh`
+asks GitHub and NinUpdates with conditional requests; without it the network is **never** used and the last cached answers are shown with their age
+(`online.state: "cached"` or `"not_checked"`). Offline with `refresh` the cache is used and `online.state` is `"offline"`. `deep` also reads the system
+software of the card's emuMMC and of its firmware folder; it needs the console keys (the GUI commands find the file themselves, the front end never sends a
+path) and read access to the card, and a thing that cannot be read says why (`firmware.installed_note`) instead of failing the call.
+
+`write_lock`: `{ main_card_write_allowed: false, main_card_label: "SWITCH SD", note }`. The main card is listed and read like any card and is `writable: false`
+with `writable_reason: "main_card"` while the testing lock in `core/guard.rs` (one function, `main_card_write_allowed`) is on; every write path asks that one function.
+
+**`CareCard`**
+
+```json
+{ "id": "card:SWITCHTEST", "label": "SWITCHTEST", "device": "/dev/sdb", "model": null, "mount": "/run/media/me/SWITCHTEST",
+  "size_bytes": 62534975488, "total_bytes": 31200000000, "free_bytes": 20100000000,
+  "role": "test_card", "kind": "switch_card", "evidence": ["atmosphere_folder", "emummc_partition", "hbmenu", "hekate_folder"],
+  "kind_reason": null, "file_system": "fat32", "is_main": false,
+  "writable": true, "writable_reason": null, "readable": true,
+  "facts": {
+    "atmosphere": { "folder": true, "package3": true, "version": "1.12.2", "supports_up_to": "23.5.0", "git_revision": "4e3f3703", "read_from": "package3_header" },
+    "hekate": { "folder": true, "present": true, "version": "6.5.5", "read_from": "payload_header", "payload": "bootloader/update.bin",
+                "payloads": [ { "path": "bootloader/update.bin", "size_bytes": 110208, "version": "6.5.5" },
+                              { "path": "hekate_ctcaer_6.5.5.bin", "size_bytes": 110208, "version": "6.5.5" } ],
+                "update_bin": true, "nyx_bin": true, "stale_payloads": false },
+    "hbmenu": true, "emummc": { "kind": "partition", "enabled": true },
+    "firmware_folder": { "present": false, "nca_files": 0, "other_files": 0, "bytes": 0 },
+    "sigpatches": { "static_patches": true, "sys_patch": true, "kind": "both", "folders": ["es_patches"] } },
+  "looked_at": "2026-11-28T18:02:11Z" }
+```
+
+`id` is `card:LABEL` or `null` for a card with no label. `kind` is what is ON the card: `switch_card` (an `atmosphere/`, `bootloader/` or `emuMMC/` folder, an emuMMC
+partition, `hbmenu.nro`, a Hekate payload, SX OS files, or the console's own `Nintendo/` or `switch/` folders: `evidence` lists which), `blank` (only operating system
+leftovers), `needs_format` (no file system, or a blank card formatted as something other than FAT32: `kind_reason` `no_file_system` or `not_fat32`), `data_card`
+(the person's own files, no Switch folders), `rcm_loader` (a tiny disk with no Switch folders) or `not_mounted` (plugged in but its file system is not open here: nothing
+was read, nothing is guessed). The label never decides the kind. `evidence` words: `atmosphere_folder`, `hekate_folder`, `hekate_payload`, `emummc_folder`,
+`emummc_partition`, `hbmenu`, `sxos`, `nintendo_folder`, `switch_folder`, `own_files`. `writable_reason` is `main_card`, `not_mounted`, `needs_format`,
+`not_a_switch_card` or `payload_dongle`; `writable` never means "a write is possible now" (the plan and the card writer still check everything), only "this app may change
+this card". `facts.atmosphere.read_from` is `package3_header`, or why there is no version: `not_on_card`, `package3_missing`, `package3_unreadable`, `package3_too_short`,
+`package3_unknown_layout`; `facts.hekate.read_from` is `payload_header`, `file_name` (a hint only), `not_on_card`, `unreadable` or `unknown_layout`. `facts` is `null` when
+the card is not readable.
+
+**`CardStatus`** (one per card; `card` is the `CareCard` above)
+
+```json
+{ "card": { "...": "CareCard" },
+  "start_up": {
+    "atmosphere": { "status": "behind", "installed": "1.12.1", "latest": "1.12.2", "supports_up_to": "23.0.1", "latest_supports_up_to": "23.5.0" },
+    "hekate":     { "status": "current", "installed": "6.5.5", "latest": "6.5.5", "supports_up_to": "23.5.0", "latest_supports_up_to": "23.5.0" } },
+  "firmware": {
+    "installed": null, "installed_note": "not_asked",
+    "folder": { "present": false, "nca_files": 0, "other_files": 0, "bytes": 0 }, "folder_version": null,
+    "verdict": { "code": "no_installed_version", "message": "The newest system software Atmosphere and Hekate support is 23.5.0. ...",
+                 "stay_on": null, "official_latest": "23.5.0", "have": null, "have_from": null, "wanted": "23.5.0",
+                 "supported_max": "23.5.0", "supported_now": "23.0.1", "limited_by": null, "recommended": "23.5.0",
+                 "source_behind": false, "start_up_update_first": true, "folder_missing": true, "atmosphere_too_old_for_have": false } },
+  "contents": { "themes": [ { "title_id": "0100000000001000", "name": null } ], "themes_switched_off": 0, "theme_guard": false,
+                "sysmodules": [ { "title_id": "420000000000000B", "name": "sys-patch", "enabled": true, "switched_off": false } ] },
+  "record": { "state": "none", "path": "switch/switch-sd-mgr/installed.json", "tool": null, "version": null, "items": [], "problems": [] },
+  "libget": { "present": true, "folder": "switch/.get", "repos": [ { "name": "Default Repo", "url": "https://switch.cdn.fortheusers.org", "type": "get", "enabled": true } ], "packages": [], "problems": [] },
+  "issues": [ { "code": "atmosphere_behind", "category": "out_of_date", "severity": "advice", "item": "atmosphere",
+                "what_happened": "Atmosphere on SWITCHTEST is 1.12.1; 1.12.2 is the newest.",
+                "still_safe": "Everything on the card keeps working as it is.",
+                "what_to_do": "Update Atmosphere (and Hekate) before the console's system software is updated." } ],
+  "summary": { "out_of_date": 2, "missing": 1, "unknown": 1, "attention": 1, "problems": 0, "plan_hint": "make_current" } }
+```
+
+* `start_up.*.status`: `current`, `behind`, `ahead`, `unknown_version` (on the card, version unreadable), `latest_unknown` (nothing to compare with: not checked online) or `not_on_card`
+  (a neutral state, never an error: a test card may legitimately have no Atmosphere). `supports_up_to` of Hekate comes from the release notes of the release the card's version matches, when that release was among the ones looked at.
+* `firmware.verdict.code`: `unknown_latest` (the newest official version is not known: offline with nothing cached, or not asked), `unknown_support` (what the latest Atmosphere and Hekate support could not be read),
+  `up_to_date`, `update_ready`, `no_installed_version` (the card has no emuMMC to read and no readable folder version: the newest usable version is still named), `ahead_of_support` (the card's system software is above
+  what any Atmosphere and Hekate support). `stay_on` is set exactly when a newer official version exists that the limiting project does not support yet (`limited_by`: `atmosphere` or `hekate`); the sentence is
+  "A newer system software (24.0.0) is out, but Atmosphere does not support it yet. Stay on 23.5.0 for now." `wanted = min(official_latest, supported_max)`, `supported_max` the lower of what the latest Atmosphere and the latest Hekate
+  support, `supported_now` the lower of what the ones ON the card support, `recommended` the newest version the firmware source offers that is not above `wanted` and has a published SHA-256 (`source_behind` when that is below
+  `wanted`). `installed_note` (when `installed` is null): `not_asked`, `no_emummc`, `keys_missing`, `unreadable`.
+* `issues[].category`: `missing`, `out_of_date`, `attention`, `unknown`; `severity`: `info`, `advice`, `warning`, `problem`; every issue has the three plain parts. Codes: `card_blank`, `card_needs_format`, `card_not_mounted`, `card_unreadable`,
+  `atmosphere_missing`, `atmosphere_package3_missing`, `atmosphere_version_unknown`, `atmosphere_behind`, `atmosphere_ahead`, `hekate_missing`, `hekate_files_incomplete`, `hekate_version_unknown`, `hekate_version_from_name`,
+  `hekate_behind`, `hekate_stale_payloads`, `firmware_update_ready`, `firmware_newer_not_supported`, `firmware_ahead_of_support`, `firmware_not_compared`, `atmosphere_too_old_for_firmware`, `firmware_folder_missing`,
+  `sigpatches_both`, `sigpatches_static_will_break`, `themes_need_switching_off` (a warning that names the consequence in advance when a system change is coming), `record_none`, `record_unreadable`, `record_newer_format`.
+* `summary.plan_hint`: `make_current` (something is behind or missing), `set_up` (a blank card), `needs_format`, `nothing` or `look_only` (not a Switch card). It says what is needed; `card.writable` says whether this app may do it.
+* `record.state`: `none`, `ok`, `unreadable`, `newer_format`, `too_large`; `libget` is the Homebrew App Store's own folder (`switch/.get`). The formats are in `docs/FORMATS.md` ("Reading the card").
+  `items[]` of the record: `{ id, origin: { kind, repo, name }, version, installed_at, files, left_alone }`.
+
+**`online`** (also in `FirmwareLatestView`): `{ state, checked_at, age_seconds, requests, failed, notes[], message }` with `state` `checked` (every source answered now), `partial` (some did; the rest come from
+the cache), `offline` (asked, nobody answered: the cache is used, or nothing is known), `cached` (not asked, the cache was used) or `not_checked` (not asked, nothing cached). `checked_at` is the oldest answer used.
+
+**`latest`** (once per result): `{ official_firmware: { version, published, source: "ninupdates_feed" } | null, atmosphere: { release, published, supports_up_to, read_from: "ams_api_version.h@1.12.2", headers_disagree } | null,
+hekate: { release, published, supports_up_to | null, read_from } | null, firmware_source: { repo: "THZoria/NX_Firmware", kind: "github_releases", versions, newest: [{ version, published, verified_digest }] } }`.
+
+**`FirmwareLatestView`**: `{ looked_at, online, official, atmosphere, hekate, supported_max, wanted, limited_by, recommended, source_behind, firmware_source, message }` (the same objects, no card).
+
+Online sources (docs/FORMATS.md): the NinUpdates feed, the two Atmosphere source headers at the latest release tag, the Hekate release notes ("Latest HOS supported"), the firmware source's stable releases. Key files (`prod.keys`,
+`PRODINFO`, certificates) are filtered out of every listing and are never downloaded; the care commands download nothing. No version list is built in anywhere.
+
+The deeper `deep` read is **unverified against a real card** (it reuses `firmware_status` and the folder reader, which are tested elsewhere); the byte layouts behind the rest were checked by reading the real `SWITCHTEST` and `SWITCH SD` files and a file copy of a card (read only) and are replayed as hex in the unit tests; the engine's own live read of the real cards is the ignored test `real_card_versions` (it prints versions only) and `games care-status --card card:SWITCHTEST`, which the owner or a lab runs on the laptop (no build was made there).
+
 ## MCP tools (same functions, JSON in and out)
 
-Read-only (always): `cards`, `helper_status`, `keys_status`, `setup_status`, `installed_titles` (`metadata: false` skips names
+Read-only (always): `cards`, `care_cards`, `care_status`, `firmware_latest`, `helper_status`, `keys_status`, `setup_status`, `installed_titles` (`metadata: false` skips names
 and icons), `title_detail`, `install_plan`, `uninstall_plan`, `uninstall_bulk_plan`, `move_plan`,
 `move_repair_plan`, `library_config`, `library_scan`, `library_plan` (takes `pin`), `package_inspect`, `delta_info`,
 `delta_verify`, `sd_ls`, `card_health`, `fix_plan`, `clone_plan`, `firmware_status`, `firmware_plan`, `undo_files`, `queue_list`,
@@ -382,6 +490,7 @@ tree). `games <command>` is the tool name with dashes.
 | Capability (MCP tool = `games` command) | Tauri command | Writes |
 | --- | --- | --- |
 | `cards`, `helper_status`, `keys_status`, `setup_status` | `cmd_games_cards`, `cmd_games_helper_status`, `cmd_keys_status`, `cmd_setup_status` | no |
+| `care_cards`, `care_status`, `firmware_latest` | `cmd_care_cards`, `cmd_care_status`, `cmd_firmware_latest` | no (reads the card's files; with `refresh` the network; writes only the app's own online cache) |
 | `setup_keys_folder` | `cmd_setup_keys_folder` | an empty owner-only `keys` folder in the workspace |
 | `installed_titles`, `title_detail`, `package_inspect`, `sd_ls` | `cmd_games_installed`, `cmd_games_title_detail`, `cmd_games_package_inspect`, `cmd_games_sd_ls` | no |
 | `library_config`, `library_scan`, `library_plan` | `cmd_games_library_config`, `cmd_games_library_scan`, `cmd_games_library_plan` | no (scan writes the index cache) |

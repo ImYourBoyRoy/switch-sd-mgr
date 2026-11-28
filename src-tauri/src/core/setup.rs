@@ -197,7 +197,7 @@ fn card_choices(cards: &[Card], sd: &Path) -> Vec<CardChoice> {
                 free_bytes: part.free_bytes,
                 role: card.role.to_string(),
                 is_main,
-                writable: !is_main,
+                writable: !super::guard::refuses_write(is_main),
                 recommended_for: match card.role {
                     "main_card" => Some("reading"),
                     "test_card" => Some("writing"),

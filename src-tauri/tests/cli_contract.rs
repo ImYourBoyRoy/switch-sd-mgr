@@ -396,3 +396,130 @@ fn clone_plan_refuses_the_main_card_as_a_destination_and_a_missing_source() {
     assert_eq!(out.status.code(), Some(2));
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// Runs `games <args>` with the user's cache and home pointed at a throwaway folder, so the care commands never read or
+/// write the real online cache. No `--refresh` is passed anywhere, so no network is used.
+fn care(dir: &std::path::Path, args: &[&str]) -> Output {
+    program()
+        .env("XDG_CACHE_HOME", dir)
+        .env("HOME", dir)
+        .env_remove("GITHUB_TOKEN")
+        .arg("games")
+        .args(args)
+        .output()
+        .expect("the program starts")
+}
+
+/// Every file below a folder (recursively), as paths.
+fn files_below(dir: &std::path::Path) -> Vec<String> {
+    let mut found = Vec::new();
+    let mut pending = vec![dir.to_path_buf()];
+    while let Some(next) = pending.pop() {
+        let Ok(entries) = std::fs::read_dir(&next) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                pending.push(path);
+            } else {
+                found.push(path.display().to_string());
+            }
+        }
+    }
+    found
+}
+
+#[test]
+fn the_care_commands_are_read_only_work_offline_and_say_what_is_not_known() {
+    let dir = scratch("care");
+    // Every attached card, classified. On a computer that cannot list its cards this is a plain error, never a crash.
+    let out = care(&dir, &["care-cards"]);
+    match out.status.code() {
+        Some(0) => {
+            let json: serde_json::Value =
+                serde_json::from_slice(&out.stdout).expect("JSON on standard output");
+            assert!(json["cards"].is_array(), "{json}");
+            // The main card stays look-only while the product is being tested.
+            assert_eq!(json["write_lock"]["main_card_write_allowed"], false);
+            for card in json["cards"].as_array().unwrap() {
+                if card["is_main"] == true {
+                    assert_eq!(card["writable"], false, "{card}");
+                    assert_eq!(card["writable_reason"], "main_card", "{card}");
+                }
+                assert!(
+                    [
+                        "switch_card",
+                        "blank",
+                        "needs_format",
+                        "data_card",
+                        "rcm_loader",
+                        "not_mounted"
+                    ]
+                    .contains(&card["kind"].as_str().unwrap_or("")),
+                    "{card}"
+                );
+            }
+        }
+        Some(1) => {
+            let stderr = text(&out.stderr);
+            for part in ["What happened:", "What is still safe:", "What to do:"] {
+                assert!(stderr.contains(part), "missing {part:?} in: {stderr}");
+            }
+        }
+        other => panic!("care-cards exited {other:?}: {}", text(&out.stderr)),
+    }
+
+    // The newest versions without a refresh: nothing is asked, nothing is known, and it says so.
+    let out = care(&dir, &["firmware-latest"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let json: serde_json::Value = serde_json::from_slice(&out.stdout).expect("JSON");
+    assert_eq!(json["online"]["state"], "not_checked");
+    assert_eq!(json["online"]["requests"], 0);
+    assert!(json["official"].is_null() && json["wanted"].is_null());
+    assert!(
+        json["message"].as_str().unwrap_or("").contains("not known"),
+        "{json}"
+    );
+    // Looking without a refresh writes nothing, not even the online cache.
+    assert!(
+        !files_below(&dir)
+            .iter()
+            .any(|f| f.ends_with("care-online.json")),
+        "no cache file may be written without a refresh"
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn care_status_names_a_missing_card_in_three_parts_and_wrong_arguments_exit_2() {
+    let dir = scratch("care-missing");
+    let out = care(&dir, &["care-status", "--card", "card:NO-SUCH-CARD-ZZ9"]);
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
+    let stderr = text(&out.stderr);
+    for part in ["What happened:", "What is still safe:", "What to do:"] {
+        assert!(stderr.contains(part), "missing {part:?} in: {stderr}");
+    }
+    assert!(
+        text(&out.stdout).trim().is_empty(),
+        "an error prints no result"
+    );
+    let out = care(
+        &dir,
+        &["--json", "care-status", "--card", "card:NO-SUCH-CARD-ZZ9"],
+    );
+    assert_eq!(out.status.code(), Some(1));
+    let json: serde_json::Value = serde_json::from_slice(&out.stdout).expect("JSON error");
+    for key in ["code", "message", "still_safe", "what_to_do"] {
+        assert!(json["error"].get(key).is_some(), "{key} in {json}");
+    }
+    let out = care(&dir, &["care-status", "--no-such-flag"]);
+    assert_eq!(out.status.code(), Some(2));
+    let out = care(&dir, &["firmware-latest", "--firmware-repo"]);
+    assert_eq!(
+        out.status.code(),
+        Some(2),
+        "a flag with no value is a usage error"
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}

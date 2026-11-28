@@ -44,27 +44,10 @@ pub fn mark_sd(work: &mut [TitleWork]) {
     }
 }
 
-/// Refuses a mount that is the main card (label `SWITCH SD`): the lab never writes the main card.
+/// Refuses a mount that is the main card (label `SWITCH SD`): the lab never writes the main card. The
+/// decision is made by `guard` (the one testing lock), not here.
 pub fn refuse_main_card(sd_root: &Path) -> Result<()> {
-    let root = sd_root
-        .canonicalize()
-        .unwrap_or_else(|_| sd_root.to_path_buf());
-    let Ok(cards) = super::cards::list_cards("SWITCH SD") else {
-        return Ok(());
-    };
-    for card in cards.iter().filter(|c| c.role == "main_card") {
-        for partition in &card.partitions {
-            for mount in &partition.mounted_at {
-                if root.starts_with(Path::new(mount)) {
-                    bail!(
-                        "{} is on the main card ({mount}); the installer will not write it",
-                        sd_root.display()
-                    );
-                }
-            }
-        }
-    }
-    Ok(())
+    super::guard::refuse_folder_on_main_card(sd_root)
 }
 
 // ---------------------------------------------------------------------------------------------

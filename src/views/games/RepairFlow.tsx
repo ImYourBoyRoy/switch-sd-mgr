@@ -9,7 +9,7 @@ import { t } from "../../i18n";
 import { toUiError, useGamesApi } from "../../api/gamesApi";
 import type { StringKey } from "../../i18n";
 import type { RepairChoice, RepairPlan, UiError } from "../../api/types";
-import { Disclosure, Drawer, ErrorPanel, JobProgress, PlanReview, Skeleton } from "../../components/kit";
+import { Disclosure, Drawer, ErrorPanel, JobProgress, PlanReview, LoadingPanel } from "../../components/kit";
 import { useGames, useJob } from "./GamesContext";
 
 function outcome(game: string, choice: RepairChoice): string {
@@ -52,7 +52,7 @@ export function RepairFlow({ gameId, onClose }: { gameId: string; onClose: () =>
   return (
     <Drawer label={t("repair.title")} onClose={onClose}>
       {error ? <ErrorPanel error={error} onRetry={onClose} /> : null}
-      {!repair && !error ? <Skeleton height={160} /> : null}
+      {!repair && !error ? <LoadingPanel scene="card" size="sm" topic="repair" /> : null}
       {repair && idle && !reviewing ? (
         <>
           <p>{t("repair.intro", { name: repair.gameName })}</p>

@@ -8,6 +8,8 @@ import { moveSteps } from "./realMap";
 import { mapClonePlan, toRustCloneRequest } from "./cloneMap";
 import { MockCloneRefusal, mockClonePlan } from "./cloneMock";
 import { mapCloneError } from "./errors";
+import { cardBeats, libraryBeats, play, updateBeats } from "./mockLoading";
+import type { Narration } from "./mockLoading";
 import { artwork, buildArchivedGames, buildCards, buildGames, buildPartlyArchivedGame, buildHealth, buildSources, MOCK_NOW } from "./mockData";
 import type {
   AppUpdateInfo,
@@ -49,6 +51,8 @@ export interface MockOptions {
   exportFreeBytes?: number;
   /** What the app's own update check answers (default: up to date). */
   appUpdate?: Partial<AppUpdateInfo>;
+  /** Plays scans slowly, with progress and discoveries (about 1.5 to 2 seconds), so the loading scenes can be seen in the browser preview. */
+  paced?: boolean;
 }
 
 const LIBRARY_ONLY: Array<[string, string, number]> = [
@@ -91,6 +95,15 @@ export function createMockApi(options: MockOptions = {}): GamesApi {
   const nextId = (prefix: string) => `${prefix}-${(counter += 1)}`;
 
   const sleep = (ms: number) => (ms > 0 ? new Promise<void>((r) => setTimeout(r, ms)) : Promise.resolve());
+  const progressListeners = new Set<ProgressListener>();
+  const narrate = (onProgress?: ProgressListener): Narration => ({
+    emit: (p) => {
+      onProgress?.(p);
+      progressListeners.forEach((l) => l(p));
+    },
+    step: () => (options.paced ? sleep(50) : Promise.resolve()),
+    paced: options.paced === true,
+  });
   const card = (id: string): CardInfo => {
     const found = cards.find((c) => c.id === id);
     if (!found) throw new UiErrorException({ kind: "card_removed", subject: id });
@@ -147,6 +160,7 @@ export function createMockApi(options: MockOptions = {}): GamesApi {
     async listGames(cardId) {
       await sleep(delay);
       card(cardId);
+      await play("games:list", libraryBeats(), narrate());
       return gamesOf(cardId).map((g) => ({ ...g }));
     },
     async getGame(cardId, gameId): Promise<GameDetail> {
@@ -165,8 +179,8 @@ export function createMockApi(options: MockOptions = {}): GamesApi {
     async scanLibrary(cardId, onProgress?: ProgressListener): Promise<FoundGame[]> {
       const installed = new Set(gamesOf(cardId).map((g) => g.name));
       const found: FoundGame[] = [];
-      onProgress?.({ stage: "scan", message: "Looking through your game folders", done: 0, total: 3 });
       await sleep(delay);
+      if (onProgress) await play("scan", libraryBeats(), narrate(onProgress));
       LIBRARY_ONLY.forEach(([name, publisher, gb], i) => {
         if (installed.has(name)) return;
         found.push({ id: `found-${i}`, name, publisher, iconUrl: artwork(name, i + 3), sizeBytes: gb * GB, state: "new", brings: ["The game", i % 2 ? "Update 1.1" : "Extra content"], sourceLabel: "Games on my server" });
@@ -177,7 +191,6 @@ export function createMockApi(options: MockOptions = {}): GamesApi {
         else found.push({ id: `found-have-${g.id}`, name: g.name, publisher: g.publisher, iconUrl: g.iconUrl, sizeBytes: g.sizeBytes, state: "have", brings: ["Already on this card"], sourceLabel: "Games on my server" });
       });
       found.push({ id: "found-bad", name: "Broken Download", publisher: "Unknown", sizeBytes: 1.2 * GB, state: "problem", brings: [], sourceLabel: "Old downloads", problem: "content_missing" });
-      onProgress?.({ stage: "scan", message: "Done looking", done: 3, total: 3 });
       return found;
     },
     async checkSpace(cardId, selection: AddSelection) {
@@ -211,6 +224,7 @@ export function createMockApi(options: MockOptions = {}): GamesApi {
     async planUpdates(cardId, exclude = []) {
       await sleep(delay / 2);
       protect(cardId);
+      await play("updates:check", updateBeats(), narrate());
       const all = gamesOf(cardId).filter((g) => g.update);
       const games = all.filter((g) => !exclude.includes(g.id));
       const items: PlanItem[] = games.map((g) => ({ gameName: g.name, iconUrl: g.iconUrl, what: `Update ${g.update?.toVersion}`, sizeBytes: g.update?.sizeBytes ?? 0 }));
@@ -333,6 +347,7 @@ export function createMockApi(options: MockOptions = {}): GamesApi {
     async spaceReport(cardId): Promise<SpaceReport> {
       await sleep(delay / 2);
       const c = card(cardId);
+      await play("space:read", cardBeats(), narrate());
       const games = gamesOf(cardId);
       const slices = games.map((g) => ({ gameId: g.id, name: g.name, sizeBytes: g.sizeBytes, storage: g.storage, lastPlayed: g.lastPlayed })).sort((a, b) => b.sizeBytes - a.sizeBytes);
       const big = slices.filter((s) => s.sizeBytes > 3 * GB && (!s.lastPlayed || MOCK_NOW - s.lastPlayed > 90 * 86400)).slice(0, 3);
@@ -350,6 +365,7 @@ export function createMockApi(options: MockOptions = {}): GamesApi {
     async cardHealth(cardId): Promise<HealthReport> {
       await sleep(delay / 2);
       const c = card(cardId);
+      await play("health:read", cardBeats(), narrate());
       if (!c.writable) {
         return {
           overall: "good",
@@ -372,11 +388,10 @@ export function createMockApi(options: MockOptions = {}): GamesApi {
       return report;
     },
     async clonePlan(request, onProgress): Promise<ClonePlan> {
-      onProgress?.({ stage: "clone-scan", message: t("clone.progress.reading"), done: 0, total: 1 });
       await sleep(delay);
+      await play("clone-scan", cardBeats(), narrate(onProgress));
       try {
         const plan = mapClonePlan(mockClonePlan(toRustCloneRequest(request), cards));
-        onProgress?.({ stage: "clone-scan", message: t("clone.progress.reading"), done: 1, total: 1 });
         return plan;
       } catch (raw) {
         if (raw instanceof MockCloneRefusal) throw new UiErrorException(mapCloneError({ code: raw.code, message: raw.message }));
@@ -446,6 +461,12 @@ export function createMockApi(options: MockOptions = {}): GamesApi {
       updateListeners.add(listener);
       return () => {
         updateListeners.delete(listener);
+      };
+    },
+    subscribeProgress(listener) {
+      progressListeners.add(listener);
+      return () => {
+        progressListeners.delete(listener);
       };
     },
     subscribeCards(listener) {

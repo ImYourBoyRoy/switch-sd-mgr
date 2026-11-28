@@ -7,6 +7,10 @@
 @import "./styles/library.css";
 @import "./styles/library-panels.css";
 @import "./styles/flows.css";
+@import "./styles/loader.css";
+@import "./styles/loader-scenes.css";
+@import "./styles/loader-motion.css";
+@import "./styles/loader-gallery.css";
 @import "./styles/dialogs.css";
 @import "./styles/screens.css";
 @import "./styles/clone.css";
@@ -16,3 +20,4 @@
 @import "./styles/tools-lists.css";
 @import "./styles/tools-more.css";
 @import "./styles/tools-system.css";
+@import "./styles/motion.css";

@@ -4,7 +4,7 @@
  * Steps that are already satisfied are skipped on the first run (all five show when it is run again from Settings). Every step has Back
  * and Skip. Console keys are found by the engine and shown as counts only: no key is ever displayed, copied or sent anywhere.
  */
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { CheckCircle2, FolderOpen, HardDrive, KeyRound } from "lucide-react";
 import { t } from "../i18n";
@@ -14,7 +14,7 @@ import { formatBytes } from "../api/format";
 import { UiErrorException } from "../api/gamesApi";
 import type { SetupCard, SetupController, SetupFolder, SetupFolderKey, SetupStatus } from "../api/setupApi";
 import type { UiError } from "../api/types";
-import { ErrorPanel, Modal } from "./kit";
+import { ErrorPanel, LiveLoader, Modal, snapshotOf } from "./kit";
 import { StarterChoices } from "./StarterChoices";
 
 type StepId = "card" | "keys" | "folders" | "sources" | "ready";
@@ -65,6 +65,7 @@ function keysWhere(status: SetupStatus): string {
 }
 
 export function SetupModal({ open, rerun, controller, browse, useStarter, importFile, onFinish, onScan, onChanged, pollMs = 4000 }: SetupModalProps) {
+  const loadingSnapshot = useMemo(() => snapshotOf({ stage: "setup", message: t("setup.loading") }), []);
   const [status, setStatus] = useState<SetupStatus | null>(null);
   const [loadError, setLoadError] = useState<UiError | null>(null);
   const [steps, setSteps] = useState<StepId[] | null>(null);
@@ -157,11 +158,7 @@ export function SetupModal({ open, rerun, controller, browse, useStarter, import
   const body = (): ReactNode => {
     if (loadError) return <ErrorPanel error={loadError} onRetry={() => void load()} />;
     if (!status || !stepId) {
-      return (
-        <p className="job-note" role="status">
-          {t("setup.loading")}
-        </p>
-      );
+      return <LiveLoader scene="card" size="sm" snapshot={loadingSnapshot} title={t("loader.title.card")} />;
     }
     switch (stepId) {
       case "card":

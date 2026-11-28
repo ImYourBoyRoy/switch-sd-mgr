@@ -7,9 +7,9 @@ import type { StringKey } from "../../i18n";
 import { formatBytes } from "../../api/format";
 import { chooseFolder } from "../../api/folderPicker";
 import { toUiError, useGamesApi } from "../../api/gamesApi";
-import type { FoundGame, LibrarySource, Plan, SpaceCheck, StorageKind, UiError } from "../../api/types";
+import type { FoundGame, JobProgress as JobProgressValue, LibrarySource, Plan, SpaceCheck, StorageKind, UiError } from "../../api/types";
 import { PageHeader } from "../../components/ui";
-import { Badge, EmptyState, ErrorPanel, GameArt, JobProgress, PlanReview, Skeleton, SpaceCheckBar, Stepper, UndoBar, useToast } from "../../components/kit";
+import { Badge, EmptyState, ErrorPanel, GameArt, JobProgress, LiveLoader, PlanReview, SkeletonRows, SpaceCheckBar, Stepper, UndoBar, useSnapshotOf, useToast } from "../../components/kit";
 import { useGames, useJob } from "./GamesContext";
 
 type Step = "where" | "pick" | "check" | "add" | "done";
@@ -25,7 +25,8 @@ export function AddGamesView({ openGames }: { openGames: () => void }) {
   const [sources, setSources] = useState<LibrarySource[] | null>(null);
   const [found, setFound] = useState<FoundGame[] | null>(null);
   const [scanning, setScanning] = useState(false);
-  const [scanMessage, setScanMessage] = useState("");
+  const [scanProgress, setScanProgress] = useState<JobProgressValue | null>(null);
+  const scanSnapshot = useSnapshotOf(scanProgress);
   const [chosen, setChosen] = useState<ReadonlySet<string>>(new Set());
   const [storage, setStorage] = useState<StorageKind>("card");
   const [plan, setPlan] = useState<Plan | null>(null);
@@ -89,7 +90,7 @@ export function AddGamesView({ openGames }: { openGames: () => void }) {
     setScanning(true);
     setError(null);
     try {
-      const result = await api.scanLibrary(card.id, (p) => setScanMessage(p.message));
+      const result = await api.scanLibrary(card.id, setScanProgress);
       setFound(result);
       setChosen(new Set(result.filter((f) => f.state === "new" || f.state === "update" || f.state === "extra").map((f) => f.id)));
       setStep("pick");
@@ -97,6 +98,7 @@ export function AddGamesView({ openGames }: { openGames: () => void }) {
       setError(toUiError(raw));
     } finally {
       setScanning(false);
+      setScanProgress(null);
     }
   }, [api, card]);
 
@@ -162,7 +164,7 @@ export function AddGamesView({ openGames }: { openGames: () => void }) {
           <>
             <h2>{t("add.where.title")}</h2>
             <p>{t("add.where.body")}</p>
-            {!sources ? <Skeleton height={120} /> : null}
+            {!sources ? <SkeletonRows kind="sources" count={3} /> : null}
             {sources && sources.length === 0 ? <EmptyState title={t("add.where.empty")} /> : null}
             <ul className="source-list">
               {(sources ?? []).map((s) => (
@@ -179,7 +181,7 @@ export function AddGamesView({ openGames }: { openGames: () => void }) {
                 </li>
               ))}
             </ul>
-            {scanning ? <JobProgress title={t("add.where.looking")} progress={{ stage: "scan", message: scanMessage || t("add.where.looking") }} reassurance="progress.canUse" /> : null}
+            {scanning ? <LiveLoader scene="library" snapshot={scanSnapshot.message ? scanSnapshot : { ...scanSnapshot, message: t("add.where.looking") }} title={t("loader.title.library")} note={t("progress.canUse")} /> : null}
             <div className="wizard-footer">
               <button type="button" className="btn-secondary" onClick={() => void addFolder()}>
                 <FolderPlus size={18} aria-hidden="true" /> {t("add.where.addFolder")}

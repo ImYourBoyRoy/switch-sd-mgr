@@ -4,10 +4,12 @@
  * Run with `npm run styles:check`; it reads `src/App.css` and `src/styles/*.css` and emits a
  * stable JSON report. It has no side effects and exits nonzero when a stylesheet exceeds 500 lines, when a
  * colour literal (#hex, rgb(), hsl()) appears outside src/styles/tokens.css, or when a stylesheet or a component
- * uses a CSS variable that tokens.css does not define ("design tokens only, no stray colours").
+ * uses a CSS variable that tokens.css does not define ("design tokens only, no stray colours"), or when an `animation` or a
+ * `transition` is written outside `@media (prefers-reduced-motion: no-preference)` (reduced motion gets the still version; docs/UX.md, "Loading and progress").
  */
 import fs from "node:fs";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 
 const root = path.resolve(import.meta.dirname, "..");
 const stylesRoot = path.join(root, "src", "styles");
@@ -21,6 +23,36 @@ function cssFiles(directory) {
       if (item.isDirectory()) return cssFiles(fullPath);
       return item.name.endsWith(".css") ? [fullPath] : [];
     });
+}
+
+const MOTION_PROPERTY = /^\s*(animation|animation-name|transition|transition-property)\s*:/;
+const NO_PREFERENCE = /@media[^{]*prefers-reduced-motion\s*:\s*no-preference/;
+
+/** Declarations that move something, with the at-rules they sit in: returns the ones outside the no-preference media query (keyframes themselves are fine). */
+export function motionOutsideNoPreference(css) {
+  const found = [];
+  const stack = [];
+  let chunk = "";
+  const check = () => {
+    if (MOTION_PROPERTY.test(chunk) && !stack.some((header) => NO_PREFERENCE.test(header)) && !stack.some((header) => /^@keyframes|^@-webkit-keyframes/.test(header))) {
+      found.push(chunk.trim().replace(/\s+/g, " ").slice(0, 60));
+    }
+    chunk = "";
+  };
+  for (const ch of css) {
+    if (ch === "{") {
+      stack.push(chunk.trim());
+      chunk = "";
+    } else if (ch === "}") {
+      check();
+      stack.pop();
+    } else if (ch === ";") {
+      check();
+    } else {
+      chunk += ch;
+    }
+  }
+  return found;
 }
 
 function main() {
@@ -75,6 +107,7 @@ function main() {
     const text = stripComments(fs.readFileSync(file, "utf8"));
     if (!rel.endsWith("tokens.css") && /#[0-9a-fA-F]{3,8}\b|\b(?:rgba?|hsla?)\(/.test(text)) problems.push(`${rel}: colour literal outside tokens.css`);
     for (const m of text.matchAll(/var\((--[a-z0-9-]+)[,)]/g)) if (!defined.has(m[1]) && !text.includes(`${m[1]}:`)) problems.push(`${rel}: ${m[1]} is not defined`);
+    for (const declaration of motionOutsideNoPreference(text)) problems.push(`${rel}: motion outside prefers-reduced-motion: no-preference (${declaration})`);
   }
   const sources = [];
   const walk = (dir) => {
@@ -95,9 +128,12 @@ function main() {
   console.log(JSON.stringify({ status: "ok", entry: "src/App.css", files: details }));
 }
 
-try {
-  main();
-} catch (error) {
-  console.error(`[ERROR] ${error instanceof Error ? error.message : String(error)}`);
-  process.exitCode = 1;
+// Run only when started from the command line (the tests import motionOutsideNoPreference).
+if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
+  try {
+    main();
+  } catch (error) {
+    console.error(`[ERROR] ${error instanceof Error ? error.message : String(error)}`);
+    process.exitCode = 1;
+  }
 }

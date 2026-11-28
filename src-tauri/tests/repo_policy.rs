@@ -305,3 +305,42 @@ fn the_architecture_index_lists_no_deleted_files() {
         "these files are listed in docs/ARCHITECTURE.md but no longer exist: {stale:?}"
     );
 }
+
+/// The refusal to write the main card is ONE switch (`core/guard.rs`, owner decision 1 in docs/DESIGN_SD_CARE.md section 21):
+/// no write path compares the main card's label itself. The two files that still compare it only READ: `lab.rs` refuses to
+/// capture the main card as a lab card, and `clonescan.rs` marks a clone's source as the main card (it is only read).
+#[test]
+fn the_main_card_refusal_is_decided_in_one_place() {
+    let read_only = [
+        "src-tauri/src/core/lab.rs",
+        "src-tauri/src/core/clonescan.rs",
+    ];
+    let mut found = Vec::new();
+    for rel in all_files() {
+        if !rel.starts_with("src-tauri/src/")
+            || !rel.ends_with(".rs")
+            || rel.ends_with("core/guard.rs")
+            || read_only.contains(&rel.as_str())
+        {
+            continue;
+        }
+        let text = std::fs::read_to_string(repo_root().join(&rel)).unwrap_or_default();
+        for (index, line) in text.lines().enumerate() {
+            if line.contains("eq_ignore_ascii_case(main_label")
+                || line.contains("eq_ignore_ascii_case(MAIN_CARD_LABEL")
+                || line.contains("eq_ignore_ascii_case(&req.main_label")
+            {
+                found.push(format!("{rel}:{}", index + 1));
+            }
+        }
+    }
+    assert!(
+        found.is_empty(),
+        "ask core::guard (main_card_write_allowed, refuses_label, refuses_write) instead of comparing the main card's label: {found:?}"
+    );
+    let guard = std::fs::read_to_string(repo_root().join("src-tauri/src/core/guard.rs")).unwrap();
+    assert!(
+        guard.contains("pub fn main_card_write_allowed"),
+        "the one switch must exist"
+    );
+}

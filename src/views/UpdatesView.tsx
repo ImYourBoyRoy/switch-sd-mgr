@@ -4,6 +4,7 @@ import { useState, useEffect, useMemo } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Download, RefreshCcw, Search, Gamepad2, Cpu, FileCode, Layers } from "lucide-react";
 import { EmptyStateCard, PageHeader, ProgressPanel } from "../components/ui";
+import { InlineLoader } from "../components/kit";
 import type { GroupedUpdateSection, InstallPlanResponse, HomebrewMeta } from "../app-types";
 
 interface UpdatesViewProps {
@@ -283,8 +284,7 @@ export function UpdatesView({
 
                     {isProcessing && progress?.message && (
                       <div className="card-progress-overlay">
-                        <div className="spinner compact" />
-                        <span className="progress-text">{progress.message}</span>
+                        <InlineLoader size="sm" label={progress.message} />
                       </div>
                     )}
 

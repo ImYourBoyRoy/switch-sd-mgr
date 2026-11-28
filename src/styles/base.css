@@ -190,13 +190,4 @@ hr {
   scrollbar-color: var(--control-border) transparent;
 }
 
-@keyframes spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
 
-.spin,
-.animate-spin {
-  animation: spin 900ms linear infinite;
-}

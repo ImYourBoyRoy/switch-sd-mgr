@@ -14,7 +14,7 @@ import { formatBytes } from "../../api/format";
 import { chooseFolder } from "../../api/folderPicker";
 import { toUiError, useGamesApi } from "../../api/gamesApi";
 import type { ExportCheck, Plan, RemoveItem, UiError } from "../../api/types";
-import { ConfirmDialog, Drawer, ErrorPanel, JobProgress, PlanReview, Skeleton, SpaceCheckBar, isArchivedRemoval } from "../../components/kit";
+import { ConfirmDialog, Drawer, ErrorPanel, JobProgress, PlanReview, LoadingPanel, SpaceCheckBar, isArchivedRemoval } from "../../components/kit";
 import { useGames, useJob } from "./GamesContext";
 
 const asSpace = (e: ExportCheck) => ({ storage: "console" as const, neededBytes: e.neededBytes, freeBytes: e.freeBytes, overByBytes: e.overByBytes, fits: e.fits, suggestions: [] });
@@ -80,7 +80,7 @@ export function RemoveFlow({ items, onClose }: { items: RemoveItem[]; onClose: (
   return (
     <Drawer label={title} onClose={onClose}>
       {planError ? <ErrorPanel error={planError} onRetry={makePlan} /> : null}
-      {!plan && !planError ? <Skeleton height={140} /> : null}
+      {!plan && !planError ? <LoadingPanel scene="card" size="sm" topic="plan" /> : null}
       {idle && !archivedOnly ? (
         <section className="export-box" aria-labelledby="export-title">
           <h3 id="export-title">{t("remove.export.title")}</h3>

@@ -7,7 +7,7 @@ import { formatBytes } from "../../api/format";
 import { useGamesApi } from "../../api/gamesApi";
 import type { Advice, Game, RemoveItem } from "../../api/types";
 import { PageHeader } from "../../components/ui";
-import { Badge, EmptyState, ErrorPanel, Skeleton, SpaceBar } from "../../components/kit";
+import { Badge, EmptyState, ErrorPanel, LoadingPanel, SpaceBar } from "../../components/kit";
 import type { SpaceSegment } from "../../components/kit";
 import { ActionFlow } from "./ActionFlow";
 import type { ActionRequest } from "./ActionFlow";
@@ -44,7 +44,7 @@ export function MakeRoomView() {
       <PageHeader title={t("room.title")} subtitle={t("room.subtitle")} />
       <div className="flow-column">
       {error ? <ErrorPanel error={error} onRetry={reload} /> : null}
-      {loading && !data ? <Skeleton height={260} /> : null}
+      {loading && !data ? <LoadingPanel scene="card" topic="space" rows="plain" rowCount={3} /> : null}
       {data ? (
         <>
           <section className="section" aria-labelledby="room-space">

@@ -289,7 +289,7 @@ Plan refusals and warnings use the same voice (`plan.refusal.*`, `plan.warning.*
 - Status that changes ("12 games", progress, toasts) is announced with `aria-live`; the progress bar exposes `aria-valuenow`.
 - Colour is never the only signal: state tags, icons and text accompany every colour (health dot has a label, findings have icons).
 - Target size at least 44 px (2.75 rem) for primary controls and footer bars, 40 px for the rest; sizes are in `rem`, so the text size setting scales them. Contrast: section 8.2. The focus ring is always visible (two rings, so it shows on every surface).
-- `prefers-reduced-motion` turns animations and transitions off (tokens set durations to 0).
+- `prefers-reduced-motion` turns animations and transitions off: none is written outside the no-preference query (the style check enforces it) and the tokens set durations to 0 as a safety net. Loading scenes then show a still picture with the same words and numbers (section 8.8).
 - All user-facing text comes from `src/locales/<lang>.json` through `t()`; plurals use `_one` keys; no string concatenation of translated
   fragments (use placeholders). A test asserts every error kind has all three parts. New languages are added by adding a catalog; layout never assumes English length.
 - Sizes use decimal units (GB), relative times are words ("3 days ago").
@@ -360,9 +360,9 @@ information, it was decoration, and it goes.
   item, 500 for labels and names. Sizes, versions and counts use tabular digits and are right aligned in columns.
 - **Space scale** (4 px base): 4, 8, 12, 16, 24, 32, 48 (`--space-1` to `--space-7`). Page padding 24 / 32; a section gap 24; a list row 12 vertical.
 - **Shape:** radius 4 (tags), 6 (controls, art), 8 (dialogs, panels). No pills except a counter or a true toggle. No gradients, no glow, no blur, no
-  see-through surfaces. One shadow (`--elev`) for things that float (dialogs, the side panel, menus, toasts) and for nothing else.
+  see-through surfaces (the one exception is the loading scenes, section 8.8, which may use soft accent washes made of tokens). One shadow (`--elev`) for things that float (dialogs, the side panel, menus, toasts) and for nothing else.
 - **Size:** control height 2.5 rem, footer and header buttons 2.75 rem, list row 3.5 rem, sidebar 15.5 rem, reading width 46 rem for single-column flows.
-- **Motion:** 120 to 200 ms, opacity and position only (fade in, the side panel sliding 16 px); all of it is zero when the person asks for reduced motion.
+- **Motion:** 120 to 200 ms, opacity and position only (fade in, the side panel sliding 16 px); all of it is zero when the person asks for reduced motion. Every `animation` and `transition` is written inside `@media (prefers-reduced-motion: no-preference)` (`src/styles/motion.css` for the app, `loader-motion.css` for loading) and `npm run styles:check` fails otherwise. Loading has its own rules: section 8.8.
 
 ### 8.3 Component rules
 - **Page:** a title (24 px text, not a panel), one muted line, the primary action on the right. Filters are one quiet toolbar. Sections are a heading, whitespace and a
@@ -419,3 +419,42 @@ Checked on the screens in mock mode (`npm run dev`, `?mock=1`; the older tool sc
 - Right-to-left layouts are not designed yet.
 - The dark and light palettes were judged in the browser preview and by contrast numbers, not on every real display; check them on the console-side screens (gloss, low brightness).
 - The picture grid has not been scrolled with a real 1000-game library on a slow machine; the windowing is unit tested and uses the same code as the list.
+
+### 8.8 Loading and progress (the loading system)
+
+**Rule:** a wait is never a grey block. It is a picture that reacts to what is really known, always with words and numbers beside it. One kit does it all (`src/components/kit`:
+`LiveLoader`, `LoadingPanel`, `InlineLoader`, `SkeletonRows`, `JobProgress`; the state is `loaderModel.ts`; the pictures are `LoaderScenes.tsx`). Look at all of it, with made-up progress, in the
+gallery: `npm run dev`, then `?mock=1&gallery=1` (a Reduced motion switch, known or unknown totals, light and dark).
+
+**What feeds it.** A snapshot built from the engine's progress events (`JobProgress`): `done` and `total` make the meter and the scene determinate; without them the scene stays alive
+and honest (a travelling bar, never a made-up percentage). Optional `found` (absolute counts by category) and `discovered` (the newest things found, each with a label and, for update
+checks, a result) make the scene react. A read that has no callback of its own reports on the engine's progress channel (`subscribeProgress`); a stage written `topic:step` reaches only
+the loader of that topic, a stage without a colon reaches every loader. The mock engine plays realistic scripts of these in the browser preview (`src/api/mockLoading.ts`).
+
+| Where | Scene | What it shows |
+| --- | --- | --- |
+| Card health, Make room, plan reads, Clone plan, Setup | **Card** | A stylised SD card with 48 segments that fill with a colour per category as things are found (apps, games, saved progress, emuMMC, everything else), a beam scanning down it, a counter ("21 of 28" or "47 found" or "812 files read"), a legend with every count and the newest finds as chips |
+| My Games, Add games (looking), Add games rows | **Library** | Cover tiles that arrive and settle into a grid as titles are found, and three counters (games, updates, extra content) |
+| Update my games, the older Updates and Catalog source check | **Updates** | A grid of package tiles, each a quiet dot until its answer arrives, then a tick (up to date), an arrow (update available) or a dash (not installed); counts under it. With only a count from the engine, tiles say "Checked" and claim no outcome |
+| Copying, applying, checking (every job: add, remove, move, repair, undo, queue) | **Stages** | A stepper (plan, prepare, apply, check, or the engine's own numbered steps and sentences, or the steps a flow names) joined by a line that flows while the current step runs, with the real bar beneath and the safe Stop button |
+| Downloads, archive jobs, a single wait | **Orbit** | Two dots orbiting a soft glow and the real bar |
+| Buttons, panels, the app's update check, the older tool screens | **Inline ring** | A small ring and a few words; inside a button the words stay for screen readers |
+| Before a list arrives (My Games, Add games, folders, plain lists) | **Skeleton rows** | Rows built from the real row's own classes and grid (the same columns, the same narrow-width rules), bars where the words will be, a soft sheen that runs down the rows as a wave; row heights never change, so nothing jumps |
+
+**Words and numbers are the truth, the picture is a bonus.** Every loader has a title, a one-line message, a counter and a legend that say everything the picture shows. The picture is
+`aria-hidden`. The meter is a `role="progressbar"` named by the title, with `aria-valuenow` and `aria-valuetext` ("75 percent done") when determinate and neither value when not. The loader
+is a region with `aria-busy="true"`. A hidden polite live region (`role="status"`) says "message. 21 of 28, 75 percent done" and is **throttled**: it changes at most once every four seconds and
+always ends on the newest text. Nothing traps focus; the Stop button is an ordinary button after the picture.
+
+**Motion.** CSS and SVG only; no timers in the pictures. Only `transform` and `opacity` move (a test checks every loader keyframe). Every `animation` and `transition` sits inside
+`@media (prefers-reduced-motion: no-preference)` and applies only when the loader says `data-motion="alive"`. With reduced motion (or the gallery's switch) the same scene is a still picture:
+the card keeps its segments, tiles keep their marks, the meter keeps its fill (a striped bar when the total is unknown), and every word and number is unchanged. When the window is hidden,
+`data-paused="true"` pauses the animations. Cost: the card has 48 segments, the library 18 tiles, the updates 24 tiles, however many titles are found (hundreds of games draw the same elements; the
+real number is in the counter), and skeletons have a handful of rows.
+
+**Colour.** Only tokens: the series colours for categories (apps orange, games blue, saved progress green, emuMMC purple, everything else grey), `--accent` for the beam, the meter and update tiles,
+`--good` for up to date, and two skeleton tokens (`--skeleton`, `--skeleton-sheen`) in both themes. The soft aurora behind a loader is `color-mix` of the accent and a series colour at 15 to 20
+percent. No emoji, and every word is in `en.json` (`loader.*`).
+
+**Judgement calls.** A fixed card and tile count instead of one per item, so cost never grows; segments fill proportionally to the engine's own counts, and without counts they fill along a calm
+curve that never reaches full by itself; a scene is shown for the first load of a screen (a reload after a change keeps the old content on screen and does not flash a loader).

@@ -1,0 +1,354 @@
+/* ./src/styles/loader-scenes.css */
+/*
+ * Loading, part 2: the scenes (card, game tiles, package tiles, stages, orbit) as still pictures. Their moving version is in loader-motion.css.
+ */
+
+/* ---- Scanning a card ---- */
+.ll-card-svg {
+  width: min(100%, 17rem);
+  max-height: 12rem;
+  height: auto;
+  overflow: visible;
+}
+
+.ll-card-body {
+  fill: var(--surface);
+  stroke: var(--control-border);
+  stroke-width: 2;
+}
+
+.ll-card-notch {
+  fill: var(--control-border);
+}
+
+.ll-card-label {
+  fill: var(--sunken);
+}
+
+.ll-contact {
+  fill: var(--series-7);
+  opacity: 0.8;
+}
+
+.ll-pip {
+  fill: var(--sunken);
+  stroke: var(--border);
+  stroke-width: 0.75;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.ll-pip[data-on="true"] {
+  stroke: none;
+}
+
+.ll-pip[data-kind="games"] {
+  fill: var(--series-1);
+}
+
+.ll-pip[data-kind="homebrew"] {
+  fill: var(--series-4);
+}
+
+.ll-pip[data-kind="saves"] {
+  fill: var(--series-5);
+}
+
+.ll-pip[data-kind="emummc"] {
+  fill: var(--series-2);
+}
+
+.ll-pip[data-kind="other"] {
+  fill: var(--series-8);
+}
+
+.ll-pip[data-kind="scan"] {
+  fill: var(--accent);
+}
+
+.ll-orbit {
+  transform-box: view-box;
+  transform-origin: 131px 96px;
+}
+
+.ll-orbit-ring {
+  fill: none;
+  stroke: var(--border);
+  stroke-width: 1.5;
+  stroke-dasharray: 2 7;
+  stroke-linecap: round;
+}
+
+.ll-orbit-dot {
+  fill: var(--accent);
+}
+
+.ll-spark,
+.ll-beam {
+  opacity: 0;
+}
+
+.ll-spark {
+  fill: var(--accent);
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+/* ---- Scanning a game library: tiles that arrive and settle ---- */
+.ll-tiles {
+  display: grid;
+  grid-template-columns: repeat(9, minmax(0, 1fr));
+  gap: var(--space-2);
+  width: 100%;
+  max-width: 34rem;
+}
+
+.ll-tile {
+  --tile-c: var(--series-1);
+  display: grid;
+  place-items: center;
+  aspect-ratio: 1;
+  border: 1px dashed color-mix(in srgb, var(--control-border) 55%, transparent);
+  border-radius: var(--radius);
+  color: var(--tile-c);
+}
+
+.ll-tile[data-on="true"] {
+  border: 1px solid color-mix(in srgb, var(--tile-c) 50%, var(--border));
+  background:
+    linear-gradient(135deg, color-mix(in srgb, var(--surface) 55%, transparent), transparent 55%),
+    color-mix(in srgb, var(--tile-c) 24%, var(--surface));
+}
+
+.ll-tile[data-hue="1"] {
+  --tile-c: var(--series-2);
+}
+
+.ll-tile[data-hue="2"] {
+  --tile-c: var(--series-3);
+}
+
+.ll-tile[data-hue="3"] {
+  --tile-c: var(--series-4);
+}
+
+.ll-tile[data-hue="4"] {
+  --tile-c: var(--series-5);
+}
+
+.ll-tile[data-hue="5"] {
+  --tile-c: var(--series-6);
+}
+
+.ll-tile[data-hue="6"] {
+  --tile-c: var(--series-7);
+}
+
+.ll-tile[data-hue="7"] {
+  --tile-c: var(--series-8);
+}
+
+/* ---- Checking for updates: package tiles that resolve ---- */
+.ll-cells {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  gap: var(--space-2);
+  width: 100%;
+  max-width: 34rem;
+}
+
+.ll-cell {
+  display: grid;
+  place-items: center;
+  aspect-ratio: 1.25;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--sunken);
+  color: var(--muted);
+}
+
+.ll-cell-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--control-border);
+}
+
+.ll-cell[data-state="current"] {
+  border-color: color-mix(in srgb, var(--good) 40%, var(--border));
+  background: var(--good-tint);
+  color: var(--good);
+}
+
+.ll-cell[data-state="update"] {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--accent-on);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent);
+}
+
+.ll-cell[data-state="checked"] {
+  border-color: color-mix(in srgb, var(--accent) 40%, var(--border));
+  background: color-mix(in srgb, var(--accent) 14%, var(--surface));
+  color: var(--accent);
+}
+
+.ll-cell[data-state="missing"] {
+  border-style: dashed;
+  background: var(--surface);
+  color: var(--muted);
+}
+
+@container loader (max-width: 28rem) {
+  .ll-tiles {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+
+  .ll-cells {
+    grid-template-columns: repeat(8, minmax(0, 1fr));
+  }
+}
+
+/* ---- Staged jobs: a stepper with a line that flows ---- */
+.ll-stages {
+  --stages: 4; /* how many steps there are (set by the component) */
+  display: grid;
+  margin: 0;
+  padding: var(--space-4) 0 var(--space-2);
+  list-style: none;
+}
+
+.ll-stages[data-layout="row"] {
+  grid-template-columns: repeat(var(--stages), minmax(0, 1fr));
+}
+
+.ll-stages[data-layout="list"] {
+  gap: var(--space-3);
+}
+
+.ll-stage {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--muted);
+  font-size: var(--text-caption);
+  text-align: center;
+}
+
+.ll-stage[data-state="doing"] {
+  color: var(--text);
+  font-weight: var(--weight-medium);
+}
+
+.ll-node {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 2rem;
+  height: 2rem;
+  border: 2px solid var(--control-border);
+  border-radius: 50%;
+  background: var(--surface);
+  color: var(--muted);
+  font-weight: var(--weight-strong);
+  font-variant-numeric: tabular-nums;
+}
+
+.ll-stage[data-state="done"] .ll-node {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--accent-on);
+}
+
+.ll-stage[data-state="doing"] .ll-node {
+  border-color: var(--accent);
+  color: var(--accent);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 22%, transparent);
+}
+
+.ll-link {
+  position: absolute;
+  top: calc(1rem - 1.5px);
+  left: calc(50% + 1.375rem);
+  width: calc(100% - 2.75rem);
+  height: 3px;
+  border-radius: 2px;
+  background: var(--border);
+  overflow: hidden;
+}
+
+.ll-link i {
+  position: absolute;
+  inset: 0;
+  background: var(--accent);
+  transform: scaleX(0);
+  transform-origin: left center;
+}
+
+.ll-stage[data-state="done"] .ll-link i {
+  transform: scaleX(1);
+}
+
+.ll-stage[data-state="doing"] .ll-link i {
+  transform: scaleX(0.35);
+}
+
+.ll-stages[data-layout="list"] .ll-stage {
+  flex-direction: row;
+  align-items: center;
+  text-align: left;
+}
+
+.ll-stages[data-layout="list"] .ll-link {
+  top: 2.25rem;
+  left: calc(1rem - 1.5px);
+  width: 3px;
+  height: calc(100% - 1rem + var(--space-3));
+}
+
+.ll-stages[data-layout="list"] .ll-link i {
+  transform: scaleY(0);
+  transform-origin: center top;
+}
+
+.ll-stages[data-layout="list"] .ll-stage[data-state="done"] .ll-link i {
+  transform: scaleY(1);
+}
+
+.ll-stages[data-layout="list"] .ll-stage[data-state="doing"] .ll-link i {
+  transform: scaleY(0.35);
+}
+
+/* ---- A single wait: an orbit ---- */
+.ll-bar-svg {
+  width: 11rem;
+  height: auto;
+  overflow: visible;
+}
+
+.ll-glow {
+  fill: color-mix(in srgb, var(--accent) 28%, transparent);
+}
+
+.ll-ring {
+  fill: none;
+  stroke: var(--control-border);
+  opacity: 0.55;
+  stroke-width: 1.25;
+  stroke-dasharray: 2 6;
+  stroke-linecap: round;
+}
+
+.ll-orbit-a,
+.ll-orbit-b {
+  transform-box: view-box;
+  transform-origin: 60px 36px;
+}
+
+.ll-orbit-dot-soft {
+  fill: var(--series-2);
+}

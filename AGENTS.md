@@ -29,8 +29,10 @@ three parts (what happened, what is still safe, what to do), never a password, n
 
 ## Safety (hard rules)
 
-- Never write to, mount for writing or run the CLI's writing commands against the main card (label `SWITCH SD`). The code
-  refuses it too. Test cards are addressed by label (`card:SWITCHTEST`), never by device letter.
+- **While we are testing**, never write to, mount for writing or run the CLI's writing commands against the main card (label
+  `SWITCH SD`). The code refuses it too. The product will maintain that card later (owner decision, `docs/DESIGN_SD_CARE.md`
+  section 21): the refusal is one deliberate switch the owner lifts when testing is over; do not lift or work around it yourself.
+  Test cards are addressed by label (`card:SWITCHTEST`), never by device letter.
 - `keys/prod.keys` and any console keys are private: git-ignored, never printed, logged, committed or sent anywhere except
   as a temporary owner-only file on the user's own build server for one run, deleted afterwards.
 - Never type, store or read a system password. Card writes use the Rust writer (`delta-apply`), passwordless through the helper

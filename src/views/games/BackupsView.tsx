@@ -10,7 +10,7 @@ import { formatBytes, relativeTime } from "../../api/format";
 import { useGamesApi } from "../../api/gamesApi";
 import type { UndoEntry } from "../../api/types";
 import { PageHeader } from "../../components/ui";
-import { ConfirmDialog, EmptyState, ErrorPanel, JobProgress, Skeleton, useToast } from "../../components/kit";
+import { ConfirmDialog, EmptyState, ErrorPanel, JobProgress, LoadingPanel, useToast } from "../../components/kit";
 import { useCardData, useGames, useJob } from "./GamesContext";
 
 function UndoStatusText({ entry }: { entry: UndoEntry }) {
@@ -43,7 +43,7 @@ export function BackupsView({ openGames }: { openGames: () => void }) {
       <PageHeader title={t("backups.title")} subtitle={t("backups.subtitle")} />
       <div className="flow-column">
       {error ? <ErrorPanel error={error} onRetry={reload} /> : null}
-      {loading && !data ? <Skeleton height={160} /> : null}
+      {loading && !data ? <LoadingPanel scene="bar" size="sm" rows="plain" rowCount={3} /> : null}
       {job.state === "running" ? <JobProgress title={t("backups.undo")} progress={job.progress} /> : null}
       {job.state === "error" && job.error ? (
         <ErrorPanel

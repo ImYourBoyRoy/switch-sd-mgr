@@ -11,7 +11,7 @@ import { hasString } from "../../i18n";
 import { useGamesApi } from "../../api/gamesApi";
 import type { HealthFinding, Severity } from "../../api/types";
 import { PageHeader } from "../../components/ui";
-import { Badge, Disclosure, ErrorPanel, Skeleton } from "../../components/kit";
+import { Badge, Disclosure, ErrorPanel, LoadingPanel } from "../../components/kit";
 import { ActionFlow } from "./ActionFlow";
 import { RepairFlow } from "./RepairFlow";
 import { useMemo, useState } from "react";
@@ -110,7 +110,7 @@ export function CardHealthView() {
       />
       <div className="flow-column">
       {error ? <ErrorPanel error={error} onRetry={reload} /> : null}
-      {loading && !data ? <Skeleton height={220} /> : null}
+      {loading && !data ? <LoadingPanel scene="card" topic="health" rows="plain" rowCount={3} /> : null}
       {data ? (
         <>
           <section className="health-summary" data-state={overall}>

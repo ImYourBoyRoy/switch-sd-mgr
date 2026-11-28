@@ -255,12 +255,6 @@
   max-width: var(--measure);
 }
 
-.fade-in,
-.animate-fade-in,
-.animate-slide-up {
-  animation: fade-in var(--motion-base) var(--ease);
-}
-
 @keyframes fade-in {
   from {
     opacity: 0;

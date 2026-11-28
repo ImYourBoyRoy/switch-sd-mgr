@@ -6,7 +6,7 @@ import { t } from "../../i18n";
 import { useGamesApi } from "../../api/gamesApi";
 import type { Plan } from "../../api/types";
 import { PageHeader } from "../../components/ui";
-import { EmptyState, ErrorPanel, JobProgress, PlanReview, Skeleton, UndoBar, useToast } from "../../components/kit";
+import { EmptyState, ErrorPanel, JobProgress, PlanReview, LoadingPanel, UndoBar, useToast } from "../../components/kit";
 import { useCardData, useGames, useJob } from "./GamesContext";
 
 const POLICY_KEY = "ssm.updatePolicy";
@@ -94,7 +94,7 @@ export function UpdateGamesView() {
       />
       <div className="flow-column">
       {error ? <ErrorPanel error={error} onRetry={reload} /> : null}
-      {loading && !data ? <Skeleton height={220} /> : null}
+      {loading && !data ? <LoadingPanel scene="updates" topic="updates" rows="plain" rowCount={3} /> : null}
       {job.state === "running" ? <JobProgress title={t("update.running")} progress={job.progress} onCancel={job.cancel} /> : null}
       {job.state === "error" && job.error ? <ErrorPanel error={job.error} onRetry={() => { job.reset(); void run(); }} /> : null}
       {job.state === "done" ? (

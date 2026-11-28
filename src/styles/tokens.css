@@ -83,6 +83,8 @@
   --scrim: rgba(29, 27, 22, 0.45);
   --elev: 0 8px 24px rgba(29, 27, 22, 0.16), 0 1px 3px rgba(29, 27, 22, 0.12);
   --art-bg: #e6e3db;
+  --skeleton: #e9e6de; /* loading placeholders: a bar and the soft band that slides over it */
+  --skeleton-sheen: #f8f7f3;
   --series-1: #3b6fd4;
   --series-2: #7a5cc7;
   --series-3: #c2528e;
@@ -118,6 +120,8 @@
   --scrim: rgba(0, 0, 0, 0.6);
   --elev: 0 8px 24px rgba(0, 0, 0, 0.5), 0 1px 3px rgba(0, 0, 0, 0.4);
   --art-bg: #2f2d29;
+  --skeleton: #2f2d29;
+  --skeleton-sheen: #3f3c36;
   --series-1: #7ea3ef;
   --series-2: #a690e6;
   --series-3: #e285b3;

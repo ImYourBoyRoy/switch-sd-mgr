@@ -928,6 +928,26 @@ export function createRealApi(): GamesApi & { setKeysPath: (path: string) => voi
       };
     },
 
+    subscribeProgress(listener) {
+      // The engine's own progress sentences, for reads that have no callback (the loading scenes show them).
+      let stop: (() => void) | undefined;
+      let live = true;
+      listen<ProgressPayload>(PROGRESS_EVENT, (event) => {
+        const p = event.payload;
+        listener({ stage: p.stage, message: p.message, done: p.done ?? undefined, total: p.total ?? undefined });
+      }).then(
+        (fn) => {
+          if (live) stop = fn;
+          else fn();
+        },
+        () => undefined,
+      );
+      return () => {
+        live = false;
+        stop?.();
+      };
+    },
+
     subscribeCards(listener) {
       let last = "";
       const poll = () => {

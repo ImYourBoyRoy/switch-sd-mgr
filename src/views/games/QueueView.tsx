@@ -9,7 +9,7 @@ import type { StringKey } from "../../i18n";
 import { useGamesApi } from "../../api/gamesApi";
 import type { QueueEntry, QueueState } from "../../api/types";
 import { PageHeader } from "../../components/ui";
-import { Badge, Disclosure, EmptyState, ErrorPanel, JobProgress, Skeleton, useToast } from "../../components/kit";
+import { Badge, Disclosure, EmptyState, ErrorPanel, JobProgress, LoadingPanel, useToast } from "../../components/kit";
 import { useCardData, useGames, useJob } from "./GamesContext";
 
 const TONES: Record<QueueState, "good" | "info" | "neutral" | "danger"> = { waiting: "neutral", working: "info", ready: "info", finishing: "info", done: "good", attention: "danger", stopped: "neutral" };
@@ -50,7 +50,7 @@ export function QueueView() {
       <PageHeader title={t("queue.title")} subtitle={t("queue.subtitle")} />
       <div className="flow-column">
       {error ? <ErrorPanel error={error} onRetry={reload} /> : null}
-      {loading && !data ? <Skeleton height={160} /> : null}
+      {loading && !data ? <LoadingPanel scene="bar" size="sm" rows="plain" rowCount={3} /> : null}
       {job.state === "running" ? <JobProgress title={t("queue.running.title")} progress={job.progress} onCancel={job.cancel} /> : null}
       {job.state === "error" && job.error ? <ErrorPanel error={job.error} onRetry={() => { job.reset(); void run(); }} /> : null}
       {data && data.length === 0 ? <EmptyState title={t("queue.empty.title")} body={t("queue.empty.body")} /> : null}

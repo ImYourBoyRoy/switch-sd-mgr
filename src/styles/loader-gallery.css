@@ -1,0 +1,64 @@
+/* ./src/styles/loader-gallery.css */
+/* The hidden loader gallery page (?mock=1&gallery=1): a plain reading column with every loading scene in a grid. */
+/* The app's page does not scroll (the main column does), so the gallery scrolls itself. */
+.loader-gallery-scroll {
+  height: 100vh;
+  overflow-y: auto;
+}
+
+.loader-gallery {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+  max-width: 64rem;
+  margin: 0 auto;
+  padding: var(--space-5) var(--space-4);
+}
+
+.lg-head h1 {
+  margin: 0 0 var(--space-2);
+  font-size: var(--text-title);
+}
+
+.lg-head p {
+  margin: 0 0 var(--space-3);
+  color: var(--muted);
+}
+
+.lg-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3) var(--space-4);
+}
+
+.lg-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 24rem), 1fr));
+  gap: var(--space-5);
+}
+
+.lg-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.lg-section h2 {
+  margin: 0;
+  font-size: var(--text-section);
+}
+
+.lg-inline {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-4);
+}
+
+.lg-skeletons {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+}

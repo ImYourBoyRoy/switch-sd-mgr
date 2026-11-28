@@ -5,6 +5,7 @@
  */
 import { Download, Folder, RefreshCcw, Search, Settings, ShieldCheck, Sparkles, Wrench, Copy, FolderOpen, Check, Layers, CheckCircle2 } from "lucide-react";
 import { EmptyStateCard, PathValue, StatCard, ProgressPanel } from "../components/ui";
+import { InlineLoader } from "../components/kit";
 import type {
   DetectedStorageTarget,
   InstallPlanResponse,
@@ -427,10 +428,7 @@ export function DashboardView({
             </div>
             <div className="phase-plan">
               {isSearching ? (
-                <div className="empty-inline-spinner" style={{ display: "flex", alignItems: "center", gap: "8px", color: "var(--muted)" }}>
-                  <div className="spinner theme-color" style={{ width: "16px", height: "16px" }} />
-                  <span style={{ fontSize: "0.85rem" }}>Scanning active target...</span>
-                </div>
+                <InlineLoader label="Scanning active target..." />
               ) : (
                 <>
                   {(installPlanAll?.phase_summary || []).map((phase) => (
@@ -447,8 +445,8 @@ export function DashboardView({
             </div>
             <div className="plan-preview-list compact compact-plan-list">
               {isSearching ? (
-                <div style={{ padding: "16px 0", textAlign: "center", color: "var(--muted)", fontSize: "0.85rem" }}>
-                  Determining recommended install sequence...
+                <div style={{ padding: "16px 0" }}>
+                  <InlineLoader label="Determining recommended install sequence..." />
                 </div>
               ) : (
                 (installPlanAll?.entries || []).slice(0, 5).map((entry, index) => (

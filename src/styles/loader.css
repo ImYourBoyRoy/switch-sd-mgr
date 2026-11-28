@@ -1,0 +1,481 @@
+/* ./src/styles/loader.css */
+/*
+ * Loading, part 1: the LiveLoader frame (aurora, title, meter, counters, chips), the inline ring and the skeleton rows.
+ * Every colour is a token (the soft glows are `color-mix` of tokens). Motion (every `animation` and `transition`) is written only inside the
+ * `@media (prefers-reduced-motion: no-preference)` block at the end and only moves transform and opacity; with reduced motion (or the
+ * gallery's switch, `data-motion="still"`) everything below is a still picture with the same words and numbers.
+ */
+
+/* ---- The frame ---- */
+.live-loader {
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  max-width: var(--measure);
+  padding: var(--space-4);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  overflow: hidden;
+  container: loader / inline-size;
+}
+
+.live-loader[data-size="sm"] {
+  gap: var(--space-2);
+  padding: var(--space-3);
+}
+
+/* A soft northern-lights wash behind the picture: two blurred colour pools made of tokens, never harsh. */
+.ll-aurora {
+  position: absolute;
+  inset: -30% -12%;
+  z-index: -1;
+  pointer-events: none;
+  background:
+    radial-gradient(38% 46% at 22% 40%, color-mix(in srgb, var(--accent) 20%, transparent), transparent 70%),
+    radial-gradient(34% 44% at 80% 60%, color-mix(in srgb, var(--series-2) 15%, transparent), transparent 70%);
+}
+
+.ll-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.ll-title {
+  margin: 0;
+  font-size: var(--text-lead);
+  font-weight: var(--weight-strong);
+  line-height: var(--leading-tight);
+}
+
+.ll-count {
+  flex: none;
+  color: var(--text);
+  font-weight: var(--weight-medium);
+  font-variant-numeric: tabular-nums;
+}
+
+.ll-scene {
+  display: grid;
+  place-items: center;
+  min-height: 11.5rem;
+}
+
+.live-loader[data-size="sm"] .ll-scene {
+  min-height: 5.5rem;
+}
+
+.live-loader[data-size="sm"] .ll-card-svg {
+  max-height: 6rem;
+}
+
+.ll-message {
+  margin: 0;
+  color: var(--text);
+}
+
+.ll-note {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--text-caption);
+}
+
+.ll-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+/* ---- The meter: a real bar when the total is known, a striped bar (still) or a travelling bar (moving) when it is not ---- */
+.ll-meter {
+  position: relative;
+  height: 6px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  background: var(--sunken);
+  overflow: hidden;
+}
+
+.ll-meter-fill {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: var(--accent);
+  transform-origin: left center;
+}
+
+.ll-meter[data-determinate="false"] .ll-meter-fill {
+  background: repeating-linear-gradient(135deg, var(--accent) 0 6px, color-mix(in srgb, var(--accent) 40%, transparent) 6px 12px);
+  opacity: 0.55;
+}
+
+/* ---- Counts and what was found ---- */
+.ll-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--text-caption);
+}
+
+.ll-key {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.ll-key[data-empty="true"] {
+  color: var(--muted);
+}
+
+.ll-key b,
+.ll-stat b {
+  font-weight: var(--weight-strong);
+  font-variant-numeric: tabular-nums;
+}
+
+.ll-dot {
+  width: 0.625rem;
+  height: 0.625rem;
+  border-radius: 3px;
+  background: var(--series-8);
+}
+
+.ll-dot[data-kind="games"] {
+  background: var(--series-1);
+}
+
+.ll-dot[data-kind="homebrew"] {
+  background: var(--series-4);
+}
+
+.ll-dot[data-kind="saves"] {
+  background: var(--series-5);
+}
+
+.ll-dot[data-kind="emummc"] {
+  background: var(--series-2);
+}
+
+.ll-stats {
+  gap: var(--space-3);
+}
+
+.ll-stat {
+  display: flex;
+  flex: 1 1 6rem;
+  flex-direction: column;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: color-mix(in srgb, var(--surface) 70%, transparent);
+  color: var(--muted);
+}
+
+.ll-stat b {
+  color: var(--text);
+  font-size: var(--text-title);
+  line-height: var(--leading-tight);
+}
+
+.ll-mark {
+  display: inline-grid;
+  place-items: center;
+  width: 1.125rem;
+  height: 1.125rem;
+  border-radius: var(--radius-sm);
+  background: var(--sunken);
+  color: var(--muted);
+}
+
+.ll-mark[data-state="current"] {
+  background: var(--good-tint);
+  color: var(--good);
+}
+
+.ll-mark[data-state="checked"] {
+  background: color-mix(in srgb, var(--accent) 16%, var(--surface));
+  color: var(--accent);
+}
+
+.ll-mark[data-state="update"] {
+  background: var(--accent);
+  color: var(--accent-on);
+}
+
+.ll-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  min-height: 1.75rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ll-chip {
+  max-width: 100%;
+  padding: 2px var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--surface) 70%, var(--sunken));
+  font-size: var(--text-caption);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ll-chip[data-result="update"] {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.ll-chip[data-result="current"] {
+  color: var(--good);
+}
+
+.ll-chip[data-result="missing"] {
+  color: var(--muted);
+}
+
+/* What a screen shows while it reads: the scene, then the placeholder rows. */
+.loading-panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+/* ---- The small ring for buttons and panels ---- */
+.inline-loader {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--muted);
+}
+
+.il-ring {
+  flex: none;
+  width: 1.125rem;
+  height: 1.125rem;
+  transform-origin: center;
+}
+
+.inline-loader[data-size="sm"] .il-ring {
+  width: 0.875rem;
+  height: 0.875rem;
+}
+
+.il-track,
+.il-arc {
+  fill: none;
+  stroke-width: 3;
+}
+
+.il-track {
+  stroke: var(--border);
+}
+
+.il-arc {
+  stroke: var(--accent);
+  stroke-linecap: round;
+  stroke-dasharray: 30 70;
+}
+
+.il-label {
+  font-size: var(--text-caption);
+}
+
+/* ---- Skeleton rows: the real rows' own grid and classes, with bars where the words will be ---- */
+.sk-list {
+  --sk-i: 0; /* the row's place in the list (set per row), so the sheen runs as a wave */
+  position: relative;
+}
+
+.sk-bar {
+  position: relative;
+  display: block;
+  overflow: hidden;
+  border-radius: var(--radius-sm);
+  background: var(--skeleton);
+}
+
+.kit-art.sk-bar {
+  border-color: transparent;
+  background: var(--skeleton);
+}
+
+/* The soft band that slides over each bar: parked off to the side (so invisible) until motion is allowed. */
+.sk-bar::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, transparent, var(--skeleton-sheen), transparent);
+  transform: translateX(-100%);
+}
+
+.sk-row {
+  pointer-events: none;
+}
+
+.game-row.sk-row:hover {
+  background: transparent;
+}
+
+/* The size column is right-aligned in the real row, so its bar sits at the right. */
+.game-cell.num .sk-bar {
+  margin-left: auto;
+}
+
+.sk-line {
+  height: 0.75rem;
+  max-width: 100%;
+}
+
+.sk-line-sub {
+  height: 0.625rem;
+  margin-top: 0.375rem;
+}
+
+.sk-short {
+  width: 3rem;
+}
+
+.sk-mid {
+  width: 5rem;
+}
+
+.sk-pill {
+  width: 5rem;
+  height: 1.5rem;
+  border-radius: var(--radius-pill);
+}
+
+.sk-box {
+  flex: none;
+  width: 1.125rem;
+  height: 1.125rem;
+}
+
+.sk-fav {
+  width: 1.5rem;
+  height: 1.5rem;
+}
+
+.found-item.sk-row {
+  min-height: 4.125rem;
+}
+
+.sk-plain-list {
+  border-top: 1px solid var(--border);
+}
+
+.sk-plain {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-height: var(--row-h);
+  border-bottom: 1px solid var(--border);
+}
+
+/* ---- Motion: only here, only when allowed, only transform and opacity ---- */
+@media (prefers-reduced-motion: no-preference) {
+  .live-loader[data-motion="alive"] .ll-aurora {
+    animation: ll-aurora 16s ease-in-out infinite alternate;
+  }
+
+  .live-loader[data-motion="alive"] .ll-meter-fill {
+    transition: transform 420ms var(--ease);
+  }
+
+  .live-loader[data-motion="alive"] .ll-meter[data-determinate="true"] .ll-meter-fill::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--accent-on) 38%, transparent), transparent);
+    animation: ll-sheen 1.8s ease-in-out infinite;
+  }
+
+  .live-loader[data-motion="alive"] .ll-meter[data-determinate="false"] .ll-meter-fill {
+    inset: 0 auto 0 0;
+    width: 34%;
+    background: var(--accent);
+    opacity: 0.8;
+    animation: ll-travel 1.7s ease-in-out infinite;
+  }
+
+  .live-loader[data-motion="alive"] .ll-chip {
+    animation: ll-chip-in 320ms var(--ease);
+  }
+
+  .inline-loader[data-motion="alive"] .il-ring {
+    animation: ll-spin 1s linear infinite;
+  }
+
+  .sk-list[data-motion="alive"] .sk-bar::after {
+    animation: ll-sheen 1.6s ease-in-out infinite;
+    animation-delay: calc(var(--sk-i, 0) * 90ms);
+  }
+
+  .live-loader[data-paused="true"] *,
+  .live-loader[data-paused="true"] *::after,
+  .inline-loader[data-paused="true"] .il-ring,
+  .sk-list[data-paused="true"] .sk-bar::after {
+    animation-play-state: paused;
+  }
+
+  .live-loader[data-paused="true"] .ll-aurora {
+    animation-play-state: paused;
+  }
+}
+
+@keyframes ll-aurora {
+  from {
+    transform: translate3d(-4%, -2%, 0) rotate(-2deg);
+  }
+  to {
+    transform: translate3d(5%, 3%, 0) rotate(3deg);
+  }
+}
+
+@keyframes ll-sheen {
+  0% {
+    transform: translateX(-100%);
+  }
+  60%,
+  100% {
+    transform: translateX(100%);
+  }
+}
+
+@keyframes ll-travel {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(300%);
+  }
+}
+
+@keyframes ll-chip-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes ll-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}

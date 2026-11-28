@@ -1,5 +1,5 @@
 // ./src/components/kit/basics.tsx
-/** Small building blocks: Badge, StorageChip, GameArt, Skeleton, EmptyState, Term (glossary tooltip). */
+/** Small building blocks: Badge, StorageChip, GameArt, EmptyState, Term (glossary tooltip). */
 import { useId, useState } from "react";
 import type { ReactNode } from "react";
 import { Gamepad2, HardDrive, Smartphone } from "lucide-react";
@@ -37,10 +37,6 @@ export function GameArt({ url, size }: { url?: string; name?: string; size?: "sm
       {url ? <img src={url} alt="" loading="lazy" draggable={false} /> : <Gamepad2 size={glyph} strokeWidth={1.5} />}
     </span>
   );
-}
-
-export function Skeleton({ height = 120, label }: { height?: number; label?: string }) {
-  return <div className="skeleton" role="status" aria-label={label ?? t("a11y.loading")} style={{ minHeight: height }} />;
 }
 
 export function EmptyState({ icon, title, body, action }: { icon?: ReactNode; title: string; body?: string; action?: ReactNode }) {

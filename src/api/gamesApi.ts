@@ -127,6 +127,8 @@ export interface GamesApi {
   subscribeAppUpdate(listener: (info: AppUpdateInfo) => void): Unsubscribe;
   /** Pushes card plug/unplug and background progress; returns an unsubscribe. */
   subscribeCards(listener: (cards: CardInfo[]) => void): Unsubscribe;
+  /** Progress and discoveries of reads that have no callback of their own (a card scan, the health check); optional, so loaders run without it. */
+  subscribeProgress?(listener: ProgressListener): Unsubscribe;
 }
 
 const GamesApiContext = createContext<GamesApi | null>(null);
@@ -142,7 +144,8 @@ export function shouldUseMock(): boolean {
 }
 
 export function createDefaultApi(): GamesApi {
-  return shouldUseMock() ? createMockApi() : createRealApi();
+  // In the browser preview the mock paces its scans so the loading scenes can be seen (tests build their own, unpaced mock).
+  return shouldUseMock() ? createMockApi({ paced: true }) : createRealApi();
 }
 
 export function GamesApiProvider({ api, children }: { api?: GamesApi; children: ReactNode }) {

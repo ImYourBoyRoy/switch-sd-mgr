@@ -21,7 +21,7 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
 /// The label of the user's main card: never captured (a lab card is a test card).
-pub const MAIN_CARD_LABEL: &str = "SWITCH SD";
+pub const MAIN_CARD_LABEL: &str = crate::core::guard::MAIN_CARD_LABEL;
 
 // ---------------------------------------------------------------------------------------------
 // Capture

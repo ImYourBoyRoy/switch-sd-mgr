@@ -12,9 +12,10 @@
 //! `ApiError` values with stable codes. Nothing here types, reads or stores a password.
 use super::deltaapply::{ApplyReport, ApplyStatus};
 use super::{
-    cardapply, cardhealth, cards, finishjournal, fwinstall, installer as inst, installplan,
-    keyfile, library, moveplan, mover, nand, nspfile, nspwrite, overlay as ov, sdinstall as sdi,
-    sdstorage as sdx, setup, titleinfo, titles, uninstallplan as up, userdata,
+    cardapply, cardhealth, cards, care, careonline, finishjournal, fwinstall, guard,
+    installer as inst, installplan, keyfile, library, moveplan, mover, nand, nspfile, nspwrite,
+    overlay as ov, sdinstall as sdi, sdstorage as sdx, setup, titleinfo, titles,
+    uninstallplan as up, userdata,
 };
 use crate::platform::{self, GateError};
 use anyhow::{Context, anyhow};
@@ -25,7 +26,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-pub const MAIN_CARD_LABEL: &str = "SWITCH SD";
+pub const MAIN_CARD_LABEL: &str = guard::MAIN_CARD_LABEL;
 /// The command that installs the passwordless card-write helper (Linux, once). `helper_status`
 /// gives the exact form for the program a person is running.
 pub const HELPER_SETUP_COMMAND: &str = crate::platform::helper::SETUP_COMMAND;
@@ -636,7 +637,7 @@ impl Target {
         if self
             .label
             .as_deref()
-            .is_some_and(|l| l.eq_ignore_ascii_case(main_label))
+            .is_some_and(|l| guard::refuses_label(l, main_label))
         {
             return Err(ApiError::refused(format!(
                 "{main_label} is the main card: the installer never writes it"
@@ -2969,7 +2970,7 @@ pub fn apply_delta_with(
     let label = info.label.clone().ok_or_else(|| {
         ApiError::refused("the delta does not name a card label (it was built for an image file)")
     })?;
-    if label.trim().eq_ignore_ascii_case(MAIN_CARD_LABEL) {
+    if guard::refuses_label(&label, MAIN_CARD_LABEL) {
         return Err(ApiError::refused("the delta targets the main card's label"));
     }
     // An undo file of a change whose finish step already ran (a finished move, or a finished removal
@@ -3458,6 +3459,251 @@ pub fn setup_keys_folder(workspace: &Path) -> ApiResult<setup::KeysFolder> {
         ApiError::new(ErrorCode::Io, message)
             .hint("check that the folder can be written, or pick another workspace in Settings")
     })
+}
+
+// ---------------------------------------------------------------------------------------------
+// Card care (read-only): every card classified, the truth about one card, the newest versions
+
+/// Where the online answers of the care status are cached (`care-online.json` in the cache folder).
+pub fn care_cache_path() -> PathBuf {
+    user_dir("XDG_CACHE_HOME", "LOCALAPPDATA", ".cache").join("care-online.json")
+}
+
+/// Every attached card, classified by what is on it (Switch card, empty card, card to format, card with the
+/// person's own files, payload dongle, card not open on this computer). Read-only: a listing and a few small
+/// header reads per card. The main card is listed and marked `writable: false` (the testing lock in `guard`).
+pub fn care_cards(main_label: &str) -> ApiResult<care::CareCardsView> {
+    let list = list_cards(main_label)?;
+    Ok(care::care_cards(&list, &chrono::Utc::now().to_rfc3339()))
+}
+
+/// What `care_status` is asked.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct CareStatusRequest {
+    /// `card:LABEL` (or just the label) of one card; empty means every attached card.
+    #[serde(default)]
+    pub card: Option<String>,
+    /// Look again: ask the online sources. Without it the network is never used and the last answers are shown with their age.
+    #[serde(default)]
+    pub refresh: bool,
+    /// Also read the system software of the card's emuMMC and its firmware folder (needs the console keys).
+    #[serde(default)]
+    pub deep: bool,
+    /// prod.keys for `deep` (found automatically when empty).
+    #[serde(default)]
+    pub keys: Option<String>,
+    /// The firmware source as `owner/name` (the project's earlier source when empty).
+    #[serde(default)]
+    pub firmware_repo: Option<String>,
+}
+
+/// What `firmware_latest` is asked.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct FirmwareLatestRequest {
+    #[serde(default)]
+    pub refresh: bool,
+    #[serde(default)]
+    pub firmware_repo: Option<String>,
+}
+
+fn care_progress(progress: &dyn Progress, operation: &str, stage: &str, message: &str) {
+    progress.report(&ProgressEvent {
+        operation: operation.to_string(),
+        stage: stage.to_string(),
+        message: message.to_string(),
+        done: None,
+        total: None,
+    });
+}
+
+/// Asks (or, without `refresh`, reads the cache for) the online facts.
+fn care_latest(refresh: bool, firmware_repo: Option<&str>) -> ApiResult<careonline::Latest> {
+    let repo = firmware_repo
+        .map(str::trim)
+        .filter(|r| !r.is_empty())
+        .unwrap_or(super::firmware::DEFAULT_FIRMWARE_REPO);
+    let path = care_cache_path();
+    let now = chrono::Utc::now();
+    Ok(if refresh {
+        let http = careonline::HttpSource::new().map_err(|message| {
+            ApiError::new(
+                ErrorCode::Io,
+                format!("the online check could not start: {message}"),
+            )
+            .safe("Nothing was changed; the card was only read.")
+        })?;
+        careonline::collect(&http, careonline::Mode::Refresh, Some(&path), now, repo)
+    } else {
+        careonline::collect(
+            &careonline::NoNetwork,
+            careonline::Mode::CacheOnly,
+            Some(&path),
+            now,
+            repo,
+        )
+    })
+}
+
+/// The deeper read of one card: the system software of its emuMMC and of its firmware folder. Needs the console
+/// keys and read access to the card; each thing that cannot be read says why instead of failing the whole status.
+fn care_deep_read(card: &cards::Card, keys: Option<&str>) -> care::DeepRead {
+    use super::fwverdict::Hos;
+    let mount = card
+        .partitions
+        .iter()
+        .filter(|p| !p.emummc_partition)
+        .find_map(|p| p.mounted_at.first())
+        .map(PathBuf::from);
+    let spec = TargetSpec {
+        image: String::new(),
+        base_offset: None,
+        keys: keys.map(str::to_string),
+        sd_root: None,
+    };
+    let Ok(keys_path) = find_keys(&spec, mount.as_deref()) else {
+        return care::DeepRead {
+            installed_note: Some("keys_missing"),
+            ..Default::default()
+        };
+    };
+    let Ok(loaded) = nand::Keys::load(&keys_path) else {
+        return care::DeepRead {
+            installed_note: Some("keys_missing"),
+            ..Default::default()
+        };
+    };
+    let hos =
+        |v: &nand::SystemVersion| Hos(u32::from(v.major), u32::from(v.minor), u32::from(v.micro));
+    let folder_version = mount
+        .as_ref()
+        .map(|m| m.join("firmware"))
+        .filter(|d| d.is_dir())
+        .and_then(|d| nand::read_firmware_from_folder(&d, &loaded).ok())
+        .and_then(|report| report.version)
+        .map(|v| hos(&v));
+    if !card.partitions.iter().any(|p| p.emummc_partition) {
+        return care::DeepRead {
+            installed: None,
+            installed_note: Some("no_emummc"),
+            folder_version,
+        };
+    }
+    let Some(label) = care::card_label(card) else {
+        return care::DeepRead {
+            installed: None,
+            installed_note: Some("unreadable"),
+            folder_version,
+        };
+    };
+    let target = resolve_target(
+        &TargetSpec {
+            image: format!("card:{label}"),
+            base_offset: None,
+            keys: Some(keys_path.display().to_string()),
+            sd_root: None,
+        },
+        MAIN_CARD_LABEL,
+    );
+    let installed = target
+        .and_then(|t| firmware_status(&t))
+        .ok()
+        .and_then(|status| status.installed)
+        .and_then(|text| Hos::parse(&text));
+    care::DeepRead {
+        installed,
+        installed_note: if installed.is_some() {
+            None
+        } else {
+            Some("unreadable")
+        },
+        folder_version,
+    }
+}
+
+/// The truth about one card (or every card): its kind, the versions of Atmosphere and Hekate read from its own files, the
+/// system software verdict against what the online sources say, the themes and background modules, the card's install
+/// records, and the list of things that are missing or out of date, each with plain reasons. Read-only.
+/// The network is used only with `refresh`; offline the last cached answers are used and the result says so.
+pub fn care_status(
+    request: &CareStatusRequest,
+    main_label: &str,
+    progress: &dyn Progress,
+) -> ApiResult<care::CareStatusView> {
+    let all = list_cards(main_label)?;
+    let wanted = request
+        .card
+        .as_deref()
+        .map(str::trim)
+        .filter(|c| !c.is_empty())
+        .map(|c| cards::card_ref(c).unwrap_or(c));
+    let selected: Vec<&cards::Card> = match wanted {
+        Some(label) => vec![care::find_card(&all, label).map_err(|e| match e {
+            care::CareError::NoSuchCard(label) => ApiError::new(
+                ErrorCode::NotFound,
+                format!("No attached card is named \"{label}\"."),
+            )
+            .hint("list the cards with care_cards and use card:LABEL")
+            .safe("Nothing was read or changed."),
+            care::CareError::AmbiguousCard(label) => ApiError::refused(format!(
+                "More than one attached card is named \"{label}\", so this app cannot tell which one you mean."
+            ))
+            .hint("unplug one of them, or rename a card, then look again")
+            .safe("Nothing was read or changed."),
+        })?],
+        None => all.iter().collect(),
+    };
+    care_progress(
+        progress,
+        "care_status",
+        "online",
+        if request.refresh {
+            "Checking for the newest versions online"
+        } else {
+            "Using the last answers from the online sources"
+        },
+    );
+    let latest = care_latest(request.refresh, request.firmware_repo.as_deref())?;
+    let looked_at = chrono::Utc::now().to_rfc3339();
+    let mut statuses = Vec::new();
+    for (index, card) in selected.iter().enumerate() {
+        if progress.is_cancelled() {
+            return Err(ApiError::new(ErrorCode::Cancelled, "the look was stopped")
+                .safe("Nothing was changed; the cards were only read."));
+        }
+        progress.report(&ProgressEvent {
+            operation: "care_status".to_string(),
+            stage: "card".to_string(),
+            message: format!(
+                "Reading {}",
+                care::card_label(card).unwrap_or_else(|| card.device.clone())
+            ),
+            done: Some(index as u64),
+            total: Some(selected.len() as u64),
+        });
+        let deep = if request.deep {
+            care_deep_read(card, request.keys.as_deref())
+        } else {
+            care::DeepRead::default()
+        };
+        statuses.push(care::card_status(card, &looked_at, &latest, &deep));
+    }
+    Ok(care::CareStatusView {
+        looked_at,
+        write_lock: care::write_lock(),
+        online: latest.online.clone(),
+        latest: care::latest_view(&latest),
+        cards: statuses,
+    })
+}
+
+/// What the online sources say about system software, with no card: the newest official version, what the latest
+/// Atmosphere and Hekate support, the most a current card can use, and the newest verified copy the firmware source offers.
+pub fn firmware_latest(request: &FirmwareLatestRequest) -> ApiResult<care::FirmwareLatestView> {
+    let latest = care_latest(request.refresh, request.firmware_repo.as_deref())?;
+    Ok(care::firmware_latest(
+        &latest,
+        &chrono::Utc::now().to_rfc3339(),
+    ))
 }
 
 /// Read-only health check of an emuMMC and its memory card: what is wrong, what is safe, what to do.
@@ -4495,7 +4741,7 @@ fn clone_destination(
         return Ok((Destination::none(), Vec::new(), None));
     };
     if let Some(label) = cards::card_ref(to) {
-        if label.eq_ignore_ascii_case(main_label) {
+        if guard::refuses_label(label, main_label) {
             return Err(refuse_main_destination(main_label));
         }
         let all = cards::list_cards(main_label)?;
@@ -4515,13 +4761,14 @@ fn clone_destination(
                 )
                 .hint("only USB or removable cards are listed (see `cards`); an internal disk is never a destination")
             })?;
-        if card.role == "main_card"
-            || card.partitions.iter().any(|p| {
-                p.label
-                    .as_deref()
-                    .is_some_and(|l| l.eq_ignore_ascii_case(main_label))
-            })
-        {
+        if guard::refuses_write(
+            card.role == "main_card"
+                || card.partitions.iter().any(|p| {
+                    p.label
+                        .as_deref()
+                        .is_some_and(|l| guard::is_main_label(l, main_label))
+                }),
+        ) {
             return Err(refuse_main_destination(main_label));
         }
         let mounts: Vec<String> = card

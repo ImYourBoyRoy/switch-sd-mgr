@@ -118,7 +118,7 @@ fn find_target(
     // elevated entry point is not trusted to name the card that must never be written. A label the caller
     // adds (a main card with another name) is forbidden as well.
     let mut mains = vec![MAIN_CARD_LABEL];
-    if !req.main_label.trim().eq_ignore_ascii_case(MAIN_CARD_LABEL) {
+    if !super::guard::is_main_label(&req.main_label, MAIN_CARD_LABEL) {
         mains.push(&req.main_label);
     }
     let mut chosen = None;

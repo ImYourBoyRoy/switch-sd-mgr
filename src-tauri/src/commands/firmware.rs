@@ -128,6 +128,7 @@ pub async fn download_firmware_logic(
         )
     };
 
+    crate::core::guard::refuse_folder_on_main_card_text(&sd_root)?;
     std::fs::create_dir_all(&sd_root).map_err(|e| e.to_string())?;
     let firmware_dir = crate::core::utils::safe_join(&sd_root, Path::new("firmware"))
         .map_err(|e| e.to_string())?;

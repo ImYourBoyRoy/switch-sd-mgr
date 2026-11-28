@@ -3,6 +3,7 @@
 //! Operational Notes: Exposes and registers SSH, paths, UI, blacklist, updates, configs, sources, homebrew, workspace, and firmware commands.
 pub mod app_update;
 pub mod blacklist;
+pub mod care;
 pub mod configs;
 pub mod firmware;
 pub mod games;

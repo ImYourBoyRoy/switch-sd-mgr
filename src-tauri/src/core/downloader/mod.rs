@@ -275,7 +275,7 @@ impl Downloader {
                 !release["draft"].as_bool().unwrap_or(false)
                     && !release["prerelease"].as_bool().unwrap_or(false)
             })
-            .map(|release| self.parse_api_json(release))
+            .map(Self::parse_api_json)
             .collect()
     }
 
@@ -346,14 +346,29 @@ impl Downloader {
                     })
                 })
                 .ok_or(anyhow!("No releases found"))?;
-            self.parse_api_json(latest)
+            Self::parse_api_json(latest)
         } else {
             let release: serde_json::Value = res.json().await?;
-            self.parse_api_json(&release)
+            Self::parse_api_json(&release)
         }
     }
 
-    fn parse_api_json(&self, val: &serde_json::Value) -> Result<ReleaseMetadata> {
+    /// The stable (non-draft, non-prerelease) releases of a GitHub release list given as JSON text, in the order
+    /// the list has them. A text that is not a release list is an error.
+    pub fn parse_release_list(text: &str) -> Result<Vec<ReleaseMetadata>> {
+        let releases: Vec<serde_json::Value> = serde_json::from_str(text)
+            .map_err(|error| anyhow!("The release list is not readable: {error}"))?;
+        releases
+            .iter()
+            .filter(|release| {
+                !release["draft"].as_bool().unwrap_or(false)
+                    && !release["prerelease"].as_bool().unwrap_or(false)
+            })
+            .map(Self::parse_api_json)
+            .collect()
+    }
+
+    fn parse_api_json(val: &serde_json::Value) -> Result<ReleaseMetadata> {
         let raw_tag = val["tag_name"]
             .as_str()
             .ok_or(anyhow!("Missing tag_name"))?;
@@ -689,6 +704,73 @@ impl Downloader {
         })
     }
 
+    /// Fetches a small text answer (a feed, a release list, one source file) from an approved host, asking the
+    /// server whether it changed since `etag` / `last_modified` (a 304 answer is `TextFetch::NotModified`). At most
+    /// `max_bytes` are read; a larger answer is an error. Nothing is written to disk.
+    pub async fn get_text_conditional(
+        &self,
+        url: &str,
+        etag: Option<&str>,
+        last_modified: Option<&str>,
+        max_bytes: u64,
+    ) -> Result<TextFetch> {
+        validate_download_url(url)?;
+        // A GitHub token (GITHUB_TOKEN) is part of the main client's headers; it must never reach another host, so a
+        // host that is not GitHub's gets a client of its own that carries nothing but the user agent.
+        let other_host = url::Url::parse(url)
+            .ok()
+            .and_then(|u| u.host_str().map(str::to_lowercase))
+            .is_none_or(|host| !is_github_host(&host));
+        let anonymous = if other_host {
+            Some(self.anonymous_client()?)
+        } else {
+            None
+        };
+        let client = anonymous.as_ref().unwrap_or(&self.client);
+        let mut last_error = None;
+        for attempt in 0..self.retry_attempts {
+            let mut request = client.get(url);
+            if let Some(etag) = etag {
+                request = request.header(reqwest::header::IF_NONE_MATCH, etag);
+            }
+            if let Some(last_modified) = last_modified {
+                request = request.header(reqwest::header::IF_MODIFIED_SINCE, last_modified);
+            }
+            match request.send().await {
+                Ok(response)
+                    if !response.status().is_server_error()
+                        && response.status() != reqwest::StatusCode::TOO_MANY_REQUESTS =>
+                {
+                    return read_text_response(response, max_bytes).await;
+                }
+                Ok(response) => last_error = Some(anyhow!("HTTP status {}", response.status())),
+                Err(error) => last_error = Some(anyhow!("HTTP request failed: {error}")),
+            }
+            if attempt + 1 < self.retry_attempts {
+                let delay = self.backoff_factor_seconds * 2f64.powi(attempt as i32);
+                tokio::time::sleep(std::time::Duration::from_secs_f64(delay)).await;
+            }
+        }
+        Err(last_error.unwrap_or_else(|| anyhow!("HTTP request failed")))
+    }
+
+    /// A client with no default headers (no token) that follows redirects only to approved hosts.
+    fn anonymous_client(&self) -> Result<Client> {
+        Client::builder()
+            .user_agent(&self._user_agent)
+            .connect_timeout(std::time::Duration::from_secs(30))
+            .read_timeout(std::time::Duration::from_secs(30))
+            .redirect(reqwest::redirect::Policy::custom(|attempt| {
+                if is_allowed_network_url(attempt.url()) {
+                    attempt.follow()
+                } else {
+                    attempt.stop()
+                }
+            }))
+            .build()
+            .map_err(|error| anyhow!("Unable to construct HTTP client: {error}"))
+    }
+
     pub async fn download_file(&self, url: &str, dest: &Path) -> Result<String> {
         validate_download_url(url)?;
         let res = self.get_with_retry(url).await?;
@@ -780,6 +862,62 @@ impl Downloader {
     }
 }
 
+/// The answer of [`Downloader::get_text_conditional`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TextFetch {
+    /// The server says the copy the caller has is still current.
+    NotModified,
+    Body {
+        text: String,
+        etag: Option<String>,
+        last_modified: Option<String>,
+    },
+}
+
+async fn read_text_response(response: reqwest::Response, max_bytes: u64) -> Result<TextFetch> {
+    let status = response.status();
+    if status == reqwest::StatusCode::NOT_MODIFIED {
+        return Ok(TextFetch::NotModified);
+    }
+    if !status.is_success() {
+        return Err(anyhow!("HTTP status {status}"));
+    }
+    if response
+        .content_length()
+        .is_some_and(|length| length > max_bytes)
+    {
+        return Err(anyhow!(
+            "The answer is larger than the {max_bytes} byte limit"
+        ));
+    }
+    let header = |name: reqwest::header::HeaderName| {
+        response
+            .headers()
+            .get(name)
+            .and_then(|value| value.to_str().ok())
+            .map(str::to_string)
+    };
+    let etag = header(reqwest::header::ETAG);
+    let last_modified = header(reqwest::header::LAST_MODIFIED);
+    let mut body: Vec<u8> = Vec::new();
+    let mut stream = response.bytes_stream();
+    while let Some(chunk) = stream.next().await {
+        let chunk = chunk.map_err(|error| anyhow!("Stream error: {error}"))?;
+        if body.len() as u64 + chunk.len() as u64 > max_bytes {
+            return Err(anyhow!(
+                "The answer is larger than the {max_bytes} byte limit"
+            ));
+        }
+        body.extend_from_slice(&chunk);
+    }
+    let text = String::from_utf8(body).map_err(|_| anyhow!("The answer is not text"))?;
+    Ok(TextFetch::Body {
+        text,
+        etag,
+        last_modified,
+    })
+}
+
 async fn replace_download_file(partial: &Path, destination: &Path, nonce: u128) -> Result<()> {
     let file_name = destination
         .file_name()
@@ -833,6 +971,13 @@ fn validate_download_url(raw: &str) -> Result<()> {
     Ok(())
 }
 
+/// Hosts that may receive a GitHub token: GitHub's own.
+fn is_github_host(host: &str) -> bool {
+    ["github.com", "githubusercontent.com"]
+        .iter()
+        .any(|allowed| host == *allowed || host.ends_with(&format!(".{allowed}")))
+}
+
 fn is_allowed_network_url(url: &url::Url) -> bool {
     url.scheme() == "https"
         && url.host_str().is_some_and(is_allowed_network_host)
@@ -853,6 +998,8 @@ fn is_allowed_network_host(host: &str) -> bool {
         "www.codeberg.org",
         "archive.org",
         "www.archive.org",
+        // NinUpdates: the public report of Nintendo's system updates (its feed names the newest version).
+        "yls8.mtheall.com",
     ];
     approved
         .iter()
@@ -878,7 +1025,7 @@ fn validate_repo(repo: &str) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::{tag_from_release_url, validate_download_url};
+    use super::{Downloader, tag_from_release_url, validate_download_url};
     use crate::core::utils::compare_versions;
 
     #[test]
@@ -892,6 +1039,50 @@ mod tests {
         assert!(validate_download_url("https://example.com/package.zip").is_err());
         assert!(validate_download_url("http://github.com/example/repo/package.zip").is_err());
         assert!(validate_download_url("file:///C:/package.zip").is_err());
+    }
+
+    #[test]
+    fn a_github_token_is_only_ever_sent_to_github_hosts() {
+        for host in [
+            "api.github.com",
+            "github.com",
+            "raw.githubusercontent.com",
+            "objects.githubusercontent.com",
+        ] {
+            assert!(super::is_github_host(host), "{host}");
+        }
+        for host in [
+            "yls8.mtheall.com",
+            "archive.org",
+            "codeberg.org",
+            "evilgithub.com",
+            "github.com.evil.test",
+        ] {
+            assert!(!super::is_github_host(host), "{host}");
+        }
+    }
+
+    #[test]
+    fn the_ninupdates_feed_host_is_approved_and_only_over_https() {
+        assert!(validate_download_url("https://yls8.mtheall.com/ninupdates/feed.php").is_ok());
+        assert!(validate_download_url("http://yls8.mtheall.com/ninupdates/feed.php").is_err());
+        assert!(validate_download_url("https://mtheall.com/ninupdates/feed.php").is_err());
+    }
+
+    #[test]
+    fn a_release_list_keeps_stable_releases_in_order_and_refuses_other_text() {
+        let list = r#"[
+          {"tag_name":"v6.5.5","published_at":"2026-11-11T17:43:29Z","draft":false,"prerelease":false,"assets":[{"name":"a.zip","browser_download_url":"https://github.com/x/y/a.zip","digest":"sha256:ab"}]},
+          {"tag_name":"v7.0.0-rc1","draft":false,"prerelease":true,"assets":[]},
+          {"tag_name":"6.5.4","draft":true,"prerelease":false,"assets":[]},
+          {"tag_name":"6.5.3","draft":false,"prerelease":false,"assets":[]}
+        ]"#;
+        let parsed = Downloader::parse_release_list(list).unwrap();
+        let tags: Vec<&str> = parsed.iter().map(|r| r.tag_name.as_str()).collect();
+        assert_eq!(tags, vec!["6.5.5", "6.5.3"]);
+        assert_eq!(parsed[0].assets[0].sha256.as_deref(), Some("ab"));
+        assert!(Downloader::parse_release_list("not json").is_err());
+        assert!(Downloader::parse_release_list("{}").is_err());
     }
 
     #[test]

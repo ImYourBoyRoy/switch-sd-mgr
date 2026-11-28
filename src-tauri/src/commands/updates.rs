@@ -56,6 +56,7 @@ pub async fn cmd_sync_custom_stuff(
         .map_err(|_| "Another workspace operation is running".to_string())?;
     let result = {
         let config_mgr = state.config_mgr.lock().unwrap();
+        crate::core::guard::refuse_folder_on_main_card_text(&config_mgr.sd_root)?;
         config_mgr.apply_custom_stuff().map_err(|e| e.to_string())
     };
     if result.is_ok() {
@@ -74,6 +75,7 @@ pub async fn cmd_run_post_install_actions(
         .map_err(|_| "Another workspace operation is running".to_string())?;
     let result = {
         let config_mgr = state.config_mgr.lock().unwrap();
+        crate::core::guard::refuse_folder_on_main_card_text(&config_mgr.sd_root)?;
         let defaults_enforced = config_mgr
             .enforce_config_defaults_all_with_count()
             .map_err(|e| e.to_string())?;

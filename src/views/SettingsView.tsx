@@ -7,7 +7,7 @@ import { t } from "../i18n";
 import { PageHeader, PathValue, ThemeChoiceControl } from "../components/ui";
 import { toUiError, useGamesApi } from "../api/gamesApi";
 import type { AppUpdateInfo, AppUpdateResult, UiError } from "../api/types";
-import { Disclosure, ErrorPanel } from "../components/kit";
+import { Disclosure, ErrorPanel, InlineLoader } from "../components/kit";
 import type { ThemeChoice } from "../theme";
 import type { PathConfig, UiSettings, WorkspaceValidation } from "../app-types";
 
@@ -133,7 +133,7 @@ function UpdatesSection({ uiSettings, saveUiSettings, notice }: Pick<SettingsVie
       <h2 id="settings-updates">{t("settings.updates.title")}</h2>
       <p>{version || info?.currentVersion ? t("settings.updates.version", { version: version || info?.currentVersion || "" }) : t("settings.updates.versionUnknown")}</p>
       <p aria-live="polite" className="muted-color">
-        {status}
+        {checking || installing ? <InlineLoader label={status} /> : status}
       </p>
       {info?.newer && !result ? (
         <>

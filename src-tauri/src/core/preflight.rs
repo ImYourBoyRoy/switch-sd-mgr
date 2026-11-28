@@ -31,6 +31,14 @@ const IGNORED_ROOT_ENTRIES: [&str; 13] = [
     FAKE_MARKER,
 ];
 
+/// True for a root entry every operating system or file system checker drops on a card, which does not make a
+/// card "used" (`name_lower` is the entry's name in lower case).
+pub fn is_ignored_root_entry(name_lower: &str) -> bool {
+    IGNORED_ROOT_ENTRIES.contains(&name_lower)
+        || name_lower.starts_with(".trash")
+        || (name_lower.starts_with("fsck") && name_lower.ends_with(".rec"))
+}
+
 const HOST_DOMAINS: [&str; 3] = [
     "conntest.nintendowifi.net",
     "receive-lp1.dg.srv.nintendo.net",
@@ -154,9 +162,7 @@ pub fn run_preflight(root: &Path, probe: &dyn VolumeProbe) -> PreflightReport {
     let lowered: Vec<String> = entries.iter().map(|name| name.to_lowercase()).collect();
     let meaningful: Vec<&String> = lowered
         .iter()
-        .filter(|name| {
-            !IGNORED_ROOT_ENTRIES.contains(&name.as_str()) && !name.starts_with(".trash")
-        })
+        .filter(|name| !is_ignored_root_entry(name))
         .collect();
     let switch_markers = [
         "atmosphere",

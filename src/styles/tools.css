@@ -259,23 +259,6 @@
   gap: var(--space-4);
 }
 
-.progress-panel {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-  padding: var(--space-3) var(--space-4);
-  border-left: 3px solid var(--accent);
-  border-radius: 0 var(--radius) var(--radius) 0;
-  background: var(--tint);
-}
-
-.progress-panel-header {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: var(--space-3);
-}
-
 .plan-preview-timeline-container {
   overflow-x: auto;
 }

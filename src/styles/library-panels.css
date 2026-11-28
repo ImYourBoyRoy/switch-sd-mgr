@@ -20,7 +20,6 @@
   border-radius: var(--radius-lg);
   background: var(--surface);
   box-shadow: var(--elev);
-  animation: fade-in var(--motion-fast) var(--ease);
 }
 
 .filter-option {

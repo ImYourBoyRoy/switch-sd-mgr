@@ -107,6 +107,7 @@ pub async fn cmd_write_bootlogo(
 }
 
 fn write_bootlogo_sync(sd_root: PathBuf, pixels_rgba: Vec<u8>) -> Result<String, String> {
+    crate::core::guard::refuse_folder_on_main_card_text(&sd_root)?;
     std::fs::create_dir_all(&sd_root).map_err(|e| format!("Failed to create SD target: {e}"))?;
     let bootloader_dir = child_path(&sd_root, "bootloader")?;
 
@@ -537,6 +538,7 @@ pub async fn cmd_restore_sd(
     zip_path: String,
 ) -> Result<(), String> {
     let sd_root = state.config_mgr.lock().unwrap().sd_root.clone();
+    crate::core::guard::refuse_folder_on_main_card_text(&sd_root)?;
     let result = tauri::async_runtime::spawn_blocking(move || {
         let mgr = crate::core::backup::BackupManager::new(sd_root);
         mgr.restore_core(std::path::Path::new(&zip_path), &app)

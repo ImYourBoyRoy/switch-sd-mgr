@@ -3,6 +3,7 @@
 import type { Dispatch, SetStateAction } from "react";
 import { FilePlus2, MousePointerClick, Save, Sparkles, Flame, Play } from "lucide-react";
 import { EmptyStateCard, PageHeader, PathValue } from "../components/ui";
+import { InlineLoader } from "../components/kit";
 import type {
   ConfigCreateMode,
   ConfigCreationOptions,
@@ -80,7 +81,7 @@ export function ConfigView({
             />
           )}
 
-          {isConfigLoading && <div className="loading-copy">Loading selected config…</div>}
+          {isConfigLoading && <InlineLoader label="Loading selected config…" />}
 
           {selectedConfigId && missingConfig && !isConfigLoading && (
             <div className="missing-config-state">

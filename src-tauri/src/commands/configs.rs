@@ -14,6 +14,7 @@ pub async fn cmd_backup_config_file(
         .try_lock()
         .map_err(|_| "Another workspace operation is running".to_string())?;
     let config_mgr = state.config_mgr.lock().unwrap();
+    crate::core::guard::refuse_folder_on_main_card_text(&config_mgr.sd_root)?;
     let schema_map = config_mgr.load_schema().map_err(|e| e.to_string())?;
     let schema = schema_map.get(&id).ok_or("Config scheme not found")?;
     let destination = config_mgr
@@ -76,6 +77,7 @@ pub async fn cmd_update_config(
         .map_err(|_| "Another workspace operation is running".to_string())?;
     use crate::core::ini_parser::SwitchIni;
     let config_mgr = state.config_mgr.lock().unwrap();
+    crate::core::guard::refuse_folder_on_main_card_text(&config_mgr.sd_root)?;
     let schema_map = config_mgr.load_schema().map_err(|e| e.to_string())?;
     let schema = schema_map.get(&id).ok_or("Config scheme not found")?;
     let dest = config_mgr
@@ -142,6 +144,7 @@ pub async fn cmd_create_config_file(
         .try_lock()
         .map_err(|_| "Another workspace operation is running".to_string())?;
     let config_mgr = state.config_mgr.lock().unwrap();
+    crate::core::guard::refuse_folder_on_main_card_text(&config_mgr.sd_root)?;
     let schema_map = config_mgr.load_schema().map_err(|e| e.to_string())?;
     let schema = schema_map.get(&id).ok_or("Config scheme not found")?;
     let dest = config_mgr
@@ -204,6 +207,7 @@ pub async fn cmd_save_raw_config(
         .try_lock()
         .map_err(|_| "Another workspace operation is running".to_string())?;
     let config_mgr = state.config_mgr.lock().unwrap();
+    crate::core::guard::refuse_folder_on_main_card_text(&config_mgr.sd_root)?;
     let schema_map = config_mgr.load_schema().map_err(|e| e.to_string())?;
     let schema = schema_map.get(&id).ok_or("Config scheme not found")?;
     let dest = config_mgr
@@ -219,6 +223,7 @@ pub async fn cmd_enforce_defaults(state: tauri::State<'_, AppState>) -> Result<(
         .try_lock()
         .map_err(|_| "Another workspace operation is running".to_string())?;
     let config_mgr = state.config_mgr.lock().unwrap();
+    crate::core::guard::refuse_folder_on_main_card_text(&config_mgr.sd_root)?;
     config_mgr
         .enforce_config_defaults_all()
         .map_err(|e| e.to_string())

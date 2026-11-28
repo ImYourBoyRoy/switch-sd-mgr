@@ -18,6 +18,7 @@ import {
   ShieldAlert
 } from "lucide-react";
 import { PageHeader } from "../components/ui";
+import { LiveLoader, snapshotOf } from "../components/kit";
 import type { SourceRecord } from "../app-types";
 
 interface ProgressPayload {
@@ -532,15 +533,9 @@ export function FirmwareView({ openSettings, openUpdates, sdRoot, allSources }: 
 
       {/* Progress & Output State panel */}
       {isDownloading && (
-        <section className="panel fade-in" style={{ marginTop: "1.5rem" }}>
-          <div style={{ display: "flex", alignItems: "center", gap: "1rem" }}>
-            <div className="spinner theme-color" />
-            <div style={{ flex: 1 }}>
-              <h4 style={{ margin: 0 }}>{downloadStage === "firmware" ? "Downloading & Extracting..." : "Preparing..."}</h4>
-              <p style={{ margin: "0.25rem 0 0", opacity: 0.8, fontSize: "0.9rem" }}>{downloadProgress}</p>
-            </div>
-          </div>
-        </section>
+        <div style={{ marginTop: "1.5rem" }}>
+          <LiveLoader scene="bar" size="sm" snapshot={snapshotOf({ stage: downloadStage, message: downloadProgress })} title={downloadStage === "firmware" ? "Downloading & Extracting..." : "Preparing..."} />
+        </div>
       )}
 
       {downloadSuccess && (

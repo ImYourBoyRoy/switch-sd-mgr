@@ -1096,3 +1096,78 @@ removal, but no lab has removed an archived entry (with a patch and add-ons) and
 **Installing an archived game again.** The plan treats an archived application as not installed (`installplan`, the library diff), so
 a package of it is a normal add; the writer already reuses an existing ns record (it appends or replaces the storage records) and the
 existing ticket. A move is refused for an archived game (nothing to move). Not yet run on a console.
+
+## Reading the card: versions, the card's own records and the online facts (`core/cardfacts.rs`, `cardrecord.rs`, `careonline.rs`)
+
+Everything here is **read only**. The byte layouts were **verified on 2026-11-28 against a real card's files** (the file copy under
+`scratch/ws-rcm/SD` and the two mounted cards `SWITCHTEST` and `SWITCH SD`, read, never written); the unit tests replay the real
+bytes as hex. Nothing printed or kept a key.
+
+**`atmosphere/package3` (Atmosphere).** The first 64 bytes are enough. Magic `PK31` at 0x00 (a file without it is "unknown layout",
+never guessed). Three little-endian words, each `major << 24 | minor << 16 | micro << 8 | 0`:
+
+| Offset | Field | Real bytes | Reads as |
+| --- | --- | --- | --- |
+| 0x34 | newest system software it supports | `00 00 05 17` | 23.5.0 |
+| 0x38 | Atmosphere release | `00 02 0c 01` | 1.12.2 |
+| 0x3C | first eight hex digits of the git commit | `03 37 3f 4e` | `4e3f3703` (the release is `master-4e3f37038`) |
+
+The two mounted cards and the file copy all gave 1.12.2 supporting 23.5.0 (the three `package3` files are byte-identical in their first 64 bytes). The reader refuses a header whose supported
+system software has a major outside 1..99 or whose release is 0.0.0 (`implausible`).
+
+**Hekate's version block.** Hekate stamps its payload with `ICTC` followed by three ASCII digits (`'0' + number`, so a minor of 10 is the character `:`) and a release byte, at **0x118** (`PATCHED_RELOC_SZ 0x94 + sizeof(boot_cfg_t)` in the Hekate source). Real bytes
+`49 43 54 43 36 35 35 31` = `ICTC6551` = Hekate **6.5.5**. `bootloader/update.bin` and `hekate_ctcaer_6.5.5.bin` are byte-identical
+on the real cards. The reader looks at `bootloader/update.bin` first, then each root `hekate_ctcaer_*.bin`; a payload whose block is not
+at 0x118 is searched for in its first KiB; a file name is only a hint, reported as `read_from: "file_name"`. More than one version (or more
+than one payload in the root) is `stale_payloads`.
+
+**The firmware folder.** `firmware/` at the card root (the folder Daybreak installs from): the real `SWITCH SD` holds 238 `.nca` files
+(the system update's content), `SWITCHTEST` has none. The care status counts files and bytes without opening them; reading the version
+inside needs the console keys (`nand::read_firmware_from_folder`, only with `deep`).
+
+**Themes and background modules.** Home Menu themes are the folders of `atmosphere/contents` for system applet ids that carry mod
+folders (`core/contents.rs`); a theme switched off by this app lives in `atmosphere/contents_quarantine`. The theme update-detection module
+is title id `00FF007468656D65`. Signature patches are static (`atmosphere/exefs_patches`, `atmosphere/kip_patches`, `bootloader/patches.ini`)
+or the sys-patch module (title id `420000000000000B`); both together is flagged. No patch carries a version, so none is reported.
+
+**The Homebrew App Store's records (libget).** The folder is **`switch/.get`** (seen on the real `SWITCH SD` card: `repos.json` with
+`{"repos":[{"name","url","type","enabled"}]}`, an empty `packages/`, `tmp/`). A package record is `switch/.get/packages/<name>/info.json`
+(the package's `title`, `version`, `category`, `license`, ... as the store's `repo.json` entry) and `manifest.install` (one `U: path` or
+`G: path` per line: `U` replaced on every update, `G` kept). **Unverified:** the record layout inside `packages/`, because the real card has
+no installs; it follows libget's public description and the CDN's own `info.json` and `manifest.install`. A root `.get` folder is also
+tried (unverified).
+
+**This app's record on the card: `switch/switch-sd-mgr/installed.json` (version 1; defined here, no writer yet).**
+
+```json
+{ "version": 1, "tool": "switch-sd-mgr 7.1.0",
+  "items": {
+    "atmosphere": { "origin": { "kind": "github", "repo": "Atmosphere-NX/Atmosphere" },
+      "version": "1.12.2", "installed_at": "2026-11-28T18:02:11Z",
+      "asset": { "name": "atmosphere-1.12.2-....zip", "sha256": "..." },
+      "files": [ { "path": "atmosphere/package3", "sha256": "...", "mode": "U" } ], "left_alone": false } } }
+```
+
+`origin.kind` is `builtin`, `appstore`, `github` or `file`; `mode` is `U` or `G` as in libget; `left_alone` keeps an item out of every plan. Rules
+the reader enforces: at most 4 MiB and 5000 items; unknown fields are ignored (a newer program may add some); a `version` above 1 is
+`newer_format` and is not interpreted; a file path that is absolute, has `..`, an empty part or a drive is dropped and counted in `problems`
+(so a later uninstall can never be pointed outside the card). The location `switch/switch-sd-mgr/` is **not yet confirmed on a card** that
+holds it (owner decision 2 asks for a check on `SWITCHTEST` first); nothing writes it yet.
+
+**Online facts (`careonline.rs`).** Only through the approved-host downloader (HTTPS, fixed host list; `yls8.mtheall.com` was added for the
+feed), as conditional requests (`If-None-Match` and `If-Modified-Since` from the cached copy; a 304 keeps it) and only on a refresh; without one the cache
+is read and its age said. A fresh answer that cannot be understood is not cached.
+
+* **NinUpdates feed** `https://yls8.mtheall.com/ninupdates/feed.php` (RSS 2.0, checked 2026-11-28): one `<item>` per update **and per console**,
+  titled `Switch 23.5.0` and `Switch 2 23.5.0` (`sys=hac` and `sys=bee` in the link), `pubDate` RFC 2822 (`Tue, 10 Nov 2026 01:05:07 +0000`),
+  only the most recent few. The feed sent no `ETag` or `Last-Modified`. The reader takes the highest item whose title is exactly `Switch` and a
+  version, so a `Switch 2` item is never mistaken for it.
+* **Atmosphere's support**, at the release tag on `raw.githubusercontent.com`: `libraries/libvapours/include/vapours/ams/ams_api_version.h`
+  (`ATMOSPHERE_RELEASE_VERSION_MAJOR/MINOR/MICRO` and `ATMOSPHERE_SUPPORTED_HOS_VERSION_MAJOR/MINOR/MICRO`, the numbers `package3` carries)
+  and `ams_target_firmware.h` (`ATMOSPHERE_TARGET_FIRMWARE_CURRENT ATMOSPHERE_TARGET_FIRMWARE_23_5_0`). If the two differ the lower is used and the
+  result says so; with neither, the release notes' highest firmware-looking version is the fallback (`read_from: "release_notes"`). A file at a tag is
+  never asked for again once cached.
+* **Hekate's support**: the line `### Latest HOS supported: 23.5.0` of each release's notes (strict: a release without it has no answer).
+* **The firmware source**: the stable releases of `THZoria/NX_Firmware` (assets `Firmware.<version>.zip` with the `digest` GitHub computed). The
+  repository's own file tree also holds `prod.keys`, `PRODINFO.bin` and `certificat.pem`: any name that is or looks like a key file or console
+  dump is filtered out of every listing and is never downloaded (`firmware::is_key_file_name`). Nothing is downloaded by the care commands.

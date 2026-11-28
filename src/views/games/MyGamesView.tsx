@@ -8,7 +8,7 @@ import { formatBytes } from "../../api/format";
 import { useGamesApi } from "../../api/gamesApi";
 import type { Game, GamePart, RemoveItem } from "../../api/types";
 import { PageHeader } from "../../components/ui";
-import { Drawer, EmptyState, ErrorPanel, FilterMenu, GameArt, GameGrid, SearchBox, Skeleton, SortSelect, StatusLegend, StorageChip, ViewToggle } from "../../components/kit";
+import { Drawer, EmptyState, ErrorPanel, FilterMenu, GameArt, GameGrid, SearchBox, LoadingPanel, SortSelect, StatusLegend, StorageChip, ViewToggle } from "../../components/kit";
 import { ActionFlow } from "./ActionFlow";
 import { RemoveFlow } from "./RemoveFlow";
 import type { ActionRequest } from "./ActionFlow";
@@ -235,7 +235,7 @@ export function MyGamesView({ openAdd }: { openAdd: () => void }) {
         }
       />
       {error ? <ErrorPanel error={error} onRetry={reload} /> : null}
-      {loading && !data ? <Skeleton height={320} /> : null}
+      {loading && !data ? <LoadingPanel scene="library" topic="games" rows="games" rowCount={5} /> : null}
       {data && games.length === 0 ? <EmptyState title={t("games.empty.title")} body={t("games.empty.body")} action={<button type="button" className="btn-primary" onClick={openAdd}>{t("games.empty.action")}</button>} /> : null}
       {games.length > 0 ? (
         <>

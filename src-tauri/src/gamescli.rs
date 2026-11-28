@@ -269,6 +269,15 @@ pub fn problem_in(tool: &str, data: &Value) -> bool {
             .as_array()
             .is_some_and(|r| !r.is_empty()),
         "card_health" => data["overall"] == json!("problem"),
+        // Something on a card is wrong (a finding with severity `problem`); things that are only missing or out of date
+        // are the normal answer of a look, not a failure.
+        "care_status" => data["cards"].as_array().is_some_and(|cards| {
+            cards.iter().any(|card| {
+                card["issues"]
+                    .as_array()
+                    .is_some_and(|issues| issues.iter().any(|i| i["severity"] == json!("problem")))
+            })
+        }),
         // A plan with a destination and a layout that cannot be carried out (it does not fit, or something
         // is refused). Looking at a card without choosing a destination is not a problem.
         "clone_plan" => {

@@ -34,16 +34,30 @@ pub fn compare_versions(left: &str, right: &str) -> Option<Ordering> {
     Some(parse_version(left)?.cmp(&parse_version(right)?))
 }
 
-/// Keeps releases whose tag is a plain x.y.z version and that ship a ZIP, newest first.
+/// True for a file name that is, or looks like, a console key file or other private console data: key files
+/// (`prod.keys`, `title.keys`, `dev.keys`, any `.keys`), console dumps (`PRODINFO`, `PRODINFOF`), certificates and key
+/// material. Such a name is never listed in a firmware catalogue and never downloaded (docs/DESIGN_SD_CARE.md 21.6).
+pub fn is_key_file_name(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    let stem = lower.rsplit(['/', '\\']).next().unwrap_or(&lower);
+    stem.contains("keys")
+        || stem.contains("prodinfo")
+        || stem.contains("certificat")
+        || stem.contains("biskey")
+        || stem.contains("tsec")
+        || stem.ends_with(".pem")
+        || stem.ends_with(".key")
+}
+
+/// Keeps releases whose tag is a plain x.y.z version and that ship a firmware ZIP (never a key file), newest first.
 pub fn releases_from_metadata(metadata: Vec<ReleaseMetadata>) -> Vec<FirmwareRelease> {
     let mut releases: Vec<FirmwareRelease> = metadata
         .into_iter()
         .filter_map(|release| {
             let (major, minor, micro) = parse_version(&release.tag_name)?;
-            let asset = release
-                .assets
-                .iter()
-                .find(|asset| asset.name.to_lowercase().ends_with(".zip"))?;
+            let asset = release.assets.iter().find(|asset| {
+                asset.name.to_lowercase().ends_with(".zip") && !is_key_file_name(&asset.name)
+            })?;
             Some(FirmwareRelease {
                 version: format!("{major}.{minor}.{micro}"),
                 asset_name: asset.name.clone(),
@@ -233,6 +247,38 @@ mod tests {
         let versions: Vec<&str> = catalog.iter().map(|r| r.version.as_str()).collect();
         assert_eq!(versions, vec!["23.5.0", "22.5.0"]);
         assert_eq!(catalog[0].sha256.as_deref(), Some("abcdef"));
+    }
+
+    #[test]
+    fn key_files_are_never_listed_in_the_catalog() {
+        for name in [
+            "prod.keys",
+            "Prod.Keys.zip",
+            "title.keys",
+            "PRODINFO.bin",
+            "certificat.pem",
+            "keys/dev.keys",
+            "console.key",
+        ] {
+            assert!(is_key_file_name(name), "{name}");
+        }
+        for name in [
+            "Firmware.23.5.0.zip",
+            "Atmosphere-config.zip",
+            "hactool-linux",
+        ] {
+            assert!(!is_key_file_name(name), "{name}");
+        }
+        let catalog = releases_from_metadata(vec![
+            release("23.5.0", "prod.keys.zip", Some("sha256:aa")),
+            release("23.0.1", "Firmware.23.0.1.zip", None),
+        ]);
+        let versions: Vec<&str> = catalog.iter().map(|r| r.version.as_str()).collect();
+        assert_eq!(
+            versions,
+            vec!["23.0.1"],
+            "a release whose only archive is a key file is not offered"
+        );
     }
 
     #[test]

@@ -1,0 +1,201 @@
+/* ./src/styles/loader-motion.css */
+/*
+ * Loading, part 3: the moving version of the scenes. Everything is inside `@media (prefers-reduced-motion: no-preference)`, switched by
+ * `data-motion="alive"` (the gallery can force "still"), and moves only transform and opacity. The frame's own motion is at the end of loader.css.
+ */
+@media (prefers-reduced-motion: no-preference) {
+  .ll-cell {
+    --cell-delay: 0ms; /* set per tile by the component so the waiting dots ripple */
+  }
+
+  .live-loader[data-motion="alive"] .ll-pip[data-on="true"] {
+    animation: ll-pip-in 460ms var(--ease);
+  }
+
+  .live-loader[data-motion="alive"] .ll-orbit {
+    animation: ll-turn 26s linear infinite;
+  }
+
+  .live-loader[data-motion="alive"] .ll-beam {
+    opacity: 1;
+    animation: ll-beam 2.8s ease-in-out infinite alternate;
+  }
+
+  .live-loader[data-motion="alive"] .ll-spark {
+    animation: ll-spark 3.4s ease-in-out infinite;
+  }
+
+  .live-loader[data-motion="alive"] .ll-contact {
+    animation: ll-glint 2.2s ease-in-out infinite;
+  }
+
+  .live-loader[data-motion="alive"] .ll-tile[data-on="true"] {
+    animation: ll-settle 520ms cubic-bezier(0.34, 1.4, 0.64, 1);
+  }
+
+  .live-loader[data-motion="alive"] .ll-cell[data-state="checked"],
+  .live-loader[data-motion="alive"] .ll-cell[data-state="current"],
+  .live-loader[data-motion="alive"] .ll-cell[data-state="update"],
+  .live-loader[data-motion="alive"] .ll-cell[data-state="missing"] {
+    animation: ll-pop 440ms cubic-bezier(0.34, 1.5, 0.64, 1);
+  }
+
+  .live-loader[data-motion="alive"] .ll-cell[data-state="pending"] .ll-cell-dot {
+    animation: ll-wait 1.5s ease-in-out infinite;
+    animation-delay: var(--cell-delay, 0ms);
+  }
+
+  .live-loader[data-motion="alive"] .ll-stage[data-state="doing"] .ll-node::after {
+    content: "";
+    position: absolute;
+    inset: -2px;
+    border: 2px solid var(--accent);
+    border-radius: 50%;
+    animation: ll-ping 1.8s ease-out infinite;
+  }
+
+  .live-loader[data-motion="alive"] .ll-link i {
+    transition: transform 500ms var(--ease);
+  }
+
+  .live-loader[data-motion="alive"] .ll-stage[data-state="doing"] .ll-link i {
+    transform: none;
+    animation: ll-travel 1.8s ease-in-out infinite;
+    width: 45%;
+  }
+
+  .live-loader[data-motion="alive"] .ll-stages[data-layout="list"] .ll-stage[data-state="doing"] .ll-link i {
+    width: auto;
+    height: 45%;
+    animation: ll-travel-y 1.8s ease-in-out infinite;
+  }
+
+  .live-loader[data-motion="alive"] .ll-orbit-a {
+    animation: ll-turn 7s linear infinite;
+  }
+
+  .live-loader[data-motion="alive"] .ll-orbit-b {
+    animation: ll-turn 11s linear infinite reverse;
+  }
+
+  .live-loader[data-motion="alive"] .ll-glow {
+    transform-box: fill-box;
+    transform-origin: center;
+    animation: ll-breathe 3.2s ease-in-out infinite;
+  }
+}
+
+@keyframes ll-pip-in {
+  0% {
+    opacity: 0;
+    transform: scale(0.3);
+  }
+  60% {
+    opacity: 1;
+    transform: scale(1.18);
+  }
+  100% {
+    transform: none;
+  }
+}
+
+@keyframes ll-turn {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes ll-beam {
+  from {
+    transform: translateY(0);
+  }
+  to {
+    transform: translateY(99px);
+  }
+}
+
+@keyframes ll-spark {
+  0%,
+  100% {
+    opacity: 0;
+    transform: translateY(4px) scale(0.6);
+  }
+  45% {
+    opacity: 0.85;
+    transform: translateY(-8px) scale(1);
+  }
+}
+
+@keyframes ll-glint {
+  0%,
+  100% {
+    opacity: 0.55;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+@keyframes ll-settle {
+  from {
+    opacity: 0;
+    transform: translateY(-12px) scale(0.82);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes ll-pop {
+  from {
+    opacity: 0.2;
+    transform: scale(0.6);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes ll-wait {
+  0%,
+  100% {
+    opacity: 0.3;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+@keyframes ll-ping {
+  from {
+    opacity: 0.6;
+    transform: scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: scale(1.6);
+  }
+}
+
+@keyframes ll-travel-y {
+  from {
+    transform: translateY(-100%);
+  }
+  to {
+    transform: translateY(300%);
+  }
+}
+
+@keyframes ll-breathe {
+  0%,
+  100% {
+    opacity: 0.7;
+    transform: scale(0.9);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.15);
+  }
+}

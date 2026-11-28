@@ -10,7 +10,7 @@ import { t } from "../../i18n";
 import { formatBytes } from "../../api/format";
 import type { CloneCategory, CloneDeselect, ClonePlan } from "../../api/types";
 import { PageHeader } from "../../components/ui";
-import { EmptyState, ErrorPanel, Skeleton, SpaceCheckBar } from "../../components/kit";
+import { EmptyState, ErrorPanel, LiveLoader, SpaceCheckBar, useSnapshotOf } from "../../components/kit";
 import { useGames } from "./GamesContext";
 import { CategoryTile, CloneSummary, LayoutChoice, LeaveOutButtons } from "./CloneParts";
 import {
@@ -52,6 +52,7 @@ export function CloneView({ debounceMs }: { debounceMs?: number } = {}) {
   const lastPlan = useRef<ClonePlan | null>(null);
   const request = useMemo(() => buildCloneRequest(choices, lastPlan.current), [choices]);
   const { plan, error, loading, stale, progress, retry, cancel } = useClonePlan(request, debounceMs);
+  const readSnapshot = useSnapshotOf(progress);
   lastPlan.current = plan;
 
   const sources = cloneSourceCards(cards);
@@ -193,14 +194,18 @@ export function CloneView({ debounceMs }: { debounceMs?: number } = {}) {
         ) : null}
 
         {!plan && !error ? (
-          <section className="section" aria-live="polite">
-            <Skeleton height={220} label={t("clone.progress.reading")} />
-            <p className="drawer-note">
-              {progress && progress.done ? t("clone.progress.files", { count: progress.done }) : t("clone.loading")}{" "}
-              <button type="button" className="btn-ghost" onClick={cancel}>
-                {t("clone.loading.stop")}
-              </button>
-            </p>
+          <section className="section">
+            <LiveLoader
+              scene="card"
+              snapshot={readSnapshot.message ? readSnapshot : { ...readSnapshot, message: t("clone.progress.reading") }}
+              title={t("loader.title.card")}
+              note={t("clone.loading")}
+              actions={
+                <button type="button" className="btn-ghost" onClick={cancel}>
+                  {t("clone.loading.stop")}
+                </button>
+              }
+            />
           </section>
         ) : null}
 

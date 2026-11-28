@@ -12,6 +12,7 @@ React/Tauri GUI (src/) ─┐
 CLI (src-tauri/src/main.rs) ─┼─> core::api (typed requests/results, progress, cancellation, one operation lock)
 MCP server (core/mcp.rs) ─┘        │
                                    ├─ planners: installplan, uninstallplan, moveplan, library, queue, cardhealth
+                                   ├─ card care (read-only): cardfacts, cardrecord, careonline, fwverdict -> care (care_cards, care_status, firmware_latest); guard = the one main-card write switch
                                    ├─ engines: installer, titleops, mover, savefs, nand, ncmdb, sdstorage, ncz, nspfile, nspwrite
                                    ├─ card writer: overlay (copy-on-write), deltaapply, cardapply, platform::{devices, rawio, elevate, helper}
                                    └─ journals: finishjournal (SD cleanup after the delta), queue
@@ -39,6 +40,7 @@ external tool is required to use any feature; shell scripts exist only for build
   server (`core/api.rs`) use `library.json` in the user config folder and `library-index.json` in the user cache folder under
   `switch-sd-mgr/` (`XDG_CONFIG_HOME` / `XDG_CACHE_HOME`, else `~/.config` / `~/.cache`; `APPDATA` / `LOCALAPPDATA` on Windows); the work queue: `~/.switch-sd-mgr/queue.json`;
   delta files, undo files and the finish journal (`finish-journal.json`): `~/switch-sd-backups/`.
+- The card care status's online answers (NinUpdates feed, Atmosphere and Hekate releases, the firmware source's catalogue) and their validators for conditional requests: `care-online.json` in the user cache folder (`core/careonline.rs`). A card's own records live on the card (`switch/switch-sd-mgr/installed.json`, read only for now); libget's are in `switch/.get`.
 - Lab captures and scratch: `scratch/` (git-ignored).
 
 ## File index
@@ -107,7 +109,8 @@ external tool is required to use any feature; shell scripts exist only for build
 | `scripts/build.sh` | Shell build helper. |
 | `scripts/Check-Env.ps1` | PowerShell helper: Check-Env. |
 | `scripts/check-release-metadata.mjs` | Checks that versions agree across package, Cargo and Tauri config before a release. |
-| `scripts/check-styles.mjs` | Style check: design tokens only, no stray colours (npm run styles:check). |
+| `scripts/check-styles.mjs` | Style check: design tokens only, no stray colours, and no `animation` or `transition` outside `prefers-reduced-motion: no-preference` (npm run styles:check). |
+| `scripts/check-styles.d.mts` | Types for `motionOutsideNoPreference`, the one function of the style check that the front-end tests import. |
 | `scripts/Clear-Cache.ps1` | PowerShell helper: Clear-Cache. |
 | `scripts/make-fake-sd.mjs` | Builds a fake SD card folder for tests. |
 | `scripts/package-portable.mjs` | Assembles the portable workspace bundle for each platform. |
@@ -131,7 +134,7 @@ external tool is required to use any feature; shell scripts exist only for build
 | `src/app-types.ts` | Shared React view contracts and portable workspace data shapes. |
 | `src/App.css` | Style entry point: imports the stylesheets in order. |
 | `src/App.tsx` | Application shell: navigation, theme and the routes of every view. |
-| `src/main.tsx` | Front-end entry point. |
+| `src/main.tsx` | Front-end entry point (also mounts the hidden loader gallery for `?mock=1&gallery=1`). |
 | `src/theme.test.ts` | Tests for the theme choice (system by default). |
 | `src/theme.ts` | The colour theme: system, light or dark, resolved onto `data-theme` before the first paint. |
 | `src/source-utils.ts` | Helpers for source definitions. |
@@ -160,6 +163,7 @@ external tool is required to use any feature; shell scripts exist only for build
 | --- | --- |
 | `src-tauri/src/commands/app_update.rs` | Tauri commands `cmd_app_update_check` and `cmd_app_update_apply`: update this program from its GitHub releases (thin wrappers over `core/selfupdate.rs`). |
 | `src-tauri/src/commands/blacklist.rs` | Tauri commands for blacklist. |
+| `src-tauri/src/commands/care.rs` | Tauri commands of card care (read-only): `cmd_care_cards`, `cmd_care_status`, `cmd_firmware_latest`; thin wrappers over `core::api`, the same JSON as the MCP tools and `games care-*`. |
 | `src-tauri/src/commands/configs.rs` | Tauri commands for configs. |
 | `src-tauri/src/commands/firmware.rs` | Tauri commands for firmware. |
 | `src-tauri/src/commands/games.rs` | Tauri commands of the game manager: installed titles, install, uninstall, move and card health |
@@ -186,8 +190,12 @@ external tool is required to use any feature; shell scripts exist only for build
 | `src-tauri/src/core/bootimages.rs` | Boot image packages (BCPKG2 partitions) implied by a firmware package. |
 | `src-tauri/src/core/cardapply.rs` | The flow behind `delta-apply`, `delta-undo` and the hidden `elevated-apply`: pre-flight and plan, elevation through the helper or the OS prompt, the elevated half that re-runs every gate, the result file. |
 | `src-tauri/src/core/cardcompare.rs` | Read-only comparison of a release archive (or single file) against what is already on a card. |
+| `src-tauri/src/core/cardfacts.rs` | What a card says about itself, read-only: classification by content (Switch card, blank, needs format, data card, payload dongle, not mounted), Atmosphere's version and supported system software from the `package3` header, Hekate's version from the payload's version block, the firmware folder, signature patches, themes and background modules, the emuMMC; synthetic-byte and real-header tests. |
 | `src-tauri/src/core/cardhealth.rs` | Read-only card health check, space map and "what can I free" advisor; archived games and archived parts are Info notes, never a problem. |
+| `src-tauri/src/core/cardrecord.rs` | Read-only readers for the card's own install record (`switch/switch-sd-mgr/installed.json`) and the Homebrew App Store's records (`switch/.get`); no writer yet. |
 | `src-tauri/src/core/cards.rs` | Read-only listing of the USB cards attached to the computer, by label and role. |
+| `src-tauri/src/core/care.rs` | Card care, read-only: composes the card facts, the card's records, the online facts and the firmware verdict into `care_cards`, `care_status` (with the plain `issues` list) and `firmware_latest`. |
+| `src-tauri/src/core/careonline.rs` | The online facts of card care: the NinUpdates feed, what the latest Atmosphere (source headers) and Hekate (release notes) support, the firmware source's catalogue; approved hosts only, conditional requests, a cache, refresh only on request, offline fallback. |
 | `src-tauri/src/core/catalogaudit.rs` | Read-only health audit of the update catalog. |
 | `src-tauri/src/core/cleaninstall.rs` | Clean-install helpers: purge exactly the files a package owns before its new version lands, |
 | `src-tauri/src/core/cloneplan.rs` | The read-only plan of "Clone to a new SD card": from a source scan, a destination (a card's identity, an image file, a size) and the selection it builds one JSON: the eight categories with sizes, items and details, the three layouts (A partition-based emuMMC, B file-based emuMMC, C files only) with what each carries and its fit (needed, free, over by, reason, what to leave out), the refusals, `executable` and the `plan_hash`. Pure: nothing is read or written here. |
@@ -197,8 +205,10 @@ external tool is required to use any feature; shell scripts exist only for build
 | `src-tauri/src/core/deltaapply.rs` | Applies a delta file (built by `install --delta-out`) to a card, or undoes it: every gate before the first byte, the undo file first, the write, the read-back; also the range hashing behind `device-hash`. |
 | `src-tauri/src/core/fatraw.rs` | Raw FAT32 directory access for the one thing the FAT library cannot do: set the archive bit. |
 | `src-tauri/src/core/finishjournal.rs` | The finish journal: remembers the changes whose second half runs AFTER the delta was applied. |
-| `src-tauri/src/core/firmware.rs` | Firmware catalog and comparison helpers shared by the CLI and GUI backends. |
+| `src-tauri/src/core/firmware.rs` | Firmware catalog and comparison helpers shared by the CLI and GUI backends; the catalog never lists key files. |
 | `src-tauri/src/core/fwinstall.rs` | Offline firmware install into an emuMMC image: planning and application. |
+| `src-tauri/src/core/fwverdict.rs` | The system software version type and the plain verdict for a card (up to date, update ready, stay on, folder missing, unknown), a pure function with no version list. |
+| `src-tauri/src/core/guard.rs` | The one switch behind "the main card is never written" (a testing lock the owner lifts later): every write path asks `main_card_write_allowed` and its helpers. |
 | `src-tauri/src/core/imagetools.rs` | Verified working copies of emuMMC images and the byte-for-byte comparison of an image with a card's emuMMC partition (`image-copy`, `image-verify`). |
 | `src-tauri/src/core/hosts.rs` | Atmosphere hosts-file coverage check shared by the Security Shield and SD preflight. |
 | `src-tauri/src/core/ini_parser.rs` | Minimal Switch INI parser and writer used by managed CFW configuration files. |
@@ -302,6 +312,8 @@ external tool is required to use any feature; shell scripts exist only for build
 | `src/api/gamesApi.ts` | The typed Games API contract the screens call, with the provider and hooks (real or mock). |
 | `src/api/mockApi.ts` | In-memory engine used by tests, `?mock=1` and browser development. Behaves like the real one: plans, refusals, undo. |
 | `src/api/mockData.ts` | Deterministic, realistic demo data for the mock engine: 40 games, cards, sources, health findings. |
+| `src/api/mockLoading.ts` | Scripted "what a real scan reports" for the mock engine (card read, library scan, update check): progress, running counts and discoveries, paced in the browser preview and finished at once in tests. |
+| `src/api/mockLoading.test.ts` | Tests for the scripted scans and for `subscribeProgress` on the mock engine. |
 | `src/api/realApi.test.ts` | The real adapter against a scripted Tauri `invoke`: command names, camelCase arguments, confirm tokens, order of steps. |
 | `src/api/realApi.ts` | Real adapter: maps every Games API call to Tauri commands, in the plan, build, apply, finish order. |
 | `src/api/realMap.ts` | Pure mapping of engine results to the GUI view models in plain words. |
@@ -329,15 +341,21 @@ external tool is required to use any feature; shell scripts exist only for build
 
 | File | What it does |
 | --- | --- |
-| `src/components/kit/basics.tsx` | Small building blocks: Badge, StorageChip, GameArt, Skeleton, EmptyState, Term (glossary tooltip). |
+| `src/components/kit/basics.tsx` | Small building blocks: Badge, StorageChip, GameArt, EmptyState, Term (glossary tooltip). |
 | `src/components/kit/Dialogs.tsx` | Accessible modal pieces: focus trap hook, ConfirmDialog (typed-name for destructive actions), the side Drawer and Modal (the older tool dialogs). |
 | `src/components/kit/Feedback.tsx` | Toasts, the three-part ErrorPanel (what happened / what is still safe / what to do) and the UndoBar. |
 | `src/components/kit/GameViews.tsx` | The list rows (default) and picture tiles of My Games, status marks with their legend, and the hand-windowed GameGrid (renders only what is on screen, so 1000+ games stay smooth). |
 | `src/components/kit/index.ts` | The kit: friendly, accessible building blocks for every game-management screen. |
-| `src/components/kit/JobProgress.tsx` | Calm progress for long jobs: a sentence, a real bar, reassurance, and a safe Stop button. |
+| `src/components/kit/JobProgress.tsx` | Calm progress for long jobs: a staged picture (or a quiet orbit), a real bar, one sentence, reassurance, and a safe Stop button. |
 | `src/components/kit/kit.test.tsx` | Tests for the shared component kit. |
 | `src/components/kit/PlanReview.tsx` | The "say before" screen: one plain sentence, what changes, space, good-to-know notes, then one primary button. |
+| `src/components/kit/LiveLoader.tsx` | The one loading component for work that has something to show: a scene that reacts to real progress and discoveries, a meter, a live counter, the legend, recent finds and a throttled polite live region. |
+| `src/components/kit/LoaderScenes.tsx` | The pictures of the loading system, in CSS and SVG only: the card that fills as things are found, game tiles that arrive and settle, package tiles that resolve, the staged stepper and the orbit. |
+| `src/components/kit/loader.test.tsx` | Tests for the loading system: scene state from progress and discoveries, the throttled live region, reduced motion showing the same words and numbers, skeleton rows matching the real rows. |
+| `src/components/kit/loaderModel.ts` | The state behind the loading scenes (pure functions and small hooks): progress snapshots, card segments, game tiles, update tiles, stages, counter and spoken sentences, throttling, reduced-motion and hidden-window switches. |
+| `src/components/kit/LoadingPanel.tsx` | What a screen shows while it reads for the selected card: a scene fed by the engine's progress for its topic, then placeholder rows. |
 | `src/components/kit/Search.tsx` | SearchBox, FilterMenu, SortSelect and ViewToggle: the one quiet toolbar above any list of games. |
+| `src/components/kit/Skeletons.tsx` | The inline ring and the skeleton rows, built from the real rows' own grid and classes (My Games, Add games, folders, plain) with a soft sheen. |
 | `src/components/kit/SpaceBar.tsx` | Segmented space map: one segment per game (series colours from the tokens), "other" and free space, with a plain legend. |
 | `src/components/kit/SpaceCheck.tsx` | Space bar: needed, free and over by, with deselect suggestions (install, export and clone wording). |
 | `src/components/kit/Wizard.tsx` | Stepper header for guided flows. The body and the footer buttons are owned by the flow itself. |
@@ -373,11 +391,16 @@ external tool is required to use any feature; shell scripts exist only for build
 | --- | --- |
 | `src/styles/base.css` | Reset, document type scale and native form controls. |
 | `src/styles/clone.css` | Clone to a new SD: the category tiles, the layout cards, the sticky space bar with the red overflow, the "Leave out X" buttons and the greyed-out Clone button. |
-| `src/styles/controls.css` | Buttons, tags, toggles, segmented control, search, disclosure, empty and loading states, forms, progress bar. |
+| `src/styles/controls.css` | Buttons, tags, toggles, segmented control, search, disclosure, empty states, forms. |
 | `src/styles/dialogs.css` | Dialogs, the side panel, toasts, three-part errors and the undo bar: the only things that float. |
-| `src/styles/flows.css` | Flows: footer bar, stepper, plan review, job progress, space check and space map. |
+| `src/styles/flows.css` | Flows: footer bar, stepper, plan review, space check and space map. |
 | `src/styles/library-panels.css` | My Games continued: filter menu, bulk bar, detail panel and the narrow-list rules. |
 | `src/styles/library.css` | My Games: art tile, list rows, picture tiles, status marks. |
+| `src/styles/loader-gallery.css` | The hidden loader gallery page: a reading column with every loading scene in a grid. |
+| `src/styles/loader-motion.css` | The moving version of the loading scenes: every animation, only inside `prefers-reduced-motion: no-preference` and only for `data-motion="alive"`, transform and opacity only. |
+| `src/styles/loader-scenes.css` | The loading scenes as still pictures: the card and its segments, game tiles, package tiles, the stepper and the orbit. |
+| `src/styles/loader.css` | Loading: the LiveLoader frame (aurora, meter, counters, chips), the inline ring and the skeleton rows, plus the frame's own motion. |
+| `src/styles/motion.css` | The app's older transitions and entrance animations, all in one place and all behind `prefers-reduced-motion: no-preference`. |
 | `src/styles/screens.css` | The game screens: Add lists, card health findings, choices, onboarding. |
 | `src/styles/setup.css` | The first-run setup: step dots, card and folder rows, the found-keys panel, the summary and the starter result. |
 | `src/styles/shell.css` | The frame: sidebar, card selector, navigation, main column, page header, toolbar, narrow-window rules. |
@@ -387,6 +410,8 @@ external tool is required to use any feature; shell scripts exist only for build
 | `src/styles/tools-system.css` | Tool screens: Logs, utilities panels, the older modals, firmware compatibility banners. |
 | `src/styles/tools.css` | Tool screens: Dashboard and Updates. |
 | `src/styles/utilities.css` | Small layout and text helpers used by the older tool screens. |
+| `src/styles/styles.test.ts` | Tests for the stylesheet rules: no animation or transition outside `prefers-reduced-motion: no-preference`, loader keyframes that only move transform and opacity, and the still version of every loader. |
+
 
 ### `src/utils`
 
@@ -407,6 +432,8 @@ external tool is required to use any feature; shell scripts exist only for build
 | `src/views/DashboardView.tsx` | View: dashboard. |
 | `src/views/FirmwareView.tsx` | View: firmware download and install. |
 | `src/views/HelpView.tsx` | View: help. |
+| `src/views/LoaderGallery.test.tsx` | Tests for the loader gallery: events built from the scripts, every scene present, playing over time, the reduced-motion switch. |
+| `src/views/LoaderGallery.tsx` | The hidden loader gallery (`?mock=1&gallery=1`): every loading scene played with made-up progress and discoveries, a reduced-motion switch, known or unknown totals, and the skeleton rows. |
 | `src/views/LogsView.tsx` | View: logs. |
 | `src/views/RemoteView.tsx` | View: remote transfers. |
 | `src/views/SettingsUpdates.test.tsx` | Tests for the Updates section of Settings (inert until the engine has the update commands). |

@@ -1,0 +1,56 @@
+/* ./src/styles/motion.css */
+/*
+ * The app's older transitions and entrance animations, all in one place and all behind `prefers-reduced-motion: no-preference`
+ * (`npm run styles:check` fails on any `animation` or `transition` written outside that media query). The loading system keeps its own motion
+ * at the end of loader.css and loader-scenes.css. Durations come from tokens; only opacity and position move.
+ */
+@media (prefers-reduced-motion: no-preference) {
+  .btn-primary,
+  .btn-secondary,
+  .btn-danger,
+  .btn-ghost,
+  .btn-accent,
+  .btn {
+    transition:
+      background-color var(--motion-fast) var(--ease),
+      border-color var(--motion-fast) var(--ease),
+      color var(--motion-fast) var(--ease);
+  }
+
+  .toggle-slider {
+    transition: background-color var(--motion-fast) var(--ease);
+  }
+
+  .toggle-slider::before {
+    transition: transform var(--motion-fast) var(--ease);
+  }
+
+  .fade-in,
+  .animate-fade-in,
+  .animate-slide-up,
+  .toast {
+    animation: fade-in var(--motion-base) var(--ease);
+  }
+
+  .filter-panel,
+  .kit-dialog-overlay,
+  .drawer-overlay,
+  .modal-overlay {
+    animation: fade-in var(--motion-fast) var(--ease);
+  }
+
+  .drawer {
+    animation: drawer-in var(--motion-base) var(--ease);
+  }
+
+  .spin,
+  .animate-spin {
+    animation: spin 900ms linear infinite;
+  }
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}

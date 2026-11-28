@@ -126,7 +126,7 @@ pub const SECTOR: u64 = 512;
 /// MBR partition type of an emuMMC partition.
 pub const EMUMMC_MBR_TYPE: u8 = 0xe0;
 /// Label of the main card: never written, never targeted.
-pub const MAIN_CARD_LABEL: &str = "SWITCH SD";
+pub const MAIN_CARD_LABEL: &str = crate::core::guard::MAIN_CARD_LABEL;
 
 /// One partition of a disk, with offsets in bytes from the start of the DISK.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -359,7 +359,7 @@ pub fn select_card_target(
         }
         Some(label) => label,
     };
-    if want.trim().eq_ignore_ascii_case(main_label.trim()) {
+    if crate::core::guard::refuses_label(want, main_label) {
         return Err(GateError::new(
             GateCode::DeltaTargetsMainCard,
             "the delta targets the main card's label",
@@ -393,11 +393,11 @@ pub fn select_card_target(
             ),
         ));
     }
-    if disk.partitions.iter().any(|p| {
+    if crate::core::guard::refuses_write(disk.partitions.iter().any(|p| {
         p.label
             .as_deref()
-            .is_some_and(|l| l.trim().eq_ignore_ascii_case(main_label.trim()))
-    }) {
+            .is_some_and(|l| crate::core::guard::is_main_label(l, main_label))
+    })) {
         return Err(GateError::new(
             GateCode::HoldsMainCard,
             format!("{} holds a partition labelled {main_label}", disk.path),
