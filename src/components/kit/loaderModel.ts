@@ -335,3 +335,79 @@ export function useSnapshotOf(progress: JobProgress | null): LoaderSnapshot {
   }, [progress]);
   return snapshot;
 }
+
+// ---- the slim status strip: words, real counts, and an honest sense of time ----------------------------------------------------------------
+
+/** The counts a strip may show, in the order they are said, with the words they use. Zero is never shown: a number appears with its first real value. */
+export const STRIP_COUNTS = ["games", "archived", "upToDate", "updates", "missing", "extras", "cards", "apps"] as const;
+export type StripCount = (typeof STRIP_COUNTS)[number];
+
+/** Which counts the engine has really supplied (greater than zero), in saying order. */
+export function realCounts(found: Record<string, number>): Array<{ key: StripCount; count: number }> {
+  return STRIP_COUNTS.filter((key) => (found[key] ?? 0) > 0).map((key) => ({ key, count: found[key] }));
+}
+
+/** True when the engine has said anything with a number in it (a count, a discovery or done-of-total): scenes that draw numbers wait for it. */
+export function hasRealNumbers(snapshot: LoaderSnapshot): boolean {
+  return Object.values(snapshot.found).some((n) => n > 0) || snapshot.discovered.length > 0 || (snapshot.total !== null && snapshot.done !== null);
+}
+
+/** Seconds since `active` became true (ticks once a second, and not at all while inactive or hidden), so a long wait can say it is still alive. */
+export function useElapsed(active: boolean): number {
+  const [seconds, setSeconds] = useState(0);
+  useEffect(() => {
+    if (!active) {
+      setSeconds(0);
+      return;
+    }
+    const started = Date.now();
+    const timer = window.setInterval(() => {
+      if (!document.hidden) setSeconds(Math.floor((Date.now() - started) / 1000));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [active]);
+  return seconds;
+}
+
+// ---- the shelf and the package tiles: what the library and update scenes draw ---------------------------------------------------------------
+
+export const SHELF_BOOKS = 14;
+export const PACKAGE_TILES = 8;
+
+export interface ShelfBook {
+  id: string;
+  /** `game`, `update` or `extra`: a mark at the foot of the spine. */
+  kind: "game" | "update" | "extra";
+  /** A stable 0 to 7 (the spine's colour) and 0 to 3 (its height), so a title keeps its look. */
+  hue: number;
+  tall: number;
+  /** The game's own cover, when the engine sent one; otherwise a neutral spine (never initials). */
+  cover?: string;
+  label: string;
+}
+
+/** The newest titles found, as books on a shelf: each arrives once (keyed by id), the oldest make room. Empty until a title is found. */
+export function shelfBooks(snapshot: LoaderSnapshot, max = SHELF_BOOKS): ShelfBook[] {
+  return snapshot.discovered.slice(-max).map((item) => ({
+    id: item.id,
+    kind: item.kind === "update" ? "update" : item.kind === "extra" ? "extra" : "game",
+    hue: hueOf(item.label),
+    tall: hueOf(`${item.label}!`) % 4,
+    cover: typeof item.data?.cover === "string" ? item.data.cover : undefined,
+    label: item.label,
+  }));
+}
+
+export interface PackageTile {
+  id: string;
+  label: string;
+  state: DiscoveryResult;
+}
+
+/** The newest packages that have an answer, by name, so each tile says which package it is. */
+export function packageTiles(snapshot: LoaderSnapshot, max = PACKAGE_TILES): PackageTile[] {
+  return snapshot.discovered
+    .filter((d): d is Discovery & { result: DiscoveryResult } => d.result !== undefined)
+    .slice(-max)
+    .map((d) => ({ id: d.id, label: d.label, state: d.result }));
+}

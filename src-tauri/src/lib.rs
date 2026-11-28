@@ -2550,6 +2550,8 @@ pub fn run() {
             commands::care::cmd_care_cards,
             commands::care::cmd_care_status,
             commands::care::cmd_firmware_latest,
+            commands::care::cmd_icon_get,
+            commands::care::cmd_catalog_list,
             commands::setup::cmd_setup_keys_folder,
             commands::paths::cmd_set_paths,
             commands::paths::cmd_list_local_dir,

@@ -14,6 +14,9 @@
 @import "./styles/loader-scenes.css";
 @import "./styles/loader-motion.css";
 @import "./styles/loader-gallery.css";
+@import "./styles/loader-shelf.css";
+@import "./styles/loader-strip.css";
+@import "./styles/care.css";
 @import "./styles/dialogs.css";
 @import "./styles/screens.css";
 @import "./styles/clone.css";

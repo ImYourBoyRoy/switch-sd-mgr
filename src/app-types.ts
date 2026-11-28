@@ -5,6 +5,7 @@ import type { ComponentType } from "react";
 export type ThemeMode = "dark" | "light";
 export type LogType = "info" | "warn" | "error" | "success";
 export type ActiveTab =
+  | "mysd"
   | "mygames"
   | "library"
   | "addgames"

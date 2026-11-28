@@ -31,6 +31,7 @@ fn example_value(key: &str) -> &'static str {
         | "undo_file" | "config" => "<path>",
         "hardware" => "mariko",
         "choice" => "keep-on-console",
+        "kind" => "nro",
         _ => "<value>",
     }
 }

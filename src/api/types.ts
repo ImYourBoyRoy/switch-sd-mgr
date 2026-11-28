@@ -101,6 +101,10 @@ export interface Game {
    * download icon). Not a problem: it has no files, no size and no problems, and it is listed apart from the library.
    */
   archived?: boolean;
+  /** Still being read: the name, picture and version are not known yet (the row shows a stand-in and placeholders for just those). */
+  pending?: boolean;
+  /** A row drawn from the console's list before the read is over: its size and status are not known yet either. */
+  partial?: boolean;
 }
 
 export interface GameDetail extends Game {
@@ -473,6 +477,8 @@ export interface Discovery {
   /** For games: "game", "update" or "extra". Free for other scenes. */
   kind?: string;
   result?: DiscoveryResult;
+  /** A partial result the screen can draw at once (the games read: what the console's list says, then each game's name, maker and picture). */
+  data?: Record<string, unknown>;
 }
 
 export interface JobProgress {

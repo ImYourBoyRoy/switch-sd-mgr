@@ -42,10 +42,15 @@ describe("the mock engine's scripted scans", () => {
     const stop = api.subscribeProgress?.((p) => heard.push(p));
     await api.cardHealth("card-test");
     await api.listGames("card-test");
-    expect(heard.map((p) => p.stage)).toEqual(["health:read", "games:list"]);
+    const stages = heard.map((p) => p.stage);
+    // The health check reports itself, then the games read reports its stages: the console's list, each name, the remembered names.
+    expect(stages[0]).toBe("health:read");
+    expect(stages.slice(1, 3)).toEqual(["read", "metadata"]);
+    expect(stages[stages.length - 1]).toBe("remembered");
+    const count = heard.length;
     stop?.();
     await api.planUpdates("card-test");
-    expect(heard).toHaveLength(2);
+    expect(heard).toHaveLength(count);
   });
 
   it("reports a library scan to its own callback with counts and titles", async () => {

@@ -407,7 +407,7 @@ several titles names nothing). Order: online, then library, then a stand-in. The
 `UiSettingsUpdate.online_names`, default **false**, in the portable settings file) is a front-end switch: the GUI passes `onlineNames` and `refresh` only when it is on; the
 command line and MCP use the explicit `--online-names` / `refresh` arguments.
 
-### Card care (read-only): `care_cards`, `care_status`, `firmware_latest`
+### Card care (read-only): `care_cards`, `care_status`, `firmware_latest`, `icon_get`, `catalog_list`
 
 Phase 1 of `docs/DESIGN_SD_CARE.md` ("Card truth"). The three commands read files and, only when `refresh` is asked, the network;
 they write no card and no device (the only thing written is the app's own online cache `care-online.json` in the user cache folder).
@@ -513,11 +513,46 @@ hekate: { release, published, supports_up_to | null, read_from } | null, firmwar
 Online sources (docs/FORMATS.md): the NinUpdates feed, the two Atmosphere source headers at the latest release tag, the Hekate release notes ("Latest HOS supported"), the firmware source's stable releases. Key files (`prod.keys`,
 `PRODINFO`, certificates) are filtered out of every listing and are never downloaded; the care commands download nothing. No version list is built in anywhere.
 
+**Phase 2 additions (2026-11-28, all additive).**
+
+*Online facts that survive GitHub's limits.* `online` gains `limited_until` (RFC 3339, the time before which a host that said "slow down" is not asked again) and `limited_host`, and `state` gains `limited` (asked, a host was limiting and nobody else answered: the last good answers are used). GitHub is asked through its web feeds
+(`https://github.com/<owner>/<repo>/releases.atom`) and raw files first, its API second (the API is the first choice only for the firmware source, which needs the archives' digests); an unreachable list falls back to the header on the main branch
+(`ams_api_version.h@master`) or the catalogue's version for Hekate. HTTP 429, and 403 with `X-RateLimit-Remaining: 0` or a `Retry-After`, are never retried: the host and the time (`Retry-After`, else `X-RateLimit-Reset`, else 30 minutes, never more than a day) are written in
+the cache (`limits` in `care-online.json`) and every later look inside that time makes no request to that host and says "GitHub is limiting requests from this computer. Try again at 18:42. The answers shown are from 3 hours ago." An answer confirmed less than two minutes ago is not asked again, however often Look again is pressed. `GITHUB_TOKEN`, when the person set it, goes only to GitHub's hosts (the downloader gives every other host a client with no token). Approved hosts added: `switch.cdn.fortheusers.org`, `switchbru.com`.
+
+*The apps group.* Each `CardStatus` gains `apps`:
+
+```json
+{ "state": "ok", "catalogue": { "available": true, "from": "appstore", "packages": 518 },
+  "counts": { "current": 9, "behind": 2, "not_installed": 4, "unknown": 2, "ahead": 0, "by_hand": 1 }, "truncated": false,
+  "items": [ { "id": "sys_patch", "name": "sys-patch", "summary": "...", "category": "tool", "author": null, "license": null, "project_url": null,
+      "kind": "module", "status": "behind",
+      "installed": { "version": "1.6.2", "read_from": "record", "path": null },
+      "latest": { "version": "1.6.3", "from": "github", "updated": "2026-11-20" },
+      "origins": [ { "kind": "builtin", "name": null }, { "kind": "appstore", "name": "sys-patch" } ],
+      "tracked_by": "record", "recommended": true,
+      "icon": { "kind": "nro", "path": "switch/Checkpoint/Checkpoint.nro", "name": "Checkpoint", "letter": "C" },
+      "reason": { "code": "update_ready", "message": "sys-patch is 1.6.2 on the card; 1.6.3 is the newest." } } ] }
+```
+
+`apps.state` is `ok` or `not_read` (the card's files could not be read: nothing is claimed). Items are the starter apps (the owner's 48, names without emoji) merged by canonical id with the Homebrew App Store catalogue (one row, both origins), plus every catalogue app and every `.nro` or `.ovl` below `switch/` found on the card that no starter claims (`by_hand`);
+Atmosphere and Hekate are the start-up files group's, never apps. `status`: `current`, `behind`, `not_installed`, `different` (the versions differ and cannot be put in order: free-text versions, dates, a letter suffix; the engine never claims "newer" it cannot prove), `version_unknown` (installed, the version cannot be read), `latest_unknown` (installed, nothing to compare with because nothing was checked online),
+`ahead`, `by_hand`. Items arrive ordered by need (needs a look, update ready, newer, not on the card, up to date, by hand). Evidence of an install, strongest first: the card's record, libget's records, an app file at the catalogue's recorded path or whose own NACP name is the app's, a background module's title id under `atmosphere/contents`; the version comes from the same place (the record, libget, the file's NACP). `tracked_by` is `record` or `libget` when the card's own records know it. `reason.code`: `up_to_date`, `update_ready`, `not_on_card`, `newer_than_list`, `version_differs`, `version_unreadable`, `latest_unknown`, `by_hand`.
+The latest release of an installed app the catalogue does not carry is asked for one repository at a time (feed first, API second, cached, only for apps found on a card). `summary` gains `apps_behind` and `apps_not_installed`; `plan_hint` is `make_current` when an app is behind. The workspace manifest is never read.
+
+*Progress.* `care_status` reports on `games://progress` with `operation: "care_status"`: stage `cards` (`message` "Reading <card>" or "Reading the apps on <card>", `found: { cards, apps }`: the app files seen so far; `done` and `total` only with more than one card), stage `online` (`done`/`total` lookups, `found: { checked }`, one `discovered` item per lookup with `id` `official`, `catalogue`, `atmosphere`, `hekate`, `firmware` or `app:<repo>` and a plain `label`), stage `card` ("Comparing <card>").
+
+*`icon_get`* (`cmd_icon_get { request: { kind, card?, path?, name?, network? } }`, MCP tool `icon_get`, `games icon-get --kind nro --card card:LABEL --path switch/App/App.nro`): one icon as `{ kind, key, found, data_url, source, reason }`. `kind` `nro` reads the icon inside an `.nro` or `.ovl` on a card (read-only; only these two extensions, only a path below the card root; the main card may be read) and caches it under `<cache>/switch-sd-mgr/icons/apps/` keyed by the file's identity (path, size, date); `kind` `catalog` gives the store's picture for a package name (`icons/catalog/`) and downloads it (one small PNG, at most 1 MiB, checked by its magic bytes) only when `network` is true. No icon in the file, a file that is not a picture or an uncached store picture without `network` is `found: false` with a `reason` (`no_icon_in_file`, `not_downloaded`, `not_in_catalogue`, `unreadable`), never an error. The mime type is read from the bytes (`image/png` or `image/jpeg`).
+
+*`catalog_list`* (`cmd_catalog_list { request: { query?, category?, recommended_only?, offset?, limit?, refresh? } }`, MCP tool `catalog_list`, `games catalog-list --query ultra --limit 20`): the starter list merged with the Homebrew App Store catalogue as `{ looked_at, online, source, available, total, matched, offset, items: CatalogRow[], categories: [{ id, count }] }`; a row has `id`, `name` (no emoji), `summary`, `author`, `category`, `license`, `version` and `updated` (the store's free text), `downloads`, `bytes`, `recommended` (in the starter list), `project_url`, `origins` (`builtin`, `appstore`), `icon_name` (for `icon_get`) and `letter`. Order: recommended first, then by name; `limit` is 100 by default and at most 200; the category counts are those of the search before the category filter. The network is used only with `refresh` (one conditional request, at most every two minutes, the mirror `switchbru.com` as the second choice); offline the last copy is shown with its age. Nothing is installed or written.
+
+*My Games read in stages.* `installed_titles` (the progress of `cmd_games_installed`, unchanged result) now reports `read` ("Reading the console's list": `found: { games, archived, updates, extras }` and one `discovered` item per installed game, `label` the application id (a stand-in), `data: { stage: "list", storage: "card"|"console"|"both", update_version, extras }`), `metadata` ("Reading names and icons": `done`/`total` over installed games and one `discovered` item per game with `data: { stage: "names", name, publisher, display_version, icon_path }`) and, only when archived games exist, `remembered` ("Reading remembered names", `done`/`total` archived games, finished by a second event with `done = total`). `Discovery` gains the optional `data` (any JSON).
+
 The deeper `deep` read is **unverified against a real card** (it reuses `firmware_status` and the folder reader, which are tested elsewhere); the byte layouts behind the rest were checked by reading the real `SWITCHTEST` and `SWITCH SD` files and a file copy of a card (read only) and are replayed as hex in the unit tests; the engine's own live read of the real cards is the ignored test `real_card_versions` (it prints versions only) and `games care-status --card card:SWITCHTEST`, which the owner or a lab runs on the laptop (no build was made there).
 
 ## MCP tools (same functions, JSON in and out)
 
-Read-only (always): `cards`, `care_cards`, `care_status`, `firmware_latest`, `library_folders`, `library_list`, `library_game`, `library_select`, `helper_status`, `keys_status`, `setup_status`, `title_names`, `installed_titles` (`metadata: false` skips names
+Read-only (always): `cards`, `care_cards`, `care_status`, `firmware_latest`, `icon_get`, `catalog_list`, `library_folders`, `library_list`, `library_game`, `library_select`, `helper_status`, `keys_status`, `setup_status`, `title_names`, `installed_titles` (`metadata: false` skips names
 and icons), `title_detail`, `install_plan`, `uninstall_plan`, `uninstall_bulk_plan`, `move_plan`,
 `move_repair_plan`, `library_config`, `library_scan`, `library_plan` (takes `pin`), `package_inspect`, `delta_info`,
 `delta_verify`, `sd_ls`, `card_health`, `fix_plan`, `clone_plan`, `firmware_status`, `firmware_plan`, `undo_files`, `queue_list`,
@@ -585,6 +620,7 @@ tree). `games <command>` is the tool name with dashes.
 | --- | --- | --- |
 | `cards`, `helper_status`, `keys_status`, `setup_status` | `cmd_games_cards`, `cmd_games_helper_status`, `cmd_keys_status`, `cmd_setup_status` | no |
 | `care_cards`, `care_status`, `firmware_latest` | `cmd_care_cards`, `cmd_care_status`, `cmd_firmware_latest` | no (reads the card's files; with `refresh` the network; writes only the app's own online cache) |
+| `icon_get`, `catalog_list` | `cmd_icon_get`, `cmd_catalog_list` | no (an icon is read from a card file or downloaded once with `network`, cached; the catalogue only with `refresh`; nothing written to a card) |
 | `setup_keys_folder` | `cmd_setup_keys_folder` | an empty owner-only `keys` folder in the workspace |
 | `installed_titles`, `title_names`, `title_detail`, `package_inspect`, `sd_ls` | `cmd_games_installed`, `cmd_games_title_names`, `cmd_games_title_detail`, `cmd_games_package_inspect`, `cmd_games_sd_ls` | no (`title_names` with `refresh` reads one public file from the network) |
 | `library_config`, `library_scan`, `library_plan` | `cmd_games_library_config`, `cmd_games_library_scan`, `cmd_games_library_plan` | no (scan writes the index cache and the icon cache) |

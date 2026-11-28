@@ -755,6 +755,10 @@ impl Downloader {
                 request = request.header(reqwest::header::ACCEPT_ENCODING, "gzip");
             }
             match request.send().await {
+                // A host that says "slow down" is never asked again in this call: the caller remembers when to come back.
+                Ok(response) if limit_of(&response).is_some() => {
+                    return Ok(limit_of(&response).expect("checked above"));
+                }
                 Ok(response)
                     if !response.status().is_server_error()
                         && response.status() != reqwest::StatusCode::TOO_MANY_REQUESTS =>
@@ -890,6 +894,51 @@ pub enum TextFetch {
         etag: Option<String>,
         last_modified: Option<String>,
     },
+    /// The host is limiting requests (HTTP 429, or 403 with an exhausted allowance). Nothing was retried: the caller
+    /// remembers when to ask again. `retry_after_secs` is the server's `Retry-After`, `reset_epoch` its
+    /// `X-RateLimit-Reset` (seconds since 1970).
+    Limited {
+        retry_after_secs: Option<u64>,
+        reset_epoch: Option<i64>,
+    },
+}
+
+/// Reads the rate-limit headers of a refused answer. `Some` when the answer means "slow down": 429, or 403 that says the
+/// allowance is used up (`X-RateLimit-Remaining: 0`) or carries a `Retry-After`.
+fn limit_of(response: &reqwest::Response) -> Option<TextFetch> {
+    limit_from(response.status(), response.headers())
+}
+
+fn limit_from(
+    status: reqwest::StatusCode,
+    headers: &reqwest::header::HeaderMap,
+) -> Option<TextFetch> {
+    let number = |name: &str| {
+        headers
+            .get(name)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.trim().parse::<i64>().ok())
+    };
+    let retry_after = headers
+        .get(reqwest::header::RETRY_AFTER)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| {
+            let v = v.trim();
+            v.parse::<u64>().ok().or_else(|| {
+                chrono::DateTime::parse_from_rfc2822(v)
+                    .ok()
+                    .map(|date| (date.timestamp() - chrono::Utc::now().timestamp()).max(0) as u64)
+            })
+        });
+    let remaining = number("x-ratelimit-remaining");
+    let reset = number("x-ratelimit-reset");
+    let limited = status == reqwest::StatusCode::TOO_MANY_REQUESTS
+        || (status == reqwest::StatusCode::FORBIDDEN
+            && (remaining == Some(0) || retry_after.is_some()));
+    limited.then_some(TextFetch::Limited {
+        retry_after_secs: retry_after,
+        reset_epoch: reset,
+    })
 }
 
 async fn read_text_response(response: reqwest::Response, max_bytes: u64) -> Result<TextFetch> {
@@ -1041,6 +1090,9 @@ fn is_allowed_network_host(host: &str) -> bool {
         "www.archive.org",
         // NinUpdates: the public report of Nintendo's system updates (its feed names the newest version).
         "yls8.mtheall.com",
+        // The Homebrew App Store's public package list and its mirror (read-only catalogue, docs/DESIGN_SD_CARE.md 9.1).
+        "switch.cdn.fortheusers.org",
+        "switchbru.com",
     ];
     approved
         .iter()
@@ -1066,7 +1118,10 @@ fn validate_repo(repo: &str) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Downloader, tag_from_release_url, validate_download_url};
+    use super::{
+        Downloader, TextFetch, is_github_host, limit_from, tag_from_release_url,
+        validate_download_url,
+    };
     use crate::core::utils::compare_versions;
 
     #[test]
@@ -1143,6 +1198,70 @@ mod tests {
         assert!(validate_download_url("https://yls8.mtheall.com/ninupdates/feed.php").is_ok());
         assert!(validate_download_url("http://yls8.mtheall.com/ninupdates/feed.php").is_err());
         assert!(validate_download_url("https://mtheall.com/ninupdates/feed.php").is_err());
+    }
+
+    #[test]
+    fn the_catalogue_hosts_are_approved_and_never_get_a_github_token() {
+        for url in [
+            "https://switch.cdn.fortheusers.org/repo.json",
+            "https://switch.cdn.fortheusers.org/packages/Checkpoint/icon.png",
+            "https://switchbru.com/appstore/repo.json",
+        ] {
+            assert!(validate_download_url(url).is_ok(), "{url}");
+        }
+        assert!(validate_download_url("http://switch.cdn.fortheusers.org/repo.json").is_err());
+        assert!(!is_github_host("switch.cdn.fortheusers.org"));
+        assert!(!is_github_host("switchbru.com"));
+        assert!(is_github_host("github.com"));
+    }
+
+    fn limit_from_pair(
+        pair: &(reqwest::StatusCode, reqwest::header::HeaderMap),
+    ) -> Option<TextFetch> {
+        limit_from(pair.0, &pair.1)
+    }
+
+    #[test]
+    fn a_rate_limited_answer_is_recognised_from_its_headers() {
+        let make = |status: u16, headers: &[(&str, &str)]| {
+            let mut map = reqwest::header::HeaderMap::new();
+            for (name, value) in headers {
+                map.insert(
+                    reqwest::header::HeaderName::from_bytes(name.as_bytes()).unwrap(),
+                    reqwest::header::HeaderValue::from_str(value).unwrap(),
+                );
+            }
+            (reqwest::StatusCode::from_u16(status).unwrap(), map)
+        };
+        // 429 is always "slow down"; the server's own words say when.
+        assert_eq!(
+            limit_from_pair(&make(429, &[("retry-after", "90")])),
+            Some(TextFetch::Limited {
+                retry_after_secs: Some(90),
+                reset_epoch: None
+            })
+        );
+        // GitHub: 403 with an exhausted allowance and a reset time.
+        assert_eq!(
+            limit_from_pair(&make(
+                403,
+                &[
+                    ("x-ratelimit-remaining", "0"),
+                    ("x-ratelimit-reset", "1790000000")
+                ]
+            )),
+            Some(TextFetch::Limited {
+                retry_after_secs: None,
+                reset_epoch: Some(1_790_000_000)
+            })
+        );
+        // A plain 403 (forbidden for another reason), a 404 and a 200 are not rate limits.
+        assert_eq!(
+            limit_from_pair(&make(403, &[("x-ratelimit-remaining", "12")])),
+            None
+        );
+        assert_eq!(limit_from_pair(&make(404, &[])), None);
+        assert_eq!(limit_from_pair(&make(200, &[])), None);
     }
 
     #[test]

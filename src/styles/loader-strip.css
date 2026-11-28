@@ -1,0 +1,160 @@
+/* ./src/styles/loader-strip.css */
+/*
+ * The slim loading strip (kit/LoadingStrip.tsx): one line of stage words, counts and time above the rows that are coming, with a 3 px meter
+ * under it. Colours and sizes come from the tokens; the only motion is the meter (transform) and the finished state fading in, both inside
+ * the no-preference query. With reduced motion the meter is a still bar and every word and number is still there.
+ */
+.loading-strip {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-2) 0 var(--space-3);
+  color: var(--muted);
+  font-size: var(--text-caption);
+}
+
+.ls-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-3);
+  min-height: 1.5rem;
+}
+
+.ls-mark {
+  display: inline-grid;
+  place-items: center;
+  width: 1.25rem;
+  height: 1.25rem;
+  color: var(--muted);
+}
+
+.loading-strip[data-state="done"] .ls-mark {
+  border-radius: var(--radius-pill);
+  background: var(--good-tint);
+  color: var(--good);
+}
+
+.ls-title {
+  margin: 0;
+  color: var(--text);
+  font-size: var(--text-body);
+  font-weight: var(--weight-medium);
+}
+
+.loading-strip[data-state="done"] .ls-title {
+  color: var(--good);
+}
+
+.ls-message,
+.ls-time {
+  color: var(--muted);
+}
+
+.ls-count {
+  color: var(--text);
+  font-weight: var(--weight-medium);
+}
+
+.ls-chips {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ls-chip {
+  color: var(--text);
+}
+
+.ls-chip + .ls-chip::before {
+  content: "\00b7";
+  margin-right: var(--space-3);
+  color: var(--muted);
+}
+
+.ls-time {
+  margin-left: auto;
+}
+
+.ls-actions {
+  display: inline-flex;
+  gap: var(--space-2);
+  margin-left: auto;
+}
+
+.ls-meter {
+  position: relative;
+  height: 3px;
+  border-radius: var(--radius-pill);
+  background: var(--sunken);
+  overflow: hidden;
+}
+
+.ls-meter-fill {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: var(--accent);
+  transform-origin: left center;
+}
+
+/* Unknown total, still: a short fixed bar at the start, so the strip never claims a percentage it does not have. */
+.ls-meter[data-determinate="false"] .ls-meter-fill {
+  right: auto;
+  width: 28%;
+  opacity: 0.7;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .loading-strip[data-motion="alive"] .ls-meter-fill {
+    transition: transform 420ms var(--ease);
+  }
+
+  .loading-strip[data-motion="alive"] .ls-meter[data-determinate="false"] .ls-meter-fill {
+    opacity: 0.85;
+    animation: ll-travel 1.7s ease-in-out infinite;
+  }
+
+  .loading-strip[data-motion="alive"] .ls-chip {
+    animation: ll-chip-in 320ms var(--ease);
+  }
+
+  .loading-strip[data-motion="alive"][data-state="done"] {
+    animation: ll-chip-in 320ms var(--ease);
+  }
+
+  .loading-strip[data-paused="true"] .ls-meter-fill {
+    animation-play-state: paused;
+  }
+}
+
+/* ---- Rows that are still being read (My Games while the card's list arrives) ---- */
+.game-row[data-pending="true"] .game-name {
+  color: var(--muted);
+}
+
+.game-row[data-pending="true"] {
+  pointer-events: none;
+}
+
+.game-row [data-waiting="true"] {
+  display: inline-block;
+}
+
+.game-cell.num [data-waiting="true"] {
+  margin-left: auto;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .game-row[data-settled="true"] .game-name,
+  .game-row[data-settled="true"] .kit-art {
+    animation: ll-chip-in 320ms var(--ease);
+  }
+
+  .game-row [data-waiting="true"]::after {
+    animation: ll-sheen 1.6s ease-in-out infinite;
+  }
+}

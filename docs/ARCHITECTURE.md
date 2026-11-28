@@ -12,7 +12,7 @@ React/Tauri GUI (src/) ─┐
 CLI (src-tauri/src/main.rs) ─┼─> core::api (typed requests/results, progress, cancellation, one operation lock)
 MCP server (core/mcp.rs) ─┘        │
                                    ├─ planners: installplan, uninstallplan, moveplan, library, queue, cardhealth
-                                   ├─ names of extras (read-only): titlenames; card care (read-only): cardfacts, cardrecord, careonline, fwverdict -> care (care_cards, care_status, firmware_latest); the game library (read-only): library (index, streaming scan) -> gamelibrary (library_folders, library_list, library_game, library_select); guard = the one main-card write switch
+                                   ├─ names of extras (read-only): titlenames; card care (read-only): cardfacts, cardrecord, careonline (rate-limit aware), catalog (app catalogue), careapps, fwverdict -> care (care_cards, care_status, firmware_latest, icon_get, catalog_list); the game library (read-only): library (index, streaming scan) -> gamelibrary (library_folders, library_list, library_game, library_select); guard = the one main-card write switch
                                    ├─ engines: installer, titleops, mover, savefs, nand, ncmdb, sdstorage, ncz, nspfile, nspwrite
                                    ├─ card writer: overlay (copy-on-write), deltaapply, cardapply, platform::{devices, rawio, elevate, helper}
                                    └─ journals: finishjournal (SD cleanup after the delta), queue
@@ -195,7 +195,7 @@ external tool is required to use any feature; shell scripts exist only for build
 | `src-tauri/src/core/cardrecord.rs` | Read-only readers for the card's own install record (`switch/switch-sd-mgr/installed.json`) and the Homebrew App Store's records (`switch/.get`); no writer yet. |
 | `src-tauri/src/core/cards.rs` | Read-only listing of the USB cards attached to the computer, by label and role. |
 | `src-tauri/src/core/care.rs` | Card care, read-only: composes the card facts, the card's records, the online facts and the firmware verdict into `care_cards`, `care_status` (with the plain `issues` list) and `firmware_latest`. |
-| `src-tauri/src/core/careonline.rs` | The online facts of card care: the NinUpdates feed, what the latest Atmosphere (source headers) and Hekate (release notes) support, the firmware source's catalogue; approved hosts only, conditional requests, a cache, refresh only on request, offline fallback. |
+| `src-tauri/src/core/careonline.rs` | The online facts of card care: the NinUpdates feed, what the latest Atmosphere (source headers) and Hekate (release notes) support, the firmware source's catalogue, the app catalogue and the latest release of the apps found on a card; GitHub's web feeds before its API, approved hosts only, conditional requests, a cache that remembers "try again at" (Retry-After, X-RateLimit-Reset), no repeat inside two minutes, refresh only on request, offline fallback. |
 | `src-tauri/src/core/catalogaudit.rs` | Read-only health audit of the update catalog. |
 | `src-tauri/src/core/cleaninstall.rs` | Clean-install helpers: purge exactly the files a package owns before its new version lands, |
 | `src-tauri/src/core/cloneplan.rs` | The read-only plan of "Clone to a new SD card": from a source scan, a destination (a card's identity, an image file, a size) and the selection it builds one JSON: the eight categories with sizes, items and details, the three layouts (A partition-based emuMMC, B file-based emuMMC, C files only) with what each carries and its fit (needed, free, over by, reason, what to leave out), the refusals, `executable` and the `plan_hash`. Pure: nothing is read or written here. |
@@ -254,6 +254,8 @@ external tool is required to use any feature; shell scripts exist only for build
 | `src-tauri/src/core/uninstallplan.rs` | Read-only uninstall planning: what removing a game, an update or DLC from an emuMMC touches; an archived game is planned as one leftover-entry removal. |
 | `src-tauri/src/core/userdata.rs` | Where the app keeps its files (portable beside the program, else the per-user app-data folder), the reviewed public configs and starter sources compiled into the program, seeding of a missing data folder (never overwriting), and the starter-source lookup. |
 | `src-tauri/src/core/utils.rs` | Shared retry, atomic-write, path-containment, and safe-delete primitives. |
+| `src-tauri/src/core/careapps.rs` | The apps of one card, read-only: the app files under `switch/` (name and version read from each file's own NACP), the card's records, libget's records and background modules, compared with the catalogue or the app's own latest release into `current`, `behind`, `not_installed`, `different`, `version_unknown`, `latest_unknown`, `ahead` or `by_hand`, each with a plain reason, an origin and the icon to ask for. |
+| `src-tauri/src/core/catalog.rs` | The app catalogue reader (pure): the Homebrew App Store's `repo.json`, a tolerant version comparer that never claims "newer" without proof, the starter list with emoji removed, the merge of both by canonical id (one row, several origins), and the searched, filtered, paged rows of `catalog_list`. |
 
 ### `src-tauri/src/core/downloader`
 
@@ -329,6 +331,10 @@ external tool is required to use any feature; shell scripts exist only for build
 | `src/api/setupApi.test.ts` | Tests for the setup report's mapping (counts and flags only), the setup controller's commands and the sources and setup error mapping. |
 | `src/api/setupApi.ts` | The first-run setup's door to the engine: the `cmd_setup_status` report as camelCase types, the controller that applies a chosen folder through `cmd_set_paths` and makes the private keys folder. |
 | `src/api/types.ts` | Shared view-model types of the Games GUI. |
+| `src/api/careTypes.ts` | The TypeScript shapes of the card-care JSON (`care_cards`, `care_status`, `icon_get`): the engine's own states and codes, read directly by My SD. |
+| `src/api/gameStream.test.ts` | Tests for the staged games read: rows before names, names only fill in, no duplicates, settling against the final list. |
+| `src/api/gameStream.ts` | Folds the engine's staged games read (the console's list, each name, the remembered names) into rows a screen can draw before the final list exists; stand-in names, never "Unnamed". |
+| `src/api/mockCare.ts` | Made-up card-care answers for the mock engine: four cards, the status of each in the engine's JSON shape, scripted progress and small drawn icons. |
 
 ### `src/components`
 
@@ -368,6 +374,7 @@ external tool is required to use any feature; shell scripts exist only for build
 | `src/components/kit/SpaceBar.tsx` | Segmented space map: one segment per game (series colours from the tokens), "other" and free space, with a plain legend. |
 | `src/components/kit/SpaceCheck.tsx` | Space bar: needed, free and over by, with deselect suggestions (install, export and clone wording). |
 | `src/components/kit/Wizard.tsx` | Stepper header for guided flows. The body and the footer buttons are owned by the flow itself. |
+| `src/components/kit/LoadingStrip.tsx` | The slim status strip that replaces a picture block while a screen reads: the stage in words, the engine's real counts (never a zero), n of m, a sense of time and a finished sentence that goes away. |
 
 ### `src/hooks`
 
@@ -423,6 +430,9 @@ external tool is required to use any feature; shell scripts exist only for build
 | `src/styles/tools.css` | Tool screens: Dashboard and Updates. |
 | `src/styles/utilities.css` | Small layout and text helpers used by the older tool screens. |
 | `src/styles/styles.test.ts` | Tests for the stylesheet rules: no animation or transition outside `prefers-reduced-motion: no-preference`, loader keyframes that only move transform and opacity, and the still version of every loader. |
+| `src/styles/care.css` | My SD: one reading column, list rows on one grid shared with the skeleton rows, the hero sentence, groups, narrow-window layout. |
+| `src/styles/loader-shelf.css` | The library shelf, the named package tiles and the calm endings (done, error, cancelled) of every loader. |
+| `src/styles/loader-strip.css` | The slim loading strip and the cells of a row that is still being read. |
 
 
 ### `src/utils`
@@ -453,6 +463,19 @@ external tool is required to use any feature; shell scripts exist only for build
 | `src/views/SourcesView.tsx` | View: release sources. |
 | `src/views/UpdatesView.tsx` | View: updates. |
 | `src/views/UtilitiesView.tsx` | View: utilities. |
+
+### `src/views/care`
+
+| File | What it does |
+| --- | --- |
+| `src/views/care/AllCards.tsx` | "All cards": every attached card classified by what is ON it (`care_cards`), choosing one shows it. |
+| `src/views/care/care.test.tsx` | My SD against the mock engine: the five states, disabled actions that say why, Look again, rate-limit wording, rows that keep their place. |
+| `src/views/care/CareGames.tsx` | The Games line of My SD: what the library holds and, on request, how the card compares. |
+| `src/views/care/CareIcon.tsx` | An app's picture: its own file's icon, then the store's picture after a Look again, then a plain letter; visible rows only, six at a time. |
+| `src/views/care/careModel.ts` | The pure side of My SD: the page mood, version and state words, grouping and filters, the plan preview sentence, ages and the online line. |
+| `src/views/care/CareRows.tsx` | The rows of My SD (start-up files, system software, apps) on one grid, with the unavailable actions. |
+| `src/views/care/MySdView.tsx` | My SD: the front page for the chosen card (what is on it, what is behind, what Make this card current would do). Looks only; nothing writes a card. |
+| `src/views/care/useCare.ts` | Loads the care status of the chosen card, looks again on request, feeds progress to the strip, never lets an old answer land on a new card. |
 
 ### `src/views/games`
 
@@ -493,6 +516,8 @@ external tool is required to use any feature; shell scripts exist only for build
 | `src/views/games/RemoveFlow.tsx` | Remove games: multi-select, confirmation by name, optional NSP copy first; archived games are removed as leftover entries (own words, no copy option). |
 | `src/views/games/useClonePlan.ts` | Keeps the clone plan current: asks the engine again after a short pause when the choices change, one question at a time, and drops an answer that is no longer about the current choices. |
 | `src/views/games/UpdateGamesView.tsx` | Update my games: what is newer in the library, one button, and the saved update policy. |
+| `src/views/games/gamesStream.test.tsx` | My Games read in stages: rows first, names filling in, no flash back to placeholders, the final list and the Done strip. |
+| `src/views/games/useGamesList.ts` | The card's games arriving in stages: rows from the console's list, filled in as each name is read, replaced by the final list. |
 
 ### `src/views/utilities`
 

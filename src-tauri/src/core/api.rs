@@ -12,10 +12,10 @@
 //! `ApiError` values with stable codes. Nothing here types, reads or stores a password.
 use super::deltaapply::{ApplyReport, ApplyStatus};
 use super::{
-    cardapply, cardhealth, cards, care, careonline, finishjournal, fwinstall, gamelibrary, guard,
-    installer as inst, installplan, keyfile, library, moveplan, mover, nand, nspfile, nspwrite,
-    overlay as ov, sdinstall as sdi, sdstorage as sdx, setup, titleinfo, titlenames, titles,
-    uninstallplan as up, userdata,
+    cardapply, cardhealth, cards, care, careapps, careonline, catalog, finishjournal, fwinstall,
+    gamelibrary, guard, installer as inst, installplan, keyfile, library, moveplan, mover, nand,
+    nspfile, nspwrite, overlay as ov, sdinstall as sdi, sdstorage as sdx, setup, titleinfo,
+    titlenames, titles, uninstallplan as up, userdata,
 };
 use crate::platform::{self, GateError};
 use anyhow::{Context, anyhow};
@@ -373,6 +373,9 @@ pub struct Discovery {
     /// For update checks: `current`, `update` or `missing`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub result: Option<String>,
+    /// A partial result a screen can draw at once (for the games read: the name, maker, version label and picture of one game).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub data: Option<serde_json::Value>,
 }
 
 /// Receives progress and tells whether the caller asked to stop. Cancellation is checked between
@@ -827,18 +830,73 @@ pub fn default_icon_dir() -> PathBuf {
     user_dir("XDG_CACHE_HOME", "LOCALAPPDATA", ".cache").join("icons")
 }
 
-fn app_metadata(target: &Target, keys: &nand::Keys) -> (BTreeMap<String, AppMeta>, Option<String>) {
-    app_metadata_for(target, keys, None)
+/// Tells a screen about each game as its Control data is read (stage `metadata`, one `discovered` item per game with the name,
+/// maker, version label and picture in `data`), and about the long read of the console's name cache (stage `remembered`).
+fn report_title_event(
+    progress: &dyn Progress,
+    archived: &std::cell::Cell<u64>,
+    event: titleinfo::TitleEvent<'_>,
+) {
+    let base = |stage: &str, message: &str| ProgressEvent {
+        operation: "installed_titles".into(),
+        stage: stage.into(),
+        message: message.into(),
+        ..Default::default()
+    };
+    match event {
+        titleinfo::TitleEvent::Title { index, total, info } => progress.report(&ProgressEvent {
+            done: Some(index as u64),
+            total: Some(total as u64),
+            discovered: vec![Discovery {
+                id: info.application_id.clone(),
+                label: if info.name.is_empty() {
+                    info.application_id.clone()
+                } else {
+                    info.name.clone()
+                },
+                kind: Some("game".to_string()),
+                result: None,
+                data: Some(serde_json::json!({
+                    "stage": "names",
+                    "name": (!info.name.is_empty()).then(|| info.name.clone()),
+                    "publisher": (!info.publisher.is_empty()).then(|| info.publisher.clone()),
+                    "display_version": (!info.display_version.is_empty()).then(|| info.display_version.clone()),
+                    "icon_path": info.icon.as_ref().and_then(|i| i.path.clone()),
+                })),
+            }],
+            ..base("metadata", "Reading names and icons")
+        }),
+        titleinfo::TitleEvent::RememberedNames { archived: count } => {
+            archived.set(count as u64);
+            progress.report(&ProgressEvent {
+                done: Some(0),
+                total: Some(count as u64),
+                ..base("remembered", "Reading remembered names")
+            });
+        }
+        titleinfo::TitleEvent::RememberedDone => progress.report(&ProgressEvent {
+            done: Some(archived.get()),
+            total: Some(archived.get()),
+            ..base("remembered", "Reading remembered names")
+        }),
+    }
 }
 
-/// Display data of every application, or of one (`only`: much faster).
+/// Display data of every application, or of one (`only`: much faster). With `events` the read reports each game as it is read.
 fn app_metadata_for(
     target: &Target,
     keys: &nand::Keys,
     only: Option<u64>,
+    events: Option<&dyn Progress>,
 ) -> (BTreeMap<String, AppMeta>, Option<String>) {
     let icons = titleinfo::IconCache::new(default_icon_dir());
     let _ = std::fs::create_dir_all(default_icon_dir());
+    let archived = std::cell::Cell::new(0u64);
+    let on_event = |event: titleinfo::TitleEvent<'_>| {
+        if let Some(progress) = events {
+            report_title_event(progress, &archived, event);
+        }
+    };
     let options = titleinfo::InstalledOptions {
         image: &target.image,
         base_offset: target.base_offset,
@@ -846,6 +904,9 @@ fn app_metadata_for(
         sd_root: target.sd_root.as_deref(),
         only,
         cache: Some(&icons),
+        on_event: events
+            .is_some()
+            .then_some(&on_event as &dyn Fn(titleinfo::TitleEvent<'_>)),
     };
     match titleinfo::installed_titles_info(&options) {
         Ok(list) => (
@@ -880,6 +941,57 @@ fn app_metadata_for(
     }
 }
 
+/// Stage one of the games read, as a partial result: every installed game the console lists, at once, with what the list itself
+/// says (where it is stored, the update version, how many extras), so a screen can draw its rows before any name is read. The
+/// `label` is the application id (a stand-in: the names come in stage two). Archived games are only counted.
+fn report_console_list(progress: &dyn Progress, inventory: &titles::Inventory) {
+    let mut counts = BTreeMap::from([
+        ("games".to_string(), 0u64),
+        ("archived".to_string(), 0u64),
+        ("updates".to_string(), 0u64),
+        ("extras".to_string(), 0u64),
+    ]);
+    let mut discovered = Vec::new();
+    for app in &inventory.apps {
+        if app.is_archived() {
+            *counts.entry("archived".to_string()).or_default() += 1;
+            continue;
+        }
+        *counts.entry("games".to_string()).or_default() += 1;
+        let updates = app.records.iter().filter(|r| r.kind == "patch");
+        let extras = app.records.iter().filter(|r| r.kind == "add-on").count();
+        *counts.entry("updates".to_string()).or_default() += updates.clone().count() as u64;
+        *counts.entry("extras".to_string()).or_default() += extras as u64;
+        let on_card = app.records.iter().any(|r| r.storage == "sd card");
+        let on_console = app.records.iter().any(|r| r.storage == "built-in user");
+        let storage = match (on_card, on_console) {
+            (true, true) => "both",
+            (true, false) => "card",
+            _ => "console",
+        };
+        discovered.push(Discovery {
+            id: app.application_id.clone(),
+            label: app.application_id.clone(),
+            kind: Some("game".to_string()),
+            result: None,
+            data: Some(serde_json::json!({
+                "stage": "list",
+                "storage": storage,
+                "update_version": updates.map(|r| r.version).max(),
+                "extras": extras,
+            })),
+        });
+    }
+    progress.report(&ProgressEvent {
+        operation: "installed_titles".into(),
+        stage: "read".into(),
+        message: "Reading the console's list".into(),
+        found: Some(counts),
+        discovered,
+        ..Default::default()
+    });
+}
+
 pub fn installed_titles(target: &Target, progress: &dyn Progress) -> ApiResult<InstalledView> {
     installed_titles_with(target, progress, true)
 }
@@ -905,7 +1017,7 @@ pub fn installed_titles_full(
         progress,
         "installed_titles",
         "read",
-        "reading the emuMMC system saves",
+        "Reading the console's list",
     )?;
     let keys = target.keys()?;
     let mut raw = titles::load_from_system(target.source()?, target.base_offset, &keys)?;
@@ -919,6 +1031,7 @@ pub fn installed_titles_full(
         }
     }
     let inventory = titles::inventory(&raw)?;
+    report_console_list(progress, &inventory);
     let firmware = nand::read_firmware(target.source()?, target.base_offset, &keys, "api")
         .ok()
         .and_then(|r| r.version)
@@ -928,9 +1041,9 @@ pub fn installed_titles_full(
             progress,
             "installed_titles",
             "metadata",
-            "reading names and icons",
+            "Reading names and icons",
         )?;
-        let (meta, note) = app_metadata(target, &keys);
+        let (meta, note) = app_metadata_for(target, &keys, None, Some(progress));
         notes.extend(note);
         meta
     } else {
@@ -964,6 +1077,7 @@ pub fn installed_titles_full(
                     label: name.clone(),
                     kind: Some("game".to_string()),
                     result: None,
+                    data: None,
                 });
             }
         }
@@ -1944,7 +2058,7 @@ fn uninstall_bulk_plan_inner(
                 .then(|| applications.iter().next())
                 .flatten()
                 .and_then(|a| u64::from_str_radix(a, 16).ok());
-            app_metadata_for(target, image.keys, only).0
+            app_metadata_for(target, image.keys, only, None).0
         }
     } else {
         BTreeMap::new()
@@ -3440,6 +3554,7 @@ pub fn library_scan(
                     label: d.label.clone(),
                     kind: Some(d.kind.to_string()),
                     result: None,
+                    data: None,
                 })
                 .collect(),
         });
@@ -4030,8 +4145,14 @@ fn care_progress(progress: &dyn Progress, operation: &str, stage: &str, message:
     });
 }
 
-/// Asks (or, without `refresh`, reads the cache for) the online facts.
-fn care_latest(refresh: bool, firmware_repo: Option<&str>) -> ApiResult<careonline::Latest> {
+/// Asks (or, without `refresh`, reads the cache for) the online facts, the catalogue and the latest release of the asked apps.
+/// `step` is told after every lookup.
+fn care_latest_with(
+    refresh: bool,
+    firmware_repo: Option<&str>,
+    wants: &careonline::Wants<'_>,
+    step: &mut dyn FnMut(&careonline::Step),
+) -> ApiResult<careonline::Latest> {
     let repo = firmware_repo
         .map(str::trim)
         .filter(|r| !r.is_empty())
@@ -4039,23 +4160,68 @@ fn care_latest(refresh: bool, firmware_repo: Option<&str>) -> ApiResult<careonli
     let path = care_cache_path();
     let now = chrono::Utc::now();
     Ok(if refresh {
-        let http = careonline::HttpSource::new().map_err(|message| {
+        // The catalogue is a list of a couple of megabytes: asked for compressed, with room for it to grow.
+        let http = careonline::HttpSource::for_large_list(12 * 1024 * 1024).map_err(|message| {
             ApiError::new(
                 ErrorCode::Io,
                 format!("the online check could not start: {message}"),
             )
             .safe("Nothing was changed; the card was only read.")
         })?;
-        careonline::collect(&http, careonline::Mode::Refresh, Some(&path), now, repo)
+        careonline::collect_with(
+            &http,
+            careonline::Mode::Refresh,
+            Some(&path),
+            now,
+            repo,
+            wants,
+            step,
+        )
     } else {
-        careonline::collect(
+        careonline::collect_with(
             &careonline::NoNetwork,
             careonline::Mode::CacheOnly,
             Some(&path),
             now,
             repo,
+            wants,
+            step,
         )
     })
+}
+
+/// The online facts for the system software only (no catalogue, no apps).
+fn care_latest(refresh: bool, firmware_repo: Option<&str>) -> ApiResult<careonline::Latest> {
+    care_latest_with(
+        refresh,
+        firmware_repo,
+        &careonline::Wants::default(),
+        &mut |_| {},
+    )
+}
+
+/// The starter apps (the owner's recommended list): the data folder's `sources.defaults.json`, else the compiled-in one.
+fn care_starters() -> Vec<catalog::Starter> {
+    let layout = userdata::Layout::current();
+    userdata::starter_sources(&layout.data_root, &layout.workspace_root)
+        .map(|(sources, _)| catalog::starters_from(&sources))
+        .unwrap_or_default()
+}
+
+/// The words a screen shows for one online lookup.
+fn lookup_label(what: &str) -> String {
+    match what {
+        "official" => "Newest system software".to_string(),
+        "catalogue" => "App catalogue".to_string(),
+        "atmosphere" => "Atmosphere".to_string(),
+        "hekate" => "Hekate".to_string(),
+        "firmware" => "System software sources".to_string(),
+        other => other
+            .strip_prefix("app:")
+            .and_then(|repo| repo.split('/').next_back())
+            .unwrap_or(other)
+            .to_string(),
+    }
 }
 
 /// The deeper read of one card: the system software of its emuMMC and of its firmware folder. Needs the console
@@ -4166,6 +4332,55 @@ pub fn care_status(
         })?],
         None => all.iter().collect(),
     };
+    let looked_at = chrono::Utc::now().to_rfc3339();
+    let starters = care_starters();
+    // Stage 1: read every card's own files (its apps): fast, no network.
+    let total_cards = selected.len() as u64;
+    let mut scans = Vec::new();
+    let mut contents = Vec::new();
+    let mut files_seen = 0u64;
+    for (index, card) in selected.iter().enumerate() {
+        if progress.is_cancelled() {
+            return Err(ApiError::new(ErrorCode::Cancelled, "the look was stopped")
+                .safe("Nothing was changed; the cards were only read."));
+        }
+        let name = care::card_label(card).unwrap_or_else(|| card.device.clone());
+        progress.report(&ProgressEvent {
+            operation: "care_status".to_string(),
+            stage: "cards".to_string(),
+            message: format!("Reading {name}"),
+            done: (total_cards > 1).then_some(index as u64),
+            total: (total_cards > 1).then_some(total_cards),
+            found: Some(BTreeMap::from([
+                ("cards".to_string(), index as u64),
+                ("apps".to_string(), files_seen),
+            ])),
+            ..Default::default()
+        });
+        let before = files_seen;
+        let mut last_report = std::time::Instant::now();
+        let scan = care::scan_card_apps(card, &mut |n| {
+            if last_report.elapsed() >= std::time::Duration::from_millis(150) {
+                last_report = std::time::Instant::now();
+                progress.report(&ProgressEvent {
+                    operation: "care_status".to_string(),
+                    stage: "cards".to_string(),
+                    message: format!("Reading the apps on {name}"),
+                    done: (total_cards > 1).then_some(index as u64),
+                    total: (total_cards > 1).then_some(total_cards),
+                    found: Some(BTreeMap::from([
+                        ("cards".to_string(), index as u64),
+                        ("apps".to_string(), before + n as u64),
+                    ])),
+                    ..Default::default()
+                });
+            }
+        });
+        files_seen += scan.files.len() as u64;
+        contents.push(care::card_contents(card));
+        scans.push(scan);
+    }
+    // Stage 2: the online facts (conditional, cached, polite), each lookup announced as it finishes.
     care_progress(
         progress,
         "care_status",
@@ -4176,10 +4391,50 @@ pub fn care_status(
             "Using the last answers from the online sources"
         },
     );
-    let latest = care_latest(request.refresh, request.firmware_repo.as_deref())?;
-    let looked_at = chrono::Utc::now().to_rfc3339();
+    let repos = |catalogue: Option<&catalog::Catalogue>| -> Vec<String> {
+        let entries = catalog::merge(&starters, catalogue);
+        let mut all: Vec<String> = Vec::new();
+        for (scan, contents) in scans.iter().zip(&contents) {
+            for repo in careapps::repos_to_check(&entries, scan, contents.as_ref()) {
+                if !all.contains(&repo) {
+                    all.push(repo);
+                }
+            }
+        }
+        all
+    };
+    let latest = care_latest_with(
+        request.refresh,
+        request.firmware_repo.as_deref(),
+        &careonline::Wants {
+            catalogue: true,
+            app_repos: Some(&repos),
+        },
+        &mut |step| {
+            progress.report(&ProgressEvent {
+                operation: "care_status".to_string(),
+                stage: "online".to_string(),
+                message: if request.refresh {
+                    "Checking for newer versions".to_string()
+                } else {
+                    "Using the last answers".to_string()
+                },
+                done: Some(step.done as u64),
+                total: Some(step.total as u64),
+                found: Some(BTreeMap::from([("checked".to_string(), step.done as u64)])),
+                discovered: vec![Discovery {
+                    id: step.what.clone(),
+                    label: lookup_label(&step.what),
+                    kind: Some("homebrew".to_string()),
+                    result: None,
+                    data: None,
+                }],
+            });
+        },
+    )?;
+    // Stage 3: put it together, card by card.
     let mut statuses = Vec::new();
-    for (index, card) in selected.iter().enumerate() {
+    for (index, (card, scan)) in selected.iter().zip(scans).enumerate() {
         if progress.is_cancelled() {
             return Err(ApiError::new(ErrorCode::Cancelled, "the look was stopped")
                 .safe("Nothing was changed; the cards were only read."));
@@ -4188,19 +4443,29 @@ pub fn care_status(
             operation: "care_status".to_string(),
             stage: "card".to_string(),
             message: format!(
-                "Reading {}",
+                "Comparing {}",
                 care::card_label(card).unwrap_or_else(|| card.device.clone())
             ),
-            done: Some(index as u64),
-            total: Some(selected.len() as u64),
-            ..Default::default()
+            done: (total_cards > 1).then_some(index as u64),
+            total: (total_cards > 1).then_some(total_cards),
+            found: None,
+            discovered: Vec::new(),
         });
         let deep = if request.deep {
             care_deep_read(card, request.keys.as_deref())
         } else {
             care::DeepRead::default()
         };
-        statuses.push(care::card_status(card, &looked_at, &latest, &deep));
+        statuses.push(care::card_status_with_apps(
+            card,
+            &looked_at,
+            &latest,
+            &deep,
+            &care::AppsRead {
+                starters: &starters,
+                nros: scan,
+            },
+        ));
     }
     Ok(care::CareStatusView {
         looked_at,
@@ -4219,6 +4484,318 @@ pub fn firmware_latest(request: &FirmwareLatestRequest) -> ApiResult<care::Firmw
         &latest,
         &chrono::Utc::now().to_rfc3339(),
     ))
+}
+
+// ---------------------------------------------------------------------------------------------
+// Icons and the app catalogue (read-only)
+
+/// What `icon_get` is asked.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct IconRequest {
+    /// `nro` (the picture inside an app file on a card) or `catalog` (the Homebrew App Store's picture for a package).
+    pub kind: String,
+    /// For `nro`: `card:LABEL`.
+    #[serde(default)]
+    pub card: Option<String>,
+    /// For `nro`: the file below the card root (`switch/Checkpoint/Checkpoint.nro`).
+    #[serde(default)]
+    pub path: Option<String>,
+    /// For `catalog`: the package name (`Checkpoint`).
+    #[serde(default)]
+    pub name: Option<String>,
+    /// For `catalog`: the picture may be downloaded when it is not cached yet (one small file from the store). Without it the
+    /// network is never used and an uncached picture is `not_downloaded`.
+    #[serde(default)]
+    pub network: bool,
+}
+
+/// One icon.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct IconView {
+    pub kind: String,
+    /// What the picture is cached under (the same for the same file, so a screen can keep it in memory).
+    pub key: Option<String>,
+    pub found: bool,
+    /// `data:image/png;base64,...` or `data:image/jpeg;base64,...`.
+    pub data_url: Option<String>,
+    /// `cache`, `card` or `catalog`.
+    pub source: &'static str,
+    /// Why there is no picture: `no_icon_in_file`, `not_downloaded`, `not_in_catalogue`, `unreadable`.
+    pub reason: Option<&'static str>,
+}
+
+fn image_mime(bytes: &[u8]) -> Option<(&'static str, &'static str)> {
+    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        Some(("image/png", "png"))
+    } else if bytes.starts_with(&[0xff, 0xd8, 0xff]) {
+        Some(("image/jpeg", "jpg"))
+    } else {
+        None
+    }
+}
+
+fn icon_cache_hit(dir: &Path, key: &str) -> Option<String> {
+    ["png", "jpg"].iter().find_map(|ext| {
+        let bytes = std::fs::read(dir.join(format!("{key}.{ext}"))).ok()?;
+        let (mime, _) = image_mime(&bytes)?;
+        Some(format!("data:{mime};base64,{}", base64_encode(&bytes)))
+    })
+}
+
+fn icon_view(
+    kind: &str,
+    key: Option<String>,
+    data_url: Option<String>,
+    source: &'static str,
+    reason: Option<&'static str>,
+) -> IconView {
+    IconView {
+        kind: kind.to_string(),
+        key,
+        found: data_url.is_some(),
+        data_url,
+        source,
+        reason,
+    }
+}
+
+/// One icon, as a data URL: the picture inside an app's own file on a card (read-only, cached by the file's identity: path, size
+/// and date), or the catalogue's picture for a package (cached; downloaded only when `network` is set). One cache, under the icon
+/// folder (`apps/` and `catalog/`). Nothing is written to a card.
+pub fn icon_get(request: &IconRequest, main_label: &str) -> ApiResult<IconView> {
+    let base = default_icon_dir();
+    match request.kind.as_str() {
+        "nro" => {
+            let label = request
+                .card
+                .as_deref()
+                .map(str::trim)
+                .map(|c| cards::card_ref(c).unwrap_or(c))
+                .filter(|c| !c.is_empty())
+                .ok_or_else(|| ApiError::invalid("an app icon needs the card (card:LABEL)"))?;
+            let path = request
+                .path
+                .as_deref()
+                .map(str::trim)
+                .filter(|p| super::cardrecord::is_card_relative(p))
+                .ok_or_else(|| {
+                    ApiError::invalid("the app file must be a path below the card root")
+                })?;
+            let extension = Path::new(path)
+                .extension()
+                .and_then(|e| e.to_str())
+                .unwrap_or_default()
+                .to_ascii_lowercase();
+            if extension != "nro" && extension != "ovl" {
+                return Err(ApiError::invalid(
+                    "only .nro and .ovl files have an icon inside",
+                ));
+            }
+            let all = list_cards(main_label)?;
+            let card = care::find_card(&all, label).map_err(|e| match e {
+                care::CareError::NoSuchCard(l) => ApiError::new(
+                    ErrorCode::NotFound,
+                    format!("No attached card is named \"{l}\"."),
+                )
+                .safe("Nothing was read or changed."),
+                care::CareError::AmbiguousCard(l) => {
+                    ApiError::refused(format!("More than one attached card is named \"{l}\"."))
+                        .safe("Nothing was read or changed.")
+                }
+            })?;
+            let mount = care::card_mount(card).ok_or_else(|| {
+                ApiError::new(ErrorCode::NotFound, "the card is not open on this computer")
+                    .safe("Nothing was read or changed.")
+            })?;
+            let file = mount.join(path);
+            let meta = std::fs::metadata(&file).map_err(|_| {
+                ApiError::new(ErrorCode::NotFound, format!("{path} is not on the card"))
+                    .safe("Nothing was read or changed.")
+            })?;
+            let modified = meta
+                .modified()
+                .ok()
+                .and_then(|m| m.duration_since(std::time::UNIX_EPOCH).ok())
+                .map_or(0, |d| d.as_secs());
+            let digest =
+                Sha256::digest(format!("nro|{label}|{path}|{}|{modified}", meta.len()).as_bytes());
+            let key = format!("nro-{}", &hex::encode(digest)[..24]);
+            let dir = base.join("apps");
+            if let Some(url) = icon_cache_hit(&dir, &key) {
+                return Ok(icon_view("nro", Some(key), Some(url), "cache", None));
+            }
+            let Some(bytes) = super::nro_scanner::read_nro(&file, true)
+                .ok()
+                .and_then(|i| i.icon)
+            else {
+                return Ok(icon_view(
+                    "nro",
+                    Some(key),
+                    None,
+                    "card",
+                    Some("no_icon_in_file"),
+                ));
+            };
+            let Some((mime, ext)) = image_mime(&bytes) else {
+                return Ok(icon_view(
+                    "nro",
+                    Some(key),
+                    None,
+                    "card",
+                    Some("unreadable"),
+                ));
+            };
+            let _ = std::fs::create_dir_all(&dir);
+            let _ = super::utils::atomic_write(&dir.join(format!("{key}.{ext}")), &bytes);
+            Ok(icon_view(
+                "nro",
+                Some(key),
+                Some(format!("data:{mime};base64,{}", base64_encode(&bytes))),
+                "card",
+                None,
+            ))
+        }
+        "catalog" => {
+            let name = request.name.as_deref().map(str::trim).unwrap_or_default();
+            let url = catalog::icon_url(name)
+                .ok_or_else(|| ApiError::invalid("that is not a package name"))?;
+            let key = format!("catalog-{}", name.to_ascii_lowercase());
+            let dir = base.join("catalog");
+            if let Some(found) = icon_cache_hit(&dir, &key) {
+                return Ok(icon_view("catalog", Some(key), Some(found), "cache", None));
+            }
+            if !request.network {
+                return Ok(icon_view(
+                    "catalog",
+                    Some(key),
+                    None,
+                    "catalog",
+                    Some("not_downloaded"),
+                ));
+            }
+            let target = dir.join(format!("{key}.png"));
+            match careonline::fetch_binary(&url, &target, 1024 * 1024) {
+                Ok(()) => match std::fs::read(&target)
+                    .ok()
+                    .and_then(|b| image_mime(&b).map(|(mime, _)| (mime, b)))
+                {
+                    Some((mime, bytes)) => Ok(icon_view(
+                        "catalog",
+                        Some(key),
+                        Some(format!("data:{mime};base64,{}", base64_encode(&bytes))),
+                        "catalog",
+                        None,
+                    )),
+                    None => {
+                        let _ = std::fs::remove_file(&target);
+                        Ok(icon_view(
+                            "catalog",
+                            Some(key),
+                            None,
+                            "catalog",
+                            Some("unreadable"),
+                        ))
+                    }
+                },
+                Err(_) => Ok(icon_view(
+                    "catalog",
+                    Some(key),
+                    None,
+                    "catalog",
+                    Some("not_in_catalogue"),
+                )),
+            }
+        }
+        other => Err(ApiError::invalid(format!(
+            "icon kind \"{other}\" is not one of nro, catalog"
+        ))),
+    }
+}
+
+/// What `catalog_list` is asked.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct CatalogListRequest {
+    #[serde(default)]
+    pub query: Option<String>,
+    #[serde(default)]
+    pub category: Option<String>,
+    /// Only the reviewed starter list.
+    #[serde(default)]
+    pub recommended_only: bool,
+    #[serde(default)]
+    pub offset: usize,
+    /// At most 200 (100 when left out).
+    #[serde(default)]
+    pub limit: Option<usize>,
+    /// Look again: ask the store (one conditional request, at most every two minutes). Without it the network is never used and the
+    /// last copy is shown with its age.
+    #[serde(default)]
+    pub refresh: bool,
+}
+
+/// The result of `catalog_list`.
+#[derive(Debug, Clone, Serialize)]
+pub struct CatalogListView {
+    pub looked_at: String,
+    pub online: careonline::OnlineState,
+    /// `appstore` or `mirror` (which address answered), None when no catalogue is known.
+    pub source: Option<&'static str>,
+    /// The catalogue was read (now, or from the last good copy).
+    pub available: bool,
+    /// Every app known: the starter list and the catalogue, merged.
+    pub total: usize,
+    pub matched: usize,
+    pub offset: usize,
+    pub items: Vec<catalog::CatalogRow>,
+    /// Counts per category of the search (before the category filter).
+    pub categories: Vec<catalog::CategoryCount>,
+}
+
+/// The app catalogue, read-only: the Homebrew App Store's public list merged with the starter list into one list (one row per
+/// app, with its origins), searched, filtered and paged here. The network is used only with `refresh`.
+pub fn catalog_list(request: &CatalogListRequest) -> ApiResult<CatalogListView> {
+    let path = care_cache_path();
+    let now = chrono::Utc::now();
+    let fetched = if request.refresh {
+        let http = careonline::HttpSource::for_large_list(12 * 1024 * 1024).map_err(|message| {
+            ApiError::new(
+                ErrorCode::Io,
+                format!("the online check could not start: {message}"),
+            )
+            .safe("Nothing was changed.")
+        })?;
+        careonline::fetch_catalogue(&http, careonline::Mode::Refresh, Some(&path), now)
+    } else {
+        careonline::fetch_catalogue(
+            &careonline::NoNetwork,
+            careonline::Mode::CacheOnly,
+            Some(&path),
+            now,
+        )
+    };
+    let starters = care_starters();
+    let entries = catalog::merged_all(&starters, fetched.catalogue.as_ref());
+    let page = catalog::list_rows(
+        &entries,
+        &catalog::ListQuery {
+            query: request.query.clone(),
+            category: request.category.clone(),
+            recommended_only: request.recommended_only,
+            offset: request.offset,
+            limit: request.limit.unwrap_or(0),
+        },
+    );
+    Ok(CatalogListView {
+        looked_at: now.to_rfc3339(),
+        online: fetched.online,
+        source: fetched.from,
+        available: fetched.catalogue.is_some(),
+        total: page.total,
+        matched: page.matched,
+        offset: request.offset,
+        items: page.rows,
+        categories: page.categories,
+    })
 }
 
 /// Read-only health check of an emuMMC and its memory card: what is wrong, what is safe, what to do.

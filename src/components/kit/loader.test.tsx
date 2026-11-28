@@ -14,6 +14,7 @@ import { ProgressPanel } from "../ui";
 import { JobProgress as JobProgressView } from "./JobProgress";
 import { LiveLoader } from "./LiveLoader";
 import { LoadingPanel } from "./LoadingPanel";
+import { LoadingStrip } from "./LoadingStrip";
 import { InlineLoader, SkeletonRows } from "./Skeletons";
 import {
   CARD_PIPS,
@@ -28,7 +29,9 @@ import {
   fractionOf,
   libraryTiles,
   mergeProgress,
+  packageTiles,
   percentOf,
+  shelfBooks,
   snapshotOf,
   stageItems,
   updateCells,
@@ -242,8 +245,10 @@ describe("LiveLoader", () => {
 
   it("pauses while the window is hidden", () => {
     const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
-    const { container } = render(<LiveLoader scene="card" title="T" snapshot={EMPTY_SNAPSHOT} />);
+    const { container } = render(<LiveLoader scene="card" title="T" snapshot={mergeProgress(EMPTY_SNAPSHOT, ev({ found: { homebrew: 2 } }))} />);
     expect(container.querySelector(".live-loader")?.getAttribute("data-paused")).toBe("true");
+    const strip = render(<LoadingStrip title="T" snapshot={EMPTY_SNAPSHOT} />);
+    expect(strip.container.querySelector(".loading-strip")?.getAttribute("data-paused")).toBe("true");
     hidden.mockRestore();
   });
 
@@ -338,10 +343,12 @@ describe("LoadingPanel", () => {
     render(wrap(api, <LoadingPanel scene="card" topic="health" />));
     act(() => emit({ stage: "games:list", message: "Not mine", done: 1, total: 2 }));
     expect(screen.queryByText("Not mine")).toBeNull();
-    act(() => emit({ stage: "health:read", message: "Reading apps", done: 10, total: 32, found: { homebrew: 10 }, discovered: [{ id: "a", label: "Tinfoil" }] }));
+    act(() => emit({ stage: "health:read", message: "Reading apps", done: 10, total: 32, found: { games: 3 }, discovered: [{ id: "a", label: "Tinfoil" }] }));
     expect(screen.getByText("Reading apps")).toBeTruthy();
     expect(screen.getByText(t("loader.countOf", { done: 10, total: 32 }))).toBeTruthy();
-    expect(screen.getByText("Tinfoil")).toBeTruthy();
+    // The slim strip says the real count in words; it draws no picture block and no chip per title.
+    expect(screen.getByText(t("loader.count.games", { count: 3 }))).toBeTruthy();
+    expect(document.querySelector(".live-loader")).toBeNull();
   });
 
   it("stays alive and honest when the engine says nothing", () => {
@@ -370,5 +377,103 @@ describe("the older tool screens", () => {
     expect(screen.getByText(t("progress.panel.install"))).toBeTruthy();
     expect(screen.getAllByText(t("progress.panel.preparing")).length).toBeGreaterThan(0);
     expect(document.querySelector(".live-loader")?.getAttribute("data-scene")).toBe("bar");
+  });
+});
+
+
+describe("the slim loading strip", () => {
+  const ev2 = (p: Partial<JobProgress>): JobProgress => ({ stage: "read", message: "Reading the console's list", ...p });
+
+  it("shows the stage in words and no counter, chip or zero until the engine has a real number", () => {
+    const { container } = render(<LoadingStrip title="Reading your games" snapshot={snapshotOf(ev2({ found: { games: 0, updates: 0, extras: 0 } }))} />);
+    expect(screen.getByText("Reading your games")).toBeTruthy();
+    expect(screen.getAllByText("Reading the console's list").length).toBeGreaterThan(0);
+    expect(container.querySelector(".ls-chips")).toBeNull();
+    expect(container.querySelector(".ls-count")).toBeNull();
+    expect(container.textContent).not.toMatch(/\b0\b/);
+  });
+
+  it("says n of m and each real count once it exists, and keeps the picture block out", () => {
+    const { container } = render(<LoadingStrip title="Reading your games" snapshot={snapshotOf(ev2({ done: 3, total: 6, found: { games: 6, updates: 2, extras: 0, archived: 45 } }))} />);
+    expect(screen.getByText(t("loader.countOf", { done: 3, total: 6 }))).toBeTruthy();
+    expect(screen.getByText(t("loader.count.games", { count: 6 }))).toBeTruthy();
+    expect(screen.getByText(t("loader.count.updates", { count: 2 }))).toBeTruthy();
+    expect(screen.getByText(t("loader.count.archived", { count: 45 }))).toBeTruthy();
+    expect(screen.queryByText(t("loader.count.extras", { count: 0 }))).toBeNull();
+    expect(container.querySelector(".ll-scene")).toBeNull();
+    expect(screen.getByRole("progressbar").getAttribute("aria-valuenow")).toBe("50");
+  });
+
+  it("ends in a finished sentence that goes away on its own", () => {
+    vi.useFakeTimers();
+    const gone = vi.fn();
+    render(<LoadingStrip title="x" snapshot={EMPTY_SNAPSHOT} finished="Done: 6 games" onGone={gone} lingerMs={1000} />);
+    expect(screen.getAllByText("Done: 6 games").length).toBeGreaterThan(0);
+    expect(screen.queryByRole("progressbar")).toBeNull();
+    act(() => void vi.advanceTimersByTime(1100));
+    expect(gone).toHaveBeenCalledTimes(1);
+    vi.useRealTimers();
+  });
+
+  it("says it is still working after a long wait, and a scene without real numbers is this strip", () => {
+    vi.useFakeTimers();
+    render(<LiveLoader scene="library" title="Looking through your games" snapshot={EMPTY_SNAPSHOT} />);
+    expect(document.querySelector(".live-loader")).toBeNull();
+    expect(document.querySelector(".loading-strip")).not.toBeNull();
+    act(() => void vi.advanceTimersByTime(9000));
+    expect(screen.getByText(t("loader.stillWorking"))).toBeTruthy();
+    vi.useRealTimers();
+  });
+});
+
+
+describe("the shelf and the named package tiles", () => {
+  const titles = (n: number, kind = "game") => Array.from({ length: n }, (_, i) => ({ id: `t${i}`, label: `Title ${i}`, kind }));
+
+  it("puts each title found on the shelf once, keeps only the newest, and is empty until the first one", () => {
+    expect(shelfBooks(EMPTY_SNAPSHOT)).toEqual([]);
+    const books = shelfBooks(mergeProgress(EMPTY_SNAPSHOT, ev({ found: { games: 40 }, discovered: titles(40) })));
+    expect(books).toHaveLength(14);
+    expect(books[books.length - 1].id).toBe("t39");
+    expect(new Set(books.map((b) => b.id)).size).toBe(14);
+    expect(shelfBooks(mergeProgress(EMPTY_SNAPSHOT, ev({ discovered: [{ id: "u", label: "A", kind: "update" }, { id: "e", label: "B", kind: "extra" }] }))).map((b) => b.kind)).toEqual(["update", "extra"]);
+    // A cover the engine sent is used; without one the book is a neutral spine with no initials.
+    const cover = shelfBooks(mergeProgress(EMPTY_SNAPSHOT, ev({ discovered: [{ id: "c", label: "Cover", kind: "game", data: { cover: "data:image/png;base64,AA" } }] })));
+    expect(cover[0].cover).toBe("data:image/png;base64,AA");
+  });
+
+  it("draws the library scene as books on a plank (no empty outlines, no zeros) and stays small however many are found", () => {
+    const small = render(<LiveLoader scene="library" title="T" snapshot={mergeProgress(EMPTY_SNAPSHOT, ev({ found: { games: 3 }, discovered: titles(3) }))} />);
+    expect(small.container.querySelectorAll(".ll-book")).toHaveLength(3);
+    expect(small.container.querySelector(".ll-plank")).not.toBeNull();
+    expect(small.container.querySelector(".ll-book-band")).not.toBeNull();
+    expect(small.container.textContent).not.toMatch(/\b0\b/);
+    small.unmount();
+    const big = render(<LiveLoader scene="library" title="T" snapshot={mergeProgress(EMPTY_SNAPSHOT, ev({ found: { games: 800 }, discovered: titles(800) }))} />);
+    expect(big.container.querySelectorAll(".ll-book")).toHaveLength(14);
+  });
+
+  it("names each package that has an answer, in the order the answers came, and settles it as a tick, an arrow or a dash", () => {
+    const snapshot = mergeProgress(EMPTY_SNAPSHOT, ev({ done: 3, total: 12, found: { upToDate: 1, updates: 1, missing: 1 }, discovered: [{ id: "a", label: "Hekate", result: "current" }, { id: "b", label: "JKSV", result: "update" }, { id: "c", label: "DBI", result: "missing" }] }));
+    expect(packageTiles(snapshot).map((p) => [p.label, p.state])).toEqual([["Hekate", "current"], ["JKSV", "update"], ["DBI", "missing"]]);
+    const { container } = render(<LiveLoader scene="updates" title="T" snapshot={snapshot} />);
+    expect([...container.querySelectorAll(".ll-pack")].map((el) => el.getAttribute("data-state"))).toEqual(["current", "update", "missing"]);
+    expect(screen.getByText("JKSV")).toBeTruthy();
+    expect(packageTiles(mergeProgress(EMPTY_SNAPSHOT, ev({ discovered: titles(30) })))).toEqual([]);
+  });
+
+  it("ends calmly: a finished loader is a check and the result, an error says nothing changed, a stopped one says it is safe; none of them move", () => {
+    const snapshot = mergeProgress(EMPTY_SNAPSHOT, ev({ done: 4, total: 8, found: { games: 3 }, discovered: titles(3) }));
+    for (const state of ["done", "error", "cancelled"] as const) {
+      const view = render(<LiveLoader scene="library" title="T" snapshot={snapshot} state={state} />);
+      const root = view.container.querySelector(".live-loader") as HTMLElement;
+      expect(root.getAttribute("aria-busy")).toBe("false");
+      expect(root.getAttribute("data-motion")).toBe("still");
+      expect(screen.getAllByText(t(`loader.state.${state}` as Parameters<typeof t>[0])).length).toBeGreaterThan(0);
+      expect(root.querySelector(".ll-state-badge")?.getAttribute("data-state")).toBe(state);
+      view.unmount();
+    }
+    render(<LiveLoader scene="bar" title="T" snapshot={snapshot} state="done" stateText="Saved 3 games" />);
+    expect(screen.getAllByText("Saved 3 games").length).toBeGreaterThan(0);
   });
 });

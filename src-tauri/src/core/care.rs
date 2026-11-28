@@ -9,9 +9,11 @@
 use super::cardfacts::{self, CardFacts, Classification, ClassifyInput, ContentsFacts};
 use super::cardrecord::{self, LibgetRead, RecordRead};
 use super::cards::{Card, CardPartition};
+use super::careapps::{self, AppsInput, AppsStatus, CatalogueInfo, NroScan};
 use super::careonline::{
     AtmosphereLatest, FirmwareSourceView, HekateLatest, Latest, OfficialFirmware, OnlineState,
 };
+use super::catalog::{self, Starter};
 use super::fwverdict::{self, FolderFacts, Hos, Limit, Verdict, VerdictInput};
 use super::guard;
 use serde::Serialize;
@@ -66,6 +68,18 @@ pub fn card_label(card: &Card) -> Option<String> {
     data_partition(card)
         .and_then(|p| p.label.clone())
         .filter(|l| !l.trim().is_empty())
+}
+
+/// The folder the card's file system is open at (None when it is not mounted).
+pub fn card_mount(card: &Card) -> Option<PathBuf> {
+    mount_of(card)
+}
+
+/// The themes and background modules of a card that can be read (None otherwise).
+pub fn card_contents(card: &Card) -> Option<ContentsFacts> {
+    mount_of(card)
+        .filter(|m| std::fs::read_dir(m).is_ok())
+        .map(|m| cardfacts::read_contents(&m))
 }
 
 fn mount_of(card: &Card) -> Option<PathBuf> {
@@ -277,6 +291,10 @@ pub struct StatusSummary {
     pub unknown: usize,
     pub attention: usize,
     pub problems: usize,
+    /// Apps on the card with a newer version proven (see `apps.items`).
+    pub apps_behind: usize,
+    /// Apps of the starter list that are not on the card.
+    pub apps_not_installed: usize,
     /// `make_current` (things are behind or missing), `set_up` (a blank card), `needs_format`, `nothing` (all current) or `look_only` (not a Switch card).
     pub plan_hint: &'static str,
 }
@@ -291,6 +309,8 @@ pub struct CardStatus {
     pub contents: Option<ContentsFacts>,
     pub record: RecordRead,
     pub libget: LibgetRead,
+    /// The apps: every starter app and every app file found on the card, each installed / not installed / out of date.
+    pub apps: AppsStatus,
     pub issues: Vec<Issue>,
     pub summary: StatusSummary,
 }
@@ -746,14 +766,14 @@ fn issues_for(
     issues
 }
 
-fn summarise(card: &CareCard, issues: &[Issue]) -> StatusSummary {
+fn summarise(card: &CareCard, issues: &[Issue], apps: &AppsStatus) -> StatusSummary {
     let count = |category: &str| issues.iter().filter(|i| i.category == category).count();
     let out_of_date = count("out_of_date");
     let missing = count("missing");
     let plan_hint = match card.kind {
         "blank" => "set_up",
         "needs_format" => "needs_format",
-        "switch_card" if out_of_date + missing > 0 => "make_current",
+        "switch_card" if out_of_date + missing + apps.counts.behind > 0 => "make_current",
         "switch_card" => "nothing",
         _ => "look_only",
     };
@@ -763,12 +783,49 @@ fn summarise(card: &CareCard, issues: &[Issue]) -> StatusSummary {
         unknown: count("unknown"),
         attention: count("attention"),
         problems: issues.iter().filter(|i| i.severity == "problem").count(),
+        apps_behind: apps.counts.behind,
+        apps_not_installed: apps.counts.not_installed,
         plan_hint,
+    }
+}
+
+/// What the apps of a card are built from besides the online facts: the starter list and the app files found on the card.
+pub struct AppsRead<'a> {
+    pub starters: &'a [Starter],
+    pub nros: NroScan,
+}
+
+impl AppsRead<'static> {
+    /// No starter list and no app files: the apps group is empty.
+    pub fn none() -> Self {
+        AppsRead {
+            starters: &[],
+            nros: NroScan::default(),
+        }
+    }
+}
+
+/// Looks at the app files of a card (read-only; `on_file` is told after each). Empty for a card that is not mounted and readable.
+pub fn scan_card_apps(card: &Card, on_file: &mut dyn FnMut(usize)) -> NroScan {
+    match mount_of(card).filter(|m| std::fs::read_dir(m).is_ok()) {
+        Some(root) => careapps::scan_nros(&root, on_file),
+        None => NroScan::default(),
     }
 }
 
 /// The status of one card against the online facts. `deep` is the (optional) deeper read of the emuMMC and the firmware folder.
 pub fn card_status(card: &Card, looked_at: &str, latest: &Latest, deep: &DeepRead) -> CardStatus {
+    card_status_with_apps(card, looked_at, latest, deep, &AppsRead::none())
+}
+
+/// Like [`card_status`], with the apps group built from `apps_read`.
+pub fn card_status_with_apps(
+    card: &Card,
+    looked_at: &str,
+    latest: &Latest,
+    deep: &DeepRead,
+    apps_read: &AppsRead<'_>,
+) -> CardStatus {
     let care = care_card(card, looked_at);
     let mount = care
         .mount
@@ -843,7 +900,22 @@ pub fn card_status(card: &Card, looked_at: &str, latest: &Latest, deep: &DeepRea
         verdict,
     };
     let issues = issues_for(&care, &start_up, &firmware, contents.as_ref(), &record);
-    let summary = summarise(&care, &issues);
+    let apps = match (care.kind, mount) {
+        ("switch_card" | "blank", Some(_)) => {
+            let entries = catalog::merge(apps_read.starters, latest.catalogue.as_ref());
+            careapps::apps_status(&AppsInput {
+                entries: &entries,
+                nros: &apps_read.nros,
+                contents: contents.as_ref(),
+                record: &record,
+                libget: &libget,
+                latest,
+                blank: care.kind == "blank",
+            })
+        }
+        _ => AppsStatus::not_read(CatalogueInfo::of(latest)),
+    };
+    let summary = summarise(&care, &issues, &apps);
     CardStatus {
         card: care,
         start_up,
@@ -851,6 +923,7 @@ pub fn card_status(card: &Card, looked_at: &str, latest: &Latest, deep: &DeepRea
         contents,
         record,
         libget,
+        apps,
         issues,
         summary,
     }
@@ -1067,7 +1140,12 @@ mod tests {
                 failed: 0,
                 notes: Vec::new(),
                 message: "Checked online just now.".into(),
+                limited_until: None,
+                limited_host: None,
             },
+            catalogue: None,
+            catalogue_from: None,
+            app_releases: Default::default(),
         }
     }
 

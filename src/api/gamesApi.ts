@@ -45,6 +45,7 @@ import type {
   Unsubscribe,
   StorageKind,
 } from "./types";
+import type { CareCardsView, CareStatusRequest, CareStatusView, IconRequest, IconView } from "./careTypes";
 import { createMockApi } from "./mockApi";
 import { createRealApi } from "./realApi";
 
@@ -74,7 +75,12 @@ export interface AddSelection {
 export interface GamesApi {
   /** Connected cards. The main card is listed but never writable. */
   listCards(): Promise<CardInfo[]>;
-  listGames(cardId: string): Promise<Game[]>;
+  /**
+   * Everything on the card. With `onProgress` the read reports itself in stages as it goes (stage `read`: the console's list, every game at once
+   * with where it is stored; `metadata`: one event per game with its name, maker, version label and picture; `remembered`: the long read of
+   * the console's name cache for archived games), so a screen can draw rows before the final list arrives (`src/api/gameStream.ts`).
+   */
+  listGames(cardId: string, onProgress?: ProgressListener): Promise<Game[]>;
   getGame(cardId: string, gameId: string): Promise<GameDetail>;
   /**
    * Where the names of extra content come from right now: the "Look up game and extra names online" setting and the state of the cached
@@ -147,6 +153,17 @@ export interface GamesApi {
   /** What installing a firmware folder would do (read-only; writing it to a card is not offered). */
   planFirmware(cardId: string, folder: string, hardware: "mariko" | "erista"): Promise<FirmwarePlanSummary>;
 
+  /** Every attached card, classified by what is ON it (Switch card, empty card, card to format, ...). Read-only and quick. */
+  careCards(): Promise<CareCardsView>;
+  /**
+   * What is on one card and what is out of date: the start-up files, the system software verdict, every app (installed, not installed, out
+   * of date) and plain findings. Read-only. Streams progress (`cards`, `online` and `card` stages with counts and what was checked). The
+   * network is used only with `refresh` ("Look again"); `deep` also reads the console software inside the card's emuMMC (needs the keys).
+   */
+  careStatus(request: CareStatusRequest, onProgress?: ProgressListener): Promise<CareStatusView>;
+  /** One app icon: the picture inside the app's own file on a card, or the catalogue's picture. `found: false` is normal (a letter is shown). */
+  iconGet(request: IconRequest): Promise<IconView>;
+
   /** The waiting list (work queued from the command line or elsewhere). */
   listQueue(): Promise<QueueEntry[]>;
   /** Runs the whole list and applies it; running again after a stop retries only what is left. */
@@ -188,7 +205,9 @@ export function createDefaultApi(): GamesApi {
   // In the browser preview the mock paces its scans so the loading scenes can be seen (tests build their own, unpaced mock).
   const search = typeof window === "undefined" ? "" : (window.location?.search ?? "");
   // `?mock=1&library=empty` starts the preview with no game folders at all (the centred "Add a folder" state); `&library=scanned` starts with the library already looked through.
-  return shouldUseMock() ? createMockApi({ paced: true, libraryEmpty: /[?&]library=empty\b/.test(search), libraryScanned: /[?&]library=scanned\b/.test(search) ? true : undefined }) : createRealApi();
+  const care = /[?&]care=current\b/.test(search) ? "current" : "updates";
+  const online = /[?&]online=limited\b/.test(search) ? "limited" : /[?&]online=offline\b/.test(search) ? "offline" : "ok";
+  return shouldUseMock() ? createMockApi({ paced: true, libraryEmpty: /[?&]library=empty\b/.test(search), libraryScanned: /[?&]library=scanned\b/.test(search) ? true : undefined, careScenario: care, careOnline: online }) : createRealApi();
 }
 
 export function GamesApiProvider({ api, children }: { api?: GamesApi; children: ReactNode }) {

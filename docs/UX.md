@@ -9,7 +9,8 @@
 ```
 Sidebar (top to bottom)                      What the person wants
   Card selector (one compact dropdown)       "Which card am I looking at?"  (space left, health in words, Look only)
-  My Games              (default)            "What is on my card?"
+  My SD                 (default)            "Is my card up to date? What is on it?" (looks only for now; docs/DESIGN_SD_CARE.md 24)
+  My Games                                   "What games are on my card?"
   Game library                               "What do my game folders hold?" (needs no card; reads, never writes)
   Add games                                  "Put games on my card"
   Update my games      (count)               "Make everything current"
@@ -19,9 +20,9 @@ Sidebar (top to bottom)                      What the person wants
   Clone to a new SD                          "Copy my card to a new one" (plan only for now)
   Waiting list                               "Run the jobs I lined up"
   ---
-  System software       (existing Firmware)  "Update the console's system"
-  Homebrew and tools    (collapsible group)  existing Dashboard, Updates, Sources, Config, Apps, App Store,
-                                              SSH, Utilities, Logs: unchanged, still reachable
+  Advanced              (collapsible group)  the older tool screens, unchanged and still reachable until My SD replaces
+                                              them (DESIGN_SD_CARE 16): Dashboard, Updates, Apps, App Store,
+                                              System software, Sources, Config, SSH, Utilities, Logs
   ---  (pinned to the bottom)
   Settings                                   appearance (light / dark / match my computer), the app's own updates, folders
   Help                                       how it works, and the support link
@@ -482,6 +483,20 @@ Checked on the screens in mock mode (`npm run dev`, `?mock=1`; the older tool sc
 
 ### 8.8 Loading and progress (the loading system)
 
+> **Update (2026-11-28, owner feedback on the real app): loading accompanies the task.** Results arrive as they are known, and a picture is used only where it carries
+> information. (1) **One calm strip.** A screen that reads for the selected card shows one slim `LoadingStrip` (`kit/LoadingStrip.tsx`) above rows shaped like the real ones: the stage in
+> words ("Reading the console's list", "Reading names and icons", "Reading remembered names"), "n of m" when the engine knows them, the counts it has really found, a quiet "Still working..."
+> after eight seconds, and a finished sentence ("Done: 6 games on the card.") that goes away after a moment. `LoadingPanel` is now this strip plus skeleton rows (no 420 px picture block pushing content down).
+> (2) **No zeros, no empty tiles.** A counter or chip appears with its first real number; a scene that draws counts (card, library, updates) waits for the engine's first number and until
+> then the same strip says what is happening in words (`LiveLoader` falls back to it). (3) **Staged results.** `installed_titles` (My Games) reports in real stages: `read` (the console's list:
+> every installed game at once with where it is stored, so rows are drawn immediately with a stand-in name such as "Game 1000" and a neutral cover, never "Unnamed"), `metadata` (one event per game
+> with its name, maker, version label and picture, with `done` and `total`: the row settles), `remembered` (only when archived games exist: the long read of the console's name cache, with its own words).
+> Rows keep the console's order while they arrive (nothing jumps), cells not read yet show the real-row skeleton bars, a row that was shown never goes back to a placeholder, the engine's final list
+> replaces the rows, and the header counts follow the engine's own counts. (4) **Scenes only where they carry information:** the card scene (unchanged, the reference), the library scan, a staged job.
+> The library scan is now a **shelf** (each title found stands on it as a book, with its own cover when the engine sends one, a mark for an update or extra); the update check is **named package tiles**
+> (each package says who it is and how it came out); every scene has calm, still endings: finished (a check and the result, a full green bar), went wrong (says nothing was changed) and stopped (says
+> it is safe) - see the gallery's "How each one ends". The sections below describe the earlier scenes; where they disagree, this update wins.
+
 **Rule:** a wait is never a grey block. It is a picture that reacts to what is really known, always with words and numbers beside it. One kit does it all (`src/components/kit`:
 `LiveLoader`, `LoadingPanel`, `InlineLoader`, `SkeletonRows`, `JobProgress`; the state is `loaderModel.ts`; the pictures are `LoaderScenes.tsx`). Look at all of it, with made-up progress, in the
 gallery: `npm run dev`, then `?mock=1&gallery=1` (a Reduced motion switch, known or unknown totals, light and dark).
@@ -494,7 +509,7 @@ the loader of that topic, a stage without a colon reaches every loader. The mock
 | Where | Scene | What it shows |
 | --- | --- | --- |
 | Card health, Make room, plan reads, Clone plan, Setup | **Card** | A stylised SD card with 48 segments that fill with a colour per category as things are found (apps, games, saved progress, emuMMC, everything else), a beam scanning down it, a counter ("21 of 28" or "47 found" or "812 files read"), a legend with every count and the newest finds as chips |
-| My Games, Game library and Add games (looking), Add games rows | **Library** | Cover tiles that arrive and settle into a grid as titles are found, and three counters (games, updates, extra content); the engine now sends the real `found` counts and the games by name for the library scan, the card read of My Games and the update comparison |
+| Game library and Add games (looking at folders), Add games rows | **Library** (shelf) | Books on a shelf that arrive and settle as titles are found (covers when sent), and three counters (games, updates, extra content); the engine now sends the real `found` counts and the games by name for the library scan, the card read of My Games and the update comparison |
 | Update my games, the older Updates and Catalog source check | **Updates** | A grid of package tiles, each a quiet dot until its answer arrives, then a tick (up to date), an arrow (update available) or a dash (not installed); counts under it. With only a count from the engine, tiles say "Checked" and claim no outcome |
 | Copying, applying, checking (every job: add, remove, move, repair, undo, queue) | **Stages** | A stepper (plan, prepare, apply, check, or the engine's own numbered steps and sentences, or the steps a flow names) joined by a line that flows while the current step runs, with the real bar beneath and the safe Stop button |
 | Downloads, archive jobs, a single wait | **Orbit** | Two dots orbiting a soft glow and the real bar |

@@ -5,7 +5,7 @@
  * unpaced one (tests) emits the finished state once. All names are made up.
  */
 import { t } from "../i18n";
-import type { Discovery, DiscoveryResult, JobProgress } from "./types";
+import type { Discovery, DiscoveryResult, Game, JobProgress } from "./types";
 
 export interface Narration {
   emit: (progress: JobProgress) => void;
@@ -87,4 +87,38 @@ export function updateBeats(): Beat[] {
     add: { [result === "current" ? "upToDate" : result === "update" ? "updates" : "missing"]: 1 },
     discovered: [{ id: `u-${i}`, label, result }],
   }));
+}
+
+/**
+ * The staged read of a card's games, as the real engine reports it: the console's list first (every installed game at once, with where it is
+ * stored), then one event per game as its name and picture are read, then, only when there are archived games, the long read of the
+ * console's remembered names. The mock's games carry their own pictures, so the "icon path" is a made-up handle the mock's `libraryIcon` knows.
+ */
+export async function playGames(games: Game[], narration: Narration, wait: (ms: number) => Promise<void>): Promise<void> {
+  const installed = games.filter((g) => !g.archived);
+  const archived = games.length - installed.length;
+  const updates = installed.reduce((n, g) => n + g.parts.filter((p) => p.kind === "update").length, 0);
+  const extras = installed.reduce((n, g) => n + g.parts.filter((p) => p.kind === "extra").length, 0);
+  narration.emit({
+    stage: "read",
+    message: "Reading the console's list",
+    found: { games: installed.length, archived, updates, extras },
+    discovered: installed.map((g) => ({ id: g.id, label: g.id, kind: "game", data: { stage: "list", storage: g.storage, extras: g.parts.filter((p) => p.kind === "extra").length } })),
+  });
+  if (narration.paced) await wait(450);
+  for (const [index, g] of installed.entries()) {
+    narration.emit({
+      stage: "metadata",
+      message: "Reading names and icons",
+      done: index + 1,
+      total: installed.length,
+      discovered: [{ id: g.id, label: g.name, kind: "game", data: { stage: "names", name: g.name, publisher: g.publisher, display_version: g.displayVersion, icon_path: g.iconUrl ? `mock-icon:${g.id}` : null } }],
+    });
+    if (narration.paced) await wait(70);
+  }
+  if (archived > 0) {
+    narration.emit({ stage: "remembered", message: "Reading remembered names", done: 0, total: archived });
+    if (narration.paced) await wait(1400);
+    narration.emit({ stage: "remembered", message: "Reading remembered names", done: archived, total: archived });
+  }
 }

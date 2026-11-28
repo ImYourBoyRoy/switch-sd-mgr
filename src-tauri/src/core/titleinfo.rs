@@ -498,6 +498,22 @@ pub struct InstalledOptions<'a> {
     /// Only this application.
     pub only: Option<u64>,
     pub cache: Option<&'a IconCache>,
+    /// Told as the read goes on (a screen can show each game as its name arrives). None for callers that only want the result.
+    pub on_event: Option<&'a dyn Fn(TitleEvent<'_>)>,
+}
+
+/// What the metadata pass reports while it works.
+pub enum TitleEvent<'a> {
+    /// The Control data of one installed (not archived) game was read; `index` counts from 1 of `total`.
+    Title {
+        index: usize,
+        total: usize,
+        info: &'a TitleInfo,
+    },
+    /// The console's name cache is about to be read for `archived` archived games (the long read).
+    RememberedNames { archived: usize },
+    /// The name cache read is over (it worked or it did not).
+    RememberedDone,
 }
 
 fn sd_access(
@@ -651,13 +667,26 @@ fn infos_from_inventory(
     for (info, app) in infos.iter_mut().zip(&wanted) {
         info.archived = app.is_archived();
     }
+    let total_installed = infos.iter().filter(|i| !i.archived).count();
+    let mut index = 0usize;
     for (info, entry) in infos.iter_mut().zip(plan) {
         // An archived game has no Control content on purpose: that is not a problem.
         if info.archived {
             continue;
         }
+        index += 1;
+        let report = |info: &TitleInfo| {
+            if let Some(on_event) = opts.on_event {
+                on_event(TitleEvent::Title {
+                    index,
+                    total: total_installed,
+                    info,
+                });
+            }
+        };
         let Some((record, content)) = entry else {
             info.problem = Some("the application has no Control content registered".into());
+            report(info);
             continue;
         };
         let nca = match record.storage.as_str() {
@@ -681,6 +710,7 @@ fn infos_from_inventory(
             ),
             Err(error) => info.problem = Some(format!("{error:#}")),
         }
+        report(info);
     }
     // Archived games: the console's own cache still knows their name and icon.
     let archived: BTreeSet<u64> = infos
@@ -689,9 +719,17 @@ fn infos_from_inventory(
         .filter_map(|i| u64::from_str_radix(&i.application_id, 16).ok())
         .collect();
     if !archived.is_empty() {
-        match nand::SplitImage::open(opts.image)
-            .and_then(|source| read_console_cache(source, opts.base_offset, opts.keys, &archived))
-        {
+        if let Some(on_event) = opts.on_event {
+            on_event(TitleEvent::RememberedNames {
+                archived: archived.len(),
+            });
+        }
+        let read = nand::SplitImage::open(opts.image)
+            .and_then(|source| read_console_cache(source, opts.base_offset, opts.keys, &archived));
+        if let Some(on_event) = opts.on_event {
+            on_event(TitleEvent::RememberedDone);
+        }
+        match read {
             Ok(found) => {
                 for info in infos.iter_mut().filter(|i| i.archived) {
                     let Some(cached) = u64::from_str_radix(&info.application_id, 16)
@@ -1262,6 +1300,7 @@ mod tests {
             sd_root: None,
             only: Some(0x1234),
             cache: None,
+            on_event: None,
         };
         assert!(infos_from_inventory(&inv, &[], &opts).unwrap().is_empty());
         // Sizes and storage come from the records without touching any image when nothing is readable.

@@ -56,21 +56,22 @@ import { useSsh } from "./hooks/useSsh";
 
 import "./App.css";
 
-/** Existing power tools, kept intact and reachable under "Homebrew and tools". Plain text rows, no icons. */
+/** The older tool screens, kept intact and reachable under "Advanced" until their replacements are finished (docs/DESIGN_SD_CARE.md section 16). Plain text rows, no icons. */
 const toolNavItems = [
   { id: "dashboard", label: "tools.dashboard" },
   { id: "updates", label: "tools.updates" },
-  { id: "sources", label: "tools.sources" },
-  { id: "config", label: "tools.config" },
   { id: "apps", label: "tools.apps" },
   { id: "catalog", label: "tools.catalog" },
+  { id: "firmware", label: "nav.system" },
+  { id: "sources", label: "tools.sources" },
+  { id: "config", label: "tools.config" },
   { id: "remote", label: "tools.ssh" },
   { id: "utilities", label: "tools.utilities" },
   { id: "logs", label: "tools.logs" },
 ] as const;
 
 function App() {
-  const [activeTab, setActiveTab] = useState<ActiveTab>("mygames");
+  const [activeTab, setActiveTab] = useState<ActiveTab>("mysd");
   const [logs, setLogs] = useState<LogEntry[]>([]);
   const [toolsOpen, setToolsOpen] = useState(false);
   const [navOpen, setNavOpen] = useState(false);
@@ -509,11 +510,8 @@ function App() {
                 </button>
               ))}
               <div className="nav-divider" role="separator" />
-              <button type="button" className="nav-item" aria-current={activeTab === "firmware" ? "page" : undefined} onClick={() => goTo("firmware")}>
-                <span>{t("nav.system")}</span>
-              </button>
               <button type="button" className="nav-item nav-group-toggle" aria-expanded={toolsShown} aria-controls="nav-tools-group" onClick={() => setToolsOpen(!toolsShown)}>
-                <span>{t("nav.tools")}</span>
+                <span>{t("nav.advanced")}</span>
                 {toolsShown ? <ChevronDown size={16} aria-hidden="true" /> : <ChevronRight size={16} aria-hidden="true" />}
               </button>
               {toolsShown ? (

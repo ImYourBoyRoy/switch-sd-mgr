@@ -94,60 +94,6 @@
   transform-origin: center;
 }
 
-/* ---- Scanning a game library: tiles that arrive and settle ---- */
-.ll-tiles {
-  display: grid;
-  grid-template-columns: repeat(9, minmax(0, 1fr));
-  gap: var(--space-2);
-  width: 100%;
-  max-width: 34rem;
-}
-
-.ll-tile {
-  --tile-c: var(--series-1);
-  display: grid;
-  place-items: center;
-  aspect-ratio: 1;
-  border: 1px dashed color-mix(in srgb, var(--control-border) 55%, transparent);
-  border-radius: var(--radius);
-  color: var(--tile-c);
-}
-
-.ll-tile[data-on="true"] {
-  border: 1px solid color-mix(in srgb, var(--tile-c) 50%, var(--border));
-  background:
-    linear-gradient(135deg, color-mix(in srgb, var(--surface) 55%, transparent), transparent 55%),
-    color-mix(in srgb, var(--tile-c) 24%, var(--surface));
-}
-
-.ll-tile[data-hue="1"] {
-  --tile-c: var(--series-2);
-}
-
-.ll-tile[data-hue="2"] {
-  --tile-c: var(--series-3);
-}
-
-.ll-tile[data-hue="3"] {
-  --tile-c: var(--series-4);
-}
-
-.ll-tile[data-hue="4"] {
-  --tile-c: var(--series-5);
-}
-
-.ll-tile[data-hue="5"] {
-  --tile-c: var(--series-6);
-}
-
-.ll-tile[data-hue="6"] {
-  --tile-c: var(--series-7);
-}
-
-.ll-tile[data-hue="7"] {
-  --tile-c: var(--series-8);
-}
-
 /* ---- Checking for updates: package tiles that resolve ---- */
 .ll-cells {
   display: grid;
@@ -200,10 +146,6 @@
 }
 
 @container loader (max-width: 28rem) {
-  .ll-tiles {
-    grid-template-columns: repeat(6, minmax(0, 1fr));
-  }
-
   .ll-cells {
     grid-template-columns: repeat(8, minmax(0, 1fr));
   }

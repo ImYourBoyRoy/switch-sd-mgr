@@ -1,0 +1,254 @@
+/* ./src/styles/loader-shelf.css */
+/*
+ * Loading, part 4: the library shelf, the named package tiles and the calm endings (done, error, cancelled). Same rules as the other loader
+ * sheets: tokens only, motion only inside the no-preference query and only transform and opacity, the same words and numbers when still.
+ */
+
+/* ---- The shelf: books that arrive and settle ---- */
+.ll-shelf {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  width: 100%;
+  max-width: 34rem;
+  min-height: 8rem;
+}
+
+.ll-books {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--space-1);
+  min-height: 5.75rem;
+  padding: 0 var(--space-2);
+  overflow: hidden;
+}
+
+.ll-book {
+  --book-c: var(--series-1);
+  position: relative;
+  flex: 1 1 0;
+  display: block;
+  min-width: 0;
+  max-width: 2.25rem;
+  height: 4rem;
+  overflow: hidden;
+  border: 1px solid color-mix(in srgb, var(--book-c) 55%, var(--border));
+  border-bottom: 0;
+  border-radius: var(--radius-sm) var(--radius-sm) 0 0;
+  background: linear-gradient(90deg, color-mix(in srgb, var(--surface) 40%, transparent), transparent 40%), color-mix(in srgb, var(--book-c) 30%, var(--surface));
+}
+
+.ll-book[data-tall="1"] {
+  height: 4.5rem;
+}
+
+.ll-book[data-tall="2"] {
+  height: 5rem;
+}
+
+.ll-book[data-tall="3"] {
+  height: 5.5rem;
+}
+
+.ll-book[data-hue="1"] {
+  --book-c: var(--series-2);
+}
+
+.ll-book[data-hue="2"] {
+  --book-c: var(--series-3);
+}
+
+.ll-book[data-hue="3"] {
+  --book-c: var(--series-4);
+}
+
+.ll-book[data-hue="4"] {
+  --book-c: var(--series-5);
+}
+
+.ll-book[data-hue="5"] {
+  --book-c: var(--series-6);
+}
+
+.ll-book[data-hue="6"] {
+  --book-c: var(--series-7);
+}
+
+.ll-book[data-hue="7"] {
+  --book-c: var(--series-8);
+}
+
+.ll-book img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+/* A band across the spine, so a neutral book still looks like a book. */
+.ll-book-band {
+  position: absolute;
+  inset: 22% 0 auto;
+  height: 0.5rem;
+  background: color-mix(in srgb, var(--book-c) 55%, var(--surface));
+}
+
+.ll-book-mark {
+  position: absolute;
+  inset: auto 0 var(--space-1);
+  display: grid;
+  place-items: center;
+  color: var(--text);
+}
+
+.ll-plank {
+  height: 0.5rem;
+  border: 1px solid var(--border);
+  border-radius: 0 0 var(--radius-sm) var(--radius-sm);
+  background: linear-gradient(var(--sunken), color-mix(in srgb, var(--control-border) 35%, var(--sunken)));
+  box-shadow: 0 4px 10px color-mix(in srgb, var(--text) 8%, transparent);
+}
+
+/* ---- Package tiles, by name ---- */
+.ll-packs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-2) var(--space-3);
+  width: 100%;
+  max-width: 34rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ll-pack {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  padding: var(--space-1) var(--space-3) var(--space-1) var(--space-1);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  background: var(--sunken);
+  font-size: var(--text-caption);
+}
+
+.ll-pack-mark {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 1.375rem;
+  height: 1.375rem;
+  border-radius: 50%;
+  background: var(--surface);
+  color: var(--muted);
+}
+
+.ll-pack-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ll-pack[data-state="current"] {
+  border-color: color-mix(in srgb, var(--good) 40%, var(--border));
+  background: var(--good-tint);
+}
+
+.ll-pack[data-state="current"] .ll-pack-mark {
+  color: var(--good);
+}
+
+.ll-pack[data-state="update"] {
+  border-color: var(--accent);
+}
+
+.ll-pack[data-state="update"] .ll-pack-mark {
+  background: var(--accent);
+  color: var(--accent-on);
+}
+
+.ll-pack[data-state="missing"] {
+  border-style: dashed;
+  background: var(--surface);
+}
+
+/* ---- Endings: the last picture stays, still, with a calm word about how it ended ---- */
+.ll-title {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.ll-state-badge {
+  display: inline-grid;
+  place-items: center;
+  width: 1.5rem;
+  height: 1.5rem;
+  border-radius: 50%;
+}
+
+.ll-state-badge[data-state="done"] {
+  background: var(--good-tint);
+  color: var(--good);
+}
+
+.ll-state-badge[data-state="error"] {
+  background: var(--danger-tint);
+  color: var(--danger);
+}
+
+.ll-state-badge[data-state="cancelled"] {
+  background: var(--sunken);
+  color: var(--muted);
+}
+
+.live-loader[data-state="done"] .ll-meter-fill {
+  background: var(--good);
+}
+
+.live-loader[data-state="error"] .ll-meter-fill {
+  background: var(--danger);
+}
+
+.live-loader[data-state="cancelled"] .ll-meter-fill {
+  background: var(--control-border);
+}
+
+.live-loader[data-state="error"] .ll-scene,
+.live-loader[data-state="cancelled"] .ll-scene {
+  opacity: 0.55;
+}
+
+.live-loader[data-state="error"] {
+  border-color: color-mix(in srgb, var(--danger) 45%, var(--border));
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .live-loader[data-badge="alive"] .ll-state-badge {
+    animation: ll-pop 440ms cubic-bezier(0.34, 1.5, 0.64, 1);
+  }
+
+  .live-loader[data-badge="alive"] .ll-book {
+    animation: ll-slide-in 420ms var(--ease);
+  }
+
+  .live-loader[data-badge="alive"] .ll-pack {
+    animation: ll-chip-in 320ms var(--ease);
+  }
+
+  .live-loader[data-state="error"] .ll-scene,
+  .live-loader[data-state="cancelled"] .ll-scene {
+    transition: opacity var(--motion-base) var(--ease);
+  }
+}
+
+@keyframes ll-slide-in {
+  from {
+    opacity: 0;
+    transform: translateX(1.5rem);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}

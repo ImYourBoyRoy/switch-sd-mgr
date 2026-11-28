@@ -677,6 +677,13 @@ pub fn refresh_online(
             }
             Err(error) => finish("offline", cache.as_ref(), 1, false, Some(error)),
         },
+        Ok(Fetched::Limited { .. }) => finish(
+            "offline",
+            cache.as_ref(),
+            1,
+            false,
+            Some("the host asked this app to wait before asking again".to_string()),
+        ),
         Err(error) => finish("offline", cache.as_ref(), 1, false, Some(error)),
     }
 }

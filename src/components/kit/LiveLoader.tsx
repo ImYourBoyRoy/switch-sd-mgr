@@ -6,12 +6,13 @@
  */
 import { useId } from "react";
 import type { ReactNode } from "react";
-import { Check, ArrowUp, Minus } from "lucide-react";
+import { Check, ArrowUp, Minus, CircleAlert, CirclePause } from "lucide-react";
 import { t } from "../../i18n";
 import type { StringKey } from "../../i18n";
 import type { DiscoveryResult } from "../../api/types";
 import { BarScene, CardScene, LibraryScene, StagesScene, UpdatesScene } from "./LoaderScenes";
-import { CARD_KINDS, LIBRARY_KEYS, announcement, counterText, fractionOf, percentOf, updateCounts, useLoaderAttrs, useThrottledText } from "./loaderModel";
+import { CARD_KINDS, LIBRARY_KEYS, announcement, counterText, fractionOf, hasRealNumbers, percentOf, updateCounts, useLoaderAttrs, useThrottledText } from "./loaderModel";
+import { LoadingStrip } from "./LoadingStrip";
 import type { LoaderScene, LoaderSnapshot } from "./loaderModel";
 
 export interface LiveLoaderProps {
@@ -30,6 +31,13 @@ export interface LiveLoaderProps {
   /** How often the screen-reader line may change, in milliseconds. */
   announceMs?: number;
   className?: string;
+  /**
+   * Where the work stands. `working` (default) is the live picture; `done`, `error` and `cancelled` are calm, still endings that keep the last
+   * picture, say in words what happened (`stateText`, or the default sentence) and stop moving. A done loader is a check and the result;
+   * an error says nothing was changed; a cancelled one says it is safe.
+   */
+  state?: "working" | "done" | "error" | "cancelled";
+  stateText?: string;
 }
 
 const RESULT_KEY: Record<DiscoveryResult, StringKey> = { current: "loader.updates.current", update: "loader.updates.update", missing: "loader.updates.missing" };
@@ -113,19 +121,30 @@ function Chips({ scene, snapshot }: { scene: LoaderScene; snapshot: LoaderSnapsh
   );
 }
 
-export function LiveLoader({ scene, snapshot, title, note, size = "md", stages, actions, announceMs = 4000, className }: LiveLoaderProps) {
+export function LiveLoader({ scene, snapshot, title, note, size = "md", stages, actions, announceMs = 4000, className, state = "working", stateText }: LiveLoaderProps) {
   const titleId = useId();
   const attrs = useLoaderAttrs();
   const fraction = fractionOf(snapshot);
   const percent = percentOf(snapshot);
   const counter = counterText(snapshot, scene);
   const spoken = useThrottledText(announcement(snapshot, scene), announceMs);
-  const message = snapshot.message || t("common.loading");
+  const settled = state !== "working";
+  const message = settled ? (stateText ?? t(`loader.state.${state}` as StringKey)) : snapshot.message || t("common.loading");
+  // A scene that draws counts waits for the first real number: before that (or when the engine never sends any) the slim strip says what is
+  // happening in words, instead of a block of empty tiles and zeros.
+  if (!settled && (scene === "card" || scene === "library" || scene === "updates") && !hasRealNumbers(snapshot)) {
+    return <LoadingStrip className={className} snapshot={snapshot} title={title} slowNote={note} actions={actions} />;
+  }
   return (
-    <section className={className ? `live-loader ${className}` : "live-loader"} data-scene={scene} data-size={size} aria-busy="true" aria-labelledby={titleId} {...attrs}>
+    <section className={className ? `live-loader ${className}` : "live-loader"} data-scene={scene} data-size={size} data-state={state} data-badge={attrs["data-motion"]} aria-busy={!settled} aria-labelledby={titleId} {...attrs} data-motion={settled ? "still" : attrs["data-motion"]}>
       <div className="ll-aurora" aria-hidden="true" />
       <header className="ll-head">
         <h3 className="ll-title" id={titleId}>
+          {settled ? (
+            <span className="ll-state-badge" data-state={state} aria-hidden="true">
+              {state === "done" ? <Check size={15} strokeWidth={2.5} /> : state === "error" ? <CircleAlert size={15} strokeWidth={2.25} /> : <CirclePause size={15} strokeWidth={2.25} />}
+            </span>
+          ) : null}
           {title}
         </h3>
         {counter ? <span className="ll-count num">{counter}</span> : null}
@@ -148,9 +167,9 @@ export function LiveLoader({ scene, snapshot, title, note, size = "md", stages, 
         aria-valuemax={100}
         aria-valuenow={percent ?? undefined}
         aria-valuetext={percent !== null ? t("a11y.progress", { percent }) : message}
-        data-determinate={fraction !== null ? "true" : "false"}
+        data-determinate={fraction !== null || state === "done" ? "true" : "false"}
       >
-        <span className="ll-meter-fill" style={fraction !== null ? { transform: `scaleX(${fraction})` } : undefined} />
+        <span className="ll-meter-fill" style={fraction !== null || state === "done" ? { transform: `scaleX(${state === "done" ? 1 : fraction})` } : undefined} />
       </div>
       <p className="ll-message">{message}</p>
       {size === "md" ? <Legend scene={scene} snapshot={snapshot} /> : null}

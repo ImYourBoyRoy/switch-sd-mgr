@@ -29,10 +29,6 @@
     animation: ll-glint 2.2s ease-in-out infinite;
   }
 
-  .live-loader[data-motion="alive"] .ll-tile[data-on="true"] {
-    animation: ll-settle 520ms cubic-bezier(0.34, 1.4, 0.64, 1);
-  }
-
   .live-loader[data-motion="alive"] .ll-cell[data-state="checked"],
   .live-loader[data-motion="alive"] .ll-cell[data-state="current"],
   .live-loader[data-motion="alive"] .ll-cell[data-state="update"],

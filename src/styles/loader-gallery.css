@@ -62,3 +62,24 @@
   flex-direction: column;
   gap: var(--space-5);
 }
+
+/* ---- Endings: each scene working, finished, went wrong and stopped ---- */
+.lg-endings {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(17rem, 1fr));
+  gap: var(--space-4);
+}
+
+.lg-ending {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.lg-ending-label {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--text-caption);
+  font-weight: var(--weight-medium);
+}

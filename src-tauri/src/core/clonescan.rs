@@ -1039,6 +1039,7 @@ fn read_insight(
         sd_root: opened.sd_root.as_deref(),
         only: None,
         cache: None,
+        on_event: None,
     };
     match titleinfo::installed_inventory_and_info(&options) {
         Ok((inventory, infos)) => {

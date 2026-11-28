@@ -97,7 +97,7 @@ export function GameCard({ game, favourite, onOpen, onToggleFavourite, selecting
   return (
     <div className="game-tile" role="listitem" data-selected={selected ? "true" : undefined} data-archived={game.archived ? "true" : undefined}>
       <div className="game-tile-art">
-        <GameArt url={game.iconUrl} name={game.name} size="fill" />
+        {game.pending ? <span className="kit-art sk-bar" data-size="fill" aria-hidden="true" /> : <GameArt url={game.iconUrl} name={game.name} size="fill" />}
         {kinds.length > 0 ? (
           <span className="tile-marks">
             {kinds.map((kind) => (
@@ -120,7 +120,7 @@ export function GameCard({ game, favourite, onOpen, onToggleFavourite, selecting
         <span className="game-tile-text">
           <span className="game-tile-name">{game.name}</span>
           <span className="game-tile-meta">
-            {game.archived ? t("games.archived.tileMeta") : `${formatBytes(game.sizeBytes)} · ${t(`games.storage.${game.storage}` as StringKey)}`}
+            {game.archived ? t("games.archived.tileMeta") : game.partial ? t(`games.storage.${game.storage}` as StringKey) : `${formatBytes(game.sizeBytes)} · ${t(`games.storage.${game.storage}` as StringKey)}`}
           </span>
         </span>
       </button>
@@ -133,13 +133,18 @@ export function GameCard({ game, favourite, onOpen, onToggleFavourite, selecting
   );
 }
 
-/** A list row: icon, name, version, where it lives, size, status. The whole row opens the game. */
+/** A bar where a cell's words will be (the same bars as the loading rows), for the part of a row that has not been read yet. */
+function Waiting({ short = false }: { short?: boolean }) {
+  return <span className="sk-bar sk-line" data-waiting="true" style={{ width: short ? "3rem" : "5rem" }} aria-hidden="true" />;
+}
+
+/** A list row: icon, name, version, where it lives, size, status. The whole row opens the game. A row that is still being read says so cell by cell. */
 export function GameRow({ game, favourite, onOpen, onToggleFavourite, selecting, selected, onToggleSelect }: ItemProps) {
   const sub = [game.publisher, game.lastPlayed ? t("games.lastPlayed", { when: relativeTime(game.lastPlayed) }) : ""].filter(Boolean).join(" · ");
   return (
-    <div className="game-row" role="listitem" data-selected={selected ? "true" : undefined} data-selecting={selecting ? "true" : undefined} data-archived={game.archived ? "true" : undefined}>
+    <div className="game-row" role="listitem" data-selected={selected ? "true" : undefined} data-selecting={selecting ? "true" : undefined} data-archived={game.archived ? "true" : undefined} data-pending={game.pending ? "true" : undefined} data-settled={game.partial && !game.pending ? "true" : undefined}>
       {selecting ? <SelectBox game={game} selected={selected} onToggleSelect={onToggleSelect} /> : null}
-      <GameArt url={game.iconUrl} name={game.name} size="sm" />
+      {game.pending ? <span className="kit-art sk-bar" data-size="sm" aria-hidden="true" /> : <GameArt url={game.iconUrl} name={game.name} size="sm" />}
       <button type="button" className="game-row-main" aria-label={t("games.open", { name: game.name })} onClick={() => (selecting ? onToggleSelect?.(game) : onOpen(game))}>
         <span className="game-name">{game.name}</span>
         <span className="game-sub">
@@ -148,14 +153,12 @@ export function GameRow({ game, favourite, onOpen, onToggleFavourite, selecting,
           {sub}
         </span>
       </button>
-      <span className="game-cell game-col-version">{game.displayVersion}</span>
+      <span className="game-cell game-col-version">{game.pending ? <Waiting short /> : game.displayVersion}</span>
       <span className="game-cell game-col-storage">
         <StorageChip storage={game.storage} />
       </span>
-      <span className="game-cell num">{game.archived ? t("games.archived.size") : formatBytes(game.sizeBytes)}</span>
-      <span className="game-cell game-col-status">
-        <GameStatus game={game} />
-      </span>
+      <span className="game-cell num">{game.partial ? <Waiting short /> : game.archived ? t("games.archived.size") : formatBytes(game.sizeBytes)}</span>
+      <span className="game-cell game-col-status">{game.partial ? <Waiting /> : <GameStatus game={game} />}</span>
       <FavButton game={game} favourite={favourite} onToggleFavourite={onToggleFavourite} />
     </div>
   );

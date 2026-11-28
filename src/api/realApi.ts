@@ -44,6 +44,7 @@ import type { StringKey } from "../i18n";
 import { mapCloneError, mapRustError, mapUpdateError } from "./errors";
 import { mapClonePlan, toRustCloneRequest } from "./cloneMap";
 import type { RustClonePlan } from "./cloneMap";
+import type { CareCardsView, CareStatusView, IconView } from "./careTypes";
 import type { AddSelection, GamesApi, ProgressListener } from "./gamesApi";
 import { UiErrorException } from "./gamesApi";
 import { extraLine } from "./partLabel";
@@ -179,12 +180,12 @@ interface ProgressPayload {
   total?: number | null;
   /** Running counts (absolute) and the things found since the last event, for the loading scenes (see `JobProgress`). */
   found?: Record<string, number> | null;
-  discovered?: Array<{ id: string; label: string; kind?: string | null; result?: string | null }> | null;
+  discovered?: Array<{ id: string; label: string; kind?: string | null; result?: string | null; data?: Record<string, unknown> | null }> | null;
 }
 
 /** What the engine found while it worked, in the shapes the loading scenes take (nothing when the engine said nothing). */
 function foundOf(p: ProgressPayload): Pick<JobProgress, "found" | "discovered"> {
-  const discovered = (p.discovered ?? []).map((d): Discovery => ({ id: d.id, label: d.label, kind: d.kind ?? undefined, result: d.result === "current" || d.result === "update" || d.result === "missing" ? d.result : undefined }));
+  const discovered = (p.discovered ?? []).map((d): Discovery => ({ id: d.id, label: d.label, kind: d.kind ?? undefined, result: d.result === "current" || d.result === "update" || d.result === "missing" ? d.result : undefined, data: d.data ?? undefined }));
   return { found: p.found ?? undefined, discovered: discovered.length > 0 ? discovered : undefined };
 }
 
@@ -381,10 +382,42 @@ export function createRealApi(): GamesApi & { setKeysPath: (path: string) => voi
   }
   let lastNames: NamesStatus = { enabled: false, state: "off", titlesKnown: 0, changed: false };
 
-  function loadGames(cardId: string): Promise<Game[]> {
+  /** Screens listening to the staged read of a card's games (the read itself is shared, so every listener hears it). */
+  const gamesListeners = new Map<string, Set<ProgressListener>>();
+  const GAMES_STAGES = new Set(["read", "metadata", "remembered"]);
+
+  function loadGames(cardId: string, onProgress?: ProgressListener): Promise<Game[]> {
+    if (onProgress) gamesListeners.set(cardId, (gamesListeners.get(cardId) ?? new Set()).add(onProgress));
     const running = gamesInflight.get(cardId);
     if (running) return running;
     const job = (async () => {
+      let stop: (() => void) | undefined;
+      try {
+        // The engine says where it is (the console's list, then each name, then the remembered names) on the usual progress channel.
+        stop = await listen<ProgressPayload>(PROGRESS_EVENT, (event) => {
+          const p = event.payload;
+          if (!GAMES_STAGES.has(p.stage)) return;
+          const out: JobProgress = { stage: p.stage, message: p.message, done: p.done ?? undefined, total: p.total ?? undefined, ...foundOf(p) };
+          gamesListeners.get(cardId)?.forEach((listener) => listener(out));
+        });
+      } catch {
+        /* no progress channel: the final list still arrives */
+      }
+      try {
+        return await readGames(cardId);
+      } finally {
+        stop?.();
+        gamesListeners.delete(cardId);
+      }
+    })();
+    gamesInflight.set(cardId, job);
+    const clear = () => gamesInflight.delete(cardId);
+    job.then(clear, clear);
+    return job;
+  }
+
+  async function readGames(cardId: string): Promise<Game[]> {
+    {
       const onlineNames = await onlineNamesEnabled();
       const view = await call<RustInstalled>("cmd_games_installed", { target: targetOf(cardId), onlineNames });
       lastNames = mapNamesStatus(view.name_sources?.online, onlineNames);
@@ -399,11 +432,7 @@ export function createRealApi(): GamesApi & { setKeysPath: (path: string) => voi
       const games = mapInstalled(view, (p) => icons.get(p)).map((g) => ({ ...g, lastPlayed: played.get(g.id) }));
       gamesCache.set(cardId, games);
       return games;
-    })();
-    gamesInflight.set(cardId, job);
-    const clear = () => gamesInflight.delete(cardId);
-    job.then(clear, clear);
-    return job;
+    }
   }
 
   const gamesOf = async (cardId: string) => gamesCache.get(cardId) ?? loadGames(cardId);
@@ -621,8 +650,8 @@ export function createRealApi(): GamesApi & { setKeysPath: (path: string) => voi
       });
     },
 
-    async listGames(cardId) {
-      return withOffers(cardId, await loadGames(cardId));
+    async listGames(cardId, onProgress) {
+      return withOffers(cardId, await loadGames(cardId, onProgress));
     },
 
     async namesStatus(): Promise<NamesStatus> {
@@ -1019,6 +1048,15 @@ export function createRealApi(): GamesApi & { setKeysPath: (path: string) => voi
     async planFirmware(cardId, folder, hardware) {
       return mapFirmwarePlan(await call<RustFirmwarePlan>("cmd_games_firmware_plan", { target: targetOf(cardId), firmwareDir: folder, hardware }));
     },
+
+    careCards: () => call<CareCardsView>("cmd_care_cards"),
+
+    careStatus(request, onProgress) {
+      // The engine reads the card, then asks the online sources (only with `refresh`), and says so on games://progress as it goes.
+      return withProgress(onProgress, () => call<CareStatusView>("cmd_care_status", { request: { card: request.card, refresh: request.refresh, deep: request.deep === true } }));
+    },
+
+    iconGet: (request) => call<IconView>("cmd_icon_get", { request }),
 
     async listUndo(cardId): Promise<UndoEntry[]> {
       const journal = readJournal();

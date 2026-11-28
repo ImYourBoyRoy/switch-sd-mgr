@@ -8,12 +8,15 @@ import { formatBytes } from "../../api/format";
 import { useGamesApi } from "../../api/gamesApi";
 import type { Game, NamesStatus, RemoveItem } from "../../api/types";
 import { PageHeader } from "../../components/ui";
-import { Disclosure, Drawer, EmptyState, ErrorPanel, FilterMenu, GameArt, GameGrid, SearchBox, LoadingPanel, SortSelect, StatusLegend, StorageChip, ViewToggle } from "../../components/kit";
+import { Disclosure, Drawer, EmptyState, ErrorPanel, FilterMenu, GameArt, GameGrid, LoadingStrip, SearchBox, SkeletonRows, SortSelect, StatusLegend, StorageChip, ViewToggle } from "../../components/kit";
+import type { LoaderSnapshot } from "../../components/kit";
+import type { GameStream } from "../../api/gameStream";
+import { useGamesList } from "./useGamesList";
 import { ActionFlow } from "./ActionFlow";
 import { EveryId, GameParts } from "./GameParts";
 import { RemoveFlow } from "./RemoveFlow";
 import type { ActionRequest } from "./ActionFlow";
-import { useCardData, useGames, usePersistentSet } from "./GamesContext";
+import { useGames, usePersistentSet } from "./GamesContext";
 import { filterCounts, filterGames, sortGames } from "./gameFilters";
 import type { FilterId, SortId } from "./gameFilters";
 
@@ -146,10 +149,27 @@ function GameDrawer({ game, writable, names, onClose, onAction, onRemove, onInst
   );
 }
 
+const STAGE_WORDS = { idle: "games.reading.stage.list", list: "games.reading.stage.list", names: "games.reading.stage.names", remembered: "games.reading.stage.remembered", done: "games.reading.stage.names" } as const;
+
+/** What the strip above the list says while the card's games are read: the stage in words and the engine's own counts (none until it has them). */
+function readingSnapshot(stream: GameStream): LoaderSnapshot {
+  return { stage: stream.stage, message: t(STAGE_WORDS[stream.stage]), done: stream.done, total: stream.total, found: { games: stream.games, archived: stream.archived }, discovered: [], steps: {} };
+}
+
 export function MyGamesView({ openAdd }: { openAdd: () => void }) {
   const api = useGamesApi();
   const { card } = useGames();
-  const { data, loading, error, reload } = useCardData((id) => api.listGames(id));
+  const { games: data, final, loading, stream, error, reload } = useGamesList();
+  // The strip says "Done" for a moment once a read that was streaming has finished.
+  const [streamedBefore, setStreamedBefore] = useState(false);
+  const [doneShown, setDoneShown] = useState(false);
+  useEffect(() => {
+    if (!final && (data?.length ?? 0) > 0) setStreamedBefore(true);
+    if (final && streamedBefore) {
+      setDoneShown(true);
+      setStreamedBefore(false);
+    }
+  }, [final, data, streamedBefore]);
   const [query, setQuery] = useState("");
   const [filters, setFilters] = useState<ReadonlySet<FilterId>>(new Set());
   const [sort, setSort] = useState<SortId>("name");
@@ -194,9 +214,13 @@ export function MyGamesView({ openAdd }: { openAdd: () => void }) {
   const openGame = open ? (games.find((g) => g.id === open.id) ?? open) : null;
   const archivedGames = useMemo(() => games.filter((g) => g.archived === true), [games]);
   const libraryCount = games.length - archivedGames.length;
+  // While the read goes on, the header follows the engine's own counts (the archived games arrive with the final list).
+  const headerGames = final ? libraryCount : stream.games || libraryCount;
+  const headerArchived = final ? archivedGames.length : stream.archived || archivedGames.length;
   const showingArchived = filters.has("archived");
   const counts = useMemo(() => filterCounts(games, favourites), [games, favourites]);
-  const shown = useMemo(() => sortGames(filterGames(games, query, filters, favourites), sort, favourites), [games, query, filters, favourites, sort]);
+  // While the card is still being read the rows keep the console's own order (so nothing jumps as names arrive); the chosen sort applies once it is read.
+  const shown = useMemo(() => (final ? sortGames(filterGames(games, query, filters, favourites), sort, favourites) : filterGames(games, query, filters, favourites)), [final, games, query, filters, favourites, sort]);
   const toggleSelect = (game: Game) =>
     setSelected((current) => {
       const next = new Set(current);
@@ -227,7 +251,7 @@ export function MyGamesView({ openAdd }: { openAdd: () => void }) {
     <div className="view view-fill games-view">
       <PageHeader
         title={t("games.title")}
-        subtitle={archivedGames.length > 0 ? t("games.header.counts", { count: libraryCount, archived: archivedGames.length }) : t("games.subtitle")}
+        subtitle={headerArchived > 0 ? t("games.header.counts", { count: headerGames, archived: headerArchived }) : t("games.subtitle")}
         actions={
           <>
             {games.length > 0 ? (
@@ -242,7 +266,9 @@ export function MyGamesView({ openAdd }: { openAdd: () => void }) {
         }
       />
       {error ? <ErrorPanel error={error} onRetry={reload} /> : null}
-      {loading && !data ? <LoadingPanel scene="library" topic="games" rows="games" rowCount={5} /> : null}
+      {!final && !error ? <LoadingStrip snapshot={readingSnapshot(stream)} title={t("games.reading.title")} slowNote={t("games.reading.slow")} /> : null}
+      {final && doneShown ? <LoadingStrip snapshot={readingSnapshot(stream)} title="" finished={t("games.reading.done", { count: libraryCount })} onGone={() => setDoneShown(false)} /> : null}
+      {loading && !data ? <SkeletonRows kind="games" count={5} /> : null}
       {data && games.length === 0 ? <EmptyState title={t("games.empty.title")} body={t("games.empty.body")} action={<button type="button" className="btn-primary" onClick={openAdd}>{t("games.empty.action")}</button>} /> : null}
       {games.length > 0 ? (
         <>

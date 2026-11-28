@@ -1,0 +1,185 @@
+// ./src/views/care/careModel.ts
+/**
+ * The pure side of My SD: which sentence a card gets, how a row's version and state are said, how the apps are grouped and filtered, what
+ * "Make this card current" would do (as a plan sentence, nothing is built yet), and how a time or an age is written. Words come from `t()`;
+ * decisions come from the engine's own states and codes, so nothing here compares a version or reads a file.
+ */
+import { t } from "../../i18n";
+import type { StringKey } from "../../i18n";
+import type { AppState, CardStatus, CareApp, CareKind, OnlineState, StartUpItem } from "../../api/careTypes";
+
+/** What the page is about, in one word: the card is a Switch card with things to update, nothing to do, empty, or something else. */
+export type CareMood = "behind" | "current" | "blank" | "format" | "closed" | "other";
+
+export function moodOf(status: CardStatus): CareMood {
+  const kind: CareKind = status.card.kind;
+  if (kind === "blank") return "blank";
+  if (kind === "needs_format") return "format";
+  if (kind === "not_mounted") return "closed";
+  if (kind !== "switch_card") return "other";
+  return behindCount(status) > 0 ? "behind" : "current";
+}
+
+/** The things that are behind: the start-up files, the system software when it is ready to update, and the apps with a proven newer version. */
+export function behindCount(status: CardStatus): number {
+  const startUp = [status.start_up.atmosphere, status.start_up.hekate].filter((item) => item.status === "behind").length;
+  const system = status.firmware.verdict.code === "update_ready" ? 1 : 0;
+  return startUp + system + status.apps.counts.behind;
+}
+
+const WORD: Record<AppState | "unknown_version" | "not_on_card", StringKey> = {
+  current: "care.state.current",
+  behind: "care.state.behind",
+  not_installed: "care.state.not_installed",
+  different: "care.state.different",
+  version_unknown: "care.state.version_unknown",
+  latest_unknown: "care.state.latest_unknown",
+  ahead: "care.state.ahead",
+  by_hand: "care.state.by_hand",
+  unknown_version: "care.state.version_unknown",
+  not_on_card: "care.state.not_installed",
+};
+
+/** The one status word of a row (never colour alone: the screen puts a mark beside it). */
+export function stateWord(state: AppState | StartUpItem["status"]): string {
+  return t(WORD[state]);
+}
+
+export type Tone = "good" | "warn" | "neutral" | "info";
+
+export function toneOf(state: AppState | StartUpItem["status"]): Tone {
+  if (state === "current") return "good";
+  if (state === "behind") return "warn";
+  if (state === "not_installed" || state === "not_on_card" || state === "by_hand") return "neutral";
+  return "info";
+}
+
+/** "1.12.1 to 1.12.2" when the card is behind, otherwise the version on the card, otherwise nothing. */
+export function versionText(installed: string | null, latest: string | null, behind: boolean): string {
+  if (behind && installed && latest) return t("care.version.change", { from: installed, to: latest });
+  if (installed) return installed;
+  return "";
+}
+
+export function appVersionText(app: CareApp): string {
+  const have = app.installed?.version ?? null;
+  const newest = app.latest?.version ?? null;
+  if (app.status === "behind") return versionText(have, newest, true);
+  if (app.status === "not_installed") return newest ? t("care.version.newest", { version: newest }) : "";
+  if (app.status === "different" && have && newest) return t("care.version.differs", { have, newest });
+  return have ?? "";
+}
+
+export type AppFilter = "all" | "behind" | "not_installed" | "by_hand" | "look";
+
+export const APP_FILTERS: AppFilter[] = ["all", "behind", "not_installed", "look", "by_hand"];
+
+export function matchesFilter(app: CareApp, filter: AppFilter): boolean {
+  switch (filter) {
+    case "behind":
+      return app.status === "behind";
+    case "not_installed":
+      return app.status === "not_installed";
+    case "by_hand":
+      return app.status === "by_hand";
+    case "look":
+      return app.status === "different" || app.status === "version_unknown" || app.status === "latest_unknown" || app.status === "ahead";
+    default:
+      return true;
+  }
+}
+
+export function matchesQuery(app: CareApp, query: string): boolean {
+  const q = query.trim().toLowerCase();
+  if (!q) return true;
+  return [app.name, app.summary ?? "", app.author ?? "", app.category ?? ""].some((text) => text.toLowerCase().includes(q));
+}
+
+export interface AppGroups {
+  /** Needs a look, update ready: always open. */
+  attention: CareApp[];
+  /** In the list but not on the card (the recommended ones). */
+  recommended: CareApp[];
+  /** Up to date: one quiet line, open on request. */
+  quiet: CareApp[];
+  /** Found on the card, in no list. */
+  byHand: CareApp[];
+}
+
+/** Splits the (already filtered) apps into what the screen shows, in the order the person needs it. The engine already sorted by need. */
+export function groupApps(apps: CareApp[]): AppGroups {
+  return {
+    attention: apps.filter((a) => a.status === "behind" || a.status === "different" || a.status === "version_unknown" || a.status === "latest_unknown" || a.status === "ahead"),
+    recommended: apps.filter((a) => a.status === "not_installed"),
+    quiet: apps.filter((a) => a.status === "current"),
+    byHand: apps.filter((a) => a.status === "by_hand"),
+  };
+}
+
+export interface PlanPreview {
+  /** How many things it would update. */
+  updates: number;
+  /** For a blank card: how many starter apps it would add. */
+  adds: number;
+  /** Home Menu themes that would be switched off first because the system software or Atmosphere changes. */
+  themes: number;
+}
+
+/** What "Make this card current" would do, counted from the same states the rows show. Nothing is planned or built: this is only a sentence. */
+export function planPreview(status: CardStatus): PlanPreview {
+  const blank = status.card.kind === "blank";
+  const updates = blank ? 0 : behindCount(status);
+  const systemChange = status.start_up.atmosphere.status === "behind" || status.firmware.verdict.code === "update_ready";
+  return {
+    updates,
+    adds: blank ? status.apps.counts.not_installed + 2 : 0,
+    themes: systemChange && !blank ? (status.contents?.themes.length ?? 0) : 0,
+  };
+}
+
+/** The plan as one plain sentence, or null when there is nothing it would do. */
+export function planSentence(preview: PlanPreview): string | null {
+  const parts: string[] = [];
+  if (preview.adds > 0) parts.push(t("care.plan.adds", { count: preview.adds }));
+  if (preview.updates > 0) parts.push(t("care.plan.updates", { count: preview.updates }));
+  if (preview.themes > 0) parts.push(t("care.plan.themes", { count: preview.themes }));
+  if (parts.length === 0) return null;
+  return t("care.plan.preview", { what: parts.join(", ") });
+}
+
+/** "just now", "3 minutes ago", "5 hours ago", "2 days ago". */
+export function ageText(seconds: number | null): string {
+  if (seconds === null) return "";
+  if (seconds < 90) return t("care.age.now");
+  if (seconds < 5400) return t("care.age.minutes", { count: Math.round(seconds / 60) });
+  if (seconds < 129_600) return t("care.age.hours", { count: Math.round(seconds / 3600) });
+  return t("care.age.days", { count: Math.round(seconds / 86_400) });
+}
+
+/** The local clock time of an RFC 3339 instant, `18:42` (the engine names the instant; the person's clock says it). */
+export function clockText(instant: string | null): string {
+  if (!instant) return "";
+  const date = new Date(instant);
+  if (Number.isNaN(date.getTime())) return "";
+  return date.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+}
+
+/** The calm line about how fresh the online facts are, in three parts when something is wrong (what happened, what is shown, what to do). */
+export function onlineLine(online: OnlineState): { text: string; tone: "ok" | "wait" | "off" } {
+  const age = ageText(online.age_seconds);
+  switch (online.state) {
+    case "checked":
+      return { text: t("care.online.checked", { age }), tone: "ok" };
+    case "cached":
+      // Not asked this time, but a host has asked this app to wait: say so, so Look again is not a mystery.
+      return online.limited_until ? { text: t("care.online.limited", { time: clockText(online.limited_until), age }), tone: "wait" } : { text: t("care.online.cached", { age }), tone: "ok" };
+    case "partial":
+      return online.limited_until ? { text: t("care.online.limited", { time: clockText(online.limited_until), age }), tone: "wait" } : { text: t("care.online.partial", { age }), tone: "wait" };
+    case "limited":
+      return { text: t("care.online.limited", { time: clockText(online.limited_until), age: age || t("care.age.never") }), tone: "wait" };
+    case "offline":
+      return { text: age ? t("care.online.offline", { age }) : t("care.online.offlineNothing"), tone: "off" };
+    default:
+      return { text: t("care.online.notChecked"), tone: "off" };
+  }
+}

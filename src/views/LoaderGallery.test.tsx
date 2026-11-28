@@ -30,16 +30,32 @@ describe("loader gallery", () => {
     vi.useFakeTimers();
     const { container } = render(<LoaderGallery />);
     expect(screen.getByRole("heading", { level: 1, name: t("loader.gallery.title") })).toBeTruthy();
-    expect(container.querySelectorAll(".live-loader").length).toBeGreaterThanOrEqual(6);
+    expect(container.querySelectorAll(".lg-grid .live-loader").length).toBeGreaterThanOrEqual(6);
     expect(container.querySelectorAll(".sk-list").length).toBe(3);
     const before = container.querySelector(".live-loader .ll-count")?.textContent;
     act(() => {
       vi.advanceTimersByTime(GALLERY_STEP_MS * 12);
     });
     expect(container.querySelector(".live-loader .ll-count")?.textContent).not.toBe(before);
-    expect([...container.querySelectorAll(".live-loader")].every((el) => el.getAttribute("data-motion") === "alive")).toBe(true);
+    expect([...container.querySelectorAll(".lg-grid .live-loader")].every((el) => el.getAttribute("data-motion") === "alive")).toBe(true);
     fireEvent.click(screen.getByRole("checkbox", { name: t("loader.gallery.reduced") }));
     expect([...container.querySelectorAll(".live-loader, .sk-list, .inline-loader")].every((el) => el.getAttribute("data-motion") === "still")).toBe(true);
+  });
+
+  it("shows every scene in each of its endings: working, finished, went wrong and stopped, still and in words", () => {
+    const { container } = render(<LoaderGallery />);
+    const endings = container.querySelectorAll(".lg-ending .live-loader");
+    expect(endings.length).toBe(16);
+    for (const state of ["done", "error", "cancelled"]) {
+      const group = [...container.querySelectorAll(`.lg-ending .live-loader[data-state="${state}"]`)];
+      expect(group).toHaveLength(4);
+      expect(group.every((el) => el.getAttribute("data-motion") === "still" && el.getAttribute("aria-busy") === "false")).toBe(true);
+    }
+    expect(screen.getAllByText(t("loader.state.done")).length).toBeGreaterThanOrEqual(4);
+    expect(screen.getAllByText(t("loader.state.error")).length).toBeGreaterThanOrEqual(4);
+    expect(screen.getAllByText(t("loader.state.cancelled")).length).toBeGreaterThanOrEqual(4);
+    // A finished one has a full green bar; an unfinished one never claims it.
+    expect(container.querySelector('.lg-ending .live-loader[data-state="done"] [role="progressbar"]')?.getAttribute("aria-valuenow")).toBe("100");
   });
 
   it("can play with an unknown total: counters and discoveries, no percentage", () => {
@@ -49,7 +65,7 @@ describe("loader gallery", () => {
     act(() => {
       vi.advanceTimersByTime(GALLERY_STEP_MS * 8);
     });
-    const meters = [...container.querySelectorAll('.live-loader [role="progressbar"]')];
+    const meters = [...container.querySelectorAll('.lg-grid .live-loader [role="progressbar"]')];
     expect(meters.length).toBeGreaterThan(0);
     expect(meters.every((m) => !m.hasAttribute("aria-valuenow"))).toBe(true);
   });

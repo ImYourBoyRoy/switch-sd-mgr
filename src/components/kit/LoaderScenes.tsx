@@ -5,10 +5,10 @@
  * changes only transform and opacity, and is decorative: the words and numbers beside it (LiveLoader) carry the same information.
  */
 import { useId } from "react";
-import { ArrowUp, Check, Gamepad2, Minus, Package, ArrowUpCircle } from "lucide-react";
+import { ArrowUp, Check, Minus, Package, ArrowUpCircle } from "lucide-react";
 import { t } from "../../i18n";
 import type { StringKey } from "../../i18n";
-import { CARD_PIPS, cardPips, libraryTiles, stageItems, updateCells } from "./loaderModel";
+import { CARD_PIPS, cardPips, packageTiles, shelfBooks, stageItems, updateCells } from "./loaderModel";
 import type { LoaderSnapshot } from "./loaderModel";
 
 // One pip is a small rectangle on the card: 6 columns by 8 rows.
@@ -80,41 +80,64 @@ export function CardScene({ snapshot }: { snapshot: LoaderSnapshot }) {
   );
 }
 
-const TILE_ICON = { game: Gamepad2, update: ArrowUpCircle, extra: Package } as const;
-
-/** Cover tiles that arrive as titles are found and settle into a grid; a tile waiting for its title is a dashed outline. */
+/**
+ * A shelf: every title found stands on it as a book (its own cover when the engine sends one, a neutral spine otherwise), arriving from the
+ * right and settling, the oldest making room. An update or extra carries a small mark at its foot. Empty until the first title is found.
+ */
 export function LibraryScene({ snapshot }: { snapshot: LoaderSnapshot }) {
-  const tiles = libraryTiles(snapshot);
+  const books = shelfBooks(snapshot);
   return (
-    <div className="ll-tiles">
-      {tiles.map((tile, i) => {
-        const Icon = tile.kind ? TILE_ICON[tile.kind] : null;
-        return (
-          <span className="ll-tile" key={i} data-on={tile.kind ? "true" : "false"} data-kind={tile.kind ?? "none"} data-hue={tile.hue}>
-            {Icon ? <Icon size={18} strokeWidth={1.75} /> : null}
+    <div className="ll-shelf">
+      <div className="ll-books">
+        {books.map((book) => (
+          <span className="ll-book" key={book.id} data-hue={book.hue} data-tall={book.tall} data-kind={book.kind}>
+            {book.cover ? <img src={book.cover} alt="" draggable={false} /> : <i className="ll-book-band" />}
+            {book.kind !== "game" ? <b className="ll-book-mark">{book.kind === "update" ? <ArrowUpCircle size={12} strokeWidth={2.25} /> : <Package size={12} strokeWidth={2.25} />}</b> : null}
           </span>
-        );
-      })}
+        ))}
+      </div>
+      <div className="ll-plank" />
     </div>
   );
 }
 
 const CELL_ICON = { current: Check, update: ArrowUp, missing: Minus, checked: Check } as const;
 
-/** Package tiles: each starts as a quiet pulsing dot and settles into its answer (a tick, an arrow or a dash) as the answer comes in. */
+/**
+ * Package tiles with their names: each package that has an answer appears as a tile that says which package it is and how it came out (a tick,
+ * an arrow or a dash). Before any names are known (only counts), the anonymous cells stand in.
+ */
 export function UpdatesScene({ snapshot }: { snapshot: LoaderSnapshot }) {
-  const cells = updateCells(snapshot);
+  const tiles = packageTiles(snapshot);
+  if (tiles.length === 0) {
+    const cells = updateCells(snapshot);
+    return (
+      <div className="ll-cells">
+        {cells.map((state, i) => {
+          const Icon = state === "pending" ? null : CELL_ICON[state];
+          return (
+            <span className="ll-cell" key={i} data-state={state} style={{ ["--cell-delay" as string]: `${(i % 6) * 90}ms` }}>
+              {Icon ? <Icon size={16} strokeWidth={2.25} /> : <i className="ll-cell-dot" />}
+            </span>
+          );
+        })}
+      </div>
+    );
+  }
   return (
-    <div className="ll-cells">
-      {cells.map((state, i) => {
-        const Icon = state === "pending" ? null : CELL_ICON[state];
+    <ul className="ll-packs">
+      {tiles.map((tile) => {
+        const Icon = CELL_ICON[tile.state];
         return (
-          <span className="ll-cell" key={i} data-state={state} style={{ ["--cell-delay" as string]: `${(i % 6) * 90}ms` }}>
-            {Icon ? <Icon size={16} strokeWidth={2.25} /> : <i className="ll-cell-dot" />}
-          </span>
+          <li className="ll-pack" key={tile.id} data-state={tile.state}>
+            <span className="ll-pack-mark">
+              <Icon size={14} strokeWidth={2.5} />
+            </span>
+            <span className="ll-pack-name">{tile.label}</span>
+          </li>
         );
       })}
-    </div>
+    </ul>
   );
 }
 

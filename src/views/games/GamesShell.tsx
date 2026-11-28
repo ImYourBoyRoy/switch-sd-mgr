@@ -14,10 +14,11 @@ import { GameLibraryView } from "./GameLibraryView";
 import { useGames } from "./GamesContext";
 import { MakeRoomView } from "./MakeRoomView";
 import { MyGamesView } from "./MyGamesView";
+import { MySdView } from "../care/MySdView";
 import { QueueView } from "./QueueView";
 import { UpdateGamesView } from "./UpdateGamesView";
 
-export const GAME_TABS = ["mygames", "library", "addgames", "updategames", "makeroom", "cardhealth", "backups", "clone", "queue"] as const;
+export const GAME_TABS = ["mysd", "mygames", "library", "addgames", "updategames", "makeroom", "cardhealth", "backups", "clone", "queue"] as const;
 export type GameTab = (typeof GAME_TABS)[number];
 
 export function isGameTab(tab: ActiveTab): tab is GameTab {
@@ -31,6 +32,7 @@ export interface NavEntry {
 
 /** The friendly front door: what a person actually wants to do. */
 export const GAME_NAV: NavEntry[] = [
+  { id: "mysd", label: "nav.mysd" },
   { id: "mygames", label: "nav.games" },
   { id: "library", label: "nav.library" },
   { id: "addgames", label: "nav.add" },
@@ -91,6 +93,7 @@ export function GamesRoutes({ tab, setTab }: { tab: GameTab; setTab: (tab: Activ
   const key = card.id;
   return (
     <>
+      {tab === "mysd" ? <MySdView key={key} openGames={() => setTab("mygames")} openLibrary={() => setTab("library")} openHealth={() => setTab("cardhealth")} /> : null}
       {tab === "mygames" ? <MyGamesView key={key} openAdd={() => setTab("addgames")} /> : null}
       {tab === "addgames" ? <AddGamesView key={`${key}:${preselected.join(",")}`} openGames={() => setTab("mygames")} openLibrary={() => setTab("library")} preselected={preselected} /> : null}
       {tab === "updategames" ? <UpdateGamesView key={key} /> : null}

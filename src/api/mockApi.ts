@@ -9,8 +9,10 @@ import { extraLine } from "./partLabel";
 import { mapClonePlan, toRustCloneRequest } from "./cloneMap";
 import { MockCloneRefusal, mockClonePlan } from "./cloneMock";
 import { mapCloneError } from "./errors";
-import { cardBeats, libraryBeats, play, updateBeats } from "./mockLoading";
+import { cardBeats, libraryBeats, play, playGames, updateBeats } from "./mockLoading";
 import type { Narration } from "./mockLoading";
+import { careBeats, mockCareCards, mockCareStatus, mockIcon, mockOnline } from "./mockCare";
+import type { CareOnline, CareScenario } from "./mockCare";
 import { buildMockCard, buildMockLibrary, detailMock, mockFolders, queryMock, selectMock } from "./mockLibrary";
 import { isLibraryKey, selectionKey } from "./libraryKeys";
 import { artwork, buildArchivedGames, buildCards, buildGames, buildGameWith99Extras, buildGameWithExtras, buildPartlyArchivedGame, buildHealth, buildSources, MOCK_NOW } from "./mockData";
@@ -67,6 +69,12 @@ export interface MockOptions {
   libraryScanned?: boolean;
   /** Start with no game folders at all (the centred "Add a folder" state). */
   libraryEmpty?: boolean;
+  /** What My SD shows for the test card: things to update (default) or nothing to do. */
+  careScenario?: CareScenario;
+  /** How the online facts behave: fine (default), limited by GitHub, or offline. */
+  careOnline?: CareOnline;
+  /** Adds an empty card to the made-up cards (on by default in the browser preview, off in tests). */
+  extraCards?: boolean;
 }
 
 const LIBRARY_ONLY: Array<[string, string, number]> = [
@@ -81,6 +89,7 @@ export function createMockApi(options: MockOptions = {}): GamesApi {
   let failNext = options.failNextRun;
   const helperInstalled = options.helperInstalled ?? true;
   const cards = buildCards();
+  if (options.paced || options.extraCards) cards.splice(1, 0, { id: "card-blank", label: "NEWCARD", role: "test_card", sizeBytes: 128 * GB, freeBytes: 127 * GB, health: "ok", writable: true });
   if (options.freeBytes !== undefined) {
     const test = cards.find((c) => c.id === "card-test");
     if (test) test.freeBytes = options.freeBytes;
@@ -89,6 +98,7 @@ export function createMockApi(options: MockOptions = {}): GamesApi {
     ["card-test", [...buildGames().slice(0, 12), buildPartlyArchivedGame(), buildGameWithExtras(), buildGameWith99Extras(), ...buildArchivedGames()]],
     ["card-main", [...buildGames(), ...buildArchivedGames(3)]],
     ["card-rcm", []],
+    ["card-blank", []],
   ]);
   let sources = buildSources();
   // The made-up game library: a scan reveals its games batch by batch, the same way the real engine fills its index.
@@ -178,11 +188,37 @@ export function createMockApi(options: MockOptions = {}): GamesApi {
       await sleep(delay / 2);
       return cards.map((c) => ({ ...c }));
     },
-    async listGames(cardId) {
+    async listGames(cardId, onProgress) {
       await sleep(delay);
       card(cardId);
-      await play("games:list", libraryBeats(), narrate());
-      return gamesOf(cardId).map((g) => ({ ...g }));
+      const list = gamesOf(cardId).map((g) => ({ ...g }));
+      await playGames(list, narrate(onProgress), sleep);
+      return list;
+    },
+    async careCards() {
+      await sleep(delay / 2);
+      return mockCareCards(cards, new Date().toISOString());
+    },
+    async careStatus(request, onProgress) {
+      const label = request.card.replace(/^card:/, "");
+      const found = cards.find((c) => c.label === label);
+      if (!found) throw new UiErrorException({ kind: "card_removed", subject: label });
+      const narration = narrate(onProgress);
+      if (options.paced) {
+        for (const event of careBeats(found, request.refresh)) {
+          narration.emit(event);
+          await sleep(110);
+        }
+      } else {
+        await sleep(delay);
+      }
+      const now = new Date().toISOString();
+      const status = mockCareStatus(found, options.careScenario ?? "updates", request.deep === true, now);
+      return { looked_at: now, write_lock: mockCareCards(cards, now).write_lock, online: mockOnline(options.careOnline ?? "ok", request.refresh), cards: [status] };
+    },
+    async iconGet(request) {
+      await sleep(options.paced ? 40 : 0);
+      return mockIcon(request);
     },
     async namesStatus() {
       return { enabled: true, state: "cached" as const, ageDays: 1, titlesKnown: 18432, changed: false };
@@ -284,8 +320,10 @@ export function createMockApi(options: MockOptions = {}): GamesApi {
       }
       return picked;
     },
-    async libraryIcon() {
-      return undefined;
+    async libraryIcon(iconPath: string) {
+      // The staged games read hands out `mock-icon:<game id>` handles; the picture is the mock game's own.
+      const id = iconPath.startsWith("mock-icon:") ? iconPath.slice("mock-icon:".length) : null;
+      return id ? [...gamesByCard.values()].flat().find((g) => g.id === id)?.iconUrl : undefined;
     },
     async scanLibrary(cardId, onProgress?: ProgressListener): Promise<FoundGame[]> {
       const installed = new Set(gamesOf(cardId).map((g) => g.name));

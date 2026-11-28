@@ -6186,6 +6186,7 @@ async fn main() {
                             sd_root: sd_root.as_deref(),
                             only,
                             cache: cache.as_ref(),
+                            on_event: None,
                         })
                         .map_err(|e| format!("{e:#}"))?,
                     );
@@ -6259,6 +6260,7 @@ async fn main() {
                                     sd_root: sd_root.as_deref(),
                                     only: None,
                                     cache: None,
+                                    on_event: None,
                                 },
                             )
                             .map_err(|e| format!("{e:#}"))

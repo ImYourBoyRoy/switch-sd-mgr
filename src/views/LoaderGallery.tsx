@@ -7,6 +7,7 @@ import { useEffect, useMemo, useState } from "react";
 import type { ReactNode } from "react";
 import { RefreshCw } from "lucide-react";
 import { t } from "../i18n";
+import type { StringKey } from "../i18n";
 import { applyTheme, readThemeChoice, saveThemeChoice } from "../theme";
 import type { ThemeChoice } from "../theme";
 import { ThemeChoiceControl } from "../components/ui";
@@ -92,6 +93,34 @@ function Scene({
   return <LiveLoader scene={scene} snapshot={snapshot} title={title} size={size} note={t("progress.canUse")} />;
 }
 
+/** The snapshot after every beat of a script (the picture a finished, failed or stopped run leaves behind). */
+function endSnapshot(beats: Beat[], stage: string, staged = false): LoaderSnapshot {
+  let snapshot = EMPTY_SNAPSHOT;
+  beats.forEach((_, i) => {
+    snapshot = mergeProgress(snapshot, eventAt(beats, i, staged ? PIPELINE[Math.min(3, Math.floor((i * 4) / beats.length))] : stage, true));
+  });
+  return snapshot;
+}
+
+const ENDINGS = ["working", "done", "error", "cancelled"] as const;
+
+/** Every scene in each of its endings, side by side: working, finished, went wrong, stopped. Still pictures, with the words that say how it ended. */
+function Endings({ scenes }: { scenes: Array<{ scene: LoaderScene; beats: Beat[]; title: string; staged?: boolean; stage: string }> }) {
+  return (
+    <div className="lg-endings">
+      {scenes.map(({ scene, beats, title, staged, stage }) => {
+        const snapshot = endSnapshot(beats, stage, staged);
+        return ENDINGS.map((state) => (
+          <div className="lg-ending" key={`${scene}-${state}`}>
+            <h3 className="lg-ending-label">{`${title}: ${t(`loader.gallery.state.${state}` as StringKey)}`}</h3>
+            <LiveLoader scene={scene} snapshot={state === "done" ? snapshot : { ...snapshot, done: Math.floor((snapshot.total ?? 2) * (state === "working" ? 0.5 : 0.7)) }} title={title} size="sm" state={state} />
+          </div>
+        ));
+      })}
+    </div>
+  );
+}
+
 export function LoaderGallery() {
   const [still, setStill] = useState(false);
   const [determinate, setDeterminate] = useState(true);
@@ -163,6 +192,17 @@ export function LoaderGallery() {
               <Scene scene="card" beats={card} title={t("loader.title.card")} determinate={determinate} replay={replay} size="sm" />
             </Section>
           </div>
+
+          <Section title={t("loader.gallery.states")}>
+            <Endings
+              scenes={[
+                { scene: "card", beats: card, title: t("loader.title.card"), stage: "card:read" },
+                { scene: "library", beats: library, title: t("loader.title.library"), stage: "library" },
+                { scene: "updates", beats: updates, title: t("loader.title.updates"), stage: "updates" },
+                { scene: "stages", beats: stages, title: t("loader.title.stages"), stage: "stages", staged: true },
+              ]}
+            />
+          </Section>
 
           <Section title={t("loader.gallery.scene.skeleton")}>
             <div className="lg-skeletons">

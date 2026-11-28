@@ -266,6 +266,74 @@ pub fn all_tools() -> Vec<Tool> {
             write: false,
         },
         Tool {
+            name: "icon_get",
+            title: "One app icon",
+            description: "Read-only. The picture for one app, as a data URL: `kind` nro reads the icon inside the app's own file on a card (the .nro or .ovl at `path` below the card root, read-only, cached by the file's identity), `kind` catalog gives the Homebrew App Store's picture for a package (`name`), which is downloaded only when `network` is set (one small file from the store; without it the network is never used and an uncached picture says `not_downloaded`). No icon in the file, or a file that is not a picture, is `found: false` with a reason, never an error: a screen then shows a plain letter. Nothing is written to any card.",
+            schema: schema(
+                &[
+                    (
+                        "kind",
+                        e(
+                            &["nro", "catalog"],
+                            "nro (the app's own file on a card) or catalog (the store's picture).",
+                        ),
+                    ),
+                    (
+                        "card",
+                        s("For nro: `card:LABEL` of the card (for example card:SWITCHTEST)."),
+                    ),
+                    (
+                        "path",
+                        s(
+                            "For nro: the app file below the card root, for example switch/Checkpoint/Checkpoint.nro.",
+                        ),
+                    ),
+                    (
+                        "name",
+                        s(
+                            "For catalog: the package name in the Homebrew App Store, for example Checkpoint.",
+                        ),
+                    ),
+                    (
+                        "network",
+                        b("For catalog: allow downloading the picture when it is not cached yet."),
+                    ),
+                ],
+                &["kind"],
+                false,
+            ),
+            write: false,
+        },
+        Tool {
+            name: "catalog_list",
+            title: "Browse the app catalogue",
+            description: "Read-only. The apps this app knows, as one list: the reviewed starter apps merged with the Homebrew App Store's public catalogue (one row per app; an app in both lists names both origins). Each row has the name (no emoji), a one-line summary, author, category, licence, the store's version and date, the project page and the origins (`builtin`, `appstore`). Search (`query`), `category`, `recommended_only`, paging (`offset`, `limit` up to 200) and the order (recommended first, then by name) run here. The network is used only with `refresh` (one conditional request to the store, at most every two minutes); without it the last copy is shown with its age, and offline the result says so. Nothing is installed or written to a card.",
+            schema: schema(
+                &[
+                    ("query", s("Words to find in the name, summary or author.")),
+                    (
+                        "category",
+                        s(
+                            "Only this category (tool, game, emu, advanced, theme and the others the store uses).",
+                        ),
+                    ),
+                    ("recommended_only", b("Only the reviewed starter apps.")),
+                    ("offset", n("How many matching rows to skip.")),
+                    (
+                        "limit",
+                        n("How many rows to return (100 when left out, at most 200)."),
+                    ),
+                    (
+                        "refresh",
+                        b("Look again: ask the store. Without it the network is not used."),
+                    ),
+                ],
+                &[],
+                false,
+            ),
+            write: false,
+        },
+        Tool {
             name: "firmware_latest",
             title: "Newest system software and what supports it",
             description: "Read-only. With no card: the newest official system software (the NinUpdates feed), what the latest Atmosphere release supports (read from its own source headers at the release tag, the release notes only as a fallback) and what the latest Hekate release supports (its release notes), the most a current card can use (`wanted`: the lowest of the three), who limits it, and the newest copy the firmware source offers that has a published SHA-256 (`recommended`; key files are never listed or downloaded). No version list is built in. The network is used only with `refresh`; offline the last cached answers are used and the result says so. Nothing is downloaded or written to a card.",
@@ -1772,6 +1840,45 @@ impl McpServer {
                     data: to_data(&view)?,
                 })
             }
+            "icon_get" => {
+                let request = api::IconRequest {
+                    kind: args["kind"].as_str().unwrap_or("").to_string(),
+                    card: args["card"].as_str().map(str::to_string),
+                    path: args["path"].as_str().map(str::to_string),
+                    name: args["name"].as_str().map(str::to_string),
+                    network: args["network"].as_bool().unwrap_or(false),
+                };
+                let view = api::icon_get(&request, &self.options.main_label)?;
+                Ok(ToolOutput {
+                    text: if view.found {
+                        format!("icon found ({})", view.source)
+                    } else {
+                        format!("no icon ({})", view.reason.unwrap_or("none"))
+                    },
+                    data: to_data(&view)?,
+                })
+            }
+            "catalog_list" => {
+                let request = api::CatalogListRequest {
+                    query: args["query"].as_str().map(str::to_string),
+                    category: args["category"].as_str().map(str::to_string),
+                    recommended_only: args["recommended_only"].as_bool().unwrap_or(false),
+                    offset: args["offset"].as_u64().unwrap_or(0) as usize,
+                    limit: args["limit"].as_u64().map(|n| n as usize),
+                    refresh: args["refresh"].as_bool().unwrap_or(false),
+                };
+                let view = api::catalog_list(&request)?;
+                Ok(ToolOutput {
+                    text: format!(
+                        "{} of {} app(s) shown ({} known); {}",
+                        view.items.len(),
+                        view.matched,
+                        view.total,
+                        view.online.message
+                    ),
+                    data: to_data(&view)?,
+                })
+            }
             "firmware_latest" => {
                 let request = api::FirmwareLatestRequest {
                     refresh: args["refresh"].as_bool().unwrap_or(false),
@@ -2856,6 +2963,8 @@ mod tests {
             "care_cards",
             "care_status",
             "firmware_latest",
+            "icon_get",
+            "catalog_list",
             "library_folders",
             "library_list",
             "library_game",
@@ -3390,6 +3499,8 @@ mod tests {
         ("care_cards", "cmd_care_cards"),
         ("care_status", "cmd_care_status"),
         ("firmware_latest", "cmd_firmware_latest"),
+        ("icon_get", "cmd_icon_get"),
+        ("catalog_list", "cmd_catalog_list"),
         ("helper_status", "cmd_games_helper_status"),
         ("keys_status", "cmd_keys_status"),
         ("setup_status", "cmd_setup_status"),

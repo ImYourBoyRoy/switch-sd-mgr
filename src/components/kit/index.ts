@@ -6,6 +6,7 @@ export * from "./SpaceBar";
 export * from "./JobProgress";
 export * from "./LiveLoader";
 export * from "./LoadingPanel";
+export * from "./LoadingStrip";
 export * from "./LoaderScenes";
 export * from "./loaderModel";
 export * from "./Skeletons";

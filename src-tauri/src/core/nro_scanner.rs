@@ -207,6 +207,90 @@ impl NroScanner {
     }
 }
 
+/// What an NRO file says about itself (read only; nothing is cached or written).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct NroInfo {
+    /// The application name in the NACP (None when the file has no NACP or no name).
+    pub title: Option<String>,
+    pub author: Option<String>,
+    /// The NACP's display version (None when absent).
+    pub version: Option<String>,
+    /// The embedded icon (a JPEG, in practice), only when asked for.
+    pub icon: Option<Vec<u8>>,
+}
+
+/// Reads the NACP (and, with `want_icon`, the icon) of an NRO or overlay file: the header, the ASET section and two small
+/// sections, never the program itself. Every size is bounded; a file that is not an NRO is an error.
+pub fn read_nro(file_path: &Path, want_icon: bool) -> Result<NroInfo> {
+    let mut f = File::open(file_path)?;
+    let file_len = f.metadata()?.len();
+    let mut header = [0u8; 0x80];
+    f.read_exact(&mut header)?;
+    if &header[0x10..0x14] != b"NRO0" {
+        return Err(anyhow!("Invalid NRO magic"));
+    }
+    let size = u32::from_le_bytes(header[0x18..0x1C].try_into()?) as u64;
+    let aset_end = size
+        .checked_add(0x38)
+        .ok_or_else(|| anyhow!("NRO ASET offset overflow"))?;
+    if aset_end > file_len {
+        return Err(anyhow!("Truncated NRO ASET section"));
+    }
+    f.seek(SeekFrom::Start(size))?;
+    let mut aset = [0u8; 0x38];
+    f.read_exact(&mut aset)?;
+    if &aset[0..4] != b"ASET" {
+        return Err(anyhow!("Invalid ASET magic"));
+    }
+    let word = |at: usize| -> Result<u64> { Ok(u64::from_le_bytes(aset[at..at + 8].try_into()?)) };
+    let (icon_off, icon_sz, nacp_off, nacp_sz) =
+        (word(0x08)?, word(0x10)?, word(0x18)?, word(0x20)?);
+    let mut info = NroInfo::default();
+    if want_icon && icon_sz > 0 {
+        info.icon = Some(read_bounded_section(
+            &mut f,
+            file_len,
+            size,
+            icon_off,
+            icon_sz,
+            2 * 1024 * 1024,
+            "NRO icon",
+        )?);
+    }
+    if nacp_sz > 0 {
+        let nacp = read_bounded_section(
+            &mut f,
+            file_len,
+            size,
+            nacp_off,
+            nacp_sz,
+            2 * 1024 * 1024,
+            "NRO NACP",
+        )?;
+        let text = |bytes: &[u8]| {
+            let text = String::from_utf8_lossy(bytes.split(|&b| b == 0).next().unwrap_or(&[]))
+                .trim()
+                .to_string();
+            (!text.is_empty()).then_some(text)
+        };
+        for i in 0..16 {
+            let start = i * 0x300;
+            if start + 0x300 > nacp.len() {
+                break;
+            }
+            if let Some(name) = text(&nacp[start..start + 0x200]) {
+                info.title = Some(name);
+                info.author = text(&nacp[start + 0x200..start + 0x300]);
+                break;
+            }
+        }
+        if nacp.len() >= 0x3070 {
+            info.version = text(&nacp[0x3060..0x3070]);
+        }
+    }
+    Ok(info)
+}
+
 fn read_bounded_section(
     file: &mut File,
     file_len: u64,

@@ -1,0 +1,240 @@
+// ./src/api/mockCare.ts
+/**
+ * Made-up card-care answers for the mock engine (`?mock=1`, tests): four cards (a Switch card with things to update, an empty card, the main
+ * card that is look-only, a payload dongle), the status of each in the engine's own JSON shape, a scripted progress for the loading strip, and
+ * icons drawn as small abstract pictures (real ones come out of the app files). All names are made up or are the public apps' own names.
+ */
+import type { CardStatus, CareApp, CareCard, CareCardsView, CareKind, IconRequest, IconView, OnlineState, StartUpItem } from "./careTypes";
+import type { CardInfo, JobProgress } from "./types";
+import { t } from "../i18n";
+
+export type CareScenario = "updates" | "current";
+export type CareOnline = "ok" | "limited" | "offline";
+
+function kindOf(card: CardInfo): CareKind {
+  if (card.role === "rcm_loader") return "rcm_loader";
+  if (card.label === "NEWCARD") return "blank";
+  return "switch_card";
+}
+
+export function mockCareCard(card: CardInfo, now: string): CareCard {
+  const kind = kindOf(card);
+  const main = card.reason === "main";
+  const switchy = kind === "switch_card";
+  return {
+    id: `card:${card.label}`,
+    label: card.label,
+    device: card.id === "card-test" ? "/dev/sdb" : card.id === "card-main" ? "/dev/sdc" : "/dev/sdd",
+    mount: `/run/media/me/${card.label}`,
+    size_bytes: card.sizeBytes,
+    total_bytes: card.sizeBytes * 0.93,
+    free_bytes: card.freeBytes,
+    role: main ? "main_card" : card.role === "rcm_loader" ? "rcm_loader" : "test_card",
+    kind,
+    evidence: switchy ? ["atmosphere_folder", "hekate_folder", "hbmenu", "emummc_partition"] : [],
+    is_main: main,
+    writable: card.writable,
+    writable_reason: main ? "main_card" : card.role === "rcm_loader" ? "payload_dongle" : null,
+    readable: true,
+    facts: switchy
+      ? {
+          atmosphere: { folder: true, package3: true, version: card.id === "card-main" ? "1.12.1" : "1.12.1", supports_up_to: "23.0.1", read_from: "package3_header" },
+          hekate: { folder: true, present: true, version: "6.5.5", read_from: "payload_header" },
+          hbmenu: true,
+          emummc: { kind: "partition", enabled: true },
+          firmware_folder: { present: false, nca_files: 0, bytes: 0 },
+        }
+      : null,
+    looked_at: now,
+  };
+}
+
+export function mockCareCards(cards: CardInfo[], now: string): CareCardsView {
+  return {
+    looked_at: now,
+    write_lock: { main_card_write_allowed: false, main_card_label: "SWITCH SD", note: "The main card is shown and read, never changed: this app does not write it while it is being tested." },
+    cards: cards.map((c) => mockCareCard(c, now)),
+  };
+}
+
+type Draft = Omit<CareApp, "icon" | "reason" | "origins" | "tracked_by" | "recommended" | "summary" | "category" | "author" | "license" | "project_url" | "kind" | "latest" | "installed"> & {
+  kind?: CareApp["kind"];
+  have?: string | null;
+  latest?: string | null;
+  summary: string;
+  category?: string;
+  author?: string;
+  license?: string;
+  path?: string;
+  catalogue?: string;
+  tracked?: "record" | "libget";
+};
+
+const ORIGIN = (name: string | undefined) => (name ? [{ kind: "builtin" as const, name: null }, { kind: "appstore" as const, name }] : [{ kind: "builtin" as const, name: null }]);
+
+function app(draft: Draft): CareApp {
+  const installed = draft.status !== "not_installed" && draft.status !== "by_hand" ? { version: draft.have ?? null, read_from: draft.have ? (draft.tracked ?? "nro") : "title_id", path: draft.path ?? null } : draft.status === "by_hand" ? { version: draft.have ?? null, read_from: "nro", path: draft.path ?? null } : null;
+  const latest = draft.latest ? { version: draft.latest, from: draft.catalogue ? ("appstore" as const) : ("github" as const), updated: null } : null;
+  const letter = draft.name.replace(/[^A-Za-z0-9]/g, "").charAt(0).toUpperCase() || "?";
+  const message = (() => {
+    switch (draft.status) {
+      case "behind":
+        return `${draft.name} is ${draft.have ?? ""} on the card; ${draft.latest ?? ""} is the newest.`;
+      case "current":
+        return `${draft.name} ${draft.have ?? ""} is the newest version.`;
+      case "not_installed":
+        return `${draft.name} is not on this card.`;
+      case "different":
+        return `${draft.name} is ${draft.have ?? ""} on the card and ${draft.latest ?? ""} in the list; they cannot be ordered.`;
+      case "version_unknown":
+        return `${draft.name} is on the card, but its version cannot be read from its files.`;
+      case "by_hand":
+        return `${draft.name} is on the card, but it is not in any list this app knows.`;
+      default:
+        return draft.name;
+    }
+  })();
+  const code = { behind: "update_ready", current: "up_to_date", not_installed: "not_on_card", different: "version_differs", version_unknown: "version_unreadable", by_hand: "by_hand", latest_unknown: "latest_unknown", ahead: "newer_than_list" }[draft.status];
+  const hasFile = installed?.path != null;
+  return {
+    id: draft.id,
+    name: draft.name,
+    summary: draft.summary,
+    category: draft.category ?? "tool",
+    author: draft.author ?? null,
+    license: draft.license ?? null,
+    project_url: null,
+    kind: draft.kind ?? "app",
+    status: draft.status,
+    installed,
+    latest,
+    origins: draft.status === "by_hand" ? [{ kind: "file", name: null }] : ORIGIN(draft.catalogue),
+    tracked_by: draft.tracked ?? null,
+    recommended: draft.status !== "by_hand",
+    icon: hasFile ? { kind: "nro", path: installed?.path ?? null, name: draft.catalogue ?? null, letter } : draft.catalogue ? { kind: "catalog", path: null, name: draft.catalogue, letter } : { kind: "monogram", path: null, name: null, letter },
+    reason: { code, message },
+  };
+}
+
+const APPS_UPDATES: Draft[] = [
+  { id: "sys_patch", name: "sys-patch", summary: "Keeps your games starting after updates", status: "behind", kind: "module", have: "1.6.2", latest: "1.6.3", tracked: "record" },
+  { id: "ultrahand_overlay", name: "Ultrahand", summary: "A menu for overlays", status: "behind", kind: "overlay", have: "2.5.3", latest: "2.5.4", path: "switch/.overlays/ovlmenu.ovl", catalogue: "ultrahand" },
+  { id: "jksv", name: "JKSV", summary: "Back up your save files", status: "different", have: "2023-01-01", latest: "20240501", path: "switch/JKSV/JKSV.nro", catalogue: "JKSV" },
+  { id: "sys_clk", name: "sys-clk", summary: "Set the speed of the console", status: "version_unknown", kind: "module", latest: "2.0.1", catalogue: "sys-clk" },
+  { id: "checkpoint", name: "Checkpoint", summary: "Save manager", status: "current", have: "3.9.0", latest: "3.9.0", path: "switch/Checkpoint/Checkpoint.nro", catalogue: "Checkpoint" },
+  { id: "dbi", name: "DBI", summary: "Install games from your computer or a folder", status: "current", have: "810", latest: "810", path: "switch/DBI/DBI.nro" },
+  { id: "ftpd", name: "ftpd", summary: "Move files over your network", status: "current", have: "3.2.1", latest: "3.2.1", path: "switch/ftpd/ftpd.nro", catalogue: "ftpd" },
+  { id: "nx_shell", name: "NX-Shell", summary: "Browse the files on the card", status: "current", have: "4.2.1", latest: "4.2.1", path: "switch/NX-Shell/NX-Shell.nro", catalogue: "NX-Shell" },
+  { id: "tesla_menu", name: "Tesla Menu", summary: "Overlay menu", status: "current", kind: "overlay", have: "1.2.3", latest: "1.2.3", path: "switch/.overlays/ovlmenu.ovl", catalogue: "tesla-menu" },
+  { id: "emuiibo", name: "emuiibo", summary: "Pretend to be an amiibo", status: "current", kind: "module", have: "1.1.2", latest: "1.1.2", tracked: "libget", catalogue: "emuiibo" },
+  { id: "sphaira", name: "sphaira", summary: "A friendlier menu for your apps", status: "not_installed", latest: "1.1.1", catalogue: "sphaira" },
+  { id: "goldleaf", name: "Goldleaf", summary: "Install packages from the card", status: "not_installed", latest: "1.2.1", catalogue: "Goldleaf" },
+  { id: "lockpick_rcm", name: "Lockpick RCM", summary: "Copy your own keys from your console", status: "not_installed" },
+  { id: "awoo", name: "Awoo Installer", summary: "Install games over the network", status: "not_installed", latest: "1.3.0", catalogue: "awoo-installer" },
+  { id: "file:switch/mytool/mytool.nro", name: "My Tool", summary: "by me", status: "by_hand", have: "0.1", path: "switch/mytool/mytool.nro" },
+];
+
+function counts(items: CareApp[]) {
+  const n = (...s: string[]) => items.filter((i) => s.includes(i.status)).length;
+  return { current: n("current"), behind: n("behind"), not_installed: n("not_installed"), unknown: n("different", "version_unknown", "latest_unknown"), ahead: n("ahead"), by_hand: n("by_hand") };
+}
+
+function online(kind: CareOnline, refresh: boolean): OnlineState {
+  const base: OnlineState = { state: "cached", checked_at: null, age_seconds: 180, requests: 0, failed: 0, notes: [], message: "Not checked online this time; these answers were found 3 minutes ago. Look again to check.", limited_until: null, limited_host: null };
+  if (kind === "limited") {
+    const until = new Date(Date.now() + 52 * 60_000).toISOString();
+    return { ...base, state: refresh ? "partial" : "cached", requests: refresh ? 3 : 0, failed: refresh ? 2 : 0, message: "GitHub is limiting requests from this computer. Try again later. Some answers are from the last time they could be read (3 hours ago).", age_seconds: 3 * 3600, limited_until: until, limited_host: "api.github.com" };
+  }
+  if (kind === "offline") return { ...base, state: "offline", requests: refresh ? 6 : 0, failed: refresh ? 6 : 0, message: "Could not reach the online sources, so the answers from the last time are shown (3 hours ago).", age_seconds: 3 * 3600 };
+  return refresh ? { ...base, state: "checked", requests: 6, age_seconds: 0, message: "Checked online just now." } : base;
+}
+
+export function mockCareStatus(card: CardInfo, scenario: CareScenario, deep: boolean, now: string): CardStatus {
+  const care = mockCareCard(card, now);
+  const current = scenario === "current" && care.kind === "switch_card" && !care.is_main;
+  const blank = care.kind === "blank";
+  const nothing = !(care.kind === "switch_card" || blank);
+  const apps = nothing ? [] : blank ? APPS_UPDATES.filter((a) => a.status !== "by_hand").map((a) => app({ ...a, status: "not_installed", have: undefined, path: undefined, tracked: undefined })) : APPS_UPDATES.map((a) => (current && (a.status === "behind" || a.status === "different" || a.status === "version_unknown") ? app({ ...a, status: "current", have: a.latest ?? a.have }) : app(a)));
+  const ams: StartUpItem = blank
+    ? { status: "not_on_card", installed: null, latest: "1.12.2", supports_up_to: null, latest_supports_up_to: "23.5.0" }
+    : { status: current ? "current" : "behind", installed: current ? "1.12.2" : "1.12.1", latest: "1.12.2", supports_up_to: current ? "23.5.0" : "23.0.1", latest_supports_up_to: "23.5.0" };
+  const hekate: StartUpItem = blank ? { status: "not_on_card", installed: null, latest: "6.5.5", supports_up_to: null, latest_supports_up_to: "23.5.0" } : { status: "current", installed: "6.5.5", latest: "6.5.5", supports_up_to: "23.5.0", latest_supports_up_to: "23.5.0" };
+  const installedFirmware = deep && !blank ? (current ? "23.5.0" : "23.0.1") : null;
+  const code = blank ? "no_installed_version" : installedFirmware ? (current ? "up_to_date" : "update_ready") : "no_installed_version";
+  const behind = apps.filter((a) => a.status === "behind").length + (ams.status === "behind" ? 1 : 0) + (code === "update_ready" ? 1 : 0);
+  return {
+    card: care,
+    start_up: { atmosphere: ams, hekate },
+    firmware: {
+      installed: installedFirmware,
+      installed_note: installedFirmware ? null : "not_asked",
+      folder_version: null,
+      verdict: {
+        code,
+        message: "The newest system software Atmosphere and Hekate support is 23.5.0.",
+        stay_on: null,
+        official_latest: "23.5.0",
+        have: installedFirmware,
+        wanted: "23.5.0",
+        supported_max: "23.5.0",
+        supported_now: current ? "23.5.0" : "23.0.1",
+        limited_by: null,
+        recommended: "23.5.0",
+        start_up_update_first: !current && !blank,
+        folder_missing: true,
+      },
+    },
+    contents: nothing ? null : { themes: current || blank ? [] : [{ title_id: "0100000000001000" }, { title_id: "0100000000001007" }], themes_switched_off: 0, theme_guard: false },
+    apps: { state: nothing ? "not_read" : "ok", catalogue: { available: true, from: "appstore", packages: 518 }, truncated: false, counts: counts(apps), items: apps },
+    issues: [],
+    summary: {
+      out_of_date: 0,
+      missing: 0,
+      unknown: 0,
+      attention: 0,
+      problems: 0,
+      apps_behind: apps.filter((a) => a.status === "behind").length,
+      apps_not_installed: apps.filter((a) => a.status === "not_installed").length,
+      plan_hint: blank ? "set_up" : nothing ? "look_only" : behind > 0 ? "make_current" : "nothing",
+    },
+  };
+}
+
+export function mockOnline(kind: CareOnline, refresh: boolean): OnlineState {
+  return online(kind, refresh);
+}
+
+/** What the engine reports while it looks: the card's own files first, then the online lookups one by one. */
+export function careBeats(card: CardInfo, refresh: boolean): JobProgress[] {
+  const events: JobProgress[] = [];
+  events.push({ stage: "cards", message: t("care.loading.startup"), found: { cards: 0, apps: 0 } });
+  for (let n = 4; n <= 15; n += 3) events.push({ stage: "cards", message: t("care.loading.apps"), found: { cards: 0, apps: n } });
+  const lookups: Array<[string, string]> = [
+    ["official", "Newest system software"],
+    ["catalogue", "App catalogue"],
+    ["atmosphere", "Atmosphere"],
+    ["hekate", "Hekate"],
+    ["firmware", "System software sources"],
+    ["app:sphaira", "sphaira"],
+    ["app:sys-patch", "sys-patch"],
+    ["app:lockpick", "Lockpick RCM"],
+  ];
+  lookups.forEach(([what, label], i) => events.push({ stage: "online", message: refresh ? t("care.loading.checking") : t("care.loading.lastAnswers"), done: i + 1, total: lookups.length, found: { checked: i + 1 }, discovered: [{ id: what, label, kind: "homebrew" }] }));
+  events.push({ stage: "card", message: t("care.loading.comparing", { name: card.label }) });
+  return events;
+}
+
+const HUES = [210, 160, 28, 330, 262, 190, 95, 12];
+
+/** A small abstract picture standing in for an app's own icon (real ones are read from the app files). */
+export function mockIcon(request: IconRequest): IconView {
+  const key = request.kind === "nro" ? `nro-${request.path ?? ""}` : `catalog-${request.name ?? ""}`;
+  if (request.kind === "catalog" && request.network !== true) return { kind: request.kind, key, found: false, data_url: null, source: "catalog", reason: "not_downloaded" };
+  let hash = 0;
+  for (const c of key) hash = (hash * 31 + c.charCodeAt(0)) >>> 0;
+  const hue = HUES[hash % HUES.length];
+  const shape = hash % 3;
+  const body = shape === 0 ? `<circle cx="32" cy="32" r="16" fill="hsl(${hue} 70% 96%)"/>` : shape === 1 ? `<rect x="16" y="16" width="32" height="32" rx="8" fill="hsl(${hue} 70% 96%)"/>` : `<path d="M32 14 50 48H14Z" fill="hsl(${hue} 70% 96%)"/>`;
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="12" fill="hsl(${hue} 55% 45%)"/>${body}</svg>`;
+  return { kind: request.kind, key, found: true, data_url: `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`, source: request.kind === "nro" ? "card" : "catalog", reason: null };
+}
