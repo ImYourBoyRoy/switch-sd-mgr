@@ -13,19 +13,21 @@ CLI (src-tauri/src/main.rs) ─┼─> core::api (typed requests/results, progre
 MCP server (core/mcp.rs) ─┘        │
                                    ├─ planners: installplan, uninstallplan, moveplan, library, queue, cardhealth
                                    ├─ engines: installer, titleops, mover, savefs, nand, ncmdb, sdstorage, ncz, nspfile, nspwrite
-                                   ├─ card writer: overlay (copy-on-write), deltaapply, cardapply, platform::{devices, rawio, elevate}
+                                   ├─ card writer: overlay (copy-on-write), deltaapply, cardapply, platform::{devices, rawio, elevate, helper}
                                    └─ journals: finishjournal (SD cleanup after the delta), queue
 ```
 
 One engine, three faces: the GUI (Tauri commands in `commands/`), the CLI (`main.rs`) and the MCP server are thin adapters
 over `core::api`. A write is always plan, build, apply, finish, verify: the plan is read-only, the build produces a delta or
 staged files, the apply is the only step that writes a card's console-side data, the finish step does the
-memory-card-side work after the console-side delta is in place, and verify reads back. Two card writers exist today: the Rust
-`delta-apply` / `delta-undo` commands (`core/deltaapply.rs`, `core/cardapply.rs`, `platform/`, which ask the operating system
-for permission) and, on Linux, the legacy `tools/card/apply-delta.sh` behind a passwordless sudo helper, which is what the GUI,
-the MCP server and the queue call (`core/api.rs`, `apply_delta`) and what every real-card lab so far used. No Python and no
-shell tools are required to use any feature once the legacy helper is retired; the remaining shell tools in `tools/card/` are
-scheduled for removal (`tests/repo_policy.rs`).
+memory-card-side work after the console-side delta is in place, and verify reads back. One card writer exists: the Rust
+`delta-apply` / `delta-undo` engine (`core/deltaapply.rs`, `core/cardapply.rs`, `platform/`). The command line, the GUI, the MCP
+server, the queue and the `games` commands all reach it through `core/api.rs` (`apply_delta`, with a `CardWriter` so tests never
+touch a card). It asks for administrator rights in the way each platform does: on Linux, after the one-time
+`sudo switch-sd-mgr helper-install` (`platform/helper.rs`), sudo runs a root-owned copy of this program's `elevated-apply` entry
+point without a password; without the helper, and on Windows (UAC) and macOS (the administrator dialog), the operating system's
+own prompt appears. The elevated entry point re-checks every gate itself and never trusts its caller. No Python and no shell or
+external tool is required to use any feature; shell scripts exist only for building and packaging (`tests/repo_policy.rs`).
 
 ## Where state lives
 
@@ -116,7 +118,6 @@ scheduled for removal (`tests/repo_policy.rs`).
 
 | File | What it does |
 | --- | --- |
-| `scripts/tests/card-tools.test.mjs` | Tests for the legacy shell card tools (removed together with them). |
 | `scripts/tests/portable.test.mjs` | Tests for portable packaging. |
 
 ### `src`
@@ -144,6 +145,7 @@ scheduled for removal (`tests/repo_policy.rs`).
 
 | File | What it does |
 | --- | --- |
+| `src-tauri/src/clihelp.rs` | The one-line description and the examples of every command-line command, in one table; tests parse every example and check every command, flag and file named in any help text. |
 | `src-tauri/src/gamescli.rs` | The command line face of the game manager: `games <tool>` generated from the MCP tool list (same names, arguments and JSON), exit codes, the three-part error, and `self-update`. |
 | `src-tauri/src/lib.rs` | Tauri application state, update orchestration, and shared command services. |
 | `src-tauri/src/main.rs` | Command-line and desktop entry point for Switch SD Manager. |
@@ -173,11 +175,11 @@ scheduled for removal (`tests/repo_policy.rs`).
 
 | File | What it does |
 | --- | --- |
-| `src-tauri/src/core/api.rs` | One service layer over the console-content features: cards, installed titles, install and |
+| `src-tauri/src/core/api.rs` | One service layer over the console-content features (cards, titles, plans, builds, the card write through `CardWriter`, export, helper status), its error type with the three-part plain messages, and the gate-to-error mapping of a refused write. |
 | `src-tauri/src/core/archive.rs` | Safe archive extraction, single-file installation, and surgical wipe helpers. |
 | `src-tauri/src/core/backup.rs` | Transactional core SD backup/restore with bounded, traversal-safe ZIP handling. |
 | `src-tauri/src/core/bootimages.rs` | Boot image packages (BCPKG2 partitions) implied by a firmware package. |
-| `src-tauri/src/core/cardapply.rs` | Applying a delta to a real card: the high-level flow behind `delta-apply`, `delta-undo` and the |
+| `src-tauri/src/core/cardapply.rs` | The flow behind `delta-apply`, `delta-undo` and the hidden `elevated-apply`: pre-flight and plan, elevation through the helper or the OS prompt, the elevated half that re-runs every gate, the result file. |
 | `src-tauri/src/core/cardcompare.rs` | Read-only comparison of a release archive (or single file) against what is already on a card. |
 | `src-tauri/src/core/cardhealth.rs` | Read-only card health check, space map and "what can I free" advisor. |
 | `src-tauri/src/core/cards.rs` | Read-only listing of the USB cards attached to the computer, by label and role. |
@@ -185,11 +187,12 @@ scheduled for removal (`tests/repo_policy.rs`).
 | `src-tauri/src/core/cleaninstall.rs` | Clean-install helpers: purge exactly the files a package owns before its new version lands, |
 | `src-tauri/src/core/config.rs` | Workspace configuration, path resolution, and managed configuration-file helpers. |
 | `src-tauri/src/core/contents.rs` | Inventory, compatibility audit and reversible quarantine of `atmosphere/contents`. |
-| `src-tauri/src/core/deltaapply.rs` | Applies a delta file (built by `install --delta-out`) to a card, or undoes it. Rust port of |
+| `src-tauri/src/core/deltaapply.rs` | Applies a delta file (built by `install --delta-out`) to a card, or undoes it: every gate before the first byte, the undo file first, the write, the read-back; also the range hashing behind `device-hash`. |
 | `src-tauri/src/core/fatraw.rs` | Raw FAT32 directory access for the one thing the FAT library cannot do: set the archive bit. |
 | `src-tauri/src/core/finishjournal.rs` | The finish journal: remembers the changes whose second half runs AFTER the delta was applied. |
 | `src-tauri/src/core/firmware.rs` | Firmware catalog and comparison helpers shared by the CLI and GUI backends. |
 | `src-tauri/src/core/fwinstall.rs` | Offline firmware install into an emuMMC image: planning and application. |
+| `src-tauri/src/core/imagetools.rs` | Verified working copies of emuMMC images and the byte-for-byte comparison of an image with a card's emuMMC partition (`image-copy`, `image-verify`). |
 | `src-tauri/src/core/hosts.rs` | Atmosphere hosts-file coverage check shared by the Security Shield and SD preflight. |
 | `src-tauri/src/core/ini_parser.rs` | Minimal Switch INI parser and writer used by managed CFW configuration files. |
 | `src-tauri/src/core/inimerge.rs` | Merges a user's settings into the INI a new release ships. Operational Notes: the new file is |
@@ -260,7 +263,8 @@ scheduled for removal (`tests/repo_policy.rs`).
 
 | File | What it does |
 | --- | --- |
-| `src-tauri/src/platform/elevate.rs` | Asking the operating system for administrator rights for the one card-write step. |
+| `src-tauri/src/platform/elevate.rs` | Asking the operating system for administrator rights for the one card-write step: method choice, quoting, the root-owned helper route, files created as the invoking user. |
+| `src-tauri/src/platform/helper.rs` | The one-time passwordless card-write helper for Linux: `helper-install`, `helper-uninstall`, `helper-status` (root-owned copy of the program, validated sudoers drop-in, udev read rule). |
 | `src-tauri/src/platform/linux.rs` | Linux disk enumeration without `lsblk`: topology from sysfs, labels / filesystem / partition type |
 | `src-tauri/src/platform/macos.rs` | macOS disk enumeration through `diskutil ... -plist` (a system tool, always present), with a small |
 | `src-tauri/src/platform/mod.rs` | The one platform boundary of the project: finding cards and writing to them, on Linux, Windows and |
@@ -271,6 +275,7 @@ scheduled for removal (`tests/repo_policy.rs`).
 
 | File | What it does |
 | --- | --- |
+| `src-tauri/tests/cli_contract.rs` | The command-line contract on the real binary: exit codes 0, 1 and 2 and the three-part error for old and new commands; nothing writes a card. |
 | `src-tauri/tests/repo_policy.rs` | Repository policy guard (runs in `cargo test --all-targets`, so in CI and in scripts/Run-Tests.ps1). |
 
 ### `src/api`
@@ -426,25 +431,4 @@ scheduled for removal (`tests/repo_policy.rs`).
 
 | File | What it does |
 | --- | --- |
-| `tools/README.md` | Where the developer tools live and which are scheduled for removal. |
-
-### `tools/card`
-
-| File | What it does |
-| --- | --- |
-| `tools/card/99-switch-sd-mgr-read.rules` | udev rule giving the invoking user read access to attached cards (legacy setup). |
-| `tools/card/apply-delta.py` | DEPRECATED: replaced by `switch-sd-mgr delta-apply` / `delta-undo` (Rust, same gates, all platforms). Kept until the Rust path has been used on a real card on each platform. |
-| `tools/card/apply-delta.sh` | DEPRECATED: replaced by `switch-sd-mgr delta-apply` / `delta-undo` (Rust, same gates, all platforms). Kept until the Rust path has been used on a real card on each platform. |
-| `tools/card/copy-image-verified.sh` | Makes a working copy of an image (sparse where possible) and proves the copy identical to the source. |
-| `tools/card/hash-device.py` | DEPRECATED: replaced by `switch-sd-mgr device-hash` (Rust, same gates, all platforms). Kept until the Rust path has been used on a real card on each platform. |
-| `tools/card/install-sudo-helpers.sh` | One-time setup so the toolkit can run the four root-needed card scripts without a password prompt. |
-| `tools/card/patch-card-boot-regions.sh` | Copies only the BOOT0/BOOT1 regions (image bytes 16 MiB..24 MiB) of an emuMMC image onto the emuMMC |
-| `tools/card/prepare-testsd.sh` | Prepares a spare microSD as a Switch test card: a FAT32 partition for the Atmosphere/Hekate files and, |
-| `tools/card/repair-sd-fat.sh` | Repairs the FAT32 file system of a Switch SD card partition (cross-linked clusters, dirty bit). |
-| `tools/card/verify-image-on-card.sh` | Read-only: compares an emuMMC image with the emuMMC partition (partition 2) of a card, byte for byte |
-
-### `tools/card/lib`
-
-| File | What it does |
-| --- | --- |
-| `tools/card/lib/cards.sh` | shellcheck shell=bash |
+| `tools/README.md` | Where each former shell and Python card tool went (the Rust command that replaced it), the conventions for card commands, and how the passwordless helper works. |

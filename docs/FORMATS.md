@@ -535,7 +535,7 @@ review), and `ranges` (`offset`, `length`, `data_offset` relative to the data re
 An **undo** file has the same layout: the same ranges, the old bytes as data and old/new hashes swapped, so applying
 it restores the card (apply refuses unless the card holds the delta's new bytes).
 
-Apply rules (implemented twice, with the same gates: the Rust `core/deltaapply.rs` / `core/cardapply.rs` behind `delta-apply`, and the legacy `tools/card/apply-delta.py` behind the sudo helper that the GUI, MCP and queue call; every real-card apply so far used the legacy one): block device only; size, disk signature and first sector must match the
+Apply rules (one implementation, the Rust `core/deltaapply.rs` / `core/cardapply.rs` behind `delta-apply`, which the app, the MCP server and the queue use too; the real-card applies of the labs recorded here ran through a shell and Python helper with the same gates that has since been removed): block device only; size, disk signature and first sector must match the
 target; every range inside both the delta window and the emuMMC partition passed by the wrapper; ALL old hashes
 verified before the first byte is written (a card that changed, or half-applied, is refused untouched); the undo file
 is written and re-read first; only the listed ranges are written; read back and hashed after. Findings from proving it:

@@ -175,8 +175,8 @@ on the memory card** (a move or a removal whose console side is done; only the m
 retries only the memory card's half of a finishing job. **Clear finished** removes done items. The engine's own words sit under Details.
 
 ### 3.11 One-time permission (helper)
-Shown only when needed, inside the PlanReview: "Your computer will ask for permission once, to write to the card." If the platform cannot
-write cards directly, the error panel (unsupported) offers to prepare the change and finish it on another computer.
+Shown only when needed, inside the PlanReview: "Your computer will ask for permission once, to write to the card." `cmd_games_helper_status` says how a write will be authorised: `method` (`passwordless_helper`, `os_prompt` or `none`) and `ready` (no further setup is needed). On Linux the one-time setup is a single command in a terminal (`setup_command`, shown under Details: `sudo switch-sd-mgr helper-install`); without it the operating system's own prompt appears for each write, which is also how Windows and macOS work. If the platform cannot
+write cards at all, the error panel (unsupported) offers to prepare the change and finish it on another computer.
 
 ### 3.12 Settings
 One narrow column of sections separated by hairlines: **Appearance** (a three-way choice: Match my computer (the default), Light, Dark; the choice is kept on

@@ -27,8 +27,7 @@ reports) are snake_case exactly as listed.
 ```
 
 `code` is one of `invalid_argument`, `not_found`, `refused` (a safety rule or a plan refusal: nothing was
-changed), `busy` (another heavy operation is running; try later), `cancelled`, `io`, `unsupported` (raw card
-writing on a non-Linux platform), `helper_missing` (`hint` holds the one-time setup command),
+changed), `busy` (another heavy operation is running; try later), `cancelled`, `io`, `unsupported` (a platform with no card writer), `helper_missing` (the write was not authorised: `hint` holds the one-time setup command and says the operating system prompt works too),
 `confirmation_required` (the token is missing or stale: plan again), `path_not_allowed`, `internal`.
 Show `message` (and `hint`) to the person; branch on `code`.
 `api::ApiError::plain()` gives the three parts every message to a person has (what happened, what is still safe, what to do);
@@ -58,10 +57,10 @@ The main card (label `SWITCH SD`) is refused by every write.
 1. *Plan* (read-only) returns `plan_hash`.
 2. *Build* needs `confirm = plan_hash` (it re-plans against the card as it is now and refuses if the plan
    changed), and writes a **delta file** (never a block device). Result: `delta: { path, ranges, bytes, delta_id }`.
-3. *Apply* needs `confirm = delta_id`, checks the card still matches, and writes the card through the
-   root-owned passwordless helper (Linux only: `/usr/local/sbin/switch-sd-mgr-apply-delta`, which wraps the legacy
-   `tools/card/apply-delta.sh`; the Rust `delta-apply` command line tool is a separate path that these commands do not
-   call yet). It returns `{ applied, undo_file, output }`.
+3. *Apply* needs `confirm = delta_id`, checks the card still matches, and writes the card with the Rust
+   `delta-apply` engine (`core/cardapply.rs`), elevated through the passwordless helper on Linux (installed once by
+   `sudo switch-sd-mgr helper-install`) or the operating system's own prompt otherwise (also Windows and macOS); the same
+   code the `delta-apply` command line tool runs. It returns `{ applied, undo_file, output }`.
 
 The undo file the apply step saves is the card writer's low-level safety net (`cmd_games_undo`), not a
 product feature: **removing a game has no undo** (protection is "export first", a confirmation naming the
@@ -83,7 +82,7 @@ at files that are gone, so `cmd_games_undo` / `cmd_games_delta_apply` refuse tha
 | --- | --- | --- |
 | `cmd_keys_status` (commands/keys.rs) | none | `KeyStatus`: `{ found, path, source: "environment"\|"workspace"\|"sd_card"\|"home_folder", readable, private_permissions, master_keys, header_key, bis_keys, title_keks, sd_card_sources, complete_for_games }`. No key value is ever returned. |
 | `cmd_games_cards` | none | `Card[]`: `{ device, size_bytes, model, role: "main_card"\|"test_card"\|"rcm_loader"\|…, total_bytes: number\|null, free_bytes: number\|null, partitions: [{ device, label, fstype, size_bytes, mounted_at[], emummc_partition, total_bytes: number\|null, free_bytes: number\|null }] }`. `total_bytes` / `free_bytes` of a card are the file system size and free space of its **mounted** partitions added up; of a partition, its own. They are `null` (never 0) when the card or partition is not mounted or the platform cannot tell. `size_bytes` is still the raw device size. |
-| `cmd_games_helper_status` | none | `{ platform_supported, helper_installed, passwordless: bool\|null, helper_path, setup_command }` |
+| `cmd_games_helper_status` | none | `{ platform_supported, method: "passwordless_helper"\|"os_prompt"\|"none", ready, helper_installed, helper_up_to_date: bool\|null, udev_rule_installed, passwordless: bool\|null, helper_path, setup_command, note }`. `ready` is true when a write needs no further setup (the helper works, or the operating system prompt is available); a screen that blocks on a missing helper should use it. `setup_command` is empty where nothing needs setting up (Windows, macOS). |
 | `cmd_games_operation` / `cmd_games_cancel` | none | `string\|null` / nothing |
 
 ### Games list
@@ -189,7 +188,7 @@ for a game in the console's own storage the finish is a no-op and may be skipped
 | --- | --- | --- |
 | `cmd_games_delta_info` | `path` | `{ file, delta_id, kind, description, created, label, ranges, bytes, by_partition{ name: [ranges, bytes] } }` |
 | `cmd_games_delta_verify` | `path, image` (`card:LABEL`) | `{ identity_matches, ready_to_apply, already_applied, detail }` (read-only) |
-| `cmd_games_delta_apply` | `path, confirm` (= `delta_id`), `undo_out?` | `{ applied, undo_file, output }`. Errors: `helper_missing` (hint = setup command), `unsupported` (not Linux; the delta is complete, apply it on Linux), `refused` (card changed, main card, or the undo file of a change whose finish step already ran: a finished move, or a finished removal of a game on the memory card; the message says what to do instead and `hint` is `move_plan` for a move), `confirmation_required`. |
+| `cmd_games_delta_apply` | `path, confirm` (= `delta_id`), `undo_out?` | `{ applied, undo_file, output }`. Errors: `helper_missing` (hint = setup command), `unsupported` (a platform with no card writer; the delta is complete), `refused` (card changed, main card, or the undo file of a change whose finish step already ran: a finished move, or a finished removal of a game on the memory card; the message says what to do instead and `hint` is `move_plan` for a move), `confirmation_required`. |
 | `cmd_games_undo_files` | none | `[{ path, exists, delta_id, info }]`, newest first |
 | `cmd_games_undo` | `undo_file, confirm` (= the undo file's `delta_id`) | same as `cmd_games_delta_apply`. Low-level: not offered as a feature for removals or moves. The undo file of an install or a card-health fix still works as before; a finished move's or finished removal's is refused (the card writer's safety net would otherwise restore records whose files are gone). The refusal is recognised by the bytes the undo file expects on the card, kept in `~/switch-sd-backups/finish-journal.json`, so it also holds for renamed or copied files. |
 
@@ -240,7 +239,7 @@ The `cards` tool wraps the list as `{ cards: [...] }`; everything else returns t
 
 ## Command line (`games`, `self-update`)
 
-`switch-sd-manager games <command>` has one command per MCP tool, **generated from the tool list**
+`switch-sd-mgr games <command>` has one command per MCP tool, **generated from the tool list**
 (`core/mcp.rs`, `gamescli.rs`): the command is the tool name with dashes (`uninstall-bulk-plan`), every flag is the
 argument name with dashes (`--export-first`, `--export-dir`, `--sd-root`), required flags are required, and the JSON on
 standard output is the tool's `structuredContent`. Because it is generated, a tool cannot exist in MCP and not on the
@@ -256,10 +255,10 @@ command line. Details a script needs:
   scan with failures: the JSON is still printed); **2** wrong arguments (usage error, unknown value, missing flag).
 * The path rules of the MCP server do not apply (the person typing owns the files); every safety gate of `core::api`
   does: the main card is refused by every write, builds need `--confirm` from the plan, applying needs the delta id.
-* `switch-sd-manager games --help` lists the commands, `games <command> --help` gives the description, an example and
+* `switch-sd-mgr games --help` lists the commands, `games <command> --help` gives the description, an example and
   the exit codes.
 
-`switch-sd-manager self-update [--check] [--yes]` is described under "Updating the program". The older flat commands
+`switch-sd-mgr self-update [--check] [--yes]` is described under "Updating the program". The older flat commands
 (`install`, `uninstall`, `move`, `move-repair`, `card-health`, `library-plan`, `nsp-export`, ...) remain the research and
 rehearsal toolbox with their own output; `move-repair --choice <name>` takes the same four plain names (and still the hidden
 `--direction forward|back`).
@@ -343,7 +342,7 @@ local storage) is not read by anything: the front end should show `update_check`
 
 ## Limits
 
-* Raw card writing (apply, undo) is Linux only and needs the one-time helper; build steps work everywhere.
+* Raw card writing (apply, undo) is the Rust writer on every platform: passwordless on Linux after the one-time `helper-install`, the operating system's own prompt otherwise (UAC and the macOS dialog are compiled, never run); build steps work everywhere.
 * A move writes the memory card's files directly while building; a delta applies the console side. Run
   `move_finish` after the delta was applied (the queue does it for a queued move). Moving back is the undo.
 * The same holds for removing a game stored on the memory card: its files are deleted by
@@ -359,6 +358,6 @@ local storage) is not read by anything: the front end should show `update_check`
   read-only research commands.
 * Status of the claims above: install, move, `move-repair` (proven with the former `forward` / `back` words), export-first
   removal and the memory-card removal finish were proven on a real console with a test card (2026-11-27); the Windows and macOS
-  card layers are compiled but never run; `apply_delta` / `undo` on a real card have only ever run through the legacy helper.
+  card layers are compiled but never run; `apply_delta` / `undo` through the Rust writer are covered by tests and dry runs, not yet by a real-card lab (the labs before it used a shell helper that has been removed).
   The `games` commands, the work queue tools and the self-update are new and covered by tests, not yet by a hardware lab or a
   real release.

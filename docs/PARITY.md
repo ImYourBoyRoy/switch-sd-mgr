@@ -81,9 +81,9 @@ Status (2026-11-27): 1 (game manager with metadata), 2 (library index and diff),
 
 ## 4. Platform issue: writing the card
 
-**Status (2026-11-27):** option C below was implemented as the `delta-apply` / `delta-undo` commands (Rust, `core/deltaapply.rs`, `core/cardapply.rs`, `platform/`) with the platform code for Linux, Windows and macOS; the Windows and macOS parts are compiled only. The GUI, MCP server and queue still apply through the Linux sudo helper (`tools/card/apply-delta.sh`), so card writing from the apps is Linux only. The original problem statement follows.
+**Status (2026-11-27):** option C below was implemented as the `delta-apply` / `delta-undo` commands (Rust, `core/deltaapply.rs`, `core/cardapply.rs`, `platform/`) with the platform code for Linux, Windows and macOS; the Windows and macOS parts are compiled only. The GUI, MCP server and queue now apply through the same Rust writer (passwordless on Linux after `sudo switch-sd-mgr helper-install`, the operating system prompt elsewhere); the shell helper was removed. The original problem statement follows.
 
-Raw writing began Linux only: `tools/card/apply-delta.sh` needs a block device, `sudo` (or the helper installed by `install-sudo-helpers.sh`) and Linux `lsblk`/sysfs. The CI builds Windows and macOS too, so a GUI that wants to apply installs needs an answer there.
+Raw writing began Linux only, with a shell script that needed a block device, `sudo` and Linux `lsblk`/sysfs. The CI builds Windows and macOS too, so a GUI that wants to apply installs needs an answer there.
 
 | Option | Pros | Cons |
 | --- | --- | --- |

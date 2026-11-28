@@ -10,8 +10,12 @@ three parts (what happened, what is still safe, what to do), never a password, n
 
 ## Rules that apply to every change
 
-- **Rust only** at runtime and for shipped tooling. No Python, no new shell scripts (`src-tauri/tests/repo_policy.rs`
-  enforces it; the old `tools/card` scripts are scheduled for removal).
+- **Rust only** at runtime and for shipped tooling. No Python anywhere, and shell, batch or PowerShell only under `scripts/`,
+  `Build.bat` and `.github/` for building and packaging (`src-tauri/tests/repo_policy.rs` enforces it; `tools/` holds only a
+  README that maps the former card tools to the Rust commands that replaced them).
+- **Help tells the truth.** Every command has a one-line description and an example in `src-tauri/src/clihelp.rs`; tests fail
+  on a command, flag or file named in any help text, MCP description or README table that does not exist. Add the row when you add
+  a command.
 - **One engine, three faces.** Behaviour lives in `src-tauri/src/core`, behind `core::api`. The GUI (`commands/`), the CLI
   (`main.rs`) and the MCP server (`core/mcp.rs`) are thin adapters with the same JSON. A feature exists in all three.
 - **Plan, build, apply, finish, verify.** The plan is read-only. Only the apply step writes a card, through the platform
@@ -29,8 +33,9 @@ three parts (what happened, what is still safe, what to do), never a password, n
   refuses it too. Test cards are addressed by label (`card:SWITCHTEST`), never by device letter.
 - `keys/prod.keys` and any console keys are private: git-ignored, never printed, logged, committed or sent anywhere except
   as a temporary owner-only file on the user's own build server for one run, deleted afterwards.
-- Never type, store or read a system password. Card writes use the passwordless helper the user installed, or the OS
-  elevation prompt. Ask the user to run one-time `sudo` setup commands themselves.
+- Never type, store or read a system password. Card writes use the Rust writer (`delta-apply`), passwordless through the helper
+  the user installed once with `sudo switch-sd-mgr helper-install` (see `helper-status`), or through the OS elevation prompt.
+  Ask the user to run one-time `sudo` setup commands themselves; never run `sudo` or any elevated command yourself.
 - Do not commit, push, tag or release unless the user says so. Pushing a branch is not a release.
 
 ## Building and testing
@@ -45,6 +50,15 @@ python -m remote_build rb task run <slug> generic-make --param target=ci --param
 `make ci` runs format, clippy with warnings as errors, all Rust tests, and the front end (typecheck, lint, styles, tests).
 Other targets: `ci-build` (CLI only), `ci-frontend`, `ci-clippy`, `ci-test`. Run one agent at a time; parallel Rust builds
 exhaust the laptop's RAM. Keep toolchains and dependencies at their latest stable versions (see `docs/UPDATE_AUDIT.md`).
+
+## Version policy
+
+Manifests state **minimum versions and put no artificial ceiling on them**: Cargo and npm use caret minimums (no cap inside a
+major; the lockfiles hold the exact versions and are committed), the Rust toolchain floats on `stable` with `rust-version` as
+the minimum, Node is `>=26` with CI on the latest LTS, and GitHub Actions use floating major tags (for example
+`anchore/sbom-action@v0`). Next majors are taken on purpose through the update workflow (`docs/UPDATE_AUDIT.md`), because an
+uncapped range would let a fresh install jump to a breaking major. The only holds are documented ecosystem blocks (today:
+ESLint 9 and TypeScript 6 until the lint plugins support the next majors).
 
 ## Hardware labs
 

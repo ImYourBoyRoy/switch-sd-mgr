@@ -10,14 +10,19 @@ Use only the test card (label `SWITCHTEST`, 58 GB). The main card (`SWITCH SD`) 
 
 ## Procedure
 
-1. **Look first, read-only.** `cards`, then `installed-titles`, `card-health --sd <mount>` and `title-info`.
+1. **Look first, read-only.** `cards`, `helper-status`, then `installed-titles`, `card-health --sd <mount>` and `title-info`.
    Keys: `--keys keys/prod.keys` (git-ignored; never print or copy them elsewhere).
 2. **Plan.** Run the operation without `--apply` (`install`, `uninstall-plan`, `move`, `move-repair`, or the API/MCP plan
    tools). Read the refusals and warnings. Pick a game that is not yet on the card for an install lab.
 3. **Apply with a delta.** `--apply --yes --delta-out FILE` writes the memory-card side directly (SD files and SD content
-   database) and builds the console-side change as a delta. Apply the delta with the passwordless helper:
-   `sudo -n /usr/local/sbin/switch-sd-mgr-apply-delta SWITCHTEST FILE --yes`. It checks the old bytes and writes an undo file
-   under `~/switch-sd-backups/deltas/`. Never type a password; if the helper is missing, ask the user to install it.
+   database) and builds the console-side change as a delta. Check it first, read-only:
+   `delta-verify FILE --image card:SWITCHTEST`, then `delta-apply FILE --dry-run` (runs every gate, writes nothing). Apply it
+   with `delta-apply FILE --yes` (or the app, the MCP `apply_delta` tool, `games delta-apply`, or `queue-run --apply --yes`:
+   they all use the same Rust writer). It checks USB, label, never the main card, the old bytes of every range, writes an
+   undo file under `~/switch-sd-backups/deltas/` first and reads everything back. Linux asks no password once the user ran
+   the one-time `sudo switch-sd-mgr helper-install` (see `helper-status`); without it the operating system's own prompt
+   appears. Never type a password and never run `sudo` yourself: if the helper is missing and no prompt can appear, ask the
+   user to run the one command `helper-status` prints. Restore with `delta-undo <undo file> --card SWITCHTEST --yes`.
 4. **Finish.** For an SD removal or move run the finish step (`uninstall_finish`, `move_finish`) after the delta; it is safe to
    run twice.
 5. **Verify.** `card-health --verify-all` (slow in debug builds), `installed-titles`, `title-info`; compare with the plan.

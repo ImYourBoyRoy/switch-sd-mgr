@@ -38,7 +38,9 @@ through the CLI and an MCP server, with every guarantee intact.
 8. **Accessible.** Keyboard complete, screen-reader labels, colour is never the only signal, text scales,
    reduced-motion respected. Language files from day one (English first, no hard-coded strings).
 9. **Never a password.** The app never asks for, reads or stores a system password. Elevation is the
-   operating system's own prompt, requested only for the final card-write step, with a plain explanation.
+   operating system's own prompt, requested only for the final card-write step, with a plain explanation; on Linux the person
+   can instead run one command once (`sudo switch-sd-mgr helper-install`, typed in their own terminal) so that step needs no
+   prompt at all.
 10. **Nothing surprising.** No hidden network calls, no telemetry, no background changes to a card. Automatic
     update runs only where the user switched it on, and still shows its plan first (or follows a saved
     policy the user approved, with a report afterwards). The one automatic network call is the start-up check
@@ -100,8 +102,11 @@ through the CLI and an MCP server, with every guarantee intact.
   same commands with the other destination put the game back. There is no undo-move machinery.
 - **Add and update show a space check before anything is installed:** a bar with needed, free and how far over, and
   which games to deselect to make it fit. Bulk install is the normal path.
-- **Clone to a new SD card** is an idea, not built: copy a whole card (games, emuMMC games and saves, system software,
-  settings) to one or several new cards for the same console, with plan, review and verify like every write.
+- **Clone to a new SD card** is designed, not built (section 9.2): copy a whole card (games, emuMMC games and saves, system
+  software, settings) to one or several new cards for the same console, with plan, review and verify like every write. The
+  main card is never a destination unless the person explicitly chooses it.
+- **Automatic game updates** are designed, not built (section 9.1): they run only where the person switched them on, and either
+  show the plan first or follow a policy the person approved, with a report afterwards.
 - **Keys are found automatically** (`core/keyfile.rs`: the `SWITCH_SD_MGR_KEYS` variable, `keys/prod.keys`, the
   card, `~/.switch/prod.keys`); the user never types a path and no key value is ever shown or logged.
 
@@ -124,9 +129,13 @@ administrator prompt on macOS) by re-executing this same binary in a narrow `ele
 re-checks every gate itself (never trust the caller): USB/removable only, never the main card, identity and
 old-bytes match, emuMMC partition window only, undo written and verified first, read-back verification.
 
-Status: that Rust writer is the command line `delta-apply` / `delta-undo`. It is tested with fake devices and on a
-read-only dry run on Linux and only compiled for Windows and macOS. The GUI, the MCP server and the queue still apply
-deltas through the legacy sudo helper (`tools/card/apply-delta.sh`, Linux only) that every real-card lab so far used.
+Status: that Rust writer is the one card writer. The command line (`delta-apply` / `delta-undo`), the GUI, the MCP server, the
+queue and the `games` commands all call it through `core::api::apply_delta`, and on Linux it runs without a password after the
+person ran `sudo switch-sd-mgr helper-install` once (`platform/helper.rs`: a root-owned copy of the program, a validated sudo rule
+for exactly its `elevated-apply` entry point, and the read-only udev rule); without the helper, and on Windows and macOS, the
+operating system's own prompt appears. It is tested with fake devices and read-only dry runs on Linux, and only compiled for
+Windows and macOS. **It has not yet written a real card**: every real-card lab so far used a shell and Python helper with the same
+gates that has since been removed, so the next lab proves the Rust writer and the helper.
 
 ## 6. Quality bars
 
@@ -146,11 +155,12 @@ Status on 2026-11-27. **Done** means built and tested; "proven on hardware" is s
 console confirmed it.
 
 1. **Foundation: done.** titleinfo (names, artwork), library, API and MCP server, parity review.
-2. **Platform and purge: in progress.** Done: the Rust card layer (device enumeration, guarded raw write, elevation
-   prompts, `delta-apply`, `delta-undo`, `device-hash`) and the CI guard against Python and unlisted shell scripts; the
-   lab tools (`lab-capture`, `lab-diff`) are Rust and `tools/lab` and `tools/research` are gone. Open: the card scripts
-   in `tools/card/` are still in the tree because the GUI, MCP and queue still apply through the legacy helper and the
-   Rust writer has not yet been the writer in a real-card lab; Windows and macOS are compiled only, never run.
+2. **Platform and purge: done in code, one lab open.** Done: the Rust card layer (device enumeration, guarded raw write, elevation
+   prompts, `delta-apply`, `delta-undo`, `device-hash`, `image-copy`, `image-verify`), the one-time passwordless helper
+   (`helper-install`, `helper-uninstall`, `helper-status`), the apply path of the app, the MCP server and the queue on that
+   writer, the removal of every shell and Python card tool (`tools/README.md` maps each to its Rust command) and the repository
+   guard with no exception list; the lab tools (`lab-capture`, `lab-diff`) are Rust. Open: the lab that proves the Rust writer and
+   the helper on the real test card; Windows and macOS are compiled only, never run; no Rust FAT32 repair exists yet.
 3. **Core P0: mostly done.** Done: compressed packages in the installer, the persistent resumable queue, card health
    with space map and advisor, the move (`move`, `move-repair`, finish journal), export-first and bulk removal, the
    install space check. Install, move both ways, `move-repair`, export-first removal and the memory-card removal finish
@@ -164,5 +174,286 @@ console confirmed it.
    of every screen.
 5. **Automation: next.** Scheduled update and extra-content runs from several sources with pins and reports. The building
    blocks exist (`library_plan` with pins, the queue); the "check automatically" switch on the update screen is stored
-   but nothing runs on a schedule yet. The idea "clone to a new SD card" is parked here.
+   but nothing runs on a schedule yet. Both features of this milestone are specified in section 9 (automatic updates, clone to a new SD card); neither is built.
 6. **Release: later.** Signed builds for the three platforms, real-card certification on each OS, public docs.
+
+## 8. Capability status
+
+One row per capability, honest about how far each has been proven. The words:
+
+- **designed** - a spec exists (this file), no code.
+- **implemented** - code with unit tests on synthetic data.
+- **replay-tested** - also checked byte for byte against real console captures (private data, ignored-by-default tests).
+- **proven on hardware** - a lab on a real console and card confirmed it, with the date. Nothing else may be called proven.
+- **compiled only** - builds for that platform in CI, never run there.
+- **idea** - parked, no spec.
+
+### 8.1 The product map (section 4)
+
+| Capability | Status | What is and is not behind it |
+| --- | --- | --- |
+| My Games: list, artwork, versions, sizes, storage, badges, detail | implemented; read side proven on hardware (read-only on real cards) | `installed-titles`, `title-info` decode a real card's own records and metadata (NAND and SD side: 228 of 228 SD records cross-checked). The screens run on the real Tauri commands; no real-hardware click-through of every screen yet. |
+| Add games: install base, update, extra content to console storage or memory card | **proven on hardware** (2026-11-27) | Pokemon Quest base + update + extra content, Big Pharma (memory card), ASTRONEER installed by this tool start and move on the console. Applied through the former shell helper, not yet through the Rust writer. |
+| Add games: compressed packages (NSZ, XCZ), XCI | implemented, replay-tested | A real NSP repacked as NSZ installs byte-identical on a rehearsal image; real NSZ/XCZ/XCI plan cleanly. Not yet installed from a compressed package to a console. |
+| Add games: wizard, space check, queue | implemented | Persistent resumable queue (crash injected at every checkpoint in tests). The wizard and the space bar are GUI work on the real commands. |
+| Update my games: find updates and missing extra content in several sources | implemented | `library-scan`, `library-plan` (priority, pins, only/exclude). Run read-only on a real 530-package library. |
+| Update my games: apply the plan | implemented (it is the queue and installs) | Installs are proven; the one-button run on a real card has not been clicked through. |
+| Update my games: saved policy, automatic runs, report | **designed** (9.1) | Building blocks exist; the "check automatically" switch is stored but nothing runs. |
+| Make room: space map, advisor | implemented | `card-health`, GUI Make room. |
+| Make room: move between console storage and memory card, and Move back | **proven on hardware** (2026-11-27) | Games installed by this tool moved both ways on the console. |
+| Make room: `move-repair` of a half-done move | **proven on hardware** (2026-11-27) | |
+| Make room: remove with export first, then the memory-card finish step | **proven on hardware** (2026-11-27) | ASTRONEER export-first removal, Stencil Art memory-card finish. |
+| Make room: removing only an update or extra content stored on the memory card; ticket removal; menu position after a move | implemented, replay-tested | Not confirmed on a console. |
+| Make room: bulk removal (GUI, confirmation naming every game) | implemented | Not clicked through on hardware. |
+| Card health: content checks (missing, damaged, leftover files, copies on both storages, half-done moves, free space) | implemented | Reads only. |
+| Card health: safe clean-ups (archive bits, empty folders) as a delta | implemented | Same writer as everything else. |
+| Card health: FAT32 file-system check and repair | **idea** | The former script ran external `fsck.fat`; the product has no Rust FAT check or repair (open question 10.7). |
+| System software: installed version, catalog comparison, verified download | implemented | CLI `firmware ...`, `nand-info`; GUI status and a read-only plan. |
+| System software: offline install into an emuMMC | implemented (image files only) | `firmware-install` writes a regular image file, never a card; not proven on hardware. |
+| System software: install through the delta writer | **designed** (next) | Boot regions are ordinary delta ranges; the plan is `firmware-install` emitting a delta. |
+| Homebrew and tools (catalog, update, overlay check, sysmodule audit, SD preflight, backups) | implemented (the original updater) | Backups exclude `Nintendo/` and emuMMC data by design; they are not a whole-card backup. |
+| Backups and undo: delta undo files, list, put back | implemented | Undo files exist and were written by the former helper; a restore through the Rust `delta-undo` is not yet proven on a card. |
+| Clone to a new SD card | **designed** (9.2) | |
+
+### 8.2 The card writer and the faces
+
+| Capability | Status | What is and is not behind it |
+| --- | --- | --- |
+| Copy-on-write overlay and delta build (`install`, `uninstall`, `move` with `--delta-out`) | **proven on hardware** (2026-11-27) | The card is only read; deltas of 80 and 18 ranges were applied to the test card. |
+| `delta-info`, `delta-verify` | **proven on hardware** (read-only on the real test card) | |
+| `delta-apply` / `delta-undo` (Rust writer: every gate, undo first, read-back) | implemented; dry runs on real cards (Linux); **not yet proven writing** | Fake devices (byte-identical apply and undo on a card-sized image), refusals for every gate. The gates are the ones the former helper ran when it wrote the test card. |
+| Elevation: passwordless helper (`helper-install`, `helper-uninstall`, `helper-status`) | implemented (tests against a fake system and a temporary folder) | Never run on a real system; proven by the next lab. The sudoers drop-in is checked with `visudo` before and after activation. |
+| Elevation: operating-system prompt (polkit `pkexec`) | implemented | Method choice and quoting are unit-tested; a real prompt has not been exercised. |
+| Elevation: Windows UAC, macOS administrator dialog | **compiled only** | Never run. |
+| Device enumeration without `lsblk` (Linux sysfs and udev, macOS `diskutil`, Windows Win32) | implemented; Linux proven on real cards (read-only) | macOS and Windows are compiled only. |
+| Read-only card access for a normal user (udev ACL rule, installed by `helper-install`) | proven on hardware with the hand-installed rule of the labs; the generated rule is new | |
+| `device-hash`, `image-copy`, `image-verify` | implemented | `device-hash` replaced a proven tool; the image tools are new. |
+| `apply_delta` through the API for the GUI, MCP and queue | implemented | Calls the Rust writer through a `CardWriter` (tests use a fake that never touches a card). |
+| MCP server (read-only and, with `--allow-write`, plan-confirmed writes) | implemented | One tool per capability with the same JSON as the app and the `games` commands. |
+| `games` command group generated from the MCP tool list | implemented | Cannot drift from the tool list (a test). |
+| Self-update from GitHub releases | implemented | Not exercised against a real release. |
+| CLI help that tells the truth (every command has a one-line description and an example; tests fail on a missing command, flag or file) | implemented | `clihelp.rs` and the help tests in `main.rs`. |
+| Three-part errors on every face | implemented | The older text-only commands classify their errors by kind (`plain_from_message`); the engine errors map by code. |
+| Lab tools `lab-capture`, `lab-diff` | **proven on hardware** (used in every lab) | |
+| Save writer (`save-edit`), NCZ reader, SD-side encryption, content database writers | replay-tested; **proven on hardware** through the installs and moves that use them | |
+| Windows and macOS GUI and card layers | **compiled only** | |
+| Ticket manager, orphan-content cleanup actions | **designed** (next) | `card-health` reports orphans; no action removes them yet. |
+| Signed builds, real-card certification on each OS | **idea** | |
+| Accessibility and localization pass (English only today) | open | |
+
+## 9. Designs for the two unbuilt features
+
+Both are specified to the level a builder can start from. Neither exists in code; section 8 says so. Both follow the contract:
+plain words, one obvious next step, say before and show after, safe by default, three-part errors, never a password.
+
+### 9.1 Automatic game updates and extra content
+
+**Goal.** Keep the games on one or several cards up to date with the newest updates and extra content found in the person's own
+package sources, without the person having to remember to do it. It runs **only where the person switched it on**. It either
+shows its plan first, or follows a policy the person approved, and tells them afterwards what it did.
+
+**User flow, in plain words.**
+
+1. In "Update my games" the person adds one or more *sources* (a folder, a network share) and puts them in order. That already
+   exists (`library.json`, `library_plan`). The newest usable update wins; when the same version is in two sources the first
+   source wins; a damaged package never beats a usable one.
+2. They press **Check now** and read the plan: "3 updates and 2 extra contents for 4 games, 5.1 GB, it fits. 1 game skipped:
+   the package is damaged." One button, **Update my games**, runs it (build, apply, finish for each step, one job at a time,
+   with the usual progress and Cancel).
+3. Optional: the switch **Keep my games up to date** for a card. Turning it on opens a short screen that says, in words, what
+   will happen on its own: which card, which sources, "updates and extra content for games already on the card; never new
+   games, never removals, never downgrades", how much it may use, and when it runs ("when this app is open and the card is
+   plugged in"). The person chooses **Show me the plan first** or **Do it for me and tell me afterwards**, may pin games ("stay on
+   this version" or "never touch this game"), and approves with one button after seeing a sample run on the card as it is now.
+4. After every run there is a **report**, in plain words: what was updated (game, old version to new), what extra content was
+   added, what was skipped and why, what failed and what is still safe, how much space was used, and a button **Put it back**
+   for the last run. Reports are kept and listed under "Backups and undo".
+
+**Data and state.**
+
+- `update-policy.json` (user config folder, next to `library.json`): `{ version, cards: [{ label, disk_signature, enabled,
+  approved_at, approved_rules_hash }], sources: [library source labels in order], rules: { include_extra_content,
+  include_new_games: false, allow_downgrade: false, require_fit: true, keep_free_bytes, max_bytes_per_run, storage:
+  "same_as_base" }, pins: [{ title_id, version | "never" }], mode: "show_plan_first" | "follow_policy", when: "manual" |
+  "card_attached" }`. A card is identified by label **and** disk signature, so a different card with the same label is not
+  covered.
+- Reuses `library.json`, `library-index.json`, the work queue (`queue.json`) and the finish journal. New: run reports under
+  `~/switch-sd-backups/reports/update-<time>.json` (what was planned, what ran, per step the delta file, the undo file and the
+  result).
+- The policy stores **rules**, not plans. Each run plans again against the card as it is now.
+
+**Safety gates.**
+
+- The pipeline is the usual one (plan, build, apply, finish, verify) with the same gates; a policy cannot widen them. The card
+  writer's own checks still apply: it refuses when the card changed since the delta was built, so a card that was used on the
+  console between planning and applying stops the run with "nothing was written".
+- **Follow the policy only when the plan is inside it.** Anything outside the rules stops the run at "needs your review" and shows
+  the plan: a new game, a downgrade, a removal, a source not on the list, a pinned game with a newer version, a plan bigger than
+  `max_bytes_per_run`, less free space than `keep_free_bytes`, any refusal of `install-plan` (personalized ticket, damaged or
+  unknown package, missing keys), or a card that is not the approved one.
+- The first runs after approval are **dry runs by default** ("this is what would have happened"), until the person has seen
+  two reports.
+- Never touches a card the person did not switch on; the switch and the card it covers are visible in the app header ("Auto
+  update is on for SWITCHTEST"). The unprivileged side never writes; only the apply step does, through the card writer.
+- No network fetching of games: sources are the person's own folders and shares. (Homebrew catalog updates are a separate,
+  existing feature.)
+- Unattended apply only where the passwordless route exists (Linux with the helper). Where a prompt would be needed (Windows,
+  macOS, Linux without the helper) a run prepares everything and stops at **ready to apply**, with a notification, and the person
+  presses one button.
+
+**Failure and undo.**
+
+- A failed build or a refusal writes nothing and is reported with what is still safe. Interrupted runs resume from the queue (it
+  survives power cuts at every checkpoint in tests) and are safe to run again.
+- Each applied step has its undo file. "Put it back" applies the last run's undo files in reverse order; it works only while the
+  card is exactly as the run left it (the writer checks), and says so plainly otherwise. A run that fails verification stops and
+  offers the undo of that step.
+- Extra content and updates that were skipped are never retried silently with other rules; the report names them.
+
+**Faces.**
+
+- CLI and MCP (the `games` group is generated from the MCP tools): `update_policy_get`, `update_policy_set` (changes only the
+  policy file), `update_run` (`dry_run`, or `apply` with `confirmed` and the plan hash for `show_plan_first`; with a policy
+  `follow_policy` it needs `policy_hash`), `update_report_list`, `update_report_get`, `update_undo_last`. Example:
+  `switch-sd-mgr games update-run --image card:SWITCHTEST --dry-run`.
+- GUI: "Update my games" gets the sources list (drag to reorder), **Check now**, the **Keep my games up to date** switch with
+  its approval screen, pins on the game detail panel, the report list and **Put it back**. Tauri commands `cmd_update_policy_get`,
+  `cmd_update_policy_set`, `cmd_update_run`, `cmd_update_reports`, `cmd_update_undo_last`.
+- Scheduling in version 1 is "while the app is open": a timer plus the card-attached event. An operating-system scheduler
+  (systemd user timer, Task Scheduler, launchd) running `switch-sd-mgr games update-run --policy` is version 2.
+
+**Open questions** (also in section 10): the policy approval wording; what "the same version in two sources" means when the
+file names disagree (content meta decides, never the name); how long reports are kept; whether a pin should also block extra
+content of that game; whether `follow_policy` may ever run without the app open (only with the Linux helper).
+
+### 9.2 Clone to a new SD card
+
+**Goal.** Make one or several new memory cards that behave like the person's card for **the same console**: the games on the
+memory card, the emuMMC with its games and saves, the system software, and the settings. Never touches the source card, never
+writes the main card as a destination unless the person explicitly chooses that.
+
+**What is copied.** Three parts, because that is how a card is made (the layout of a hekate-made card, which the former preparation script
+reproduced: an MBR with a FAT32 partition, 64 KiB clusters, and an emuMMC partition of type `0xe0` aligned to 16 MiB):
+
+1. The files of the FAT32 partition: Atmosphere, hekate, homebrew, settings, the `Nintendo` folder (games and saves stored on the
+   memory card), the `firmware` folder. File by file, each hashed.
+2. The emuMMC partition, raw: it holds the emuMMC games, their saves, the system software and the console's own settings. Byte
+   for byte, hashed as a whole.
+3. The partition layout and the `emummc.ini` entry that points at the emuMMC partition (its sector is rewritten for the new
+   card). The console's own internal storage (sysNAND) is never copied.
+
+**Same console only**, because the memory-card content is encrypted with a key derived from the console's own seed and the
+emuMMC carries the console's identity. The product does not try to make a clone for another console, says so on the first
+screen, and records a fingerprint of the console identity (a hash, never the key) in the clone package so a mismatch is visible.
+
+**User flow, in plain words.** Two steps, so the card can be copied to many cards later:
+
+1. **Save my card** (read-only on the source): plug in the card, choose **Clone my card**, press **Save a copy**. The app reads
+   the card (it asks to be unmounted or read-only so nothing changes while it reads), writes a *clone package* to a folder
+   (`card.manifest.json`, `files/`, `emummc.img` kept sparse) and checks it by hashing everything it wrote. The result: "Your
+   card is saved: 21 GB, checked." This package is also a real whole-card backup, which the existing backup is not (it excludes
+   `Nintendo` and emuMMC data).
+2. **Write to a new card**: choose the package, plug in one or several new cards, and the app shows only cards it may write.
+   For each: model, size, what is on it now ("This card holds 3 partitions and 41 GB of files. Everything on it will be
+   erased."). The review says what will be written and how long it takes. The person types the card's size to confirm (not a
+   word the app already shows). Then each card is partitioned, formatted, filled, **verified** (every file and the emuMMC hash
+   read back through a fresh reader) and only then made bootable (the files that start hekate and the `emummc.ini` entry are
+   written **last**, so an interrupted clone never starts half-copied). The result per card: "Card 2: ready, checked. Put it in
+   your console and start it as usual."
+
+**Data and state.**
+
+- The clone package: `card.manifest.json` (format version, source card model and size, partition layout, every file with path,
+  size and SHA-256, the emuMMC hash, the console fingerprint, the program version) plus the data. Owner-only.
+- A job journal per write (`~/switch-sd-backups/clones/<id>/job.json`): the destination's identity (disk signature and size
+  recorded at review time), the step reached, so an interruption resumes or restarts cleanly.
+- The destination is addressed by the identity recorded at review. If the card was swapped between review and write the write
+  refuses.
+
+**Safety gates.**
+
+- Destination: USB or removable only; **never a disk that holds the main card's label** (matched whatever its letter case);
+  never an internal drive; never the source card; size at least what the layout needs; identity (disk signature, size, model)
+  unchanged since the review; all of its partitions unmounted. The typed size confirmation is required for every card.
+- **The main card as a destination** is refused by default and does not appear in the list. It can be chosen only in an
+  "Advanced" step that says what that means, with a different confirmation (type the card's label and size), and only if a
+  verified clone package of that card made in the same session exists. (Open question 10.1 covers how end users, whose own card
+  is the card to change, are served by the same refusal.)
+- The source is only read. Reads are repeated through a second reader and hashed (`device-hash --consistency` style) so an
+  unstable reader or a half-seated card is a refusal, not a bad copy.
+- **Whole-disk writes are a different, wider operation than the delta writer** (which may touch only the emuMMC window of a card
+  it recognises). They get their own elevated entry point with its own gates and **are never passwordless**: even with the
+  Linux helper installed, a clone asks through the operating system prompt every time. That is a deliberate choice (open
+  question 10.3).
+- Nothing is formatted or partitioned until every earlier gate has passed; after the layout is written, every later step is
+  verified before the next starts.
+
+**Failure and undo.**
+
+- The source never changes, so there is nothing to undo there.
+- A destination card is erased by design, so the way back is the saved package and a rerun. A failure leaves the card visibly
+  unfinished (no boot files), says which step it reached and what is still safe ("your original card was not touched"), and
+  offers **Try again** (resumes when the identity and package match) or **Start over**.
+- Several cards: each is its own job; one failing does not stop or change the others; the report lists each card's result and
+  hash.
+
+**Faces.**
+
+- CLI and MCP: `clone_capture` (read-only plan and build of the package), `clone_plan` (package, destinations, what will be
+  erased; returns a `plan_hash`), `clone_write` (`confirm` = `plan_hash`, `confirmed_size` for each card), `clone_verify`
+  (re-check a card against a package, read-only). Example: `switch-sd-mgr games clone-capture --image card:SWITCHTEST --out
+  ~/switch-sd-backups/clones/my-card`.
+- GUI: a "Clone my card" wizard: choose the card, **Save a copy** with progress, choose new cards (the main card hidden), review,
+  typed confirmation, per-card progress, per-card result. Tauri commands `cmd_clone_capture`, `cmd_clone_plan`,
+  `cmd_clone_write`, `cmd_clone_verify`.
+- Platform: partitioning and formatting in Rust (the FAT library formats FAT32; the MBR is written by hand), on Linux, Windows
+  (volume locking) and macOS (`diskutil` unmount); each platform is proven separately before it is offered.
+
+**Open questions** (also in section 10): the smallest destination that is safe (the emuMMC partition cannot shrink); cards over
+256 GB and the FAT32 format limit; whether a clone may keep the source card's label and volume id (two cards with the same
+label in one computer break the label-based addressing); how to prove "same console".
+
+## 10. Open design questions and risks
+
+Found while reading the code and writing this file. Each needs a decision or work; none is hidden by the status table.
+
+1. **The main-card refusal is a development safeguard, not yet a product rule.** The writer refuses any disk with a partition
+   labelled `SWITCH SD` (the owner's real card), whatever the person wants. An ordinary user's own card is the card to update, so
+   "Update my games" and a policy run on their card need a per-card consent that is not a label match. Proposal: a card is
+   *writable* only after the person marks it once ("this is a card I want this app to change", typed, stored with its disk
+   signature); the hard refusal stays for a label the person sets as protected. Decision needed.
+2. **The passwordless rule is as strong as the account.** `helper-install` lets the account run `elevated-apply` without a
+   password, so anything running as that account can write a crafted delta into the emuMMC partition of any attached USB test card
+   (it must read the card first, which the udev rule allows). It cannot touch other disks, other partitions or the main card
+   label, and every range's old bytes must match, but it can corrupt an emuMMC. This is the price of "no prompt" and is stated in
+   `tools/README.md`. A possible tightening: the elevated step accepts only deltas created by this program's own build step (a
+   signature keyed by a secret the program keeps), at the cost of complexity. Decision needed.
+3. **Whole-disk operations (clone) must not ride on the delta rule.** The sudo rule names `elevated-apply` only; a clone needs a
+   second entry that is never passwordless (9.2). Decide that, and decide whether `helper-install` should ever grow a second rule.
+4. **The installed helper is a copy and goes stale.** After the program updates, the root-owned copy keeps the old gates until
+   `helper-install` runs again. `helper-status` reports `helper_up_to_date`; the GUI should show it, and `self-update` should offer
+   the one command. A copy that is older than the program still works with the same arguments, which is a protocol the two sides
+   must keep stable (a version field in the entry point is the clean fix).
+5. **A time-of-check gap on the delta file.** The elevated step hashes the delta's data, then reads it again to write; a file
+   swapped in between writes wrong bytes (caught by the read-back, with the undo file written first) but only inside the emuMMC
+   window the caller could write anyway. Copying the data into the elevated process's own memory or a root-owned temporary file
+   removes the gap; accepted for now.
+6. **Windows and macOS are compiled, not run.** The OS prompts, raw access and volume locking have never executed. The status
+   table says compiled only; the first real run on each platform is a lab of its own. The GUI must not offer card writing on a
+   platform until that lab passed.
+7. **No Rust FAT32 check or repair.** The only repair tool was a script around `fsck.fat`, removed. A card with cross-linked
+   clusters or a dirty bit is today fixed with the operating system's own tool. Decide whether to build a read-only FAT check first
+   (cheap, reuses `fatraw`) and a repair later, or to point at the OS tools in the Card health screen.
+8. **The GUI still blocks on a missing helper.** `helper_status` now also reports `method` and `ready` (the operating system prompt
+   counts as ready), but the front end still reads `helper_installed`, so on a computer with polkit and no helper it asks for
+   setup that is not strictly needed. A front-end change, not an engine one.
+9. **The binary has three names.** `switch-sd-mgr` (the build output and every doc and example), `Switch_SD_Manager` (the portable
+   package) and `switch-sd-manager` (what `--version` prints, which the release check `verify-portable.mjs` asserts). Help examples
+   use `switch-sd-mgr`. Pick one and change the three places together.
+10. **Update and clone rely on one label-based identity.** Labels are not unique and can be changed. The writer also checks the
+    disk signature, size and first sector recorded in the delta, so a wrong card with the right label is refused; clone and policy
+    cards must record the same identity.
+11. **Reports and packages grow.** Update reports are small; clone packages are as big as the card's content (tens of GB). Where
+    they live, how long they are kept and how the person is told are open.
+12. **The unattended path needs a notification surface** (a desktop notification, a badge) that does not exist yet; without it
+    "ready to apply" is invisible.
