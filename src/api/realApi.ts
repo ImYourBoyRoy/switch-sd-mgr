@@ -239,6 +239,9 @@ interface HelperRaw {
   helper_installed?: boolean;
   passwordless?: boolean | null;
   setup_command?: string | null;
+  /** Writing is possible now: through the passwordless helper or the system's own prompt. */
+  ready?: boolean;
+  method?: "passwordless_helper" | "os_prompt" | "none";
 }
 
 const toNand = (to: StorageKind): "nand" | "sd" => (to === "card" ? "sd" : "nand");
@@ -274,7 +277,8 @@ export function createRealApi(): GamesApi & { setKeysPath: (path: string) => voi
 
   // The permission step ----------------------------------------------------------------------------
   const helperRaw = () => call<HelperRaw>("cmd_games_helper_status");
-  const helperReady = (h: HelperRaw) => Boolean(h.helper_installed) && h.passwordless !== false;
+  const helperReady = (h: HelperRaw) =>
+    h.ready !== undefined ? h.ready : Boolean(h.helper_installed) && h.passwordless !== false;
   /** Before anything is built: a build that cannot be applied would leave half a move behind. */
   async function requireHelper() {
     const h = await helperRaw();

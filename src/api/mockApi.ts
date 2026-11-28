@@ -405,7 +405,7 @@ export function createMockApi(options: MockOptions = {}): GamesApi {
       return { summary: "Put back the way it was." };
     },
     async helperStatus() {
-      return { platformSupported: true, installed: helperInstalled, setupCommand: helperInstalled ? undefined : "sudo bash tools/card/install-sudo-helpers.sh" };
+      return { platformSupported: true, installed: helperInstalled, setupCommand: helperInstalled ? undefined : "sudo switch-sd-mgr helper-install" };
     },
     async appVersion() {
       return "7.0.0";

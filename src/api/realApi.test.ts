@@ -789,6 +789,13 @@ describe("misc", () => {
     expect(await createRealApi().helperStatus()).toEqual({ platformSupported: true, installed: true, setupCommand: "sudo bash setup.sh" });
   });
 
+  it("trusts the engine's `ready` field: the system prompt counts as ready, nothing available does not", async () => {
+    handlers.cmd_games_helper_status = () => ({ platform_supported: true, helper_installed: false, passwordless: null, ready: true, method: "os_prompt", setup_command: "sudo switch-sd-mgr helper-install" });
+    expect((await createRealApi().helperStatus()).installed).toBe(true);
+    handlers.cmd_games_helper_status = () => ({ platform_supported: true, helper_installed: true, passwordless: true, ready: false, method: "none", setup_command: "sudo switch-sd-mgr helper-install" });
+    expect((await createRealApi().helperStatus()).installed).toBe(false);
+  });
+
   it("throws UiErrorException instances", async () => {
     handlers.cmd_games_cards = () => reject("busy", "another operation is running");
     await expect(createRealApi().listCards()).rejects.toBeInstanceOf(UiErrorException);
