@@ -807,8 +807,8 @@ the prefixed name in a table keyed by bare file names.
 
 ## Persistent install queue
 
-`core/queue.rs`: a JSON file of operations (install package, uninstall title, move placeholder) with a per-item state
-(waiting, in progress, ready to apply, done, needs attention) and atomic, owner-only writes. Ordering uses the content
+`core/queue.rs`: a JSON file of operations (install package, uninstall title, move) with a per-item state
+(waiting, in progress, ready to apply, finishing, done, needs attention) and atomic, owner-only writes. Ordering uses the content
 meta read when a package is added, never its file name: per application base < update < extra content for installs,
 extra content < update < base for removals. Installs for one card are prepared in ONE pass (later titles see the
 earlier ones); each removal is its own batch. Running never writes a card: a batch produces a delta (or writes an image
@@ -816,6 +816,14 @@ file) and the queue stops at "ready to apply" unless the caller supplies the app
 a state is saved before and after each step; a step still marked "in progress" after a crash is retried; a delta already
 on the card is recognised by its bytes (`delta_state`), a delta the card has moved on from is prepared again. Tests inject
 a crash at every checkpoint of a run and require the same final card state as an uninterrupted run.
+
+A queued **move** or **removal** is a build (`api::move_build` / `api::uninstall_build`: for a move the card's files are
+written directly and the console side goes into a delta; a removal's console side is a delta and its card files are
+untouched), the delta applied like any other, and then the card-side half (`api::move_finish` /
+`api::uninstall_finish`, both safe to repeat).
+Between the two the item is `finishing` (the delta is on the card; only the cleanup is open): that state is saved before
+the cleanup runs, a failed cleanup keeps it (with the reason in `note`, holding the card's later steps back) and the next
+run retries exactly that step, never the build. Crash tests cut a queued move at every checkpoint.
 
 ## Card health, space map and advisor
 
@@ -894,3 +902,93 @@ the archive attribute on the part files, then set the archive bit on the `.nca` 
 --delta-out FILE` repairs cards installed by earlier versions. After the fix a full Quest (base + update + DLC,
 installed by our installer, 10 content files) moved to the SD completely (all three storage records 4 -> 5, three
 NAND database entries removed, ten USER files moved to the SD) with no error.
+
+## Move apply (`move`, `move-repair`; core/mover.rs)
+
+One engine, `mover::run`, makes an application live entirely on a destination storage. It is a state machine over what
+exists, not a script: a fresh move, a rerun after a crash, a roll forward and a roll back are the same code. Per record
+(base, update, extra content; in that order) it does the console's steps (Lab round 7 and the Quest/Cafe moves):
+1. **Copy the content files** to the destination with the destination's encryption: console storage as the folder layout
+   the console writes (`fatraw::normalize_nca_dirs`, archive bit), memory card as NAX0 (fresh key per file, archive bit
+   set by the FAT ioctl). The ORIGINAL bytes are hashed while they are read; a mismatch with the content id refuses the
+   file and leaves nothing on the destination. The copy is then read back and hashed again (`--fast` skips that) before
+   anything on the source is touched. A file already complete on the destination is re-verified, never trusted.
+2. **Add the destination's content list entry** (the same value, taken from the source database; the destination's own
+   if the source entry is already gone).
+3. **Flip the storage id** (4 console, 5 card) of the record in the ns record. The flip of the LAST record is one commit
+   with the completion: the update-information field at header offset 0x10 is zeroed and the menu entry `/index` gets
+   flag word `0xf`, its counter = the new header counter, the header counter rises by `records + 2`, the entry keeps
+   position 0 (any other entry goes to position 1 like after a removal; unconfirmed, only affects menu order).
+4. **Delete the source files** (the `.nca` folder; hash folders stay) that no other application's content list still
+   names, then **remove the source content list entry**.
+Tickets, the version list (0180), required versions (0045) and every other save are never touched.
+
+Evidence for the completion numbers (capture diff `r5-quest-fixed-baseline` -> `r6-quest-moved`, Quest 3 records): flags
+`0x1 -> 0xf`, entry counter 8865 -> 8873, header counter 8868 -> 8873, the ns record changes exactly the three storage
+bytes (the update field was zero already: the game was never launched). Big Pharma (1 record, launched): `0x210 -> 0xf`,
+8730 -> 8733. Both fit `header' = header + records + 2`, `entry counter = header'`, flag word replaced by `0xf`.
+`mover::tests::replay` replays the Quest capture through the engine and compares the application record, the index
+entries and counter, both content databases (byte for byte) and both file sets with the console's (ignored test, needs the captures; it passes, and it also passes with the power cut before each of the 29 mutations of that move).
+
+**Interruption and recovery.** Every mutation is idempotent and preceded by a look at the actual state, so the power may
+fail anywhere: before a source file is deleted a verified copy exists on the destination, so at every instant each file
+is complete on at least one storage. Tests cut the power at every mutation of a three-record game in both directions
+(including inside a copy, which leaves a half-size file) and check that nothing is lost, that running the move again
+reaches the state of an uninterrupted move, and that running it towards the original storage puts everything back.
+`move-repair --direction forward|back` is that same engine started from a state `card-health` classed as half moved
+(`forward` towards the storage the move was heading for, `back` towards where it came from); the console's own
+interrupted moves (flag word 0xc, records flipped but the source not deleted, empty `.nca` folders) are finished the
+same way: when only the source cleanup was missing and the menu flag still reads 0xc, finishing marks it `0xf`.
+
+**Delta runs.** With `--delta-out` the console-storage side runs on the overlay (a delta file, nothing written to the
+card); the memory card side is written straight to the mounted card folder. Because a delta is not applied yet, a move TO
+the console storage must not delete the card's source files in that run (the content would exist only in the delta
+file): the engine reports `source_cleanup_pending`, and the same command run again after `delta-apply`, without
+`--delta-out`, deletes the card's files and list entries after verifying the console storage's copies. A move TO the
+card needs no second run: its source work is console-side and is in the delta. A card image is only read when no delta is
+asked for (writing is limited to plain image files, like `install`).
+
+**Checks.** Before writing: the pre-flight consistency check (warnings about the moved application itself are expected in
+a half-moved state and tolerated), a record on any storage other than 4 or 5 is refused, a record with no content list
+entry on either storage is refused, a file missing on both storages is refused (nothing is changed for it), the main card
+is refused, free space (the card also needs 0x4000 bytes per file for the NAX0 header). After: every record is listed on
+the destination with its content list entry and the inventory shows no new warnings.
+
+**Finish journal** (`core/finishjournal.rs`; not a console format). A move and the removal of a game stored on the
+memory card both write the card's files directly, which a delta cannot cover, so each has a finish step that runs AFTER
+the delta was applied (`move_finish`, `uninstall_finish`; both safe to repeat). Two things need a record:
+* a removal's finish must know WHAT to delete from the card (title ids and content ids), and the console records that
+  named them are gone by then, so the build writes them to `~/switch-sd-backups/finish-journal.json` first. The finish
+  refuses while the console still lists the game, takes the titles out of the SD content database (`0124`) and deletes
+  the content files no remaining database entry lists (`sdi::finish_sd_cleanup`; the emptied hash folders stay, as on
+  the console). Nothing on the card is deleted at build time. This replaces the earlier build-time delete, which a
+  delta's undo file could not bring back;
+* once a finish ran, the old files are gone, so the undo file of that delta (kept only as the card writer's safety net)
+  would restore records pointing at missing files. The journal stores a fingerprint of what each delta leaves on the
+  card (a hash over the ranges: offset, length, NEW hash); an undo file has the same value over ITS OLD hashes, so it
+  is recognised by the bytes it expects, not by name, and `apply_delta` refuses it in plain words.
+There is no "undo move" machinery: moving the game back (the same engine, the other direction) is the undo of a move,
+and a removal has no undo as a feature (protection is an NSP export first, verified, a confirmation naming the game, and
+bulk selection).
+
+**Export before removal** (`api::uninstall_bulk_build` with `export_first`). Each application to be removed is exported
+with the NSP writer into `<export_dir>/<name> [<application id>]` (the whole application, or only the update / add-ons when
+only those are removed), every content file hash-checked against its content id; then each package is re-read
+(`nspfile::inspect`: no problems, the size that was written) and the titles found must include every title the removal
+takes out. A failure deletes that export folder and stops before anything is removed.
+
+**Card health.** An empty directory below `Contents/placehld` (what the console leaves after a move or install) is no
+longer reported as an unfinished install; only placeholder FILES count.
+
+**Proofs run (2026-11-27).** (A) the Quest capture replay (r5 -> r6) equals the console's records, index, both content
+databases and both file sets, also with the power cut before each of its 29 mutations (ignored tests in
+`core/mover/tests.rs`, `lab_replay_*`). (B) On a sparse copy of the test card's emuMMC partition and a scratch copy of its SD
+folder: SD -> NAND, `nsp-export`, NAND -> SD, SD -> NAND, `nsp-export` again: the two 276,289,344-byte NSPs are byte
+identical, `card-health` afterwards shows no half-moved game and no leftover; a delta run on the real card (read-only) leaves
+the SD folder untouched and reports the pending card cleanup. (C) A game left half moved (card side written, delta not
+applied) is repaired both ways: the direction that keeps the game on the console storage works on a read-only image and only
+removes the card copies; the other direction finishes the move (3 flips, 10 files). In the real-image power-cut test
+(`a_real_move_cut_at_every_step_*`, env `SWITCH_SD_MGR_MOVE_*`) mutations 1 to 3 were cut and both finished and undone
+cleanly; the full run takes about two hours and was not completed. `card-health` reads copies on the card with the record on the
+console as an SD -> NAND move that flipped (`forward` = keep on the console storage, `back` = to the card): the same
+evidence also fits an unfinished NAND -> SD move, so the repair plan names both ends in words.
