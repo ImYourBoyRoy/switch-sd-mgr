@@ -67,10 +67,84 @@ describe("My Games", () => {
     await waitFor(() => expect(within(screen.getByRole("list", { name: t("games.listLabel") })).getAllByRole("listitem")).toHaveLength(1));
     fireEvent.click(screen.getByRole("button", { name: t("games.open", { name: "Pocket Quest Heroes" }) }));
     const drawer = await screen.findByRole("dialog", { name: "Pocket Quest Heroes" });
-    expect(drawer.textContent).toContain(t("drawer.what"));
+    expect(drawer.textContent).toContain(t("parts.title"));
     expect(within(drawer).getByRole("button", { name: t("drawer.action.removeAll") })).toBeTruthy();
     fireEvent.keyDown(drawer, { key: "Escape" });
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Pocket Quest Heroes" })).toBeNull());
+  });
+
+  async function openGame(name: string) {
+    render(
+      <Providers api={mock()}>
+        <MyGamesView openAdd={() => undefined} />
+      </Providers>,
+    );
+    await screen.findByRole("list", { name: t("games.listLabel") });
+    fireEvent.change(screen.getByRole("searchbox"), { target: { value: name } });
+    await waitFor(() => expect(within(screen.getByRole("list", { name: t("games.listLabel") })).getAllByRole("listitem")).toHaveLength(1));
+    fireEvent.click(screen.getByRole("button", { name: t("games.open", { name }) }));
+    return screen.findByRole("dialog", { name });
+  }
+
+  it("shows every extra on its own row: its number, its name when known (and where from), the end of its id, its state, never 'Extra pack'", async () => {
+    const drawer = await openGame("Kart Kingdom Deluxe");
+    expect(within(drawer).getByRole("heading", { name: /^6 extras, / })).toBeTruthy();
+    // The game and its update are rows too, with their ids.
+    expect(within(drawer).getByText(t("drawer.game"))).toBeTruthy();
+    expect(within(drawer).getByText(t("drawer.update", { version: "3" }))).toBeTruthy();
+    const rows = within(within(drawer).getByRole("heading", { name: /^6 extras, / }).closest("section") as HTMLElement).getAllByRole("listitem");
+    expect(rows).toHaveLength(6);
+    expect(rows[0].textContent).toContain("Mountain Tracks Pack");
+    expect(rows[0].textContent).toContain(t("extras.source.online"));
+    expect(rows[3].textContent).toContain("Golden Kart");
+    expect(rows[3].textContent).toContain(t("extras.source.library"));
+    // A stand-in with its number and the end of its id; an archived extra says so.
+    expect(rows[2].textContent).toContain("Extra 3 (…5003)");
+    expect(rows[4].textContent).toContain(t("parts.state.archived"));
+    expect(drawer.textContent).not.toMatch(/extra pack|unnamed/i);
+    // The id can be copied (the whole id), and the old one-line "Remove extra content" is gone.
+    expect(within(rows[2]).getByRole("button", { name: t("parts.id.copy", { id: "0100aa00bbcc5003" }) })).toBeTruthy();
+    expect(within(drawer).queryByRole("button", { name: /remove extra content/i })).toBeNull();
+    expect(within(drawer).getByRole("button", { name: t("drawer.action.removeAll") })).toBeTruthy();
+    expect(within(drawer).getByRole("button", { name: t("drawer.action.moveToConsole") })).toBeTruthy();
+  });
+
+  it("removes chosen extras: a plan that names how many, then the review, nothing without it", async () => {
+    const drawer = await openGame("Kart Kingdom Deluxe");
+    const remove = within(drawer).getByRole("button", { name: t("extras.removeSelected", { count: 0 }) }) as HTMLButtonElement;
+    expect(remove.disabled).toBe(true);
+    fireEvent.click(within(drawer).getByRole("checkbox", { name: t("extras.select", { name: "Beach Cup" }) }));
+    fireEvent.click(within(drawer).getByRole("checkbox", { name: t("extras.select", { name: "Extra 3 (…5003)" }) }));
+    fireEvent.click(within(drawer).getByRole("button", { name: t("extras.removeSelected", { count: 2 }) }));
+    const flow = await screen.findByRole("dialog", { name: t("remove.flow.one") });
+    await within(flow).findByText(/This removes 2 extras of Kart Kingdom Deluxe and frees/);
+    // The review names each extra, so two extras of one game are two different lines.
+    expect(within(flow).getByText(t("extras.line", { number: 2, name: "Beach Cup" }))).toBeTruthy();
+    expect(within(flow).getByText("Extra 3 (…5003)")).toBeTruthy();
+  });
+
+  it("copes with 99 extras: a count, search, a state filter, paging, select-all of what is shown and Remove all extras", async () => {
+    const drawer = await openGame("Legend of the Long Road");
+    const section = within(drawer).getByRole("heading", { name: /^99 extras, / }).closest("section") as HTMLElement;
+    // Paged: the first page only, with a button for more.
+    expect(within(section).getAllByRole("listitem")).toHaveLength(30);
+    fireEvent.click(within(section).getByRole("button", { name: t("extras.more", { count: 30, left: 69 }) }));
+    expect(within(section).getAllByRole("listitem")).toHaveLength(60);
+    // Search by number or name.
+    fireEvent.change(within(section).getByRole("searchbox"), { target: { value: "extra 77" } });
+    await waitFor(() => expect(within(section).getAllByRole("listitem")).toHaveLength(1));
+    expect(within(section).getAllByRole("listitem")[0].textContent).toContain("Story Chapter 39");
+    fireEvent.change(within(section).getByRole("searchbox"), { target: { value: "" } });
+    // Only the archived ones, select all of them, and see the count.
+    fireEvent.click(within(section).getByRole("button", { name: t("extras.filter.archived", { count: 3 }) }));
+    await waitFor(() => expect(within(section).getAllByRole("listitem")).toHaveLength(3));
+    fireEvent.click(within(section).getByRole("checkbox", { name: t("extras.selectAll", { count: 3 }) }));
+    expect(within(section).getByText(t("select.count", { count: 3 }))).toBeTruthy();
+    // Remove all extras: the review lists the first lines and offers the rest.
+    fireEvent.click(within(section).getByRole("button", { name: t("extras.removeAll", { count: 96 }) }));
+    const flow = await screen.findByRole("dialog", { name: t("remove.flow.one") });
+    await within(flow).findByText(/This removes 96 extras of Legend of the Long Road/);
+    expect(within(flow).getByRole("button", { name: t("plan.items.more", { count: 84 }) })).toBeTruthy();
   });
 
   it("shows a friendly empty result and clears filters", async () => {
@@ -191,7 +265,7 @@ describe("My Games", () => {
     fireEvent.click(screen.getByRole("button", { name: t("select.toggle") }));
     fireEvent.click(screen.getByRole("checkbox", { name: t("select.all") }));
     const shown = screen.getAllByRole("listitem").length;
-    expect(screen.getByText(t("select.count", { count: 13 }))).toBeTruthy();
+    expect(screen.getByText(t("select.count", { count: 15 }))).toBeTruthy();
     expect(shown).toBeGreaterThan(0);
   });
 
@@ -250,11 +324,11 @@ describe("My Games: archived games", () => {
   it("says 'N on the card, M archived', keeps the archived games out of the library and behind one chip, collapsed by default", async () => {
     renderGames(mock());
     const list = await screen.findByRole("list", { name: t("games.listLabel") });
-    expect(screen.getByText(t("games.header.counts", { count: 13, archived: 8 }))).toBeTruthy();
+    expect(screen.getByText(t("games.header.counts", { count: 15, archived: 8 }))).toBeTruthy();
     expect(screen.queryByText(/51 games/)).toBeNull();
     // The library is the focus: not one archived game, not one "needs attention" mark for them.
     expect(within(list).queryByText("Lantern Quest")).toBeNull();
-    expect(screen.getByText(t("games.count", { count: 13 }))).toBeTruthy();
+    expect(screen.getByText(t("games.count", { count: 15 }))).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: t("games.archived.chip", { count: 8 }) }));
     const archived = await screen.findByRole("list", { name: t("games.listLabel") });
     await waitFor(() => expect(within(archived).getAllByRole("listitem")).toHaveLength(8));
@@ -327,7 +401,7 @@ describe("My Games: archived games", () => {
     await within(await screen.findByRole("dialog", { name: t("remove.archived.many", { count: 8 }) })).findByText(t("remove.archived.done", { count: 8 }), undefined, { timeout: 3000 });
     const after = await api.listGames("card-test");
     expect(after.some((g) => g.archived)).toBe(false);
-    expect(after).toHaveLength(13);
+    expect(after).toHaveLength(15);
   });
 
   it("shows a game whose only update is archived as fine, with a calm note and two actions; removing the leftover entry is held back, not run", async () => {
@@ -337,6 +411,7 @@ describe("My Games: archived games", () => {
       addOpened += 1;
     });
     await screen.findByRole("list", { name: t("games.listLabel") });
+    fireEvent.change(screen.getByRole("searchbox"), { target: { value: "Starfall" } });
     // In the list: a calm mark, never "Needs attention".
     const row = screen.getByRole("button", { name: t("games.open", { name: "Starfall Drifter" }) }).closest('[role="listitem"]') as HTMLElement;
     expect(within(row).getByText(t("games.badge.archivedUpdate"))).toBeTruthy();

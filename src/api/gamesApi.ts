@@ -19,6 +19,7 @@ import type {
   HelperStatus,
   JobProgress,
   LibrarySource,
+  NamesStatus,
   Plan,
   RunResult,
   QueueEntry,
@@ -67,6 +68,17 @@ export interface GamesApi {
   listCards(): Promise<CardInfo[]>;
   listGames(cardId: string): Promise<Game[]>;
   getGame(cardId: string, gameId: string): Promise<GameDetail>;
+  /**
+   * Where the names of extra content come from right now: the "Look up game and extra names online" setting and the state of the cached
+   * public list (read-only, no network). The card stores no names for extras; the engine names them from the optional list and from the
+   * library's file names, and the games' `parts` say which.
+   */
+  namesStatus(): Promise<NamesStatus>;
+  /**
+   * Looks again at the online title list when the setting is on (one conditional request for one public file, cached for days; nothing
+   * about the card or the person is sent). Offline it quietly keeps what is on this computer. `changed` says names on screen may differ now.
+   */
+  refreshNames(force?: boolean): Promise<NamesStatus>;
 
   librarySources(): Promise<LibrarySource[]>;
   saveLibrarySources(sources: LibrarySource[]): Promise<LibrarySource[]>;

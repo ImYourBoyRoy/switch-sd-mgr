@@ -301,12 +301,46 @@ pub fn all_tools() -> Vec<Tool> {
             title: "List installed games",
             description: "Lists every application installed in an emuMMC with its update, DLC, content, tickets and storage (emuMMC or SD card), decoded from the console's own system saves and cross-checked. Includes display data (name, publisher, icon) when available. An application with `archived: true` was uninstalled on the console, which still keeps its entry: it has no files and is not a problem; its name comes from the console's own cache when it has one (`name_source`: `console_cache`). Remove the leftover entry with uninstall_plan or uninstall_bulk_plan.",
             schema: schema(
-                &[(
-                    "metadata",
-                    b("Read names and icons too (default true; false is much faster)."),
-                )],
+                &[
+                    (
+                        "metadata",
+                        b("Read names and icons too (default true; false is much faster)."),
+                    ),
+                    (
+                        "online_names",
+                        b(
+                            "Also name extras from the online title list already cached on this computer (never asks the network; use title_names with refresh to fetch it). Default false.",
+                        ),
+                    ),
+                ],
                 &[],
                 true,
+            ),
+            write: false,
+        },
+        Tool {
+            name: "title_names",
+            title: "Names of extras and other titles",
+            description: "Read-only. Names for title ids (extras especially: the card stores no names for extra content, only the base game's control data does). Two sources, in this order: `online` (the optional public title list, blawar/titledb's US.en.json, a raw file of a public repository on an approved host, cached on this computer for three days, one conditional request; it is one whole public file, so nothing about a card, a title or a person is sent) and `library` (the file name of a package in a scanned library folder that holds exactly that one extra). Each name says where it came from (`name_source`); ids nothing knows are listed in `missing` and are shown as a plain stand-in such as `Extra 3 (…b003)`, never guessed. The network is used only with `refresh`; offline the copy on this computer is used and `online.state` says so. `installed_titles` carries the same names in `parts`.",
+            schema: schema(
+                &[
+                    (
+                        "title_ids",
+                        json!({"type": "array", "items": {"type": "string"}, "description": "Title ids (16 hex digits) to name. Leave out to only look at the online list."}),
+                    ),
+                    (
+                        "refresh",
+                        b(
+                            "Look at the online list again (one conditional request; a list younger than three days is left alone). Without it the network is not used.",
+                        ),
+                    ),
+                    (
+                        "force",
+                        b("With refresh: ask even when the list on this computer is recent."),
+                    ),
+                ],
+                &[],
+                false,
             ),
             write: false,
         },
@@ -1619,11 +1653,37 @@ impl McpServer {
                     data: to_data(&status)?,
                 })
             }
+            "title_names" => {
+                let request = api::TitleNamesRequest {
+                    title_ids: args["title_ids"]
+                        .as_array()
+                        .map(|ids| {
+                            ids.iter()
+                                .filter_map(|id| id.as_str().map(str::to_string))
+                                .collect()
+                        })
+                        .unwrap_or_default(),
+                    refresh: args["refresh"].as_bool().unwrap_or(false),
+                    force: args["force"].as_bool().unwrap_or(false),
+                };
+                let view = api::title_names(&request)?;
+                let text = format!(
+                    "{} of {} name(s) found; {}",
+                    view.names.len(),
+                    view.names.len() + view.missing.len(),
+                    view.online.message
+                );
+                Ok(ToolOutput {
+                    text,
+                    data: to_data(&view)?,
+                })
+            }
             "installed_titles" => {
-                let view = api::installed_titles_with(
+                let view = api::installed_titles_full(
                     &self.target(args)?,
                     progress,
                     args["metadata"].as_bool().unwrap_or(true),
+                    args["online_names"].as_bool().unwrap_or(false),
                 )?;
                 let text = format!(
                     "{} application(s) ({} archived), {} ticket(s), firmware {}",
@@ -2540,6 +2600,7 @@ mod tests {
             "care_status",
             "firmware_latest",
             "installed_titles",
+            "title_names",
             "install_plan",
             "uninstall_plan",
             "move_plan",
@@ -3073,6 +3134,7 @@ mod tests {
         ("setup_status", "cmd_setup_status"),
         ("setup_keys_folder", "cmd_setup_keys_folder"),
         ("installed_titles", "cmd_games_installed"),
+        ("title_names", "cmd_games_title_names"),
         ("title_detail", "cmd_games_title_detail"),
         ("package_inspect", "cmd_games_package_inspect"),
         ("sd_ls", "cmd_games_sd_ls"),

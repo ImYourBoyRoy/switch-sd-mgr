@@ -14,7 +14,7 @@ use super::deltaapply::{ApplyReport, ApplyStatus};
 use super::{
     cardapply, cardhealth, cards, care, careonline, finishjournal, fwinstall, guard,
     installer as inst, installplan, keyfile, library, moveplan, mover, nand, nspfile, nspwrite,
-    overlay as ov, sdinstall as sdi, sdstorage as sdx, setup, titleinfo, titles,
+    overlay as ov, sdinstall as sdi, sdstorage as sdx, setup, titleinfo, titlenames, titles,
     uninstallplan as up, userdata,
 };
 use crate::platform::{self, GateError};
@@ -688,6 +688,15 @@ pub struct AppMeta {
     pub warnings: Vec<String>,
 }
 
+/// Which sources could name the extras of an `installed_titles` result.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct NameSources {
+    /// The optional online title list (`title_names` looks it up): its state is `off` unless the caller asked to use it.
+    pub online: titlenames::OnlineState,
+    /// Extras the library's file names can name (read from the library index; no network).
+    pub library_titles_named: usize,
+}
+
 #[derive(Debug, Serialize)]
 pub struct InstalledView {
     pub label: Option<String>,
@@ -695,7 +704,70 @@ pub struct InstalledView {
     pub inventory: titles::Inventory,
     /// Application id (16 hex digits) -> display data.
     pub meta: BTreeMap<String, AppMeta>,
+    /// Application id -> its parts: the base game, the update and one row per extra (number, title id, version, size,
+    /// state and a name when one is known, with where the name came from). See `core::titlenames`.
+    pub parts: BTreeMap<String, titlenames::AppParts>,
+    /// Where the extras' names could come from this time.
+    pub name_sources: NameSources,
     pub notes: Vec<String>,
+}
+
+/// The sources of names for extras: the online list already cached on this computer (only when `online` is true) and the
+/// library's file names. Never asks the network.
+fn name_book(online: bool) -> (titlenames::Names, NameSources) {
+    let now = chrono::Utc::now();
+    let cache_path = title_names_cache_path();
+    let list = if online {
+        titlenames::cached_online_names(&cache_path)
+    } else {
+        None
+    };
+    let library = titlenames::library_names_from(&library_index_path());
+    let sources = NameSources {
+        online: titlenames::online_state_cached(&cache_path, now, online),
+        library_titles_named: library.len(),
+    };
+    (titlenames::Names::new(list, library), sources)
+}
+
+/// What `title_names` is asked.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct TitleNamesRequest {
+    /// Title ids (16 hex digits) to name. Leave empty to only look at the online list.
+    #[serde(default)]
+    pub title_ids: Vec<String>,
+    /// Look at the online list again (a list younger than three days is left alone unless `force`).
+    #[serde(default)]
+    pub refresh: bool,
+    /// With `refresh`: ask even when the list on this computer is recent.
+    #[serde(default)]
+    pub force: bool,
+}
+
+/// Names of extras (and any title) from the optional online list and the library's file names. Read-only: the network is
+/// used only with `refresh`, one conditional request for one public file (nothing about a card or a person is sent).
+pub fn title_names(request: &TitleNamesRequest) -> ApiResult<titlenames::TitleNamesView> {
+    let now = chrono::Utc::now();
+    let cache_path = title_names_cache_path();
+    let online = if request.refresh {
+        let http = careonline::HttpSource::for_large_list(titlenames::ONLINE_LIST_MAX_BYTES)
+            .map_err(|message| {
+                ApiError::new(
+                    ErrorCode::Io,
+                    format!("the online name list could not be asked for: {message}"),
+                )
+                .safe("Nothing was changed; names from your library and the card still show.")
+                .hint("try again later, or turn the lookup off in Settings")
+            })?;
+        titlenames::refresh_online(&cache_path, &http, now, request.force)
+    } else {
+        titlenames::online_state_cached(&cache_path, now, true)
+    };
+    let names = titlenames::Names::new(
+        titlenames::cached_online_names(&cache_path),
+        titlenames::library_names_from(&library_index_path()),
+    );
+    Ok(titlenames::lookup(&request.title_ids, &names, online))
 }
 
 fn user_dir(env: &str, windows_env: &str, fallback_under_home: &str) -> PathBuf {
@@ -719,6 +791,11 @@ pub fn library_config_path() -> PathBuf {
 /// Where the scanned library index is cached.
 pub fn library_index_path() -> PathBuf {
     user_dir("XDG_CACHE_HOME", "LOCALAPPDATA", ".cache").join("library-index.json")
+}
+
+/// Where the optional online name list is cached (`title-names.json` in the cache folder).
+pub fn title_names_cache_path() -> PathBuf {
+    user_dir("XDG_CACHE_HOME", "LOCALAPPDATA", ".cache").join("title-names.json")
 }
 
 /// Where title icons (JPEG) are cached for the GUI.
@@ -789,6 +866,17 @@ pub fn installed_titles_with(
     progress: &dyn Progress,
     with_metadata: bool,
 ) -> ApiResult<InstalledView> {
+    installed_titles_full(target, progress, with_metadata, false)
+}
+
+/// Like `installed_titles_with`; `online_names` also names extras from the online title list that is already cached on this
+/// computer (it never asks the network: `title_names` with `refresh` does that).
+pub fn installed_titles_full(
+    target: &Target,
+    progress: &dyn Progress,
+    with_metadata: bool,
+    online_names: bool,
+) -> ApiResult<InstalledView> {
     stage(
         progress,
         "installed_titles",
@@ -824,11 +912,27 @@ pub fn installed_titles_with(
     } else {
         BTreeMap::new()
     };
+    let (names, name_sources) = name_book(online_names);
+    let parts = inventory
+        .apps
+        .iter()
+        .map(|app| {
+            let base_name = meta
+                .get(&app.application_id)
+                .and_then(|m| m.name.as_deref());
+            (
+                app.application_id.clone(),
+                titlenames::describe(app, base_name, &names),
+            )
+        })
+        .collect();
     Ok(InstalledView {
         label: target.label.clone(),
         firmware,
         inventory,
         meta,
+        parts,
+        name_sources,
         notes,
     })
 }

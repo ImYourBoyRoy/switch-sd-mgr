@@ -122,7 +122,8 @@ describe("cards, games and icons", () => {
 
   it("lists games with names, sizes from the engine and icons from cmd_games_icon", async () => {
     const games = await createRealApi().listGames("card:SWITCHTEST");
-    expect(callOf("cmd_games_installed")?.args).toEqual({ target: { image: "card:SWITCHTEST" } });
+    // The online name list is a setting that is off by default (no answer from the settings is off too).
+    expect(callOf("cmd_games_installed")?.args).toEqual({ target: { image: "card:SWITCHTEST" }, onlineNames: false });
     expect(callOf("cmd_games_icon")?.args).toEqual({ path: "/cache/icons/a.jpg" });
     expect(games[0]).toMatchObject({ id: APP, name: "Treasure Tides", sizeBytes: 1200, iconUrl: "data:image/jpeg;base64,AAAA" });
     expect(games[0].parts.map((p) => [p.kind, p.displayVersion])).toEqual([["base", undefined], ["update", "2"]]);
@@ -141,6 +142,102 @@ describe("cards, games and icons", () => {
   it("turns engine errors into friendly UiErrorExceptions", async () => {
     handlers.cmd_games_installed = () => reject("io", "No such device or address");
     await expect(createRealApi().listGames("card:SWITCHTEST")).rejects.toMatchObject({ error: { kind: "card_removed" } });
+  });
+});
+
+describe("the parts of a game and the names of its extras", () => {
+  const X1 = "0100aaaa00001001";
+  const X2 = "0100aaaa00001002";
+  const X3 = "0100aaaa00001003";
+  const row = (id: string, extra: Record<string, unknown>) => ({ title_id: id, kind: "add-on", number: 1, ordinal: 1, id_index: 1, short_id: `…${id.slice(-4)}`, version: 65536, release: 1, size_bytes: 500, state: "installed", storage: "sd card", has_ticket: true, name: null, name_source: null, label: "", ...extra });
+  const withParts = {
+    ...installed,
+    inventory: {
+      apps: [
+        {
+          application_id: APP,
+          records: [
+            { title_id: APP, version: 0, kind: "application", storage: "sd card", in_content_db: true, contents: [{ size: 1000 }], ticket: null },
+            { title_id: X1, version: 65536, kind: "add-on", storage: "sd card", in_content_db: true, contents: [{ size: 500 }], ticket: null },
+            { title_id: X2, version: 65536, kind: "add-on", storage: "sd card", in_content_db: false, contents: [], ticket: null },
+            { title_id: X3, version: 65536, kind: "add-on", storage: "built-in user", in_content_db: true, contents: [{ size: 700 }], ticket: null },
+          ],
+        },
+      ],
+    },
+    parts: {
+      [APP]: {
+        base: { title_id: APP, kind: "application", version: 0, size_bytes: 1000, state: "installed", storage: "sd card", short_id: "…0000", name: "Treasure Tides", name_source: "card" },
+        update: null,
+        extras: [
+          row(X1, { number: 1, ordinal: 1, name: "Expansion Pass", name_source: "online" }),
+          row(X2, { number: 2, ordinal: 2, id_index: 2, size_bytes: 0, state: "archived" }),
+          row(X3, { number: 3, ordinal: 3, id_index: 3, size_bytes: 700, storage: "built-in user", name: "Costume Set", name_source: "library" }),
+        ],
+        other: [],
+      },
+    },
+    name_sources: { online: { state: "cached", age_seconds: 2 * 86400, titles_known: 18000 }, library_titles_named: 1 },
+  };
+
+  it("maps the engine's parts as they are: numbers, names with their source, sizes and the archived state", async () => {
+    handlers.cmd_games_installed = () => withParts;
+    const games = await createRealApi().listGames("card:SWITCHTEST");
+    const extras = games[0].parts.filter((p) => p.kind === "extra");
+    expect(extras.map((p) => [p.number, p.name, p.nameSource, p.sizeBytes, p.archived === true, p.storage, p.shortId])).toEqual([
+      [1, "Expansion Pass", "online", 500, false, "card", "…1001"],
+      [2, undefined, undefined, 0, true, "card", "…1002"],
+      [3, "Costume Set", "library", 700, false, "console", "…1003"],
+    ]);
+    // No "Extra pack" is made up for an extra nobody could name.
+    expect(extras[1].name).toBeUndefined();
+  });
+
+  it("asks for the online list's names only when the setting is on, and never asks the network without it", async () => {
+    handlers.cmd_games_installed = () => withParts;
+    const api = createRealApi();
+    expect(await api.refreshNames()).toMatchObject({ enabled: false, state: "off" });
+    expect(names()).not.toContain("cmd_games_title_names");
+    handlers.cmd_get_ui_settings = () => ({ online_names: true });
+    handlers.cmd_games_title_names = () => ({ names: {}, missing: [], online: { state: "checked", age_seconds: 0, titles_known: 18000, changed: true }, library_titles_named: 1 });
+    await api.listGames("card:SWITCHTEST");
+    expect(callOf("cmd_games_installed")?.args).toMatchObject({ onlineNames: true });
+    const status = await api.refreshNames();
+    expect(callOf("cmd_games_title_names")?.args).toEqual({ request: { title_ids: [], refresh: true, force: false } });
+    expect(status).toEqual({ enabled: true, state: "checked", ageDays: 0, titlesKnown: 18000, changed: true });
+    // Looking at the state alone never refreshes.
+    handlers.cmd_games_title_names = (args) => {
+      expect((args.request as { refresh?: boolean }).refresh).toBeUndefined();
+      return { names: {}, missing: [], online: { state: "cached", age_seconds: 3 * 86400, titles_known: 18000 }, library_titles_named: 0 };
+    };
+    expect(await api.namesStatus()).toMatchObject({ enabled: true, state: "cached", ageDays: 3 });
+  });
+
+  it("stays quiet offline: the stand-ins stay and the state says offline", async () => {
+    handlers.cmd_get_ui_settings = () => ({ online_names: true });
+    handlers.cmd_games_title_names = () => reject("io", "could not reach raw.githubusercontent.com");
+    const status = await createRealApi().refreshNames();
+    expect(status).toMatchObject({ enabled: true, state: "offline", changed: false });
+  });
+
+  it("plans removing only the chosen extras: one record each, no cascade, each named in the review, an archived one as a leftover entry", async () => {
+    handlers.cmd_games_installed = () => withParts;
+    handlers.cmd_games_uninstall_bulk_plan = () => ({
+      items: [X1, X2].map((id) => ({ title_id: id, cascade: false, plan: { refusals: [], warnings: [] }, game: null, covered_by: null })),
+      executable: true,
+      refusals: [],
+      export: { planned: false, dir: null, needed_bytes: 0, free_bytes: null, over_by_bytes: 0 },
+      totals: { games: 2, records: 2, frees_bytes: 500, sd_card_titles: 2 },
+      plan_hash: "pick-1",
+    });
+    const api = createRealApi();
+    await api.listGames("card:SWITCHTEST");
+    const plan = await api.planRemoveMany("card:SWITCHTEST", [{ gameId: APP, parts: "extras", titleIds: [X1, X2.toUpperCase()] }], { exportFirst: false });
+    expect(callOf("cmd_games_uninstall_bulk_plan")?.args).toMatchObject({ items: [{ title_id: X1, cascade: false }, { title_id: X2, cascade: false }] });
+    expect(plan.removal?.games.map((g) => [g.what, g.partKind, g.archived === true])).toEqual([
+      [t("extras.line", { number: 1, name: "Expansion Pass" }), "extra", false],
+      [t("plan.what.leftoverPart"), "extra", true],
+    ]);
   });
 });
 

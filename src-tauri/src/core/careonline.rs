@@ -52,10 +52,23 @@ pub trait OnlineSource {
 pub struct HttpSource {
     downloader: Downloader,
     runtime: Option<tokio::runtime::Runtime>,
+    /// The most text one answer may hold (after decompression).
+    max_bytes: u64,
+    /// Ask the server to compress the answer (for the big public lists).
+    gzip: bool,
 }
 
 impl HttpSource {
     pub fn new() -> Result<Self, String> {
+        Self::with_limits(MAX_ANSWER_BYTES, false)
+    }
+
+    /// A source for one big public list: a larger answer limit, compression asked for.
+    pub fn for_large_list(max_bytes: u64) -> Result<Self, String> {
+        Self::with_limits(max_bytes, true)
+    }
+
+    fn with_limits(max_bytes: u64, gzip: bool) -> Result<Self, String> {
         let agent = format!("Switch-SD-Manager/{}", env!("CARGO_PKG_VERSION"));
         let downloader = Downloader::new(Some(&agent)).map_err(|e| e.to_string())?;
         let runtime = tokio::runtime::Builder::new_multi_thread()
@@ -66,6 +79,8 @@ impl HttpSource {
         Ok(Self {
             downloader,
             runtime: Some(runtime),
+            max_bytes,
+            gzip,
         })
     }
 }
@@ -89,11 +104,12 @@ impl OnlineSource for HttpSource {
         let result = std::thread::scope(|scope| {
             scope
                 .spawn(|| {
-                    runtime.block_on(self.downloader.get_text_conditional(
+                    runtime.block_on(self.downloader.get_text_conditional_with(
                         url,
                         etag,
                         last_modified,
-                        MAX_ANSWER_BYTES,
+                        self.max_bytes,
+                        self.gzip,
                     ))
                 })
                 .join()

@@ -416,6 +416,7 @@ Grouped by game: one row per **game**, not per file. A row:
 - **Groups:** A/B/C headers (sticky) and a "Group by" menu: None, Letter, Folder, Status. Collapsible groups, remembered.
 - **Detail drawer:** artwork, versions found (every package with its folder), what the library is missing for this game (update, extras), what the *card* has
   and lacks, and the actions below.
+  *(Built for the card's own Game details panel, 2026-11-28: the parts of a game with every extra on its own row, see docs/UX.md 3.2a and docs/API_SURFACE.md "Parts of a game and names of extras". The library's drawer can reuse `GameParts` and the same `title_names` lookup.)*
 
 ### 6.3 Library tools (game-manager abilities)
 
@@ -568,7 +569,7 @@ workspace folder is removed.
 | **GitHub Releases** | Where Atmosphere and 20 of the 48 starter apps (not in the store) are published | The 48 built-in entries are all `github_release`; 28 of 48 also appear in the store by name; Atmosphere, DBI, Lockpick_RCM, sys-patch, Awoo and 15 more do not | Origin kind for everything the store lacks |
 | **Atmosphere source** | `ams_target_firmware.h` and `ams_api_version.h` at the release tag | Machine-readable supported system software and release number | Firmware logic (8.4) |
 | **NinUpdates** | Public reports of Nintendo's update servers | RSS feed lists Switch 23.5.0 (2026-11-10); source code on GitHub (yellows8/ninupdates); no documented API | Newest official system software |
-| **blawar/titledb** (MIT) | Metadata only: `versions.json` per title id, `cnmts.json`, region name files | Not downloaded by default | Optional "what exists online" for the library |
+| **blawar/titledb** (MIT) | Metadata only: `versions.json` per title id, `cnmts.json`, region name files (`US.en.json`: about 90 MB, 26 MB gzipped, keyed by shop id with `id` and `name`) | Not downloaded by default; **the names file is used (2026-11-28) only when the person turns on "Look up game and extra names online"**, as one conditional gzip request on `raw.githubusercontent.com` cached three days (`core/titlenames.rs`) | Names of extras (the card stores none); optional "what exists online" for the library |
 | Firmware ZIPs | Mirrors of the official system update | The program's current default repository (`THZoria/NX_Firmware`) shows no licence text, no statement of origin, and a file listing that includes key files; the archive.org links in the view are unreviewed | See 9.4: **no mirror is baked in; the person or the owner picks one** |
 
 Licensing and etiquette:

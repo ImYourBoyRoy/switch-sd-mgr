@@ -91,7 +91,7 @@ at files that are gone, so `cmd_games_undo` / `cmd_games_delta_apply` refuse tha
 
 | Command | Arguments | Result |
 | --- | --- | --- |
-| `cmd_games_installed` | `target` | `{ label, firmware: "23.5.0"\|null, inventory, meta, notes[] }`. `inventory = { apps[], ticket_count, warnings[], unreferenced_content_meta[] }`; each app `{ application_id, registered_at, listed_version, required_version, records[], archived }` (`archived: true` when every record is hollow: no content and not in the content database; the console keeps the entry but the game was uninstalled, see docs/FORMATS.md "Archived games"); each record `{ title_id, version, kind: "application"\|"patch"\|"add-on"\|"other", storage: "built-in user"\|"sd card", in_content_db, contents[], ticket, archived }` (`archived`: the record is hollow, no content and not in the content database; a hollow update or add-on of an application that has content is an *archived part*: the game runs and the console would download that part again, never a problem; docs/FORMATS.md "Archived games"). `meta` maps `application_id` to `{ name, publisher, display_version, icon_path, storage: "built-in user"\|"sd card"\|"mixed", update_version, dlc_count, sizes: { base, update, dlc, other, total }, archived, name_source: "control"\|"console_cache"\|null, problem, warnings[] }` (all `null`/empty when the control data could not be read; `problem` says why). For an archived game `problem` is `null` (nothing is wrong) and `name`, `publisher`, `display_version` and `icon_path` come from the console's own cache (`name_source: "console_cache"`), or are `null` when the cache has none; the GUI then writes a plain stand-in from the id. The cache is one extra 270 MB read, made only when the card has archived games. `card_health` reports archived parts once, as the Info finding `archived_parts`. Removing the leftover entry of just one archived part is a normal partial uninstall plan (`items: [{ title_id: <the update or add-on>, cascade: false }]`) whose steps are `lab_verified: false` for a part on the memory card, so the build refuses it unless `unverified_ok` is passed; the GUI does not pass it. Reads names and icons from each game's control NCA, so it takes a while on a big card; progress is emitted. |
+| `cmd_games_installed` | `target`, `online_names?: bool` (Tauri: `onlineNames`; default false) | `{ label, firmware: "23.5.0"\|null, inventory, meta, parts, name_sources, notes[] }` (`parts` and `name_sources`: see "Parts of a game and names of extras" below). `inventory = { apps[], ticket_count, warnings[], unreferenced_content_meta[] }`; each app `{ application_id, registered_at, listed_version, required_version, records[], archived }` (`archived: true` when every record is hollow: no content and not in the content database; the console keeps the entry but the game was uninstalled, see docs/FORMATS.md "Archived games"); each record `{ title_id, version, kind: "application"\|"patch"\|"add-on"\|"other", storage: "built-in user"\|"sd card", in_content_db, contents[], ticket, archived }` (`archived`: the record is hollow, no content and not in the content database; a hollow update or add-on of an application that has content is an *archived part*: the game runs and the console would download that part again, never a problem; docs/FORMATS.md "Archived games"). `meta` maps `application_id` to `{ name, publisher, display_version, icon_path, storage: "built-in user"\|"sd card"\|"mixed", update_version, dlc_count, sizes: { base, update, dlc, other, total }, archived, name_source: "control"\|"console_cache"\|null, problem, warnings[] }` (all `null`/empty when the control data could not be read; `problem` says why). For an archived game `problem` is `null` (nothing is wrong) and `name`, `publisher`, `display_version` and `icon_path` come from the console's own cache (`name_source: "console_cache"`), or are `null` when the cache has none; the GUI then writes a plain stand-in from the id. The cache is one extra 270 MB read, made only when the card has archived games. `card_health` reports archived parts once, as the Info finding `archived_parts`. Removing the leftover entry of just one archived part is a normal partial uninstall plan (`items: [{ title_id: <the update or add-on>, cascade: false }]`) whose steps are `lab_verified: false` for a part on the memory card, so the build refuses it unless `unverified_ok` is passed; the GUI does not pass it. Reads names and icons from each game's control NCA, so it takes a while on a big card; progress is emitted. |
 | `cmd_games_icon` | `path` (an `icon_path`) | `"data:image/jpeg;base64,…"`. Only files in the icon cache are served. |
 | `cmd_games_title_detail` | `target, title_id` | `{ app, meta, uninstall }`: one application with its records and the uninstall plan for it. |
 | `cmd_games_sd_ls` | `target, verify?: number` | `{ token_matches, nintendo, saves[], content[] }` or, with `verify`, `{ token_matches, verify }` (hashes that many content files). |
@@ -313,6 +313,42 @@ the two destination refusals (main card, same card) their own sentences and leav
 | `cmd_games_firmware_status` | `target` | `{ installed: "23.5.0"\|null }` |
 | `cmd_games_firmware_plan` | `target, firmware_dir, hardware: "mariko"\|"erista"` | `{ nca_to_add, bytes_to_add, nca_to_remove, … }` (read-only). Writing a firmware is only available on an image file through the `firmware-install` command line tool; it is not offered for a card here. |
 
+### Parts of a game and names of extras: `installed_titles` (`parts`, `name_sources`) and `title_names`
+
+Added for the Game details panel (docs/UX.md "Game details"). The same JSON on every face: MCP `installed_titles` / `title_names`; command line
+`switch-sd-mgr games installed-titles [--online-names]` and `games title-names [--title-ids ID ...] [--refresh] [--force]`; Tauri `cmd_games_installed`
+(`onlineNames`) and `cmd_games_title_names`. Built by `core/titlenames.rs`; nothing writes a card.
+
+`installed_titles.parts` maps an `application_id` to `{ base, update, extras[], extras_summary, other[] }`. **Every extra (DLC) is its own row**:
+
+```json
+{ "title_id": "01005d100807b003", "kind": "add-on", "number": 3, "ordinal": 3, "id_index": 3, "short_id": "…b003",
+  "version": 65536, "release": null, "size_bytes": 7340032, "state": "installed", "storage": "card", "in_content_db": true,
+  "has_ticket": true, "name": "Expansion Pass", "name_source": "online", "label": "Expansion Pass" }
+```
+
+`kind`: `application`, `patch` (the update; `release` = `version >> 16`), `add-on` or `other`. `number` is what the screen shows ("Extra 3"): the low 12 bits
+of the id when every extra of the game follows the add-on layout (`0100XXXXXXXXY000` has add-ons `0100XXXXXXXX(Y+1)NNN`) and the indexes are distinct and
+non-zero, otherwise the position in id order (`ordinal`). Extras are in id order. `state`: `installed`, `archived` (hollow: no files, the console keeps the entry),
+`not_listed` (files present, not in the content database) or `unknown` (the database could not be read). `storage`: `console` or `card`. `name` is **null** when
+nothing knows it (the card stores no names for extras: see docs/FORMATS.md "Names of extras") and `label` is then a plain stand-in, `Extra 3 (…b003)`, never
+"Extra pack"; `name_source` is `card` (the base game's own control data), `online` (the optional public title list) or `library` (a library file name) when
+`name` is set. `extras_summary` is `{ count, installed, archived, size_bytes, on_card, on_console, named }` (`size_bytes` counts extras with files). `update` is the
+newest update record; any other record (a second update, an unknown kind) is in `other`. `name_sources` is `{ online: OnlineState, library_titles_named }`.
+
+`title_names` (read-only): request `{ title_ids?: string[], refresh?: bool, force?: bool }` (Tauri `cmd_games_title_names { request }`, MCP arguments the same,
+`--title-ids`/`--refresh`/`--force` on the command line). The network is used **only with `refresh`**: one conditional request (`If-None-Match`,
+`If-Modified-Since`, gzip asked for) for `https://raw.githubusercontent.com/blawar/titledb/master/US.en.json` (a public list, MIT; the file is one whole list, so nothing
+about a card, a title or a person is sent), through the approved-host downloader. A list younger than three days is not asked for again unless `force`. The list is
+reduced to `title id -> name` and cached as `title-names.json` in the user cache folder. Result:
+`{ names: { "<id>": { name, name_source: "online"|"library" } }, missing: [id], online: OnlineState, library_titles_named }` where
+`OnlineState = { state: "off"|"not_checked"|"cached"|"fresh"|"checked"|"offline", source, fetched_at, age_seconds, titles_known, requests, changed, message }`
+(`changed`: the list on this computer changed during the call). Offline, or when the answer is not understood, the list already on this computer stays in use
+and `state` is `offline`. Names from the library come from the file name of a scanned package that holds exactly one title, an add-on (a hint for people; a package with
+several titles names nothing). Order: online, then library, then a stand-in. The "Look up game and extra names online" setting (`UiSettings.online_names`,
+`UiSettingsUpdate.online_names`, default **false**, in the portable settings file) is a front-end switch: the GUI passes `onlineNames` and `refresh` only when it is on; the
+command line and MCP use the explicit `--online-names` / `refresh` arguments.
+
 ### Card care (read-only): `care_cards`, `care_status`, `firmware_latest`
 
 Phase 1 of `docs/DESIGN_SD_CARE.md` ("Card truth"). The three commands read files and, only when `refresh` is asked, the network;
@@ -423,7 +459,7 @@ The deeper `deep` read is **unverified against a real card** (it reuses `firmwar
 
 ## MCP tools (same functions, JSON in and out)
 
-Read-only (always): `cards`, `care_cards`, `care_status`, `firmware_latest`, `helper_status`, `keys_status`, `setup_status`, `installed_titles` (`metadata: false` skips names
+Read-only (always): `cards`, `care_cards`, `care_status`, `firmware_latest`, `helper_status`, `keys_status`, `setup_status`, `title_names`, `installed_titles` (`metadata: false` skips names
 and icons), `title_detail`, `install_plan`, `uninstall_plan`, `uninstall_bulk_plan`, `move_plan`,
 `move_repair_plan`, `library_config`, `library_scan`, `library_plan` (takes `pin`), `package_inspect`, `delta_info`,
 `delta_verify`, `sd_ls`, `card_health`, `fix_plan`, `clone_plan`, `firmware_status`, `firmware_plan`, `undo_files`, `queue_list`,
@@ -492,7 +528,7 @@ tree). `games <command>` is the tool name with dashes.
 | `cards`, `helper_status`, `keys_status`, `setup_status` | `cmd_games_cards`, `cmd_games_helper_status`, `cmd_keys_status`, `cmd_setup_status` | no |
 | `care_cards`, `care_status`, `firmware_latest` | `cmd_care_cards`, `cmd_care_status`, `cmd_firmware_latest` | no (reads the card's files; with `refresh` the network; writes only the app's own online cache) |
 | `setup_keys_folder` | `cmd_setup_keys_folder` | an empty owner-only `keys` folder in the workspace |
-| `installed_titles`, `title_detail`, `package_inspect`, `sd_ls` | `cmd_games_installed`, `cmd_games_title_detail`, `cmd_games_package_inspect`, `cmd_games_sd_ls` | no |
+| `installed_titles`, `title_names`, `title_detail`, `package_inspect`, `sd_ls` | `cmd_games_installed`, `cmd_games_title_names`, `cmd_games_title_detail`, `cmd_games_package_inspect`, `cmd_games_sd_ls` | no (`title_names` with `refresh` reads one public file from the network) |
 | `library_config`, `library_scan`, `library_plan` | `cmd_games_library_config`, `cmd_games_library_scan`, `cmd_games_library_plan` | no (scan writes the index cache) |
 | `library_set_config` | `cmd_games_library_set_config` | the library settings file |
 | `install_plan` / `install_build` | `cmd_games_install_plan` / `cmd_games_install_build` | build: delta (and SD files) |

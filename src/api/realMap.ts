@@ -18,6 +18,8 @@ import type {
   HealthFinding,
   HealthReport,
   Leftover,
+  NamesStatus,
+  NameSource,
   OverallHealth,
   Plan,
   PlanItem,
@@ -106,10 +108,44 @@ export interface RustMeta {
   /** `control` or `console_cache` (an archived game's name, from what the console cached). */
   name_source?: string | null;
 }
+/** One part (the base game, the update or one extra) as the engine describes it (`core::titlenames::PartRow`). */
+export interface RustPartRow {
+  title_id: string;
+  kind: string;
+  number?: number | null;
+  ordinal?: number | null;
+  id_index?: number | null;
+  short_id?: string;
+  version: number;
+  release?: number | null;
+  size_bytes: number;
+  /** `installed`, `archived`, `not_listed` or `unknown`. */
+  state: string;
+  storage: string;
+  has_ticket?: boolean;
+  name?: string | null;
+  /** `card`, `online` or `library` when `name` is set. */
+  name_source?: string | null;
+  label?: string;
+}
+export interface RustAppParts {
+  base?: RustPartRow | null;
+  update?: RustPartRow | null;
+  extras?: RustPartRow[];
+  other?: RustPartRow[];
+}
+/** The engine's `name_sources`: whether the optional online list was used, and what the library can name. */
+export interface RustNameSources {
+  online: { state: string; age_seconds?: number | null; titles_known: number; changed?: boolean };
+  library_titles_named?: number;
+}
 export interface RustInstalled {
   firmware?: string | null;
   inventory: { apps: RustApp[] };
   meta?: Record<string, RustMeta>;
+  /** Application id -> its parts (older engines send none: the parts are then read from the records). */
+  parts?: Record<string, RustAppParts>;
+  name_sources?: RustNameSources;
 }
 
 /** Update numbers are stored as `release << 16`; people see the release number. */
@@ -132,16 +168,53 @@ function problemsOf(app: RustApp): Problem[] {
   return out;
 }
 
-export function mapApp(app: RustApp, meta: RustMeta | undefined | null, iconUrl?: string): Game {
-  const parts: GamePart[] = app.records.map((r) => ({
-    titleId: r.title_id,
-    kind: r.kind === "patch" ? "update" : r.kind === "add-on" ? "extra" : "base",
-    version: r.version,
-    displayVersion: r.kind === "patch" ? String(releaseNumber(r.version)) : undefined,
-    storage: storageOf(r.storage),
-    sizeBytes: (r.contents ?? []).reduce((s, c) => s + c.size, 0),
-    ...(!app.archived && r.in_content_db === false && (r.contents ?? []).length === 0 ? { archived: true } : {}),
-  }));
+/** The engine's online-list state (from `installed_titles.name_sources` or `title_names.online`) as the screens use it. */
+export function mapNamesStatus(online: RustNameSources["online"] | undefined | null, enabled: boolean): NamesStatus {
+  const known = ["off", "not_checked", "cached", "fresh", "checked", "offline"];
+  const state = online && known.includes(online.state) ? (online.state as NamesStatus["state"]) : enabled ? "not_checked" : "off";
+  return {
+    enabled,
+    state: enabled ? state : "off",
+    ...(online?.age_seconds != null ? { ageDays: Math.floor(online.age_seconds / 86_400) } : {}),
+    titlesKnown: online?.titles_known ?? 0,
+    changed: online?.changed === true,
+  };
+}
+
+const NAME_SOURCES = new Set<string>(["card", "online", "library"]);
+
+/** One engine part row as the screens use it. The numbers, names and states are the engine's: nothing is worked out here. */
+export function mapPart(row: RustPartRow, appArchived: boolean): GamePart {
+  const kind: GamePart["kind"] = row.kind === "patch" ? "update" : row.kind === "add-on" ? "extra" : "base";
+  return {
+    titleId: row.title_id,
+    kind,
+    version: row.version,
+    displayVersion: kind === "update" ? String(row.release ?? releaseNumber(row.version)) : undefined,
+    storage: storageOf(row.storage),
+    sizeBytes: row.size_bytes,
+    ...(row.name ? { name: row.name } : {}),
+    ...(row.name && row.name_source && NAME_SOURCES.has(row.name_source) ? { nameSource: row.name_source as NameSource } : {}),
+    ...(kind === "extra" && row.number != null ? { number: row.number } : {}),
+    ...(row.short_id ? { shortId: row.short_id } : {}),
+    ...(kind !== "base" ? { release: row.release ?? releaseNumber(row.version) } : {}),
+    ...(!appArchived && row.state === "archived" ? { archived: true } : {}),
+  };
+}
+
+export function mapApp(app: RustApp, meta: RustMeta | undefined | null, iconUrl?: string, rows?: RustAppParts | null): Game {
+  const fromEngine = rows ? [rows.base, rows.update, ...(rows.extras ?? []), ...(rows.other ?? [])].filter((r): r is RustPartRow => Boolean(r)) : null;
+  const parts: GamePart[] = fromEngine
+    ? fromEngine.map((r) => mapPart(r, app.archived === true))
+    : app.records.map((r) => ({
+        titleId: r.title_id,
+        kind: r.kind === "patch" ? "update" : r.kind === "add-on" ? "extra" : "base",
+        version: r.version,
+        displayVersion: r.kind === "patch" ? String(releaseNumber(r.version)) : undefined,
+        storage: storageOf(r.storage),
+        sizeBytes: (r.contents ?? []).reduce((s, c) => s + c.size, 0),
+        ...(!app.archived && r.in_content_db === false && (r.contents ?? []).length === 0 ? { archived: true } : {}),
+      }));
   const storages = new Set(parts.map((p) => p.storage));
   const partsTotal = parts.reduce((s, p) => s + p.sizeBytes, 0);
   const archived = app.archived === true;
@@ -164,7 +237,7 @@ export function mapApp(app: RustApp, meta: RustMeta | undefined | null, iconUrl?
 export function mapInstalled(view: RustInstalled, iconUrl: (path: string) => string | undefined = (p) => p): Game[] {
   return view.inventory.apps.map((app) => {
     const meta = view.meta?.[app.application_id];
-    return mapApp(app, meta, meta?.icon_path ? iconUrl(meta.icon_path) : undefined);
+    return mapApp(app, meta, meta?.icon_path ? iconUrl(meta.icon_path) : undefined, view.parts?.[app.application_id]);
   });
 }
 
@@ -328,7 +401,7 @@ export function mapInstallPlan(kind: Plan["kind"], view: RustInstallPlanView, ct
 /** A removal: every game by name with what it frees, per-title refusals in plain words, and the export folder check. */
 export function mapBulkUninstall(
   view: RustBulkUninstallView,
-  requested: Array<{ titleId: string; name: string; iconUrl?: string; what: string; sizeBytes: number; archived?: boolean }>,
+  requested: Array<{ titleId: string; name: string; iconUrl?: string; what: string; sizeBytes: number; archived?: boolean; partKind?: "extra" | "update" }>,
 ): Plan {
   const byTitle = new Map(requested.map((r) => [r.titleId.toLowerCase(), r]));
   const games: RemovalGame[] = view.items
@@ -344,6 +417,7 @@ export function mapBulkUninstall(
         sizeBytes: archived ? 0 : (i.game?.sizes.total ?? r?.sizeBytes ?? 0),
         freesBytes: i.game?.frees_bytes ?? 0,
         ...(archived ? { archived: true } : {}),
+        ...(!whole && r?.partKind ? { partKind: r.partKind } : {}),
       };
     });
   const refusals = view.refusals.map((r) => {

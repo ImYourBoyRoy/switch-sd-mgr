@@ -61,6 +61,17 @@ export function HelpView({ openWalkthrough, openSettings, openExternal }: HelpVi
           </ul>
         </section>
 
+        <section className="section" aria-labelledby="help-names">
+          <div className="panel-header">
+            <div>
+              <h3 id="help-names">{t("help.names.title")}</h3>
+              <small>{t("help.names.lead")}</small>
+            </div>
+          </div>
+          <p>{t("help.names.body")}</p>
+          <p>{t("help.names.privacy")}</p>
+        </section>
+
         <section className="section">
           <div className="panel-header">
             <div>

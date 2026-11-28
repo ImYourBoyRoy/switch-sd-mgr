@@ -12,7 +12,7 @@ React/Tauri GUI (src/) ─┐
 CLI (src-tauri/src/main.rs) ─┼─> core::api (typed requests/results, progress, cancellation, one operation lock)
 MCP server (core/mcp.rs) ─┘        │
                                    ├─ planners: installplan, uninstallplan, moveplan, library, queue, cardhealth
-                                   ├─ card care (read-only): cardfacts, cardrecord, careonline, fwverdict -> care (care_cards, care_status, firmware_latest); guard = the one main-card write switch
+                                   ├─ names of extras (read-only): titlenames; card care (read-only): cardfacts, cardrecord, careonline, fwverdict -> care (care_cards, care_status, firmware_latest); guard = the one main-card write switch
                                    ├─ engines: installer, titleops, mover, savefs, nand, ncmdb, sdstorage, ncz, nspfile, nspwrite
                                    ├─ card writer: overlay (copy-on-write), deltaapply, cardapply, platform::{devices, rawio, elevate, helper}
                                    └─ journals: finishjournal (SD cleanup after the delta), queue
@@ -40,7 +40,7 @@ external tool is required to use any feature; shell scripts exist only for build
   server (`core/api.rs`) use `library.json` in the user config folder and `library-index.json` in the user cache folder under
   `switch-sd-mgr/` (`XDG_CONFIG_HOME` / `XDG_CACHE_HOME`, else `~/.config` / `~/.cache`; `APPDATA` / `LOCALAPPDATA` on Windows); the work queue: `~/.switch-sd-mgr/queue.json`;
   delta files, undo files and the finish journal (`finish-journal.json`): `~/switch-sd-backups/`.
-- The card care status's online answers (NinUpdates feed, Atmosphere and Hekate releases, the firmware source's catalogue) and their validators for conditional requests: `care-online.json` in the user cache folder (`core/careonline.rs`). A card's own records live on the card (`switch/switch-sd-mgr/installed.json`, read only for now); libget's are in `switch/.get`.
+- The optional online name list for extras (`blawar/titledb`'s `US.en.json` reduced to id and name, only when the lookup is on): `title-names.json` in the user cache folder (`core/titlenames.rs`). The card care status's online answers (NinUpdates feed, Atmosphere and Hekate releases, the firmware source's catalogue) and their validators for conditional requests: `care-online.json` in the user cache folder (`core/careonline.rs`). A card's own records live on the card (`switch/switch-sd-mgr/installed.json`, read only for now); libget's are in `switch/.get`.
 - Lab captures and scratch: `scratch/` (git-ignored).
 
 ## File index
@@ -246,6 +246,7 @@ external tool is required to use any feature; shell scripts exist only for build
 | `src-tauri/src/core/storage.rs` | Cross-platform removable-storage discovery and safe OS integration helpers. |
 | `src-tauri/src/core/sysmodules.rs` | Sysmodule installation and toggle helpers. |
 | `src-tauri/src/core/titleinfo.rs` | Names, publishers, display versions and icons of installed titles and packages (read-only); an archived game's name and icon come from the console's own view cache (save `8000000000000041`). |
+| `src-tauri/src/core/titlenames.rs` | The parts of each game (base, update and one row per extra with number, id, version, size, state) and the names of extras, read-only: the optional public title list (`blawar/titledb`, cached three days, conditional requests, only on `refresh`) and library file names; the card stores no names for extras. |
 | `src-tauri/src/core/titleops.rs` | Record-level edits for installing and removing games, as pure functions over file contents. |
 | `src-tauri/src/core/titles.rs` | Read-only inventory of the games installed in an emuMMC (or any NAND image); decides which records are hollow (no content, not in the content database) and which applications are archived (every record hollow); a hollow update or extra of a game that has content is an archived part. |
 | `src-tauri/src/core/transaction.rs` | Durable, reversible file replacement for CFW installs and custom overrides. |
@@ -311,8 +312,9 @@ external tool is required to use any feature; shell scripts exist only for build
 | `src/api/format.ts` | Small formatting helpers shared by screens; no jargon, no hidden rounding surprises. |
 | `src/api/gamesApi.ts` | The typed Games API contract the screens call, with the provider and hooks (real or mock). |
 | `src/api/mockApi.ts` | In-memory engine used by tests, `?mock=1` and browser development. Behaves like the real one: plans, refusals, undo. |
-| `src/api/mockData.ts` | Deterministic, realistic demo data for the mock engine: 40 games, cards, sources, health findings. |
+| `src/api/mockData.ts` | Deterministic, realistic demo data for the mock engine: 40 games (and one with 6 extras, some named, one archived, and one with 99), cards, sources, health findings. |
 | `src/api/mockLoading.ts` | Scripted "what a real scan reports" for the mock engine (card read, library scan, update check): progress, running counts and discoveries, paced in the browser preview and finished at once in tests. |
+| `src/api/partLabel.ts` | The words for one part of a game: an extra's name or its plain stand-in ("Extra 3 (…b003)"), the one-line label used in plans, and where a name came from. |
 | `src/api/mockLoading.test.ts` | Tests for the scripted scans and for `subscribeProgress` on the mock engine. |
 | `src/api/realApi.test.ts` | The real adapter against a scripted Tauri `invoke`: command names, camelCase arguments, confirm tokens, order of steps. |
 | `src/api/realApi.ts` | Real adapter: maps every Games API call to Tauri commands, in the plan, build, apply, finish order. |
@@ -459,10 +461,13 @@ external tool is required to use any feature; shell scripts exist only for build
 | `src/views/games/flows.test.tsx` | End-to-end flows against the mock engine: the screens a person actually uses. |
 | `src/views/games/gameFilters.test.ts` | Tests for game search, sort and filter. |
 | `src/views/games/gameFilters.ts` | Pure search, filter and sort for the My Games screen (kept separate so it is unit tested); archived games are their own list. |
+| `src/views/games/GameParts.tsx` | The parts of a game in the Game details panel: the game and its update with copyable ids, and every extra on its own row with a count header, search, state filter, sort, paging, select-many and the removal actions. |
 | `src/views/games/GamesContext.tsx` | Shared state for the game screens: connected cards, the selected card, a job runner and local favourites. |
 | `src/views/games/GamesShell.tsx` | Wires the game-management screens into the app: nav model, onboarding and the routed views. |
 | `src/views/games/MakeRoomView.tsx` | Make room: the space map, friendly ideas, leftovers and one-click tidy. |
 | `src/views/games/MyGamesView.tsx` | My Games: a list (default) or pictures of everything on the selected card, with search, a filter menu, favourites and a detail panel; archived games sit behind one chip with their own panel and the "Clean up archived games" button. |
+| `src/views/games/partsModel.test.ts` | Tests for the extras list: numbers, stand-ins, search, state filter, sort and "remove all extras" over a game with 6 and one with 99 extras. |
+| `src/views/games/partsModel.ts` | Pure search, filter, sort and summary of a game's extras (kept separate so it is unit tested); numbers and names are the engine's. |
 | `src/views/games/QueueView.tsx` | Waiting list: queued installs, removals and moves with plain states and retry. |
 | `src/views/games/RepairFlow.tsx` | A game whose move was left half done: the plain two-choice screen, then the usual review, progress and checks. |
 | `src/views/games/RemoveFlow.tsx` | Remove games: multi-select, confirmation by name, optional NSP copy first; archived games are removed as leftover entries (own words, no copy option). |

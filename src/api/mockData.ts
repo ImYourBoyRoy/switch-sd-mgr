@@ -96,7 +96,13 @@ const TITLES: Array<[string, string]> = [
 export const MOCK_NOW = 1_795_700_000;
 
 function part(titleId: string, kind: GamePart["kind"], version: number, display: string, storage: StorageKind, size: number, name?: string): GamePart {
-  return { titleId, kind, version, displayVersion: display, storage, sizeBytes: size, name };
+  return { titleId, kind, version, displayVersion: display, storage, sizeBytes: size, name, ...(name ? { nameSource: "card" as const } : {}), ...(kind === "update" ? { release: Math.floor(version / 65536) } : {}) };
+}
+
+/** An extra as the engine describes it: a number, the end of its id, a release and, when one is known, a name and where it came from. */
+function extra(appId: string, number: number, storage: StorageKind, size: number, name?: string, nameSource?: GamePart["nameSource"], archived = false): GamePart {
+  const titleId = `${appId.slice(0, 12)}${((Number.parseInt(appId.slice(12, 13), 16) + 1) % 16).toString(16)}${number.toString(16).padStart(3, "0")}`;
+  return { titleId, kind: "extra", version: 65536, displayVersion: undefined, storage, sizeBytes: archived ? 0 : size, number, shortId: `…${titleId.slice(-4)}`, release: 1, ...(name ? { name, nameSource } : {}), ...(archived ? { archived: true } : {}) };
 }
 
 export function buildGames(): Game[] {
@@ -111,8 +117,7 @@ export function buildGames(): Game[] {
     const parts: GamePart[] = [part(id, "base", 0, "1.0.0", storage, base)];
     if (hasUpdate) parts.push(part(id.slice(0, 13) + "800", "update", 65536 * (1 + Math.floor(rnd() * 3)), `1.${1 + Math.floor(rnd() * 3)}.0`, storage, updateSize));
     for (let e = 0; e < extras; e += 1) {
-      const extraId = id.slice(0, 13) + `00${e + 1}`.slice(-3);
-      parts.push(part(extraId, "extra", 0, "1.0.0", storage, Math.round((0.002 + rnd() * 0.3) * GB), `Extra pack ${e + 1}`));
+      parts.push(extra(id, e + 1, storage, Math.round((0.002 + rnd() * 0.3) * GB)));
     }
     const size = parts.reduce((sum, p) => sum + p.sizeBytes, 0);
     const game: Game = {
@@ -187,6 +192,67 @@ export function buildPartlyArchivedGame(): Game {
     parts: [part(id, "base", 0, "1.0.0", "console", 3 * GB), { ...part(id.slice(0, 13) + "800", "update", 65536 * 77, "77", "card", 0), archived: true }],
     extraMissing: 0,
     problems: [],
+  };
+}
+
+/**
+ * A game with six extras, as a real card shows them: some named (from the online title list or from a library file name), some
+ * only a stand-in because nothing knows their names, one archived (its files are gone, the console keeps the entry), one on the
+ * console's own storage while the rest are on the memory card.
+ */
+export function buildGameWithExtras(): Game {
+  const id = "0100aa00bbcc4000";
+  const base = part(id, "base", 0, "1.0.0", "card", 4.2 * GB);
+  const update = part(id.slice(0, 13) + "800", "update", 65536 * 3, "3", "card", 0.6 * GB);
+  const extras = [
+    extra(id, 1, "card", 1.1 * GB, "Mountain Tracks Pack", "online"),
+    extra(id, 2, "card", 0.9 * GB, "Beach Cup", "online"),
+    extra(id, 3, "card", 0.35 * GB),
+    extra(id, 4, "console", 0.2 * GB, "Golden Kart", "library"),
+    extra(id, 5, "card", 0, undefined, undefined, true),
+    extra(id, 6, "card", 0.5 * GB, "Night Cup", "online"),
+  ];
+  const parts = [base, update, ...extras];
+  return {
+    id,
+    name: "Kart Kingdom Deluxe",
+    publisher: "Turbo Fox",
+    displayVersion: "1.3.0",
+    iconUrl: artwork("Kart Kingdom Deluxe", 2),
+    sizeBytes: parts.reduce((sum, p) => sum + p.sizeBytes, 0),
+    storage: "both",
+    parts,
+    extraMissing: 0,
+    problems: [],
+    lastPlayed: MOCK_NOW - 3 * 86400,
+  };
+}
+
+/** A game with 99 extras (one real card has that many): names for about half of them, three archived. */
+export function buildGameWith99Extras(): Game {
+  const id = "0100dd00eeff6000";
+  const base = part(id, "base", 0, "1.0.0", "card", 9.8 * GB);
+  const update = part(id.slice(0, 13) + "800", "update", 65536 * 12, "12", "card", 1.4 * GB);
+  const extras = Array.from({ length: 99 }, (_, i) => {
+    const number = i + 1;
+    const archived = number % 25 === 0;
+    const size = Math.round((0.01 + ((number * 37) % 23) / 100) * GB);
+    if (number % 2 === 1) return extra(id, number, "card", size, number % 3 === 0 ? `Costume Set ${Math.ceil(number / 2)}` : `Story Chapter ${Math.ceil(number / 2)}`, number % 9 === 0 ? "library" : "online", archived);
+    return extra(id, number, "card", size, undefined, undefined, archived);
+  });
+  const parts = [base, update, ...extras];
+  return {
+    id,
+    name: "Legend of the Long Road",
+    publisher: "Paper Lantern",
+    displayVersion: "2.0.1",
+    iconUrl: artwork("Legend of the Long Road", 4),
+    sizeBytes: parts.reduce((sum, p) => sum + p.sizeBytes, 0),
+    storage: "card",
+    parts,
+    extraMissing: 0,
+    problems: [],
+    lastPlayed: MOCK_NOW - 9 * 86400,
   };
 }
 

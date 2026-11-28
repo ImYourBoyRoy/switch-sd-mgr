@@ -15,6 +15,7 @@ pub async fn cmd_get_ui_settings(state: tauri::State<'_, AppState>) -> Result<Ui
         payload_naming_template: settings.payload_naming_template,
         backup_before_config_apply: settings.backup_before_config_apply,
         update_check: settings.update_check,
+        online_names: settings.online_names,
     })
 }
 
@@ -56,6 +57,9 @@ pub async fn cmd_set_ui_settings(
     if let Some(check) = update.update_check {
         settings.update_check = check;
     }
+    if let Some(online) = update.online_names {
+        settings.online_names = online;
+    }
     write_portable_settings(&state.portable_settings_path, &settings)?;
     Ok(UiSettings {
         theme: settings.theme.unwrap_or_else(|| "dark".to_string()),
@@ -66,5 +70,6 @@ pub async fn cmd_set_ui_settings(
         payload_naming_template: settings.payload_naming_template,
         backup_before_config_apply: settings.backup_before_config_apply,
         update_check: settings.update_check,
+        online_names: settings.online_names,
     })
 }

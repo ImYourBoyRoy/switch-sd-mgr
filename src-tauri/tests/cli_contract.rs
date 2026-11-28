@@ -523,3 +523,58 @@ fn care_status_names_a_missing_card_in_three_parts_and_wrong_arguments_exit_2() 
     );
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn title_names_works_offline_names_from_the_cached_list_and_never_asks_the_network_without_refresh()
+{
+    let dir = scratch("title-names");
+    // Nothing cached: nothing is named, the ids are listed as missing and the state says so.
+    let out = care(
+        &dir,
+        &[
+            "title-names",
+            "--title-ids",
+            "01005D100807B001",
+            "--title-ids",
+            "01005d100807b002",
+        ],
+    );
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let json: serde_json::Value = serde_json::from_slice(&out.stdout).expect("JSON");
+    assert_eq!(json["names"], serde_json::json!({}), "{json}");
+    assert_eq!(
+        json["missing"],
+        serde_json::json!(["01005d100807b001", "01005d100807b002"])
+    );
+    assert_eq!(json["online"]["state"], "not_checked");
+    assert_eq!(json["online"]["requests"], 0);
+    assert!(
+        !files_below(&dir)
+            .iter()
+            .any(|f| f.ends_with("title-names.json")),
+        "no cache file may be written without a refresh"
+    );
+    // A cached list names the title and says where the name came from.
+    let cache_dir = dir.join("switch-sd-mgr");
+    std::fs::create_dir_all(&cache_dir).unwrap();
+    let cache = serde_json::json!({
+        "version": 1,
+        "source": "https://raw.githubusercontent.com/blawar/titledb/master/US.en.json",
+        "fetched_at": chrono::Utc::now().to_rfc3339(),
+        "names": { "01005d100807b001": "Expansion Pass" }
+    });
+    std::fs::write(cache_dir.join("title-names.json"), cache.to_string()).unwrap();
+    let out = care(&dir, &["title-names", "--title-ids", "01005D100807B001"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let json: serde_json::Value = serde_json::from_slice(&out.stdout).expect("JSON");
+    assert_eq!(
+        json["names"]["01005d100807b001"],
+        serde_json::json!({ "name": "Expansion Pass", "name_source": "online" })
+    );
+    assert_eq!(json["online"]["state"], "cached");
+    assert_eq!(json["online"]["titles_known"], 1);
+    // Wrong arguments are usage errors.
+    let out = care(&dir, &["title-names", "--no-such-flag"]);
+    assert_eq!(out.status.code(), Some(2));
+    let _ = std::fs::remove_dir_all(dir);
+}

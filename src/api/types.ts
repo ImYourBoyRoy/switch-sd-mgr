@@ -25,6 +25,21 @@ export interface CardInfo {
   firmware?: string;
 }
 
+export type NameSource = "card" | "online" | "library";
+
+/** How the optional online name list stands (the "Look up game and extra names online" setting and its cached list). */
+export interface NamesStatus {
+  /** The setting is on. */
+  enabled: boolean;
+  /** `off`, `not_checked`, `cached`, `fresh`, `checked` or `offline` (the engine's words). */
+  state: "off" | "not_checked" | "cached" | "fresh" | "checked" | "offline";
+  /** Whole days since the list was last confirmed current. */
+  ageDays?: number;
+  titlesKnown: number;
+  /** The list on this computer changed during this call: names on screen may differ now. */
+  changed: boolean;
+}
+
 export interface GamePart {
   titleId: string;
   kind: PartKind;
@@ -32,8 +47,16 @@ export interface GamePart {
   displayVersion?: string;
   storage: StorageKind;
   sizeBytes: number;
-  /** Name for extra content when known. */
+  /** Name for extra content when known (never invented: the card stores none, so it comes from the title list or the library). */
   name?: string;
+  /** Where `name` came from: the card's own control data, the optional online title list, or a library file name. */
+  nameSource?: NameSource;
+  /** Extras: the number shown as "Extra 3" (the id's own index when it has one, else the position in id order). */
+  number?: number;
+  /** The end of the title id (`…b003`), enough to tell extras apart. */
+  shortId?: string;
+  /** Updates and extras: the release number (`version >> 16`). */
+  release?: number;
   /** Archived part: the console keeps this update or extra's entry but its files are gone (the game itself is fine). */
   archived?: boolean;
 }
@@ -210,12 +233,18 @@ export interface RemovalGame {
   freesBytes: number;
   /** Only the console's leftover entry of an archived game goes: no files, no tickets, no saved progress. */
   archived?: boolean;
+  /** Set when this line is one part of a game (an extra or the update) and not the whole game. */
+  partKind?: "extra" | "update";
+  /** With `partKind`: how many parts this line stands for (default 1). */
+  partCount?: number;
 }
 
 export interface RemoveItem {
   gameId: string;
   /** `archivedUpdate` and `archivedExtras` are the leftover entries of archived parts only. */
   parts: "everything" | "extras" | "update" | "archivedUpdate" | "archivedExtras";
+  /** With `extras`: only these extras (title ids), not all of them. */
+  titleIds?: string[];
 }
 
 export interface RemoveOptions {

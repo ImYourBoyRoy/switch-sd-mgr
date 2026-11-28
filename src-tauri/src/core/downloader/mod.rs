@@ -714,6 +714,21 @@ impl Downloader {
         last_modified: Option<&str>,
         max_bytes: u64,
     ) -> Result<TextFetch> {
+        self.get_text_conditional_with(url, etag, last_modified, max_bytes, false)
+            .await
+    }
+
+    /// Like [`Self::get_text_conditional`], and with `gzip` the server is asked to compress the answer (a public
+    /// list of tens of megabytes is a fraction of that on the wire). The compressed answer is decompressed here and
+    /// `max_bytes` limits the decompressed text, so a compressed answer cannot be used to fill the memory.
+    pub async fn get_text_conditional_with(
+        &self,
+        url: &str,
+        etag: Option<&str>,
+        last_modified: Option<&str>,
+        max_bytes: u64,
+        gzip: bool,
+    ) -> Result<TextFetch> {
         validate_download_url(url)?;
         // A GitHub token (GITHUB_TOKEN) is part of the main client's headers; it must never reach another host, so a
         // host that is not GitHub's gets a client of its own that carries nothing but the user agent.
@@ -735,6 +750,9 @@ impl Downloader {
             }
             if let Some(last_modified) = last_modified {
                 request = request.header(reqwest::header::IF_MODIFIED_SINCE, last_modified);
+            }
+            if gzip {
+                request = request.header(reqwest::header::ACCEPT_ENCODING, "gzip");
             }
             match request.send().await {
                 Ok(response)
@@ -899,6 +917,10 @@ async fn read_text_response(response: reqwest::Response, max_bytes: u64) -> Resu
     };
     let etag = header(reqwest::header::ETAG);
     let last_modified = header(reqwest::header::LAST_MODIFIED);
+    // Only an answer that says it is gzip is decompressed (this client does not decode on its own), and only
+    // when it was asked for: the cost of a wrong guess is a plain "not text" error, never a crash.
+    let gzipped = header(reqwest::header::CONTENT_ENCODING)
+        .is_some_and(|value| value.trim().eq_ignore_ascii_case("gzip"));
     let mut body: Vec<u8> = Vec::new();
     let mut stream = response.bytes_stream();
     while let Some(chunk) = stream.next().await {
@@ -910,12 +932,31 @@ async fn read_text_response(response: reqwest::Response, max_bytes: u64) -> Resu
         }
         body.extend_from_slice(&chunk);
     }
+    if gzipped {
+        body = gunzip_limited(&body, max_bytes)?;
+    }
     let text = String::from_utf8(body).map_err(|_| anyhow!("The answer is not text"))?;
     Ok(TextFetch::Body {
         text,
         etag,
         last_modified,
     })
+}
+
+/// Decompresses a gzip answer, refusing to produce more than `max_bytes`.
+pub(crate) fn gunzip_limited(compressed: &[u8], max_bytes: u64) -> Result<Vec<u8>> {
+    use std::io::Read;
+    let mut out = Vec::new();
+    flate2::read::GzDecoder::new(compressed)
+        .take(max_bytes + 1)
+        .read_to_end(&mut out)
+        .map_err(|error| anyhow!("The answer could not be decompressed: {error}"))?;
+    if out.len() as u64 > max_bytes {
+        return Err(anyhow!(
+            "The answer is larger than the {max_bytes} byte limit"
+        ));
+    }
+    Ok(out)
 }
 
 async fn replace_download_file(partial: &Path, destination: &Path, nonce: u128) -> Result<()> {
@@ -1060,6 +1101,41 @@ mod tests {
         ] {
             assert!(!super::is_github_host(host), "{host}");
         }
+    }
+
+    #[test]
+    fn a_compressed_answer_is_decompressed_and_cannot_exceed_the_limit() {
+        use flate2::{Compression, write::GzEncoder};
+        use std::io::Write;
+        let text = "{\"name\": \"Expansion Pass\"}".repeat(100);
+        let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
+        encoder.write_all(text.as_bytes()).unwrap();
+        let packed = encoder.finish().unwrap();
+        assert!(
+            packed.len() < text.len() / 4,
+            "the sample really compresses"
+        );
+        let plain = super::gunzip_limited(&packed, text.len() as u64).unwrap();
+        assert_eq!(plain, text.as_bytes());
+        // One byte over the limit is refused, and so is text that is not gzip at all.
+        assert!(super::gunzip_limited(&packed, text.len() as u64 - 1).is_err());
+        assert!(super::gunzip_limited(b"not gzip", 1024).is_err());
+    }
+
+    #[test]
+    fn the_online_title_list_host_is_approved_and_only_over_https() {
+        assert!(
+            validate_download_url(
+                "https://raw.githubusercontent.com/blawar/titledb/master/US.en.json"
+            )
+            .is_ok()
+        );
+        assert!(
+            validate_download_url(
+                "http://raw.githubusercontent.com/blawar/titledb/master/US.en.json"
+            )
+            .is_err()
+        );
     }
 
     #[test]

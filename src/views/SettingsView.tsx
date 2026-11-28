@@ -4,9 +4,10 @@ import { useEffect, useState } from "react";
 import type { Dispatch, SetStateAction } from "react";
 import { Copy, FolderOpen, LifeBuoy, Save, Wrench } from "lucide-react";
 import { t } from "../i18n";
+import type { StringKey } from "../i18n";
 import { PageHeader, PathValue, ThemeChoiceControl } from "../components/ui";
 import { toUiError, useGamesApi } from "../api/gamesApi";
-import type { AppUpdateInfo, AppUpdateResult, UiError } from "../api/types";
+import type { AppUpdateInfo, AppUpdateResult, NamesStatus, UiError } from "../api/types";
 import { Disclosure, ErrorPanel, InlineLoader } from "../components/kit";
 import type { ThemeChoice } from "../theme";
 import type { PathConfig, UiSettings, WorkspaceValidation } from "../app-types";
@@ -175,6 +176,60 @@ function UpdatesSection({ uiSettings, saveUiSettings, notice }: Pick<SettingsVie
   );
 }
 
+/**
+ * "Look up game and extra names online": off by default. The card keeps no names for extra content, so with this on the engine reads one
+ * public list of titles and keeps a copy on this computer (see docs/FORMATS.md, "Names of extras"). Nothing about the card or the person is sent.
+ */
+function NamesSection({ uiSettings, saveUiSettings }: Pick<SettingsViewProps, "uiSettings" | "saveUiSettings">) {
+  const api = useGamesApi();
+  const on = uiSettings.online_names === true;
+  const [status, setStatus] = useState<NamesStatus | null>(null);
+  const [looking, setLooking] = useState(false);
+  useEffect(() => {
+    let live = true;
+    api.namesStatus().then((s) => live && setStatus(s), () => undefined);
+    return () => {
+      live = false;
+    };
+  }, [api, on]);
+  const lookAgain = async () => {
+    setLooking(true);
+    try {
+      setStatus(await api.refreshNames(true));
+    } catch {
+      /* the hint below says what is on this computer */
+    } finally {
+      setLooking(false);
+    }
+  };
+  const toggle = (value: boolean) => {
+    void saveUiSettings({ online_names: value })
+      .then(() => (value ? api.refreshNames() : undefined))
+      .then((s) => s && setStatus(s))
+      .catch(() => undefined);
+  };
+  const line = !on || !status ? t("settings.names.state.off") : status.state === "cached" || status.state === "fresh" || status.state === "checked" ? (status.state !== "cached" ? t("settings.names.state.checked", { count: status.titlesKnown }) : (status.ageDays ?? 0) >= 1 ? t("settings.names.state.cached", { count: status.titlesKnown, days: status.ageDays ?? 0 }) : t("settings.names.state.cached_today", { count: status.titlesKnown })) : t(`settings.names.state.${status.state}` as StringKey);
+  return (
+    <section className="section" aria-labelledby="settings-names">
+      <h2 id="settings-names">{t("settings.names.title")}</h2>
+      <label className="switch-row">
+        <input type="checkbox" checked={on} onChange={(e) => toggle(e.target.checked)} /> {t("settings.names.label")}
+      </label>
+      <p className="drawer-note">{t("settings.names.hint")}</p>
+      <p className="drawer-note" aria-live="polite">
+        {line}
+      </p>
+      {on ? (
+        <div className="button-row">
+          <button type="button" className="btn-secondary" onClick={() => void lookAgain()} disabled={looking}>
+            {looking ? t("settings.names.looking") : t("settings.names.again")}
+          </button>
+        </div>
+      ) : null}
+    </section>
+  );
+}
+
 export function SettingsView({
   themeChoice,
   setThemeChoice,
@@ -221,6 +276,8 @@ export function SettingsView({
       </section>
 
       <UpdatesSection uiSettings={uiSettings} saveUiSettings={saveUiSettings} notice={availableUpdate} />
+
+      <NamesSection uiSettings={uiSettings} saveUiSettings={saveUiSettings} />
 
       <section className="section" aria-labelledby="settings-payload">
         <h2 id="settings-payload">{t("settings.payload.title")}</h2>

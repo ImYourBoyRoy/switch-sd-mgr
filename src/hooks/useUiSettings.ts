@@ -17,6 +17,7 @@ export function useUiSettings(addLog: (message: string, type?: "info" | "warn" |
     payload_naming_template: "{folder}/payload.bin",
     backup_before_config_apply: false,
     update_check: true,
+    online_names: false,
   });
   const [showWalkthrough, setShowWalkthrough] = useState(false);
 
@@ -35,6 +36,7 @@ export function useUiSettings(addLog: (message: string, type?: "info" | "warn" |
         payload_naming_template: partial.payload_naming_template,
         backup_before_config_apply: partial.backup_before_config_apply,
         update_check: partial.update_check,
+        online_names: partial.online_names,
       },
     });
     setUiSettings(saved);

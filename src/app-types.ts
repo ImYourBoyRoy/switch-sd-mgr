@@ -163,6 +163,8 @@ export interface UiSettings {
   backup_before_config_apply: boolean;
   /** The one setting for "check for updates automatically at start" (engine default: on). Optional so an older engine still loads. */
   update_check?: boolean;
+  /** "Look up game and extra names online" (engine default: off). Optional so an older engine still loads. */
+  online_names?: boolean;
 }
 
 export interface InstallPlanEntry {

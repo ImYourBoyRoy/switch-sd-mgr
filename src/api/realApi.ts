@@ -7,7 +7,11 @@
  *
  * Mapping (UI call -> Rust):
  *   listCards            -> cmd_games_cards (polled every 5 s for plug/unplug)
- *   listGames            -> cmd_games_installed { target } + cmd_games_icon { path } for each picture
+ *   listGames            -> cmd_games_installed { target, onlineNames } + cmd_games_icon { path } for each picture (`onlineNames` is the
+ *                           "Look up game and extra names online" setting from cmd_get_ui_settings; the parts of each game, with
+ *                           their names and where the names came from, are the engine's `parts`)
+ *   namesStatus/refreshNames -> cmd_games_title_names { request: { title_ids: [], refresh } } (the network only with refresh and
+ *                           only when the setting is on)
  *   getGame              -> cmd_games_title_detail { target, titleId }
  *   librarySources/save  -> cmd_games_library_config / cmd_games_library_set_config
  *   scanLibrary          -> cmd_keys_status, cmd_games_library_scan { keys, request }, cmd_games_library_plan
@@ -42,10 +46,12 @@ import { mapClonePlan, toRustCloneRequest } from "./cloneMap";
 import type { RustClonePlan } from "./cloneMap";
 import type { AddSelection, GamesApi, ProgressListener } from "./gamesApi";
 import { UiErrorException } from "./gamesApi";
+import { extraLine } from "./partLabel";
 import {
   mapSpace,
   mapApp,
   mapCard,
+  mapNamesStatus,
   mapFirmwarePlan,
   mapBulkUninstall,
   mapFixPlan,
@@ -60,7 +66,7 @@ import {
   targetOf,
   undoEntryOf,
 } from "./realMap";
-import type { RustRepairView, RustApp, RustBulkUninstallView, RustCard, RustFirmwarePlan, RustFixPlanView, RustHealth, RustInstallPlanView, RustInstalled, RustMeta, RustMovePlanView, RustQueueView, RustUndoFile } from "./realMap";
+import type { RustRepairView, RustApp, RustBulkUninstallView, RustCard, RustFirmwarePlan, RustFixPlanView, RustHealth, RustInstallPlanView, RustInstalled, RustMeta, RustMovePlanView, RustNameSources, RustQueueView, RustUndoFile } from "./realMap";
 import type {
   AppUpdateInfo,
   AppUpdateResult,
@@ -75,6 +81,7 @@ import type {
   HelperStatus,
   JobProgress,
   LibrarySource,
+  NamesStatus,
   Plan,
   PlanRefusal,
   QueueEntry,
@@ -342,11 +349,23 @@ export function createRealApi(): GamesApi & { setKeysPath: (path: string) => voi
     return games.map((g) => ({ ...g, update: o?.get(g.id) ?? g.update, extraMissing: e?.get(g.id) ?? g.extraMissing }));
   }
 
+  /** The "Look up game and extra names online" setting (off by default); a missing answer is off. */
+  async function onlineNamesEnabled(): Promise<boolean> {
+    try {
+      return (await call<{ online_names?: boolean }>("cmd_get_ui_settings")).online_names === true;
+    } catch {
+      return false;
+    }
+  }
+  let lastNames: NamesStatus = { enabled: false, state: "off", titlesKnown: 0, changed: false };
+
   function loadGames(cardId: string): Promise<Game[]> {
     const running = gamesInflight.get(cardId);
     if (running) return running;
     const job = (async () => {
-      const view = await call<RustInstalled>("cmd_games_installed", { target: targetOf(cardId) });
+      const onlineNames = await onlineNamesEnabled();
+      const view = await call<RustInstalled>("cmd_games_installed", { target: targetOf(cardId), onlineNames });
+      lastNames = mapNamesStatus(view.name_sources?.online, onlineNames);
       const icons = await loadIcons(Object.values(view.meta ?? {}).flatMap((m) => (m.icon_path ? [m.icon_path] : [])));
       const played = new Map<string, number>();
       try {
@@ -572,6 +591,32 @@ export function createRealApi(): GamesApi & { setKeysPath: (path: string) => voi
       return withOffers(cardId, await loadGames(cardId));
     },
 
+    async namesStatus(): Promise<NamesStatus> {
+      const enabled = await onlineNamesEnabled();
+      if (!enabled) return { enabled: false, state: "off", titlesKnown: 0, changed: false };
+      try {
+        const view = await call<{ online: RustNameSources["online"] }>("cmd_games_title_names", { request: { title_ids: [] } });
+        return mapNamesStatus(view.online, true);
+      } catch {
+        return lastNames;
+      }
+    },
+
+    async refreshNames(force = false): Promise<NamesStatus> {
+      // The network is used only when the person turned the lookup on, and then for one public file, cached for days.
+      if (!(await onlineNamesEnabled())) return { enabled: false, state: "off", titlesKnown: 0, changed: false };
+      try {
+        const view = await call<{ online: RustNameSources["online"] }>("cmd_games_title_names", { request: { title_ids: [], refresh: true, force } });
+        const status = mapNamesStatus(view.online, true);
+        lastNames = status;
+        return status;
+      } catch {
+        // Offline or refused: the screens keep stand-ins and say so quietly.
+        lastNames = { ...lastNames, enabled: true, state: "offline", changed: false };
+        return lastNames;
+      }
+    },
+
     async getGame(cardId, gameId): Promise<GameDetail> {
       const detail = await call<{ app: RustApp; meta?: RustMeta | null }>("cmd_games_title_detail", { target: targetOf(cardId), titleId: gameId });
       const icon = detail.meta?.icon_path ? await iconOf(detail.meta.icon_path) : undefined;
@@ -708,7 +753,7 @@ export function createRealApi(): GamesApi & { setKeysPath: (path: string) => voi
     async planRemoveMany(cardId, requested, options): Promise<Plan> {
       const games = await gamesOf(cardId);
       const items: Array<{ title_id: string; cascade: boolean }> = [];
-      const shown: Array<{ titleId: string; name: string; iconUrl?: string; what: string; sizeBytes: number; archived?: boolean }> = [];
+      const shown: Array<{ titleId: string; name: string; iconUrl?: string; what: string; sizeBytes: number; archived?: boolean; partKind?: "extra" | "update" }> = [];
       for (const r of requested) {
         const game = games.find((g) => g.id === r.gameId);
         if (!game) return fail("not_found", `${r.gameId} is not on this card`);
@@ -719,9 +764,15 @@ export function createRealApi(): GamesApi & { setKeysPath: (path: string) => voi
         } else {
           const leftover = r.parts === "archivedUpdate" || r.parts === "archivedExtras";
           const kind = r.parts === "update" || r.parts === "archivedUpdate" ? "update" : "extra";
-          for (const p of game.parts.filter((x) => x.kind === kind && (!leftover || x.archived === true))) {
+          // Chosen extras only: each one is its own record, named in the plan so the review tells them apart.
+          const wanted = r.titleIds ? new Set(r.titleIds.map((id) => id.toLowerCase())) : null;
+          const extras = game.parts.filter((x) => x.kind === "extra");
+          for (const p of game.parts.filter((x) => x.kind === kind && (!leftover || x.archived === true) && (!wanted || wanted.has(x.titleId.toLowerCase())))) {
+            // An archived extra among the chosen ones is only the console's leftover entry: no files go.
+            const entryOnly = leftover || (wanted !== null && p.archived === true);
+            const what = entryOnly ? t("plan.what.leftoverPart") : kind === "update" ? t("plan.what.update") : wanted ? extraLine(p, extras.indexOf(p) + 1) : t("plan.what.extra");
             items.push({ title_id: p.titleId, cascade: false });
-            shown.push({ titleId: p.titleId, name: game.name, iconUrl: game.iconUrl, what: leftover ? t("plan.what.leftoverPart") : kind === "update" ? t("plan.what.update") : t("plan.what.extra"), sizeBytes: p.sizeBytes, ...(leftover ? { archived: true } : {}) });
+            shown.push({ titleId: p.titleId, name: game.name, iconUrl: game.iconUrl, what, sizeBytes: p.sizeBytes, partKind: kind, ...(entryOnly ? { archived: true } : {}) });
           }
         }
       }

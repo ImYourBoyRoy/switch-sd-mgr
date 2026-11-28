@@ -30,15 +30,29 @@ export function isArchivedRemoval(plan: Plan): boolean {
 }
 
 export function planHeadline(plan: Plan): string {
-  const names = plan.items.map((i) => i.gameName);
+  const names = [...new Set(plan.items.map((i) => i.gameName))];
   const games = names.length === 0 ? t("plan.games", { count: 0 }) : names.length <= 2 ? names.join(" and ") : t("plan.games", { count: names.length });
   if (isArchivedRemoval(plan)) return t("plan.summary.removeArchived", { games });
   const size = formatBytes(plan.kind === "remove" ? plan.bytesFreed : plan.bytesAdded);
+  // Only some parts of a game go (chosen extras, the update): say which parts, not just the game.
+  const lines = plan.removal?.games ?? [];
+  if (plan.kind === "remove" && lines.length > 0 && lines.every((g) => g.partKind !== undefined)) {
+    const count = (kind: "extra" | "update") => lines.filter((g) => g.partKind === kind).reduce((n, g) => n + (g.partCount ?? 1), 0);
+    const extras = count("extra");
+    const updates = count("update");
+    const parts = [extras > 0 ? t("plan.parts.extras", { count: extras }) : "", updates > 0 ? t("plan.parts.update") : ""].filter(Boolean).join(" ");
+    return t("plan.summary.removeParts", { parts, games, size });
+  }
   return t(`plan.summary.${plan.kind}` as StringKey, { games, size });
 }
 
+/** A plan of many items (a game with 99 extras) shows the first lines and a button for the rest. */
+const ITEM_LINES = 12;
+
 export function PlanReview({ plan, confirmLabel, confirmTone = "primary", confirmDisabled, onConfirm, onBack, onDeselect, busy }: { plan: Plan; confirmLabel?: string; confirmTone?: "primary" | "danger"; confirmDisabled?: boolean; onConfirm: () => void; onBack?: () => void; onDeselect?: (ids: string[]) => void; busy?: boolean }) {
+  const [showAll, setShowAll] = useState(false);
   const blocked = plan.refusals.length > 0;
+  const items = showAll ? plan.items : plan.items.slice(0, ITEM_LINES);
   const nothing = plan.items.length === 0;
   const refusalText = (r: Plan["refusals"][number]) => t(`plan.refusal.${r.code}` as StringKey, { game: r.gameName ?? "", detail: r.detail ?? "" });
   const warningText = (w: Plan["warnings"][number]) => t(`plan.warning.${w.code}` as StringKey, { game: w.gameName ?? "", detail: w.detail ?? "" });
@@ -49,7 +63,7 @@ export function PlanReview({ plan, confirmLabel, confirmTone = "primary", confir
       </h2>
       {plan.items.length > 0 ? (
         <ul className="plan-items">
-          {plan.items.map((item, i) => (
+          {items.map((item, i) => (
             <li className="plan-item" key={`${item.gameName}-${i}`}>
               <GameArt url={item.iconUrl} name={item.gameName} size="sm" />
               <span>
@@ -60,6 +74,13 @@ export function PlanReview({ plan, confirmLabel, confirmTone = "primary", confir
               <span>{formatBytes(item.sizeBytes)}</span>
             </li>
           ))}
+          {plan.items.length > items.length ? (
+            <li className="plan-item plan-item-more">
+              <button type="button" className="btn-ghost" onClick={() => setShowAll(true)}>
+                {t("plan.items.more", { count: plan.items.length - items.length })}
+              </button>
+            </li>
+          ) : null}
         </ul>
       ) : null}
       {plan.space ? <SpaceCheckBar check={plan.space} onDeselect={onDeselect} /> : null}

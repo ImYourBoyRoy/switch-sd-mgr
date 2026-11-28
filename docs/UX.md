@@ -82,15 +82,37 @@ run; **Run setup again** (Settings or Help) shows all five. Every step has **Bac
 4. **Pictures**: art first, the name under it (two lines at most), "4.52 GB, On the card" under that. At most two small marks sit on the art
    (the same three statuses; the line above the grid says what each symbol means). The star shows on hover and focus, and always once chosen.
    A game without a picture gets a neutral tile with one simple glyph, never initials.
-5. Opening a game shows the detail panel: artwork, maker, version, where it lives, the one primary **Get the update** when there is one, **What is
-   on the card** (the game, update, extra packs with sizes) and **What would you like to do?**: Move to the memory card / console storage,
-   Remove extra content, Remove the update, Remove this game (red). Footer: "Moving keeps your saved progress." / "Nothing is
+5. Opening a game shows the **Game details** panel (section 3.2a): artwork, maker, version, where it lives, the one primary **Get the update** when there is one,
+   **Parts of this game** (the game, its update and every extra on its own row) and **What would you like to do?**: Move to the memory card / console storage,
+   Remove the update, Remove this game (red); extras are removed from their own list. Footer: "Moving keeps your saved progress." / "Nothing is
    deleted until you say so. Removing a game can't be undone, so we ask first and can save a copy."
    **Select games** (header) turns on a checkbox on every row or picture and shows a bar with **Select all**, a live count ("3 selected"), a danger
    **Remove** and **Cancel**; the search and filters stay available: the bulk path (section 3.7).
 6. Empty states: "No games here yet" (button Add games); "Nothing matches" (button Clear filters); when nothing is installed but the console remembers games, "No games are installed on this card" with the **Archived (N)** button.
 7. **Archived games** (the console keeps the entry, the files are gone: the Home screen shows them greyed out with a download icon). They are not a problem, so they are not in the library list, not in "Needs attention" and not counted by Card health or the dashboard. One quiet button beside the filter, **Archived (N)** (collapsed by default), shows only them, with a calm "Archived" mark and the line "The console remembers these games, but their files are gone, so it shows 'download required'. They are not a problem. Your saved progress is kept."; **Back to my games** returns. A name the console cached is shown, else "Game 0100...A000" (never "Unnamed game"). The panel says the same and offers two actions: **Install again** (opens Add games) and **Remove the leftover entry** (red). In the archived list **Clean up archived games** removes every leftover entry in one reviewed step. The review says "This clears the console's leftover entry for 3 games. No game files are deleted." and "Nothing of your games is deleted. Saved progress and permission to play are kept.", has no "save a copy first" option (there is nothing to copy), and the confirmation ("Remove the leftover entries?", danger button, safe button focused) lists every game as "only the console's entry". Look-only cards list archived games but offer no action.
 8. **Archived update or extra** (a game that runs, whose update the console only remembers: No Man's Sky on the test card). Not a problem and not counted anywhere as needing attention. The row shows a calm mark, "Update archived" (or "Extra archived"); the panel lists the part as "Update 77 (archived)" with "No files" and says "Update 77 is archived: its files are gone and the console would download it again. The game itself is fine." Two buttons: **Install the update again** (opens Add games; the update is planned as a normal add) and **Remove the leftover update entry** (the same reviewed flow in the leftover wording). Removing just that entry is not proven on a console for the memory card, so the review shows "Removing just this part has not been proven on a real console yet, so it is held back. Nothing was changed. Removing the whole game still works." and the button stays disabled. A game missing files is unchanged: it still shows "Needs attention".
+
+### 3.2a Game details (the panel): the parts, and every extra on its own row
+The old panel folded all extra content into one "Extra pack" line and offered one "Remove extra content" button, so with six extras you could not tell how many
+there were or which. The panel now shows **Parts of this game**:
+1. **The game** and **its update** (or "No update is installed."): the end of the title id (`…a000`, a button that copies the whole id), "Original release" or
+   "Release 3", where it is (console storage or memory card), its size and a state badge: **Installed**, or **Archived: no files** (the console keeps the entry and the
+   files are gone; the archived section below keeps its Install again and Remove the leftover entry buttons).
+2. **Extras**, a heading with the count and the size of the extras that have files ("99 extras, 12.4 GB"; "6 extras, 3.1 GB") and, when some are archived, "95 installed, 4 archived".
+   One row per extra: its number ("Extra 3"), its name when one is known (with a small hint where it came from: "from the online title list" or "from your library"),
+   the end of its id (copyable), its release ("Release 1"), where it is, its size and its state. **An extra nobody can name shows "Extra 3 (…b003)"**: never "Extra pack",
+   never "Unnamed". The card stores no names for extras (docs/FORMATS.md "Names of extras"); a one-line note says why when some are unnamed, and when the lookup is on but
+   offline ("Names could not be looked up right now (no connection)").
+3. From six extras up: **search** (name, number, any part of the id), a state filter (**All**, **Installed**, **Archived** with counts) and **Sort** (Number, Name, Size).
+   The list is paged, 30 at a time, with "Show 30 more (69 left)", so 100+ extras stay fast.
+4. On a card that can be changed: a checkbox on every row, **Select all N shown** (the filtered list), a live count, **Remove selected (N)** and **Remove all extras (N)**
+   (the ones that have files; an archived leftover entry is removed with its own button). Nothing is removed here: it opens the Remove flow (3.7) with a plan that
+   names every extra ("This removes 2 extras of Kart Kingdom Deluxe and frees 1.4 GB. The game itself stays."), the first 12 lines with "Show N more", and the usual
+   confirmation. A removal whose steps no console lab has proven is shown as held back (the `unproven` refusal), exactly as before.
+5. **Show every id** (a disclosure at the bottom) lists the full ids and versions for copying.
+Where the names come from, in this order: the optional online title list (Settings, **Look up game and extra names online**, off by default, one public list, a copy is
+kept on this computer for three days, nothing about the card or the person is sent), then your library's file names (a package that holds exactly that one extra), then
+the stand-in. Opening My Games with the setting on reads the list in the background and re-reads the games when it brought names.
 
 ### 3.3 Add games (wizard)
 Steps: **Where from -> Choose -> Check -> Add -> Done**.
@@ -136,7 +158,7 @@ same review with the other storage (the same commands with the other `to`). If a
 
 ### 3.7 Remove games (final: copy, confirmation, bulk)
 Removing is final; there is no Undo for it. Protection is: an optional copy first, a confirmation that names every game, and bulk selection.
-Entry points: the detail panel (**Remove this game**, **Remove the update**, **Remove extra content**), **Select games** then **Remove**
+Entry points: the detail panel (**Remove this game**, **Remove the update**, and in the extras list **Remove selected** / **Remove all extras**), **Select games** then **Remove**
 (many games), and Make room's **Remove**. One flow (`RemoveFlow`):
 1. A **Keep a copy?** box with the checkbox **Save a copy of each game first (NSP)**. Ticked, it asks for a folder (**Choose a folder**) and the
    plan is made again with it; the folder gets its own space check (needed / free / over by) and the button stays disabled until a folder is chosen
@@ -215,7 +237,7 @@ write cards at all, the error panel (unsupported) offers to prepare the change a
 
 ### 3.12 Settings
 One narrow column of sections separated by hairlines: **Appearance** (a three-way choice: Match my computer (the default), Light, Dark; the choice is kept on
-this computer, light and dark are also saved with the workspace; "Run setup again"), **Updates**, **Boot Bin output**, **Safety**, **Folders**,
+this computer, light and dark are also saved with the workspace; "Run setup again"), **Updates**, **Game and extra names**, **Boot Bin output**, **Safety**, **Folders**,
 **Files to skip** and **Advanced** (the two red buttons ask first: wiping the targets, and resetting the records, which names what it does).
 **Updates** is about the app itself (engine: `docs/API_SURFACE.md`, "Updating the program"): "You have version 7.0.0."; **Check for updates** (the only thing that
 looks: one request for the public release list, nothing downloaded); then "You are up to date." / "Version 7.1.0 is ready." with "What's new" (the release notes) and
@@ -226,7 +248,7 @@ no Install button: the engine's `reason` and `what_to_do` are shown in plain wor
 version."), a checksum mismatch or a package-manager install ("We did not install the update."), a newer release appearing between check and install ("A newer version
 came out while you were looking.").
 The switch **Check for updates automatically** is the engine's one `update_check` setting (`cmd_get_ui_settings` / `cmd_set_ui_settings`, default on; it only controls the
-single check a few seconds after start). The old browser-stored switch (`update.policy.auto`) is migrated into it once and then forgotten; it is gone from the game Update
+single check a few seconds after start). **Game and extra names** has the switch **Look up game and extra names online** (`online_names`, default off) with its disclosure ("the app reads one public list of titles ... nothing about your card, your games or you is sent"), the state of the list on this computer ("Using the list on this computer: 18432 titles, checked 2 days ago." / "Could not reach the list right now.") and **Look again now**. The old browser-stored switch (`update.policy.auto`) is migrated into it once and then forgotten; it is gone from the game Update
 screen. When the start-up check finds a newer version (`app://update-available`) the only sign is a quiet "Update available" tag on **Settings** in the sidebar: no popup,
 no interruption, never an install without a click. During an install the `app://update-progress` event drives the status line. The commands are `cmd_app_update_check` and
 `cmd_app_update_apply { confirm }`; a build without them answers "This copy cannot check for updates." Support (the tip link) lives in **Help**, not in the sidebar.
@@ -305,7 +327,8 @@ reference: `docs/API_SURFACE.md`.
 | UI call | Rust command(s) | Notes |
 | --- | --- | --- |
 | list cards | `cmd_games_cards` | polled every 5 s; id `card:LABEL`; `total_bytes` / `free_bytes` (null when unmounted: only the total is shown) feed the card list and "free after" |
-| list games | `cmd_games_installed { target }`, `cmd_games_icon { path }` | names, publishers, sizes from `meta`; icons arrive as data URLs (cached, six at a time) |
+| list games | `cmd_games_installed { target, onlineNames }`, `cmd_games_icon { path }` | names, publishers, sizes from `meta`; the parts of each game (every extra on its own row, with a number, a name when known and where it came from) from `parts`; icons arrive as data URLs (cached, six at a time) |
+| names of extras | `cmd_games_title_names { request: { title_ids, refresh, force } }` | the optional online title list, only when the setting "Look up game and extra names online" is on; read in the background when My Games opens; offline the stand-ins stay |
 | game detail | `cmd_games_title_detail { target, titleId }` | |
 | library sources | `cmd_games_library_config` / `cmd_games_library_set_config { config }` | file counts and "can't reach" come from the last scan |
 | look for games | `cmd_keys_status`, `cmd_games_library_scan { keys, request }`, `cmd_games_library_plan { target, request }` | keys are found automatically; missing keys say so before anything runs |

@@ -19,10 +19,23 @@ import { useGames, useJob } from "./GamesContext";
 
 const asSpace = (e: ExportCheck) => ({ storage: "console" as const, neededBytes: e.neededBytes, freeBytes: e.freeBytes, overByBytes: e.overByBytes, fits: e.fits, suggestions: [] });
 
-/** "Pokémon Quest, Stencil Art (update)": every game by name; a part of a game says which part. */
-function nameList(plan: Plan): string {
-  return (plan.removal?.games ?? []).map((g) => (g.what === t("plan.what.everything") ? g.name : t("remove.namePart", { name: g.name, what: g.what }))).join(", ");
+/**
+ * "Pokémon Quest, Stencil Art (update)": every game by name; a part of a game says which part. Several parts of one game are one entry
+ * ("Quest Kart (12 extras)"), so a game with 99 extras does not make a 99-name sentence.
+ */
+export function nameList(plan: Plan): string {
+  const entries: Array<{ name: string; whats: string[]; whole: boolean }> = [];
+  for (const g of plan.removal?.games ?? []) {
+    const whole = g.what === t("plan.what.everything");
+    const existing = entries.find((e) => e.name === g.name && !e.whole && !whole);
+    if (existing) existing.whats.push(g.what);
+    else entries.push({ name: g.name, whats: [g.what], whole });
+  }
+  return entries.map((e) => (e.whole ? e.name : t("remove.namePart", { name: e.name, what: e.whats.length > 3 ? t("remove.parts.count", { count: e.whats.length }) : e.whats.join(", ") }))).join(", ");
 }
+
+/** The confirmation lists the first lines and says how many more there are. */
+const CONFIRM_LINES = 8;
 
 export function RemoveFlow({ items, onClose }: { items: RemoveItem[]; onClose: () => void }) {
   const api = useGamesApi();
@@ -136,9 +149,10 @@ export function RemoveFlow({ items, onClose }: { items: RemoveItem[]; onClose: (
           onCancel={() => setConfirming(false)}
         >
           <ul className="remove-list">
-            {(plan.removal?.games ?? []).map((g, i) => (
+            {(plan.removal?.games ?? []).slice(0, CONFIRM_LINES).map((g, i) => (
               <li key={`${g.name}-${i}`}>{g.archived ? t("remove.archived.confirm.line", { name: g.name }) : t("remove.confirm.line", { name: g.name, what: g.what, size: formatBytes(g.sizeBytes), frees: formatBytes(g.freesBytes) })}</li>
             ))}
+            {(plan.removal?.games ?? []).length > CONFIRM_LINES ? <li>{t("remove.confirm.more", { count: (plan.removal?.games ?? []).length - CONFIRM_LINES })}</li> : null}
           </ul>
           {archivedOnly ? null : plan.removal?.export?.planned ? <p>{t("remove.confirm.copy", { dir: plan.removal.export.dir ?? "" })}</p> : <p>{t("remove.confirm.nocopy")}</p>}
         </ConfirmDialog>

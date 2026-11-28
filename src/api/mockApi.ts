@@ -5,12 +5,13 @@ import { UiErrorException } from "./gamesApi";
 import { t } from "../i18n";
 import type { StringKey } from "../i18n";
 import { moveSteps } from "./realMap";
+import { extraLine } from "./partLabel";
 import { mapClonePlan, toRustCloneRequest } from "./cloneMap";
 import { MockCloneRefusal, mockClonePlan } from "./cloneMock";
 import { mapCloneError } from "./errors";
 import { cardBeats, libraryBeats, play, updateBeats } from "./mockLoading";
 import type { Narration } from "./mockLoading";
-import { artwork, buildArchivedGames, buildCards, buildGames, buildPartlyArchivedGame, buildHealth, buildSources, MOCK_NOW } from "./mockData";
+import { artwork, buildArchivedGames, buildCards, buildGames, buildGameWith99Extras, buildGameWithExtras, buildPartlyArchivedGame, buildHealth, buildSources, MOCK_NOW } from "./mockData";
 import type {
   AppUpdateInfo,
   AppUpdateResult,
@@ -21,6 +22,7 @@ import type {
   FoundGame,
   Game,
   GameDetail,
+  GamePart,
   HealthReport,
   LibrarySource,
   Plan,
@@ -72,7 +74,7 @@ export function createMockApi(options: MockOptions = {}): GamesApi {
     if (test) test.freeBytes = options.freeBytes;
   }
   const gamesByCard = new Map<string, Game[]>([
-    ["card-test", [...buildGames().slice(0, 12), buildPartlyArchivedGame(), ...buildArchivedGames()]],
+    ["card-test", [...buildGames().slice(0, 12), buildPartlyArchivedGame(), buildGameWithExtras(), buildGameWith99Extras(), ...buildArchivedGames()]],
     ["card-main", [...buildGames(), ...buildArchivedGames(3)]],
     ["card-rcm", []],
   ]);
@@ -163,6 +165,12 @@ export function createMockApi(options: MockOptions = {}): GamesApi {
       await play("games:list", libraryBeats(), narrate());
       return gamesOf(cardId).map((g) => ({ ...g }));
     },
+    async namesStatus() {
+      return { enabled: true, state: "cached" as const, ageDays: 1, titlesKnown: 18432, changed: false };
+    },
+    async refreshNames() {
+      return { enabled: true, state: "cached" as const, ageDays: 1, titlesKnown: 18432, changed: false };
+    },
     async getGame(cardId, gameId): Promise<GameDetail> {
       await sleep(delay / 2);
       const game = gamesOf(cardId).find((g) => g.id === gameId);
@@ -244,34 +252,47 @@ export function createMockApi(options: MockOptions = {}): GamesApi {
     async planRemoveMany(cardId, requested: RemoveItem[], opts: RemoveOptions) {
       await sleep(delay / 2);
       protect(cardId);
-      const chosen = requested.map((r) => {
+      // Like the engine: one line per record taken out (each extra is its own line), or one line for a whole game.
+      const lines = requested.flatMap((r) => {
         const game = gamesOf(cardId).find((g) => g.id === r.gameId);
         if (!game) throw new UiErrorException({ kind: "unknown", detail: "not found" });
-        const leftover = r.parts === "archivedUpdate" || r.parts === "archivedExtras";
-        const total = r.parts === "everything" ? game.sizeBytes : game.parts.filter((p) => (r.parts === "extras" || r.parts === "archivedExtras" ? p.kind === "extra" : p.kind === "update") && (!leftover || p.archived === true)).reduce((sum, p) => sum + p.sizeBytes, 0);
-        return { game, parts: r.parts, total, leftover };
+        if (r.parts === "everything") return [{ game, part: null as GamePart | null, entryOnly: false, size: game.archived ? 0 : game.sizeBytes, what: t(game.archived ? "plan.what.leftover" : "plan.what.everything"), partKind: undefined as "extra" | "update" | undefined }];
+        const kind = r.parts === "update" || r.parts === "archivedUpdate" ? "update" : "extra";
+        const leftoverOnly = r.parts === "archivedUpdate" || r.parts === "archivedExtras";
+        const wanted = r.titleIds ? new Set(r.titleIds.map((id) => id.toLowerCase())) : null;
+        const extras = game.parts.filter((p) => p.kind === "extra");
+        return game.parts
+          .filter((p) => p.kind === kind && (!leftoverOnly || p.archived === true) && (!wanted || wanted.has(p.titleId.toLowerCase())))
+          .map((part) => {
+            // An archived part has no files: only the console's leftover entry goes.
+            const entryOnly = leftoverOnly || (wanted !== null && part.archived === true);
+            const what = entryOnly ? t("plan.what.leftoverPart") : kind === "update" ? t("plan.what.update") : wanted ? extraLine(part, extras.indexOf(part) + 1) : t("plan.what.extra");
+            return { game, part, entryOnly, size: part.sizeBytes, what, partKind: kind as "extra" | "update" | undefined };
+          });
       });
-      const what = (parts: RemoveItem["parts"], archived?: boolean) => (archived ? t(parts === "everything" ? "plan.what.leftover" : "plan.what.leftoverPart") : parts === "everything" ? t("plan.what.everything") : parts === "extras" ? t("plan.what.extra") : t("plan.what.update"));
-      const total = chosen.reduce((sum, c) => sum + c.total, 0);
+      const total = lines.reduce((sum, l) => sum + l.size, 0);
       // An archived game has no files, so there is nothing to copy first.
-      const exporting = opts.exportFirst && Boolean(opts.exportDir) && !chosen.every((c) => c.game.archived);
+      const exporting = opts.exportFirst && Boolean(opts.exportDir) && !lines.every((l) => l.game.archived);
       const exportFree = options.exportFreeBytes ?? 500 * GB;
-      const plan = makePlan(cardId, "remove", chosen.map((c) => ({ gameName: c.game.name, iconUrl: c.game.iconUrl, what: what(c.parts, c.game.archived || c.leftover), sizeBytes: c.total })), 0, total, () => {
-        for (const c of chosen) {
-          if (c.leftover) continue; // held back: not proven on a console yet
-          if (c.parts === "everything") gamesByCard.set(cardId, gamesOf(cardId).filter((g) => g.id !== c.game.id));
-          else c.game.parts = c.game.parts.filter((p) => (c.parts === "extras" ? p.kind !== "extra" : p.kind !== "update"));
+      const plan = makePlan(cardId, "remove", lines.map((l) => ({ gameName: l.game.name, iconUrl: l.game.iconUrl, what: l.what, sizeBytes: l.size })), 0, total, () => {
+        for (const l of lines) {
+          if (l.entryOnly) continue; // held back: not proven on a console yet
+          if (l.part === null) gamesByCard.set(cardId, gamesOf(cardId).filter((g) => g.id !== l.game.id));
+          else {
+            const gone = l.part;
+            l.game.parts = l.game.parts.filter((p) => p !== gone);
+          }
         }
       });
       plan.freeAfterBytes = -1;
       plan.removal = {
-        games: chosen.map((c) => ({ name: c.game.name, iconUrl: c.game.iconUrl, what: what(c.parts, c.game.archived || c.leftover), sizeBytes: c.total, freesBytes: c.total, ...(c.game.archived || c.leftover ? { archived: true } : {}) })),
+        games: lines.map((l) => ({ name: l.game.name, iconUrl: l.game.iconUrl, what: l.what, sizeBytes: l.size, freesBytes: l.size, ...(l.game.archived || l.entryOnly ? { archived: true } : {}), ...(l.partKind && l.part ? { partKind: l.partKind } : {}) })),
         export: exporting ? { planned: true, dir: opts.exportDir, neededBytes: total, freeBytes: exportFree, overByBytes: Math.max(0, total - exportFree), fits: total <= exportFree } : undefined,
       };
       if (plan.removal.export && !plan.removal.export.fits) plan.refusals.push({ code: "export_no_space" });
       // Like the engine: removing only an archived update or extra is not proven on a console yet.
-      for (const c of chosen) if (c.leftover) plan.refusals.push({ code: "unproven", gameName: c.game.name });
-      exportDirs.set(plan.id, exporting ? chosen.map((c) => `${opts.exportDir}/${c.game.name}`) : []);
+      for (const name of new Set(lines.filter((l) => l.entryOnly && l.part !== null).map((l) => l.game.name))) plan.refusals.push({ code: "unproven", gameName: name });
+      exportDirs.set(plan.id, exporting ? [...new Set(lines.map((l) => l.game.name))].map((name) => `${opts.exportDir}/${name}`) : []);
       return plan;
     },
     async planMove(cardId, gameId, to: StorageKind) {

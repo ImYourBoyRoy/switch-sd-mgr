@@ -62,6 +62,7 @@ pub mod ssh;
 pub mod storage;
 pub mod sysmodules;
 pub mod titleinfo;
+pub mod titlenames;
 pub mod titleops;
 pub mod titles;
 pub mod transaction;

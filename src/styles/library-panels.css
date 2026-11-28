@@ -185,3 +185,133 @@
     align-items: flex-start;
   }
 }
+
+/* ---- Parts of a game: the game, its update and every extra ---- */
+.part-lines,
+.extra-list {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  list-style: none;
+}
+
+.part-line,
+.extra-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-2) 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.extra-row {
+  grid-template-columns: auto minmax(0, 1fr) auto;
+}
+
+.extra-row[data-selected="true"] {
+  background: var(--tint);
+}
+
+.extra-row[data-archived="true"] .extra-title {
+  color: var(--muted);
+}
+
+.part-line:last-child,
+.extra-row:last-child {
+  border-bottom: 0;
+}
+
+.part-line-main,
+.extra-main {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.part-line-side {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: var(--space-1);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.part-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-3);
+  color: var(--muted);
+  font-size: var(--text-caption);
+}
+
+.extra-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-2);
+  overflow-wrap: anywhere;
+}
+
+.extra-number {
+  color: var(--muted);
+  font-size: var(--text-caption);
+  font-variant-numeric: tabular-nums;
+}
+
+.extra-hint {
+  font-style: italic;
+}
+
+.id-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-height: 1.5rem;
+  padding: 0 var(--space-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--sunken);
+  color: var(--muted);
+  font-size: var(--text-caption);
+  cursor: pointer;
+}
+
+.id-chip code {
+  font-family: var(--font-mono);
+}
+
+.extras-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.extras-tools .kit-search {
+  flex: 1 1 12rem;
+}
+
+.seg {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+
+.seg > button[aria-pressed="true"] {
+  background: var(--tint);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.extras-bar {
+  flex-wrap: wrap;
+}
+
+.plan-item-more {
+  display: flex;
+  justify-content: center;
+}

@@ -100,13 +100,25 @@ pub async fn cmd_games_installed(
     state: tauri::State<'_, crate::AppState>,
     app: tauri::AppHandle,
     target: TargetSpec,
+    online_names: Option<bool>,
 ) -> ApiResult<api::InstalledView> {
     let ws = workspace_of(&state);
     blocking(move || {
         let target = api::resolve_target(&keyed(&ws, target), api::MAIN_CARD_LABEL)?;
-        api::installed_titles(&target, &emitter(app))
+        api::installed_titles_full(&target, &emitter(app), true, online_names.unwrap_or(false))
     })
     .await
+}
+
+/// Names for title ids (extras especially) from the optional online title list and the library's file names:
+/// `{ names: { id: { name, name_source } }, missing: [id], online: { state, fetched_at, age_seconds, titles_known, ... },
+/// library_titles_named }`. The network is used only with `request.refresh` (one conditional request for one public file;
+/// nothing about a card or a person is sent); otherwise the copy on this computer is used.
+#[tauri::command]
+pub async fn cmd_games_title_names(
+    request: api::TitleNamesRequest,
+) -> ApiResult<crate::core::titlenames::TitleNamesView> {
+    blocking(move || api::title_names(&request)).await
 }
 
 /// One application with its records and the plan for removing it.

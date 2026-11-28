@@ -1097,6 +1097,29 @@ removal, but no lab has removed an archived entry (with a patch and add-ons) and
 a package of it is a normal add; the writer already reuses an existing ns record (it appends or replaces the storage records) and the
 existing ticket. A move is refused for an archived game (nothing to move). Not yet run on a console.
 
+## Names of extras (DLC): what the card does and does not know (`core/titlenames.rs`)
+
+**The card stores no names for extra content.** A game's name, publisher and icon come from its Control NCA (or, for an archived game, the console's cache); an
+add-on has none: its content meta lists data content only, and the store's names ("Expansion Pass", "Costume Set 3") are store data. So the app cannot read a DLC name
+from a card, and it never invents one. What it *can* show for an extra, all read-only:
+
+* **The record**, one per extra in `inventory.apps[].records[]` (`kind: "add-on"`): `title_id`, `version`, `storage`, `contents[]` (sizes), `in_content_db`, `ticket`. A
+  game on the test card has 99 of them, others 5 and 8. The `archived` (hollow) rule of "Archived games" applies to each.
+* **The id layout (confirmed on the test card's captures, `installed-titles --image card:SWITCHTEST`).** An add-on of application `0100XXXXXXXXY000` has the id
+  `0100XXXXXXXX(Y+1)NNN`: it sits in the *next* `0x1000` block and `NNN` (the low 12 bits) is its index (`...b001`, `...b002`, ...). The same rule is used by the library
+  index when a package's meta has no related id (`application_id_from_meta: false`). The app uses `NNN` as the extra's number when every extra of the game follows the
+  layout with distinct, non-zero indexes, and the position in id order otherwise (`titlenames::describe`). Unverified: whether a publisher ever skips indexes or uses
+  a different block (the fallback exists for that).
+* **A version of `65536`** is release 1 (`version >> 16`), the same encoding as updates.
+* **A name, from a source outside the card**, in this order: (1) the optional public title list `blawar/titledb`'s `US.en.json` (MIT; entries `{ "id": "01005D100807B001",
+  "name": ..., "nsuId": ... }` keyed by the shop's id; about 90 MB of JSON, 26 MB gzipped, checked 2026-11-28 on `raw.githubusercontent.com`, no rate limit like the GitHub API's
+  60 requests an hour). It is fetched only on request, as one conditional request, reduced to `id -> name` and cached for three days (`title-names.json` in the cache folder). It
+  is one whole public file: nothing about a card, a title or a person is sent. (2) A library file name: a scanned package that holds exactly one title, an add-on, lends its
+  file name without bracketed tags (`Game - Expansion Pass [01005D100807B001][v0].nsp` is "Game - Expansion Pass"); a package with several titles names none, because a
+  file name cannot say which part is which. (3) Otherwise no name: the stand-in `Extra 3 (…b003)`.
+* **Not verified against real hardware or the real list here:** that titledb has a name for every DLC id of the test card's games (shop data is incomplete and some entries
+  carry the game's name), and the size and speed of the first download on a slow connection.
+
 ## Reading the card: versions, the card's own records and the online facts (`core/cardfacts.rs`, `cardrecord.rs`, `careonline.rs`)
 
 Everything here is **read only**. The byte layouts were **verified on 2026-11-28 against a real card's files** (the file copy under
