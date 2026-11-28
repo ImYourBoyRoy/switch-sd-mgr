@@ -4,7 +4,7 @@
 > (Dashboard, Updates, Apps, App Store, Sources, Config, System software, SSH and friends) with one easy way of looking after
 > a memory card, and it moves the logic those screens run in the web view into the Rust engine. Read
 > [PRODUCT_DESIGN.md](PRODUCT_DESIGN.md) (the contract), [UX.md](UX.md) (words and rules), [ARCHITECTURE.md](ARCHITECTURE.md)
-> and [API_SURFACE.md](API_SURFACE.md) first. Status of everything below: **designed**; only **Phase 1 (card truth, read-only engine)** is built (section 22, 2026-11-28). Written 2026-11-28 after the
+> and [API_SURFACE.md](API_SURFACE.md) first. Status of everything below: **designed**; **Phase 1 (card truth, read-only engine)** (section 22) and **Phase 7 (game library screen)** (section 23) are built (2026-11-28). Written 2026-11-28 after the
 > owner ran the real app.
 
 ## 0. What the owner asked for, in one page
@@ -918,7 +918,7 @@ ends with `make ci` green, the docs rows (ARCHITECTURE index, API_SURFACE, UX, P
 | **4** | **Real catalogue and tracking** | `catalog_*`, the CDN origin merged with the built-in list, canonical ids, tolerant version comparer, Browse more apps drawer, origin tracking in the manifest, libget records (once the location is confirmed), clean names | The merged list shows 500+ apps with origin and licence; an update uses the recorded origin; an app can be installed from the store on `SWITCHTEST` | Licence variety; free-text versions; GitHub rate limits; the libget record location |
 | **5** | **All cards, blank card, Update all** | `care_plan_all`, the all-cards page (wireframe B), blank card setup (C), `needs_format` text, "Save the update to a folder" for look-only cards, the queue integration | Two writable cards updated from one review with shared downloads; the main card is never written and its folder export works; blank-card setup produces a card that scans as `switch_card` | Disk label handling when two cards share a label; export folder instructions must be exact |
 | **6** | **System software** | `firmware_latest`, `firmware_sources` (empty default), `firmware_fetch` with the four checks, placement in `firmware/` as a care step, the "stay on 23.5.0" sentence, removal of the workspace download | A plan on `SWITCHTEST` names the right recommended version without any constant; a verified firmware lands in the card's `firmware/` folder only; Daybreak on the console accepts it (owner check) | Which mirror to trust (question 7); content-id cross-check against NinUpdates is unverified |
-| **7** | **Game library screen** | Folders with purpose, streaming scan events, `library_list`, the virtualised grouped list, the detail drawer, filters, the centred empty state, the Add games wizard opened from here, Update my games folded into My SD and the library filter | 2,000-row list stays inside the DOM budget; scan fills the list while running; counts match `library_plan`; the owner's real 530-package library looks right | Scan time over network shares; light-row payload size; grouping by game across several folders |
+| **7** | **Game library screen** *(built 2026-11-28, section 23)* | Folders with purpose, streaming scan events, `library_list`, the virtualised grouped list, the detail drawer, filters, the centred empty state, the Add games wizard opened from here, Update my games folded into My SD and the library filter | 2,000-row list stays inside the DOM budget; scan fills the list while running; counts match `library_plan`; the owner's real 530-package library looks right | Scan time over network shares; light-row payload size; grouping by game across several folders |
 | **8** | **Library tools** | `library_tidy_*` (rename, consolidate with undo), bulk verify, optional online versions (titledb, opt-in), duplicate report | Rename and consolidate on a temp library are reversible and byte-checked; the online check says only "exists" | Destructive potential in consolidate (copy, verify, then delete only on a ticked option) |
 | **9** | **Remove the legacy screens, finish Config** | Delete the files in section 16, Card settings rebuilt, Catalogue sources, Tools page, Help rewritten, string allow-list empty, docs and sidebar final | Legacy folder gone; the policy and parity tests green; nothing in `src/views` has a literal | Losing a rarely used utility by accident: each one is mapped in section 3 first |
 | **10** | **RCM payload launcher (Linux first)** | `rcm_*`, an own small implementation in `platform/`, a udev addition, the Boot a payload page, Windows as a guide | A lab with a real unit boots Hekate from the computer on Linux | Licence (do not link GPL `tegra-rcm`), hardware needed, Windows driver |
@@ -1008,3 +1008,37 @@ card or a device; the network is used only with `refresh` (conditional requests 
 **Known wrong firmware destination, recorded for the write phase.** `cmd_download_firmware` (and the older `firmware download`) still unpacks into the workspace folder `SD/firmware`, not the selected card, and replaces that folder's contents. Fixing it is a write and was **not** done here (it is behind the main-card guard now, which is all this phase changed). Phase 6 removes it: the verified files go to the selected card's `firmware/` folder through the care plan.
 
 **What should change in the design** (recommendations, not done): (a) define `supported_max` as in point 2 in section 8.4, and have the "stay on" sentence name who limits (Atmosphere or Hekate), as the engine does; (b) add `not_mounted` to the kind table of 4.1 and show it as "Open this card on your computer, then look again"; (c) the `Switch 2` rows of the feed mean section 9.1's "items titled Switch 23.5.0" needs the exact-title rule; (d) section 10's libget location should read `switch/.get`; (e) the care status should show `online.state` and its age in My SD (the data is there: `online.message`); (f) the testing lock deserves its own unlock procedure in section 7.5 (one constant, one test, plus a lab on the owner's own card) before Phase 5's "Save the update to a folder" is dropped for the main card.
+
+## 23. Phase 7, "Game library screen", as built (2026-11-28)
+
+**Status.** Built on all three faces and in the app. The owner's real Add games screen showed what was wrong with the first library UI: both folders read "0 game files",
+the scan loader said "530 of 530" while every counter stayed at 0, the current item was a raw path, and the choosing step listed one row per FILE (an update was a
+second line of its game, names still carried `[0100...][v0]`, sizes were per file, covers were missing). This phase replaces both with one per-GAME model.
+
+| Piece | Where | What it does |
+| --- | --- | --- |
+| Streaming scan | `core/library.rs` (`scan_with`, `ScanFound`, `ScanDiscovery`, `NameReading`) and `api::library_scan` | Progress events carry `found` (`games`, `updates`, `extras`, `damaged`) and `discovered` (name, kind, version; a short friendly name, never a path); the walk of a share reports files seen; events are throttled (every inspected package, otherwise about every 150 ms); the index is flushed every 25 packages. Once per base or update package it also reads the game's name, maker, version label and artwork from the Control content into `IndexedControl` (a sidecar of the index: `INDEX_VERSION` did not change, an older index just gets its names on the next scan) |
+| Folder purpose | `LibrarySource.purpose` | `games` (default for an older file), `firmware`, `apps`, `themes`; only `games` folders are scanned. Removing a folder from the list also takes its games out of the saved index |
+| The game model | `core/gamelibrary.rs` | One entry per game, light rows with tags, a card comparison, search, filters with live counts, sort, grouping, paging; `library_folders` counts the saved index per folder |
+| Faces | MCP tools, `games library-folders`, `library-list`, `library-game`, `library-select`; Tauri `cmd_games_library_folders`, `cmd_games_library_list`, `cmd_games_library_game`, `cmd_games_library_select` | The same JSON (docs/API_SURFACE.md "Game library") |
+| Screens | `views/games/GameLibraryView.tsx`, `LibraryFolders.tsx`, `LibraryRows.tsx`, `LibraryToolbar.tsx`, `LibraryDrawer.tsx`, `AddPicker.tsx`, `AddGamesView.tsx` | docs/UX.md 3.2b and 3.3 |
+| Mock | `src/api/mockLibrary.ts`, `mockApi.ts` | 500+ games (`?mock=1`; 24 in tests), streaming in order, folders you can add, pause and remove, a card that holds some of it. `?mock=1&library=empty` shows the centred empty state |
+
+**The "0 game files" bug.** A folder's count was `lastScan.find(label)?.files_found`, where `lastScan` was a variable kept in the web view's memory and set only when a scan
+finished in THAT session, while the wizard read the folder list once when it opened. So every folder said 0 until a scan had finished and the screen had been reopened,
+and the saved index (which already held 137 and 393 packages for the owner's two folders) was never consulted. The counts now come from the engine's saved index
+(`library_folders`), so they are right before any scan, and the list refreshes while a scan runs. The loader's "530 of 530 with zeros" was the real adapter forwarding only
+`done`/`total` and dropping `found`/`discovered`, and the raw path was the engine's `current` used as the message.
+
+**Differences from section 6 as written, and why.**
+1. Search, filter, sort and paging run in the **engine** (`library_list`), not in the view as section 14 first said: the view asks again (debounced) and the engine keeps the
+   grouped library in memory until the index file changes, so typing never re-reads the index. The view windows the rows it gets (up to 5,000 per call).
+2. "Missing update" and "Missing extra content" are defined from what the files and the card can prove: an extra that says it needs a newer game than the library holds, a card
+   update newer than the library's, extras only the card has. "What exists online" is phase 8 (opt-in titledb).
+3. "Not on any card" is "Not on SWITCHTEST" (the card being looked at): the library compares with one card, named, and reads its inventory once per 30 seconds.
+4. The Add games step is kept (opened from the library) and its first step no longer edits folders.
+
+**Not verified on the real share.** The first scan after this change reads about 102 Control NCAs (the 102 packages of the owner's saved index that hold a base game or an update: 57 base and 52 update titles; the
+add-on-only packages carry no Control content) over the network, once; a warm rescan reads nothing again. Scan speed over the share, the icons the real packages hold and the
+names they give are unverified until the owner runs it (`cargo test real_library_index -- --ignored --nocapture` groups the saved index without touching the share).
+

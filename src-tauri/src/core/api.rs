@@ -12,7 +12,7 @@
 //! `ApiError` values with stable codes. Nothing here types, reads or stores a password.
 use super::deltaapply::{ApplyReport, ApplyStatus};
 use super::{
-    cardapply, cardhealth, cards, care, careonline, finishjournal, fwinstall, guard,
+    cardapply, cardhealth, cards, care, careonline, finishjournal, fwinstall, gamelibrary, guard,
     installer as inst, installplan, keyfile, library, moveplan, mover, nand, nspfile, nspwrite,
     overlay as ov, sdinstall as sdi, sdstorage as sdx, setup, titleinfo, titlenames, titles,
     uninstallplan as up, userdata,
@@ -343,13 +343,36 @@ impl From<std::io::Error> for ApiError {
 // ---------------------------------------------------------------------------------------------
 // Progress, cancellation and the operation lock
 
-#[derive(Debug, Clone, Serialize)]
+/// One progress event (the same JSON on every face: the `games://progress` event of the app, the MCP progress
+/// notifications and the command line's standard error). `found` and `discovered` are optional extras that the
+/// long reads fill in so a screen can show what the work is finding while it runs: `found` holds running counts
+/// (absolute, newest wins: for a library scan `games`, `updates`, `extras`, `damaged`), `discovered` the things
+/// found since the previous event (a short friendly label, never a path).
+#[derive(Debug, Clone, Serialize, Default)]
 pub struct ProgressEvent {
     pub operation: String,
     pub stage: String,
     pub message: String,
     pub done: Option<u64>,
     pub total: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub found: Option<BTreeMap<String, u64>>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub discovered: Vec<Discovery>,
+}
+
+/// Something found while a read was running ("Garden Friends", kind `game`; "Atmosphere 1.12.2", kind `homebrew`).
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct Discovery {
+    /// Stable within one run, so a screen never shows the same thing twice.
+    pub id: String,
+    pub label: String,
+    /// For a library: `game`, `update` or `extra`. Free for other reads.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+    /// For update checks: `current`, `update` or `missing`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub result: Option<String>,
 }
 
 /// Receives progress and tells whether the caller asked to stop. Cancellation is checked between
@@ -400,6 +423,7 @@ fn stage(progress: &dyn Progress, operation: &str, stage: &str, message: &str) -
         message: message.into(),
         done: None,
         total: None,
+        ..Default::default()
     });
     Ok(())
 }
@@ -912,6 +936,46 @@ pub fn installed_titles_full(
     } else {
         BTreeMap::new()
     };
+    // What the read found, for the loading scene of My Games: running counts and the games by name (the screen keeps the newest few).
+    {
+        let games = inventory.apps.iter().filter(|a| !a.is_archived());
+        let mut counts = BTreeMap::from([
+            ("games".to_string(), 0u64),
+            ("updates".to_string(), 0u64),
+            ("extras".to_string(), 0u64),
+        ]);
+        let mut discovered = Vec::new();
+        for app in games {
+            *counts.entry("games".to_string()).or_default() += 1;
+            for record in &app.records {
+                match record.kind {
+                    "patch" => *counts.entry("updates".to_string()).or_default() += 1,
+                    "add-on" => *counts.entry("extras".to_string()).or_default() += 1,
+                    _ => {}
+                }
+            }
+            if let Some(name) = meta
+                .get(&app.application_id)
+                .and_then(|m| m.name.as_ref())
+                .filter(|n| !n.is_empty())
+            {
+                discovered.push(Discovery {
+                    id: app.application_id.clone(),
+                    label: name.clone(),
+                    kind: Some("game".to_string()),
+                    result: None,
+                });
+            }
+        }
+        progress.report(&ProgressEvent {
+            operation: "installed_titles".into(),
+            stage: "read".into(),
+            message: "read the games on the card".into(),
+            found: Some(counts),
+            discovered,
+            ..Default::default()
+        });
+    }
     let (names, name_sources) = name_book(online_names);
     let parts = inventory
         .apps
@@ -3262,6 +3326,7 @@ fn export_nsp_inner(
                             message: line.to_string(),
                             done: None,
                             total: None,
+                            ..Default::default()
                         })
                     },
                 )
@@ -3302,7 +3367,28 @@ pub fn library_save_config(config: &library::LibraryConfig, path: Option<&Path>)
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    config.save(&path).map_err(ApiError::from)
+    config.save(&path).map_err(ApiError::from)?;
+    prune_library_index(config);
+    Ok(())
+}
+
+/// A folder taken off the list takes its games out of the saved index too (the files themselves are never touched), so no
+/// plan or list still offers them. Best effort: the index is only rewritten when something changed.
+fn prune_library_index(config: &library::LibraryConfig) {
+    let path = library_index_path();
+    let Ok(mut index) = library::LibraryIndex::load(&path) else {
+        return;
+    };
+    let before = index.packages.len();
+    let labels: BTreeSet<&str> = config.sources.iter().map(|s| s.label.as_str()).collect();
+    index
+        .packages
+        .retain(|_, p| labels.contains(p.source.as_str()));
+    let kept: BTreeSet<String> = index.packages.keys().cloned().collect();
+    index.controls.retain(|path, _| kept.contains(path));
+    if index.packages.len() != before {
+        let _ = index.save(&path);
+    }
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -3329,31 +3415,54 @@ pub fn library_scan(
         std::fs::create_dir_all(dir)?;
     }
     let cancel = AtomicBool::new(false);
+    let icons = titleinfo::IconCache::new(default_icon_dir());
     let report_progress = |p: &library::ScanProgress| {
+        // `found` counts are absolute; `discovered` holds what was found since the previous event. The message is a short
+        // friendly name (never a path); the stage is `library:<phase>` so a screen listens only to its own scan.
+        let found = BTreeMap::from([
+            ("games".to_string(), p.found.games as u64),
+            ("updates".to_string(), p.found.updates as u64),
+            ("extras".to_string(), p.found.extras as u64),
+            ("damaged".to_string(), p.found.damaged as u64),
+        ]);
         progress.report(&ProgressEvent {
             operation: "library_scan".into(),
-            stage: format!("{:?}", p.phase).to_lowercase(),
-            message: p.current.clone().unwrap_or_default(),
+            stage: format!("library:{:?}", p.phase).to_lowercase(),
+            message: p.name.clone().unwrap_or_default(),
             done: Some(p.done as u64),
-            total: Some(p.total as u64),
+            total: (p.total > 0).then_some(p.total as u64),
+            found: Some(found),
+            discovered: p
+                .discovered
+                .iter()
+                .map(|d| Discovery {
+                    id: d.id.clone(),
+                    label: d.label.clone(),
+                    kind: Some(d.kind.to_string()),
+                    result: None,
+                })
+                .collect(),
         });
         if progress.is_cancelled() {
             cancel.store(true, Ordering::SeqCst);
         }
     };
-    let (_, report) = library::scan(
+    let (_, report) = library::scan_with(
         config,
         &index_path,
         &keys,
         &library::ScanOptions {
             rescan: request.rescan,
             limit: request.limit,
-            flush_every: 100,
+            flush_every: 25,
         },
         &library::ScanControl {
             cancel: Some(&cancel),
             progress: Some(&report_progress),
         },
+        Some(&library::NameReading {
+            icons: Some(&icons),
+        }),
     )?;
     Ok(report)
 }
@@ -3408,7 +3517,7 @@ pub fn library_plan(
     )?;
     let keys = target.keys()?;
     let index = library::LibraryIndex::load(&library_index_path())?;
-    library_plan_with(
+    let view = library_plan_with(
         &LibraryPlanInputs {
             image: &target.image,
             base_offset: target.base_offset,
@@ -3420,7 +3529,25 @@ pub fn library_plan(
         &index,
         config,
         request,
-    )
+    )?;
+    // What the comparison found, for the "checking for newer versions" scene: games with an update ready, games the library
+    // has that the card lacks, and the rest (up to date).
+    let installed = view.installed_applications as u64;
+    let updates = view.plan.totals.updates as u64;
+    progress.report(&ProgressEvent {
+        operation: "library_plan".into(),
+        stage: "plan".into(),
+        message: "compared the games on the card with your library".into(),
+        done: Some(installed),
+        total: Some(installed),
+        found: Some(BTreeMap::from([
+            ("updates".to_string(), updates),
+            ("missing".to_string(), view.plan.totals.installs as u64),
+            ("upToDate".to_string(), installed.saturating_sub(updates)),
+        ])),
+        ..Default::default()
+    });
+    Ok(view)
 }
 
 /// What `library_plan_with` needs to read the emuMMC.
@@ -3513,6 +3640,288 @@ pub fn library_plan_with(
         installed_applications: inventory.apps.iter().filter(|a| !a.is_archived()).count(),
         library_applications: view.apps.len(),
     })
+}
+
+// ---------------------------------------------------------------------------------------------
+// Library: the folders, the game list, one game, and choosing what to add (core/gamelibrary.rs)
+
+/// The library's folders with what the saved index holds for each (so the counts are right before any scan has run in this
+/// session) and whether each answered just now.
+#[derive(Debug, Serialize)]
+pub struct LibraryFoldersView {
+    pub folders: Vec<gamelibrary::FolderStatus>,
+    /// Packages in the saved index, and when it was last brought up to date (unix seconds; null when there is no index).
+    pub packages: usize,
+    pub last_scan: Option<i64>,
+}
+
+/// Which games folders answer a directory read within three seconds (a dead network share can hang much longer, so the
+/// reads run on their own threads and a folder that does not answer in time counts as not reachable).
+fn reachable_folders(config: &library::LibraryConfig) -> BTreeMap<String, bool> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let mut asked = 0usize;
+    for source in config.sources.iter().filter(|s| s.scans_games()) {
+        let tx = tx.clone();
+        let label = source.label.clone();
+        let path = source.path.clone();
+        asked += 1;
+        std::thread::spawn(move || {
+            let _ = tx.send((label, std::fs::read_dir(&path).is_ok()));
+        });
+    }
+    drop(tx);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    let mut answers = BTreeMap::new();
+    while answers.len() < asked {
+        let left = deadline.saturating_duration_since(std::time::Instant::now());
+        match rx.recv_timeout(left) {
+            Ok((label, ok)) => {
+                answers.insert(label, ok);
+            }
+            Err(_) => break,
+        }
+    }
+    answers
+}
+
+/// Read-only: every library folder with its purpose, state in words (`ready`, `not_scanned`, `paused`, `unreachable`), the last
+/// scan and the counts the saved index holds for it (files, games, updates, extras, damaged).
+pub fn library_folders(config: &library::LibraryConfig) -> ApiResult<LibraryFoldersView> {
+    let index = library::LibraryIndex::load(&library_index_path())?;
+    let reach = reachable_folders(config);
+    let folders = gamelibrary::folders(config, &index, &|source| {
+        reach.get(&source.label).copied().unwrap_or(false)
+    });
+    Ok(LibraryFoldersView {
+        folders,
+        packages: index.packages.len(),
+        last_scan: (!index.packages.is_empty() && index.updated_at > 0).then_some(index.updated_at),
+    })
+}
+
+type ModelSlot = Mutex<
+    Option<(
+        PathBuf,
+        (std::time::SystemTime, u64),
+        String,
+        std::sync::Arc<gamelibrary::Library>,
+    )>,
+>;
+static LIBRARY_MODEL: ModelSlot = Mutex::new(None);
+
+/// The library as games, built from the saved index and kept in memory until the index file or the folder list changes (so
+/// typing in a search box never reads or groups the index again).
+fn library_model(
+    config: &library::LibraryConfig,
+) -> ApiResult<std::sync::Arc<gamelibrary::Library>> {
+    let path = library_index_path();
+    let stamp = std::fs::metadata(&path)
+        .ok()
+        .map(|m| (m.modified().unwrap_or(std::time::UNIX_EPOCH), m.len()));
+    let key = serde_json::to_string(config).unwrap_or_default();
+    if let Some(stamp) = stamp
+        && let Ok(slot) = LIBRARY_MODEL.lock()
+        && let Some((p, s, k, model)) = slot.as_ref()
+        && *p == path
+        && *s == stamp
+        && *k == key
+    {
+        return Ok(model.clone());
+    }
+    let index = library::LibraryIndex::load(&path)?;
+    let model = std::sync::Arc::new(gamelibrary::build(&index, config));
+    if let Some(stamp) = stamp
+        && let Ok(mut slot) = LIBRARY_MODEL.lock()
+    {
+        *slot = Some((path, stamp, key, model.clone()));
+    }
+    Ok(model)
+}
+
+type CardSlot = Mutex<
+    Option<(
+        String,
+        std::time::Instant,
+        std::sync::Arc<BTreeMap<String, gamelibrary::CardApp>>,
+    )>,
+>;
+static LIBRARY_CARD: CardSlot = Mutex::new(None);
+const LIBRARY_CARD_SECONDS: u64 = 30;
+
+/// What a card holds of each game, read through the same inventory the planner uses and kept for 30 seconds (or until `fresh`).
+fn library_card_apps(
+    target: &Target,
+    fresh: bool,
+) -> ApiResult<std::sync::Arc<BTreeMap<String, gamelibrary::CardApp>>> {
+    let key = format!(
+        "{}|{}|{:?}",
+        target.image.display(),
+        target.base_offset,
+        target.sd_root
+    );
+    if !fresh
+        && let Ok(slot) = LIBRARY_CARD.lock()
+        && let Some((k, at, apps)) = slot.as_ref()
+        && *k == key
+        && at.elapsed().as_secs() < LIBRARY_CARD_SECONDS
+    {
+        return Ok(apps.clone());
+    }
+    let keys = target.keys()?;
+    let image = inst::Image::file(&target.image, target.base_offset, &keys);
+    let inventory = match target.sd_root.as_deref() {
+        Some(sd_root) => match sdi::SdTarget::for_image(sd_root, &image) {
+            Ok(sd) => sdi::inventory_with_sd(&image, &sd)?,
+            Err(_) => image.inventory()?,
+        },
+        None => image.inventory()?,
+    };
+    let apps = std::sync::Arc::new(gamelibrary::card_apps(&inventory));
+    if let Ok(mut slot) = LIBRARY_CARD.lock() {
+        *slot = Some((key, std::time::Instant::now(), apps.clone()));
+    }
+    Ok(apps)
+}
+
+fn card_label(target: &Target) -> String {
+    target
+        .label
+        .clone()
+        .unwrap_or_else(|| target.image.display().to_string())
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct LibraryListRequest {
+    /// Words to find in the name, maker, folder and ids (every word must match).
+    #[serde(default)]
+    pub query: String,
+    /// Any of: complete, missing_update, missing_extras, damaged, duplicate, no_base, on_card, not_on_card, new_to_card,
+    /// update_ready, extras_ready, ready, cant_add. A game matching any chosen filter is listed. The card ones need a card.
+    #[serde(default)]
+    pub filters: Vec<String>,
+    /// Only games with a file in this folder (its label).
+    #[serde(default)]
+    pub folder: Option<String>,
+    /// `name` (default), `newest` or `size`.
+    #[serde(default)]
+    pub sort: Option<String>,
+    /// `none` (default), `letter`, `folder` or `status`: rows come ordered by group, each row says its group.
+    #[serde(default)]
+    pub group: Option<String>,
+    #[serde(default)]
+    pub offset: usize,
+    /// Rows to send (0: up to 5,000).
+    #[serde(default)]
+    pub limit: usize,
+    /// Name games the Control content could not name from the optional online list already on this computer.
+    #[serde(default)]
+    pub online_names: bool,
+    /// Read the card again instead of using what was read in the last 30 seconds.
+    #[serde(default)]
+    pub fresh_card: bool,
+}
+
+/// One page of light rows: one per game, grouped, filtered and sorted by the engine. With a card, each row also says how the
+/// card compares (new, update ready, extras to add, newer on the card than in the library). Read-only.
+pub fn library_list(
+    config: &library::LibraryConfig,
+    request: &LibraryListRequest,
+    target: Option<&Target>,
+) -> ApiResult<gamelibrary::ListView> {
+    for filter in &request.filters {
+        if !gamelibrary::is_filter(filter) {
+            return Err(ApiError::invalid(format!(
+                "filter {filter:?} is not one of {}",
+                gamelibrary::FILTERS.join(", ")
+            )));
+        }
+    }
+    let query = gamelibrary::ListQuery {
+        query: request.query.clone(),
+        filters: request.filters.clone(),
+        folder: request.folder.clone(),
+        sort: gamelibrary::SortBy::parse(request.sort.as_deref()).map_err(ApiError::invalid)?,
+        group: gamelibrary::GroupBy::parse(request.group.as_deref()).map_err(ApiError::invalid)?,
+        offset: request.offset,
+        limit: request.limit,
+    };
+    let model = library_model(config)?;
+    let (names, _) = name_book(request.online_names);
+    let apps = target
+        .map(|t| library_card_apps(t, request.fresh_card))
+        .transpose()?;
+    let card = match (target, apps.as_deref()) {
+        (Some(t), Some(apps)) => Some(gamelibrary::CardView {
+            label: card_label(t),
+            apps,
+        }),
+        _ => None,
+    };
+    Ok(gamelibrary::list(&model, &names, card.as_ref(), &query))
+}
+
+/// One game, part by part: the game, its update and every extra as its own row (number, id, version, size, name or stand-in),
+/// every file with its folder, and with a card what the card holds. Read-only.
+pub fn library_game(
+    config: &library::LibraryConfig,
+    application_id: &str,
+    online_names: bool,
+    target: Option<&Target>,
+) -> ApiResult<gamelibrary::GameDetail> {
+    let model = library_model(config)?;
+    let (names, _) = name_book(online_names);
+    let apps = target.map(|t| library_card_apps(t, false)).transpose()?;
+    let card = match (target, apps.as_deref()) {
+        (Some(t), Some(apps)) => Some(gamelibrary::CardView {
+            label: card_label(t),
+            apps,
+        }),
+        _ => None,
+    };
+    gamelibrary::detail(&model, application_id, &names, card.as_ref()).ok_or_else(|| {
+        ApiError::new(
+            ErrorCode::NotFound,
+            format!("the library has no game {application_id}"),
+        )
+        .hint("scan the library, or check the id")
+    })
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct LibrarySelectRequest {
+    /// The games to add. `title_ids` empty means the sensible default (what the card lacks or has older); otherwise only
+    /// those parts (the game, its update, chosen extras).
+    pub items: Vec<gamelibrary::SelectItem>,
+    #[serde(default)]
+    pub online_names: bool,
+}
+
+/// Turns "add these games or parts" into the packages the installer takes (`install_plan`'s `packages`), with the storage a
+/// game already on the card uses, sizes, and a plain refusal per game that cannot be added. Read-only.
+pub fn library_select(
+    config: &library::LibraryConfig,
+    request: &LibrarySelectRequest,
+    target: Option<&Target>,
+) -> ApiResult<gamelibrary::Selection> {
+    if request.items.is_empty() {
+        return Err(ApiError::invalid("choose at least one game"));
+    }
+    let model = library_model(config)?;
+    let (names, _) = name_book(request.online_names);
+    let apps = target.map(|t| library_card_apps(t, false)).transpose()?;
+    let card = match (target, apps.as_deref()) {
+        (Some(t), Some(apps)) => Some(gamelibrary::CardView {
+            label: card_label(t),
+            apps,
+        }),
+        _ => None,
+    };
+    Ok(gamelibrary::select(
+        &model,
+        &names,
+        card.as_ref(),
+        &request.items,
+    ))
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -3617,6 +4026,7 @@ fn care_progress(progress: &dyn Progress, operation: &str, stage: &str, message:
         message: message.to_string(),
         done: None,
         total: None,
+        ..Default::default()
     });
 }
 
@@ -3783,6 +4193,7 @@ pub fn care_status(
             ),
             done: Some(index as u64),
             total: Some(selected.len() as u64),
+            ..Default::default()
         });
         let deep = if request.deep {
             care_deep_read(card, request.keys.as_deref())

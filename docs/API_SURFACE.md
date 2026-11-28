@@ -35,8 +35,12 @@ the command line and the MCP tool errors carry them as `still_safe` and `what_to
 only when an operation has a more specific sentence than the default for the `code` (the update errors do).
 
 **Progress.** Long commands emit the Tauri event `games://progress` with
-`{ operation, stage, message, done: number|null, total: number|null }` (`done`/`total` are set by the library
-scan). `cmd_games_cancel()` stops the running operation at its next stage; `cmd_games_operation()` returns the
+`{ operation, stage, message, done: number|null, total: number|null, found?: { "<key>": number }, discovered?: [{ id, label, kind?, result? }] }`
+(`done`/`total` are set by the library scan). `found` (running counts, absolute: the newest wins) and `discovered` (the things found since
+the previous event: a short friendly label, never a path) are optional extras that let a loading scene show what a read is finding while
+it runs; they are left out when a read has nothing to say. The library scan fills them (stages `library:walking`, `library:inspecting`,
+`library:done`; `found` = `{ games, updates, extras, damaged }`; `message` = a short name, never a path), `installed_titles` sends one
+`read` event with `{ games, updates, extras }` and the games by name, and `library_plan` ends with `{ updates, missing, upToDate }`. `cmd_games_cancel()` stops the running operation at its next stage; `cmd_games_operation()` returns the
 name of the running heavy operation or `null`. Only one heavy operation runs at a time (a second one rejects
 with `busy`).
 
@@ -101,10 +105,64 @@ at files that are gone, so `cmd_games_undo` / `cmd_games_delta_apply` refuse tha
 
 | Command | Arguments | Result |
 | --- | --- | --- |
-| `cmd_games_library_config` | none | `{ version, sources: [{ label, path, priority, enabled, include[], exclude[] }] }` (empty list when never configured) |
+| `cmd_games_library_config` | none | `{ version, sources: [{ label, path, priority, enabled, include[], exclude[], purpose }] }` (empty list when never configured; `purpose` is `games`, `firmware`, `apps` or `themes` and defaults to `games` for an older file; only `games` folders are scanned) |
 | `cmd_games_library_set_config` | `config` (same shape) | `null`; validated before it is saved |
-| `cmd_games_library_scan` | `keys` (path), `request: { rescan?: bool, limit?: number }` | `ScanReport`: `{ sources: [{ label, path, enabled, readable, files_found, skipped_folders, error }], packages, inspected, reused, failed, removed, cancelled, elapsed_ms }`. Progress events carry `done`/`total`. What a package holds is read from its content meta, never from its file name. (`keys` is the one place a path is passed: use `cmd_keys_status().path`.) |
+| `cmd_games_library_scan` | `keys` (path), `request: { rescan?: bool, limit?: number }` | `ScanReport`: `{ sources: [{ label, path, enabled, readable, files_found, skipped_folders, error }], packages, inspected, reused, failed, removed, names_read, cancelled, elapsed_ms }`. Progress events stream what the scan finds (below). Once per base or update package the game's own name, maker, version label and artwork are read from its Control content (`names_read`); unchanged packages keep what was read, so a rescan reads nothing again. What a package holds is read from its content meta, never from its file name. (`keys` is the one place a path is passed: use `cmd_keys_status().path`.) |
 | `cmd_games_library_plan` | `target, request: { only[], exclude[], pin{appId: version}, include_dlc, include_installs, no_updates, storage: "nand"\|"sd"\|"auto" }` | `{ plan_hash, firmware: "23.5.0"\|null, installed_applications, library_applications, plan: { actions[], queue[], blocked[], totals, space, warnings[] } }`. `space = { nand: B, sd: B }` (same `B = { needed_bytes, free_bytes, over_by_bytes, fits }` as the install plan): `needed_bytes` is everything the policy wants on that storage (the queue plus what was blocked for lack of space), so `over_by_bytes` is how far over the free space the whole wish list is; `free_bytes` is the card's real free space (also for `storage: "auto"`, which puts a game on the card when it fits there). An action is `{ kind: "install"\|"update"\|"add_dlc"\|"orphan_in_library"\|"installed_not_in_library"\|"outdated_but_no_source", application_id, title_id, from_version, to_version, reason, package: { path, source, size_bytes, compressed, display_hint }, storage: "nand"\|"sd", bytes, verdict: { installable, refusals[], warnings[], bytes_to_copy, needed_bytes, free_bytes, over_by_bytes, no_space }, selected }`. `no_space` marks an action refused for lack of space (it is in `blocked[]` with its size in `bytes`: the GUI can show it as "does not fit" and suggest what to deselect). `queue[]` steps `{ order, application_id, package, storage, title_ids[], bytes, installs_whole_package }` are what to install, in order. Compressed packages (NSZ, XCZ) are planned like plain ones (the installer streams them); the command line `library-plan` uses the same code, so it measures both storages' free space too. Needs a scanned library (`not_found` otherwise). |
+
+### Game library: `library_folders`, `library_list`, `library_game`, `library_select` (read-only)
+
+One row per GAME, not per file. The same JSON on every face: MCP tools of the same names, command line `switch-sd-mgr games library-folders`,
+`library-list`, `library-game`, `library-select`, Tauri commands below. They read the SAVED index (written by `library_scan`) and never scan,
+open a share or write anything; the card is read only when one is named (`card` for the tools, `target` for the commands; the inventory is
+kept for 30 seconds, `fresh_card` reads it again). The folder list and the games come from the engine so the screens do no counting of
+their own (the old "0 game files" on a folder came from a number kept only in memory until a scan finished in that session: the counts now
+come from the saved index, so they are right before any scan).
+
+| Command | Arguments | Result |
+| --- | --- | --- |
+| `cmd_games_library_folders` | none | `{ folders: [{ label, path, purpose, enabled, priority, state, reachable, last_scan, counts: { files, games, updates, extras, damaged } }], packages, last_scan }`. `state` is `ready`, `not_scanned`, `paused`, `unreachable` (the folder did not answer a directory read within 3 seconds) or `not_scanned_here` (a folder for another purpose); `reachable` is null when not asked; `last_scan` is unix seconds |
+| `cmd_games_library_list` | `target?: TargetSpec`, `request: { query?, filters?: [id], folder?, sort?: "name"\|"newest"\|"size", group?: "none"\|"letter"\|"folder"\|"status", offset?, limit?, online_names?, fresh_card? }` | `{ total, matched, offset, limit, rows: GameRow[], counts, groups: [{ key, count, start }], folders: [{ label, games }], packages, names_pending, card }` |
+| `cmd_games_library_game` | `target?`, `application_id`, `online_names?` | `{ game: GameRow, base, update, extras: PartRow[], extras_summary: { have, known, size_bytes, named }, files: [{ path, folder, file, size_bytes, kinds, damaged, problem, compressed }] }` |
+| `cmd_games_library_select` | `target?`, `request: { items: [{ application_id, title_ids?: [id] }], online_names? }` | `{ packages: [{ path, folder, application_id, title_ids, storage, size_bytes, whole_file }], games: [{ application_id, label, parts: [{ title_id, kind, version, size_bytes }] }], refused: [{ application_id, label, code }], size_bytes }`. `storage` is `sd` or `nand` for a game already on the card (its update and extras follow its base), else null; `code` is `damaged`, `no_game`, `unknown_game` or `nothing_to_add`. Give `packages[].path` to `cmd_games_install_plan` |
+
+`GameRow` (about 300 bytes; 2,000 games are about 600 KB, sent once per query):
+
+```json
+{ "id": "0100e63013e60000", "name": "ASTRONEER", "name_source": "control", "label": "ASTRONEER", "publisher": "System Era Softworks",
+  "icon": "/home/me/.cache/switch-sd-mgr/icons/0100e63013e60000-v0-ab12cd34.jpg",
+  "base": { "version": 0, "display": "1.0.0" }, "update": { "version": 1179648, "release": 18 }, "extras": { "have": 3, "known": 5 },
+  "size_bytes": 8123456789, "folders": ["Switch", "Switch_Moved"], "files": 5, "tags": ["missing_update", "duplicate"], "group": "A",
+  "card": { "on_card": true, "base_version": 0, "update_version": 1048576, "extras": 2, "new_to_card": false, "update_ready": true,
+            "extras_to_add": 1, "library_missing_update": false, "extras_only_on_card": 0, "cant_add": null,
+            "add_title_ids": ["0100e63013e60800", "0100e63013e61003"], "add_bytes": 312345678 } }
+```
+
+- **Names.** `name` is the game's own name from its Control content (`name_source: "control"`), else the optional online list already on this computer
+  (`"online"`, only with `online_names`), else null with `label` a plain stand-in `Game <title id>` (`"title_id"`). A file name is never a name; files are
+  shown only in the detail as "found in folder X as file Y" (`files[].folder`, `files[].file`; the full `path` is for a tooltip).
+- **Versions.** `base.display` / `update.display` is the version label the game shows when its Control content belongs to that part; `update.release` is
+  `version >> 16`. `extras.have` is what the library holds, `known` adds extras only the card holds.
+- **Tags** (most important first): `damaged`, `no_base` (an update or extras whose game is nowhere in the folders), `missing_update` (an extra says it needs
+  a newer game than the library holds, or the card has a newer update), `missing_extras` (the card has extras the library lacks), `duplicate` (the same
+  title and version in more than one package), then with a card `new_to_card`, `update_ready`, `extras_ready`, `on_card` or `not_on_card`, `cant_add`
+  (`card.cant_add` is `damaged` or `no_game`), and `complete` when nothing needs a look. Colour is never the only signal: each tag is a word.
+- **Filters** (`filters`, any of them; `counts` holds a number for each over the games matching the search and the folder, plus `all`): `complete`,
+  `missing_update`, `missing_extras`, `damaged`, `duplicate`, `no_base`, `on_card`, `not_on_card`, `new_to_card`, `update_ready`, `extras_ready`,
+  `ready` (new, update ready or extras to add), `cant_add`. An unknown id is `invalid_argument`.
+- **Grouping.** With `group` the rows come ordered by group and each row's `group` says which (`A`..`Z` and `#`, a folder label, or `needs_attention` /
+  `ready` / `complete`); `groups` lists them in order with the position of the first row, so a screen draws sticky headers without looking at rows.
+- **Parts** (`PartRow`): `title_id`, `kind` (`application`, `patch`, `add-on`), `number` (extras: the id's own index when every extra has one, else the
+  position), `short_id`, `version`, `release`, `size_bytes`, `name`, `name_source`, `label` (a name or `Extra 3 (…b003)`), `in_library`, `folder`, `file`,
+  `compressed`, `damaged`, with a card `on_card`, `card_version`, `addable`, and `selected_by_default`.
+- **Choosing.** With no `title_ids` the default parts are what the card lacks or has older: a new game with its newest update and every extra, or just the
+  update, or just the missing extras; with `title_ids` exactly those parts. A package is listed once even when several parts share it (`whole_file` says the
+  installer will take everything in it).
+
+The adapter side (`src/api/gamesApi.ts`): `libraryFolders`, `saveLibraryFolders` (through `cmd_games_library_set_config`, keeping each folder's include and
+exclude lists), `scanLibraryFolders` (streams the events above as plain sentences and counts), `libraryList`, `libraryGame`, `librarySelect` (remembers each
+result under `selectionKey(item)` so `checkSpace` and `planAdd` take the keys as `foundIds`; a game already on the card keeps its storage, so one plan may
+make one group per storage), `libraryIcon`. Removing a folder from the list also takes its games out of the saved index (the files are never touched).
 
 ### Add, update, remove, move
 
@@ -459,7 +517,7 @@ The deeper `deep` read is **unverified against a real card** (it reuses `firmwar
 
 ## MCP tools (same functions, JSON in and out)
 
-Read-only (always): `cards`, `care_cards`, `care_status`, `firmware_latest`, `helper_status`, `keys_status`, `setup_status`, `title_names`, `installed_titles` (`metadata: false` skips names
+Read-only (always): `cards`, `care_cards`, `care_status`, `firmware_latest`, `library_folders`, `library_list`, `library_game`, `library_select`, `helper_status`, `keys_status`, `setup_status`, `title_names`, `installed_titles` (`metadata: false` skips names
 and icons), `title_detail`, `install_plan`, `uninstall_plan`, `uninstall_bulk_plan`, `move_plan`,
 `move_repair_plan`, `library_config`, `library_scan`, `library_plan` (takes `pin`), `package_inspect`, `delta_info`,
 `delta_verify`, `sd_ls`, `card_health`, `fix_plan`, `clone_plan`, `firmware_status`, `firmware_plan`, `undo_files`, `queue_list`,
@@ -529,7 +587,8 @@ tree). `games <command>` is the tool name with dashes.
 | `care_cards`, `care_status`, `firmware_latest` | `cmd_care_cards`, `cmd_care_status`, `cmd_firmware_latest` | no (reads the card's files; with `refresh` the network; writes only the app's own online cache) |
 | `setup_keys_folder` | `cmd_setup_keys_folder` | an empty owner-only `keys` folder in the workspace |
 | `installed_titles`, `title_names`, `title_detail`, `package_inspect`, `sd_ls` | `cmd_games_installed`, `cmd_games_title_names`, `cmd_games_title_detail`, `cmd_games_package_inspect`, `cmd_games_sd_ls` | no (`title_names` with `refresh` reads one public file from the network) |
-| `library_config`, `library_scan`, `library_plan` | `cmd_games_library_config`, `cmd_games_library_scan`, `cmd_games_library_plan` | no (scan writes the index cache) |
+| `library_config`, `library_scan`, `library_plan` | `cmd_games_library_config`, `cmd_games_library_scan`, `cmd_games_library_plan` | no (scan writes the index cache and the icon cache) |
+| `library_folders`, `library_list`, `library_game`, `library_select` | `cmd_games_library_folders`, `cmd_games_library_list`, `cmd_games_library_game`, `cmd_games_library_select` | no (read the saved index; a named card is read, never written) |
 | `library_set_config` | `cmd_games_library_set_config` | the library settings file |
 | `install_plan` / `install_build` | `cmd_games_install_plan` / `cmd_games_install_build` | build: delta (and SD files) |
 | `uninstall_plan`, `uninstall_bulk_plan` / `uninstall_build`, `uninstall_bulk_build` / `uninstall_finish` | `cmd_games_uninstall_plan`, `cmd_games_uninstall_bulk_plan` / `cmd_games_uninstall_build`, `cmd_games_uninstall_bulk_build` / `cmd_games_uninstall_finish` | build: delta (+ exports); finish: card files |

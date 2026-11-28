@@ -755,6 +755,7 @@ pub fn apply_with(
             message: message.into(),
             done: None,
             total: None,
+            ..Default::default()
         });
     };
     if !request.install.can_update_itself {

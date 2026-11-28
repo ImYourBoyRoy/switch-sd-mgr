@@ -26,6 +26,7 @@ pub mod finishjournal;
 pub mod firmware;
 pub mod fwinstall;
 pub mod fwverdict;
+pub mod gamelibrary;
 pub mod guard;
 pub mod hosts;
 pub mod imagetools;

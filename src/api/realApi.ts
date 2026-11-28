@@ -47,6 +47,9 @@ import type { RustClonePlan } from "./cloneMap";
 import type { AddSelection, GamesApi, ProgressListener } from "./gamesApi";
 import { UiErrorException } from "./gamesApi";
 import { extraLine } from "./partLabel";
+import { selectionKey } from "./libraryKeys";
+import { mapDetail, mapFolders, mapList, mapScanEvent, mapScanSummary, mapSelection } from "./libraryMap";
+import type { RustDetail, RustFolder, RustList, RustProgress, RustSelection } from "./libraryMap";
 import {
   mapSpace,
   mapApp,
@@ -74,12 +77,20 @@ import type {
   RepairPlan,
   CardInfo,
   ClonePlan,
+  Discovery,
   FoundGame,
   Game,
   GameDetail,
   HealthReport,
   HelperStatus,
   JobProgress,
+  LibraryFolderEdit,
+  LibraryGameDetail,
+  LibraryList,
+  LibraryQuery,
+  LibraryScanSummary,
+  LibrarySelectItem,
+  LibrarySelection,
   LibrarySource,
   NamesStatus,
   Plan,
@@ -166,6 +177,15 @@ interface ProgressPayload {
   message: string;
   done?: number | null;
   total?: number | null;
+  /** Running counts (absolute) and the things found since the last event, for the loading scenes (see `JobProgress`). */
+  found?: Record<string, number> | null;
+  discovered?: Array<{ id: string; label: string; kind?: string | null; result?: string | null }> | null;
+}
+
+/** What the engine found while it worked, in the shapes the loading scenes take (nothing when the engine said nothing). */
+function foundOf(p: ProgressPayload): Pick<JobProgress, "found" | "discovered"> {
+  const discovered = (p.discovered ?? []).map((d): Discovery => ({ id: d.id, label: d.label, kind: d.kind ?? undefined, result: d.result === "current" || d.result === "update" || d.result === "missing" ? d.result : undefined }));
+  return { found: p.found ?? undefined, discovered: discovered.length > 0 ? discovered : undefined };
 }
 
 type Step = (index: number, total: number, message: string) => void;
@@ -176,7 +196,7 @@ type Step = (index: number, total: number, message: string) => void;
  */
 async function withProgress<T>(onProgress: ProgressListener | undefined, run: (step: Step) => Promise<T>): Promise<T> {
   let current = { done: 0, total: 0 };
-  const emit = (stage: string, message: string, done?: number, total?: number) => onProgress?.({ stage, message, done, total } satisfies JobProgress);
+  const emit = (stage: string, message: string, done?: number, total?: number, extra?: Pick<JobProgress, "found" | "discovered">) => onProgress?.({ stage, message, done, total, ...extra } satisfies JobProgress);
   const step: Step = (index, total, message) => {
     current = { done: index, total };
     emit(`step-${index}`, message, index, total);
@@ -184,8 +204,8 @@ async function withProgress<T>(onProgress: ProgressListener | undefined, run: (s
   if (!onProgress) return run(step);
   const stop = await listen<ProgressPayload>(PROGRESS_EVENT, (event) => {
     const p = event.payload;
-    if (p.done != null && p.total != null && current.total === 0) emit(p.stage, p.message, p.done, p.total);
-    else emit(p.stage, p.message, current.done, current.total || undefined);
+    if (p.done != null && p.total != null && current.total === 0) emit(p.stage, p.message, p.done, p.total, foundOf(p));
+    else emit(p.stage, p.message, current.done, current.total || undefined, foundOf(p));
   });
   try {
     return await run(step);
@@ -243,6 +263,8 @@ interface FoundEntry {
   state: FoundGame["state"];
   /** Where the engine would put it ("sd" or "nand"). */
   storage: "sd" | "nand";
+  /** A library game already on the card: its update and extras go where its base lives, whatever the person chose for new games. */
+  fixedStorage?: "sd" | "nand";
 }
 
 interface HelperRaw {
@@ -402,6 +424,18 @@ export function createRealApi(): GamesApi & { setKeysPath: (path: string) => voi
       /* unknown: the run checks again before it builds anything */
     }
     return { ...plan, refusals, needsHelper };
+  }
+
+  /** The chosen ids split by where they go: games already on the card keep their storage, the rest follow the person's choice. */
+  function storageGroups(selection: AddSelection): Array<{ toSd: boolean; ids: string[] }> {
+    const wanted = selection.storage === "card";
+    const buckets = new Map<boolean, string[]>();
+    for (const id of selection.foundIds) {
+      const fixed = found.get(id)?.fixedStorage;
+      const toSd = fixed ? fixed === "sd" : wanted;
+      buckets.set(toSd, [...(buckets.get(toSd) ?? []), id]);
+    }
+    return [...buckets].map(([toSd, ids]) => ({ toSd, ids }));
   }
 
   function addGameNames(selection: AddSelection) {
@@ -626,9 +660,18 @@ export function createRealApi(): GamesApi & { setKeysPath: (path: string) => voi
 
     async librarySources() {
       const config = await call<{ sources: Array<{ label: string; path: string; priority: number; enabled: boolean }> }>("cmd_games_library_config");
+      // What the saved index holds per folder: right before any scan has run in this session (a count kept only in memory was the "0 game files" bug).
+      const saved = new Map<string, { files: number; reachable: boolean | null }>();
+      try {
+        const view = await call<{ folders: RustFolder[] }>("cmd_games_library_folders");
+        for (const f of view.folders) saved.set(f.label, { files: f.counts?.files ?? 0, reachable: f.reachable ?? null });
+      } catch {
+        /* an older engine without the command: only this session's scan is known */
+      }
       return config.sources.map((s): LibrarySource => {
         const seen = lastScan.find((x) => x.label === s.label);
-        return { id: s.label, label: s.label, path: s.path, priority: s.priority, enabled: s.enabled, files: seen?.files_found ?? 0, reachable: seen?.readable ?? true };
+        const before = saved.get(s.label);
+        return { id: s.label, label: s.label, path: s.path, priority: s.priority, enabled: s.enabled, files: seen?.files_found ?? before?.files ?? 0, reachable: seen?.readable ?? before?.reachable ?? true };
       });
     },
 
@@ -639,6 +682,76 @@ export function createRealApi(): GamesApi & { setKeysPath: (path: string) => voi
       await call<void>("cmd_games_library_set_config", { config: next });
       return api.librarySources();
     },
+
+    async libraryFolders() {
+      return mapFolders(await call<{ folders: RustFolder[]; packages?: number; last_scan?: number | null }>("cmd_games_library_folders"));
+    },
+
+    async saveLibraryFolders(folders: LibraryFolderEdit[]) {
+      const config = await call<{ version?: number; sources: Array<Record<string, unknown>> }>("cmd_games_library_config");
+      const old = new Map(config.sources.map((s) => [String(s.label), s]));
+      const next = { ...config, sources: folders.map((f) => ({ include: [], exclude: [], ...old.get(f.label), label: f.label, path: f.path, priority: f.priority, enabled: f.enabled, purpose: f.purpose })) };
+      await call<void>("cmd_games_library_set_config", { config: next });
+      return api.libraryFolders();
+    },
+
+    async scanLibraryFolders(options, onProgress): Promise<LibraryScanSummary> {
+      const keys = await ensureKeys();
+      let stop: (() => void) | undefined;
+      if (onProgress) {
+        stop = await listen<RustProgress>(PROGRESS_EVENT, (event) => {
+          const mapped = mapScanEvent(event.payload);
+          if (mapped) onProgress(mapped);
+        });
+      }
+      try {
+        const report = await serial(() => call<{ sources?: typeof lastScan; packages?: number; inspected?: number; reused?: number; failed?: number; cancelled?: boolean; elapsed_ms?: number }>("cmd_games_library_scan", { keys, request: { rescan: options?.rescan === true } }));
+        lastScan = report.sources ?? lastScan;
+        return mapScanSummary(report);
+      } finally {
+        stop?.();
+      }
+    },
+
+    async libraryList(query: LibraryQuery): Promise<LibraryList> {
+      const request = { query: query.query, filters: query.filters, folder: query.folder ?? null, sort: query.sort, group: query.group, offset: 0, limit: 5000, online_names: await onlineNamesEnabled() };
+      try {
+        return mapList(await call<RustList>("cmd_games_library_list", { target: query.cardId ? targetOf(query.cardId) : null, request }));
+      } catch (raw) {
+        // A card that cannot be read right now must not hide the library: show it without the comparison.
+        if (!query.cardId) throw raw;
+        return mapList(await call<RustList>("cmd_games_library_list", { target: null, request }));
+      }
+    },
+
+    async libraryGame(applicationId, cardId): Promise<LibraryGameDetail> {
+      const args = { target: cardId ? targetOf(cardId) : null, applicationId, onlineNames: await onlineNamesEnabled() };
+      try {
+        return mapDetail(await call<RustDetail>("cmd_games_library_game", args));
+      } catch (raw) {
+        if (!cardId) throw raw;
+        return mapDetail(await call<RustDetail>("cmd_games_library_game", { ...args, target: null }));
+      }
+    },
+
+    async librarySelect(cardId, items: LibrarySelectItem[]): Promise<LibrarySelection> {
+      const raw = await call<RustSelection>("cmd_games_library_select", { target: cardId ? targetOf(cardId) : null, request: { items: items.map((i) => ({ application_id: i.applicationId, title_ids: i.titleIds ?? [] })), online_names: await onlineNamesEnabled() } });
+      for (const item of items) {
+        const key = selectionKey(item);
+        const game = raw.games.find((g) => g.application_id === item.applicationId);
+        const packages = raw.packages.filter((p) => p.application_id === item.applicationId);
+        if (!game || packages.length === 0) {
+          found.delete(key);
+          continue;
+        }
+        const kinds = new Set(game.parts.map((p) => p.kind));
+        const storage = packages.find((p) => p.storage)?.storage;
+        found.set(key, { packages: packages.map((p) => p.path), name: game.label, applicationId: item.applicationId, state: kinds.has("application") ? "new" : kinds.has("patch") ? "update" : "extra", storage: storage === "nand" ? "nand" : "sd", fixedStorage: storage === "nand" || storage === "sd" ? storage : undefined });
+      }
+      return mapSelection(raw);
+    },
+
+    libraryIcon: (iconPath: string) => iconOf(iconPath),
 
     async scanLibrary(cardId, onProgress): Promise<FoundGame[]> {
       const keys = await ensureKeys();
@@ -694,20 +807,61 @@ export function createRealApi(): GamesApi & { setKeysPath: (path: string) => voi
     },
 
     async checkSpace(cardId, selection: AddSelection): Promise<SpaceCheck> {
-      const { names, packages } = addGameNames(selection);
-      const storage = selection.storage;
-      if (packages.length === 0) return { storage, neededBytes: 0, freeBytes: null, overByBytes: 0, fits: true, suggestions: [] };
-      const view = await call<RustInstallPlanView>("cmd_games_install_plan", { target: targetOf(cardId), packages, options: { to_sd: storage === "card" } });
-      return mapSpace(view, { names, freeBytes: null, storage }) ?? { storage, neededBytes: view.bytes_to_copy, freeBytes: null, overByBytes: 0, fits: true, suggestions: [] };
+      const groups = storageGroups(selection);
+      const empty = (storage: StorageKind): SpaceCheck => ({ storage, neededBytes: 0, freeBytes: null, overByBytes: 0, fits: true, suggestions: [] });
+      if (groups.length <= 1) {
+        const toSd = groups[0]?.toSd ?? selection.storage === "card";
+        const storage: StorageKind = toSd ? "card" : "console";
+        const { names, packages } = addGameNames({ foundIds: groups[0]?.ids ?? [], storage });
+        if (packages.length === 0) return empty(storage);
+        const view = await call<RustInstallPlanView>("cmd_games_install_plan", { target: targetOf(cardId), packages, options: { to_sd: toSd } });
+        return mapSpace(view, { names, freeBytes: null, storage }) ?? { storage, neededBytes: view.bytes_to_copy, freeBytes: null, overByBytes: 0, fits: true, suggestions: [] };
+      }
+      // Games already on the card keep their storage: one check per storage, the one that does not fit (else the card's) is shown.
+      const checks: SpaceCheck[] = [];
+      for (const group of groups) {
+        const storage: StorageKind = group.toSd ? "card" : "console";
+        const { names, packages } = addGameNames({ foundIds: group.ids, storage });
+        if (packages.length === 0) continue;
+        const view = await call<RustInstallPlanView>("cmd_games_install_plan", { target: targetOf(cardId), packages, options: { to_sd: group.toSd } });
+        checks.push(mapSpace(view, { names, freeBytes: null, storage }) ?? { storage, neededBytes: view.bytes_to_copy, freeBytes: null, overByBytes: 0, fits: true, suggestions: [] });
+      }
+      return checks.find((c) => !c.fits) ?? checks.find((c) => c.storage === "card") ?? checks[0] ?? empty("card");
     },
 
     async planAdd(cardId, selection: AddSelection): Promise<Plan> {
-      const { names, packages } = addGameNames(selection);
-      const toSd = selection.storage === "card";
-      const view = await call<RustInstallPlanView>("cmd_games_install_plan", { target: targetOf(cardId), packages, options: { to_sd: toSd } });
+      const groups = storageGroups(selection);
+      if (groups.length <= 1) {
+        const toSd = groups[0]?.toSd ?? selection.storage === "card";
+        const storage: StorageKind = toSd ? "card" : "console";
+        const { names, packages } = addGameNames({ foundIds: groups[0]?.ids ?? [], storage });
+        const view = await call<RustInstallPlanView>("cmd_games_install_plan", { target: targetOf(cardId), packages, options: { to_sd: toSd } });
+        const card = await cardOf(cardId);
+        const plan = await finishPlan(mapInstallPlan("add", view, { names, freeBytes: card?.freeBytes ?? null, storage }));
+        registry.set(plan.id, { kind: "install", planKind: "add", groups: [{ hash: view.plan_hash, packages, toSd }], description: plan.items.map((i) => i.gameName).join(", "), bytes: plan.bytesAdded });
+        return plan;
+      }
+      // New games go where the person chose; a game already on the card keeps its storage. One plan, one group per storage.
       const card = await cardOf(cardId);
-      const plan = await finishPlan(mapInstallPlan("add", view, { names, freeBytes: card?.freeBytes ?? null, storage: selection.storage }));
-      registry.set(plan.id, { kind: "install", planKind: "add", groups: [{ hash: view.plan_hash, packages, toSd }], description: plan.items.map((i) => i.gameName).join(", "), bytes: plan.bytesAdded });
+      const regGroups: Array<{ hash: string; packages: string[]; toSd: boolean }> = [];
+      const views: RustInstallPlanView[] = [];
+      const names = new Map<string, { name: string; iconUrl?: string; id?: string }>();
+      const spaces: SpaceCheck[] = [];
+      for (const group of groups) {
+        const storage: StorageKind = group.toSd ? "card" : "console";
+        const picked = addGameNames({ foundIds: group.ids, storage });
+        if (picked.packages.length === 0) continue;
+        picked.names.forEach((v, k) => names.set(k, v));
+        const view = await call<RustInstallPlanView>("cmd_games_install_plan", { target: targetOf(cardId), packages: picked.packages, options: { to_sd: group.toSd } });
+        views.push(view);
+        regGroups.push({ hash: view.plan_hash, packages: picked.packages, toSd: group.toSd });
+        const space = mapSpace(view, { names, freeBytes: null, storage });
+        if (space) spaces.push(space);
+      }
+      const merged: RustInstallPlanView = { packages: views.flatMap((v) => v.packages), installable: views.every((v) => v.installable), bytes_to_copy: views.reduce((sum, v) => sum + v.bytes_to_copy, 0), plan_hash: regGroups.map((g) => g.hash).join("+") };
+      const plan = await finishPlan(mapInstallPlan("add", merged, { names, freeBytes: card?.freeBytes ?? null, storage: selection.storage }));
+      plan.space = spaces.find((x) => !x.fits) ?? spaces.find((x) => x.storage === "card") ?? spaces[0];
+      registry.set(plan.id, { kind: "install", planKind: "add", groups: regGroups, description: plan.items.map((i) => i.gameName).join(", "), bytes: plan.bytesAdded });
       return plan;
     },
 
@@ -985,7 +1139,7 @@ export function createRealApi(): GamesApi & { setKeysPath: (path: string) => voi
       let live = true;
       listen<ProgressPayload>(PROGRESS_EVENT, (event) => {
         const p = event.payload;
-        listener({ stage: p.stage, message: p.message, done: p.done ?? undefined, total: p.total ?? undefined });
+        listener({ stage: p.stage, message: p.message, done: p.done ?? undefined, total: p.total ?? undefined, ...foundOf(p) });
       }).then(
         (fn) => {
           if (live) stop = fn;

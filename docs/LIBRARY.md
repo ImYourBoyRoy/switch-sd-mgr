@@ -18,6 +18,16 @@ its content meta (cnmt) via `core/nspfile.rs`. The file name is kept as `display
 version tags in names. The application id of a patch or add-on is the meta's related id; only when a meta has
 none is it derived from the title id's layout (`application_id_from_meta: false`).
 
+## The game library and streaming (added 2026-11-28)
+
+`core/gamelibrary.rs` groups the index into one entry per GAME (see docs/API_SURFACE.md "Game library"). To name and picture each game the scan also reads
+the Control content of every base or update package once (`IndexedControl`, kept in a `controls` sidecar of the index keyed by package path and valid while the
+package keeps its size and modification time; `INDEX_VERSION` is unchanged, an older index gets its names on the next scan; add-on-only packages carry none).
+`scan_with(..., Some(&NameReading { icons }))` does it and `scan` (the old entry point) does not. While it runs, `ScanProgress` carries `found`
+(`games`, `updates`, `extras`, `damaged`), the `discovered` titles since the last event, and a short friendly `name`; the walk reports files seen. Each source has a
+`purpose` (`games` by default; `firmware`, `apps`, `themes` are never scanned). The first scan after this change reads the Control NCAs (about 102 on the owner's
+library), later ones none.
+
 ## Sources (`library.json`)
 
 The command line reads `<workspace>/configs/library.json` and writes `library-index.json` beside it. The GUI and the MCP server use the
@@ -27,7 +37,7 @@ user config folder (`switch-sd-mgr/library.json` under `XDG_CONFIG_HOME` or `~/.
 { "version": 1,
   "sources": [
     { "label": "games-share", "path": "/home/me/Shares/Games/Switch", "priority": 5,
-      "enabled": true, "include": ["*.nsp", "*.xci"], "exclude": ["*/Demos/*"] } ] }
+      "enabled": true, "include": ["*.nsp", "*.xci"], "exclude": ["*/Demos/*"], "purpose": "games" } ] }
 ```
 
 Labels are unique (case-insensitive); priority runs from -1000 to 1000 (higher wins when the same title and

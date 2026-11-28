@@ -1,5 +1,6 @@
 // ./src/views/games/GamesShell.tsx
 /** Wires the game-management screens into the app: nav model, card header, onboarding and the routed views. */
+import { useEffect, useState } from "react";
 import { RefreshCw, Usb } from "lucide-react";
 import { t } from "../../i18n";
 import type { StringKey } from "../../i18n";
@@ -9,13 +10,14 @@ import { AddGamesView } from "./AddGamesView";
 import { BackupsView } from "./BackupsView";
 import { CardHealthView } from "./CardHealthView";
 import { CloneView } from "./CloneView";
+import { GameLibraryView } from "./GameLibraryView";
 import { useGames } from "./GamesContext";
 import { MakeRoomView } from "./MakeRoomView";
 import { MyGamesView } from "./MyGamesView";
 import { QueueView } from "./QueueView";
 import { UpdateGamesView } from "./UpdateGamesView";
 
-export const GAME_TABS = ["mygames", "addgames", "updategames", "makeroom", "cardhealth", "backups", "clone", "queue"] as const;
+export const GAME_TABS = ["mygames", "library", "addgames", "updategames", "makeroom", "cardhealth", "backups", "clone", "queue"] as const;
 export type GameTab = (typeof GAME_TABS)[number];
 
 export function isGameTab(tab: ActiveTab): tab is GameTab {
@@ -30,6 +32,7 @@ export interface NavEntry {
 /** The friendly front door: what a person actually wants to do. */
 export const GAME_NAV: NavEntry[] = [
   { id: "mygames", label: "nav.games" },
+  { id: "library", label: "nav.library" },
   { id: "addgames", label: "nav.add" },
   { id: "updategames", label: "nav.update" },
   { id: "makeroom", label: "nav.room" },
@@ -66,6 +69,22 @@ function Onboarding({ onRefresh }: { onRefresh: () => void }) {
 
 export function GamesRoutes({ tab, setTab }: { tab: GameTab; setTab: (tab: ActiveTab) => void }) {
   const { cards, cardsLoaded, refreshCards, card } = useGames();
+  // Games chosen in the Game library travel to the Add games step; the choice is forgotten once that step is left.
+  const [preselected, setPreselected] = useState<string[]>([]);
+  useEffect(() => {
+    if (tab !== "addgames") setPreselected([]);
+  }, [tab]);
+  // The Game library needs no card: the folders and the games in them are the computer's, not the card's.
+  if (tab === "library") {
+    return (
+      <GameLibraryView
+        openAdd={(ids) => {
+          setPreselected(ids);
+          setTab("addgames");
+        }}
+      />
+    );
+  }
   if (cardsLoaded && cards.length === 0) return <Onboarding onRefresh={() => void refreshCards()} />;
   if (!card) return null;
   // Keyed by card so each screen starts fresh when the person picks another card.
@@ -73,7 +92,7 @@ export function GamesRoutes({ tab, setTab }: { tab: GameTab; setTab: (tab: Activ
   return (
     <>
       {tab === "mygames" ? <MyGamesView key={key} openAdd={() => setTab("addgames")} /> : null}
-      {tab === "addgames" ? <AddGamesView key={key} openGames={() => setTab("mygames")} /> : null}
+      {tab === "addgames" ? <AddGamesView key={`${key}:${preselected.join(",")}`} openGames={() => setTab("mygames")} openLibrary={() => setTab("library")} preselected={preselected} /> : null}
       {tab === "updategames" ? <UpdateGamesView key={key} /> : null}
       {tab === "makeroom" ? <MakeRoomView key={key} /> : null}
       {tab === "cardhealth" ? <CardHealthView key={key} /> : null}

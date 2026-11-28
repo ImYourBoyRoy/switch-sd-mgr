@@ -627,7 +627,7 @@ pub fn all_tools() -> Vec<Tool> {
         Tool {
             name: "library_scan",
             title: "Scan the package library",
-            description: "Scans the configured library sources (folders and share mount points) into the cached index: headers only, unchanged packages are reused. Every enabled source must lie inside an allowed folder. What a package holds is read from its content meta, never from its file name.",
+            description: "Scans the configured game folders (folders and share mount points whose purpose is `games`) into the cached index: headers only, unchanged packages are reused, and once per base or update package the game's own name, maker, version label and artwork are read from its Control content. Progress events carry running `found` counts (games, updates, extras, damaged) and the things `discovered` since the last event, so a screen can fill while the scan runs. Every enabled source must lie inside an allowed folder. What a package holds is read from its content meta, never from its file name.",
             schema: schema(
                 &[
                     (
@@ -641,6 +641,145 @@ pub fn all_tools() -> Vec<Tool> {
                     ("limit", n("Stop after this many packages.")),
                 ],
                 &[],
+                false,
+            ),
+            write: false,
+        },
+        Tool {
+            name: "library_folders",
+            title: "The library folders and what each holds",
+            description: "Read-only. Every library folder with its purpose (`games`, `firmware`, `apps` or `themes`), its state in words (`ready`, `not_scanned`, `paused`, `unreachable`, `not_scanned_here`), whether it answered just now (a folder that does not answer within three seconds counts as unreachable), when the index was last brought up to date and the counts the SAVED index holds for it (files, games, updates, extras, damaged), so the counts are right before any scan has run. Nothing is scanned or written.",
+            schema: schema(&[], &[], false),
+            write: false,
+        },
+        Tool {
+            name: "library_list",
+            title: "The game library, one row per game",
+            description: "Read-only. The scanned library as GAMES, not files: each light row has the game's name and maker (from its own Control content; a game nothing can name shows a stand-in built from its title id, never a file name), the artwork file, the base version, the update version, extras `have` of `known`, the total size, the folders it was found in and state tags (`complete`, `missing_update`, `missing_extras`, `damaged`, `duplicate`, `no_base`). Search, `filters` (any of them; each has a live count in `counts`), `folder`, `sort` (name, newest, size), `group` (none, letter, folder, status) and paging run here, so thousands of games stay fast. With a card (`card`) each row also says how the card compares: `new_to_card`, `update_ready`, `extras_to_add`, what \"Add\" would bring and how big it is, and whether the card has a newer update or extras the library lacks. Uses the saved index only: nothing is scanned, read from a share or written.",
+            schema: schema(
+                &[
+                    (
+                        "card",
+                        s(
+                            "`card:LABEL` of an attached card to compare the games with (for example card:SWITCHTEST). Leave it out for no comparison.",
+                        ),
+                    ),
+                    (
+                        "keys",
+                        s("prod.keys for reading the card (optional: found automatically)."),
+                    ),
+                    (
+                        "query",
+                        s(
+                            "Words to find in the name, maker, folder and ids (every word must match).",
+                        ),
+                    ),
+                    (
+                        "filters",
+                        json!({"type": "array", "items": {"type": "string"}, "description": "Any of: complete, missing_update, missing_extras, damaged, duplicate, no_base, on_card, not_on_card, new_to_card, update_ready, extras_ready, ready, cant_add. A game matching any chosen one is listed."}),
+                    ),
+                    (
+                        "folder",
+                        s("Only games with a file in this folder (its label)."),
+                    ),
+                    (
+                        "sort",
+                        e(
+                            &["name", "newest", "size"],
+                            "Order: name (default), newest or size.",
+                        ),
+                    ),
+                    (
+                        "group",
+                        e(
+                            &["none", "letter", "folder", "status"],
+                            "Rows come ordered by group and each says its group: none (default), letter, folder or status.",
+                        ),
+                    ),
+                    ("offset", n("Rows to skip.")),
+                    ("limit", n("Rows to send (default and most: 5000).")),
+                    (
+                        "online_names",
+                        b(
+                            "Name games the Control content could not name from the optional online list already on this computer (no network).",
+                        ),
+                    ),
+                    (
+                        "fresh_card",
+                        b(
+                            "Read the card again instead of using what was read in the last 30 seconds.",
+                        ),
+                    ),
+                ],
+                &[],
+                false,
+            ),
+            write: false,
+        },
+        Tool {
+            name: "library_game",
+            title: "One game of the library, part by part",
+            description: "Read-only. One game: its row, the game itself, its update and every extra as its own part (number, title id, version, size, name or plain stand-in, whether the library holds it, the folder and file it is in, and with a card whether the card holds it and whether adding would bring it) and every file that holds something of the game with its folder, size and any damage. Uses the saved index only.",
+            schema: schema(
+                &[
+                    (
+                        "card",
+                        s(
+                            "`card:LABEL` of an attached card to compare the games with (for example card:SWITCHTEST). Leave it out for no comparison.",
+                        ),
+                    ),
+                    (
+                        "keys",
+                        s("prod.keys for reading the card (optional: found automatically)."),
+                    ),
+                    (
+                        "application_id",
+                        s("The game's application id (16 hex digits)."),
+                    ),
+                    (
+                        "online_names",
+                        b(
+                            "Name extras from the optional online list already on this computer (no network).",
+                        ),
+                    ),
+                ],
+                &["application_id"],
+                false,
+            ),
+            write: false,
+        },
+        Tool {
+            name: "library_select",
+            title: "Choose games from the library to add",
+            description: "Read-only. Turns \"add these games\" into the packages to install: for each application id the parts to add (by default what a card lacks or has older: a new game with its newest update and extras, or just the update, or just the missing extras; with `title_ids` and one game, exactly those parts), the package file for each part (listed once even when several parts share a file), the storage a game already on the card uses, sizes, and a plain refusal per game that cannot be added (`damaged`, `no_game`, `unknown_game`, `nothing_to_add`). Install the packages with install_plan and install_build.",
+            schema: schema(
+                &[
+                    (
+                        "card",
+                        s(
+                            "`card:LABEL` of an attached card to compare the games with (for example card:SWITCHTEST). Leave it out for no comparison.",
+                        ),
+                    ),
+                    (
+                        "keys",
+                        s("prod.keys for reading the card (optional: found automatically)."),
+                    ),
+                    (
+                        "application_ids",
+                        json!({"type": "array", "items": {"type": "string"}, "minItems": 1, "description": "Application ids (16 hex digits) of the games to add."}),
+                    ),
+                    (
+                        "title_ids",
+                        json!({"type": "array", "items": {"type": "string"}, "description": "With one game: only these parts (its title id, its update's, chosen extras'). Leave out for the default parts."}),
+                    ),
+                    (
+                        "online_names",
+                        b(
+                            "Name games from the optional online list already on this computer (no network).",
+                        ),
+                    ),
+                ],
+                &["application_ids"],
                 false,
             ),
             write: false,
@@ -889,7 +1028,7 @@ pub fn all_tools() -> Vec<Tool> {
             schema: schema(
                 &[(
                     "config",
-                    json!({"type": "object", "description": "{ version, sources: [{ label, path, priority, enabled, include[], exclude[] }] } exactly as library_config returns it."}),
+                    json!({"type": "object", "description": "{ version, sources: [{ label, path, priority, enabled, include[], exclude[], purpose }] } exactly as library_config returns it (`purpose` is games, firmware, apps or themes; leave it out for games)."}),
                 )],
                 &["config"],
                 false,
@@ -1406,6 +1545,16 @@ impl McpServer {
             keys,
             sd_root,
         })
+    }
+
+    /// The card named by `card` (`card:LABEL`) when one was given: the library tools compare the games with it. No card, no comparison.
+    fn optional_card(&self, args: &Value) -> ApiResult<Option<api::Target>> {
+        let Some(card) = args["card"].as_str() else {
+            return Ok(None);
+        };
+        let mut named = args.clone();
+        named["image"] = json!(card);
+        Ok(Some(self.target(&named)?))
     }
 
     fn target(&self, args: &Value) -> ApiResult<api::Target> {
@@ -2188,6 +2337,114 @@ impl McpServer {
                     data: to_data(&report)?,
                 })
             }
+            "library_folders" => {
+                let config = api::library_config(None)?;
+                let view = api::library_folders(&config)?;
+                Ok(ToolOutput {
+                    text: format!(
+                        "{} folder(s), {} package(s) in the saved index",
+                        view.folders.len(),
+                        view.packages
+                    ),
+                    data: to_data(&view)?,
+                })
+            }
+            "library_list" => {
+                let config = api::library_config(None)?;
+                let strings = |key: &str| -> Vec<String> {
+                    args[key]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(Value::as_str)
+                        .map(str::to_string)
+                        .collect()
+                };
+                let request = api::LibraryListRequest {
+                    query: args["query"].as_str().unwrap_or("").to_string(),
+                    filters: strings("filters"),
+                    folder: args["folder"].as_str().map(str::to_string),
+                    sort: args["sort"].as_str().map(str::to_string),
+                    group: args["group"].as_str().map(str::to_string),
+                    offset: args["offset"].as_u64().unwrap_or(0) as usize,
+                    limit: args["limit"].as_u64().unwrap_or(0) as usize,
+                    online_names: args["online_names"].as_bool().unwrap_or(false),
+                    fresh_card: args["fresh_card"].as_bool().unwrap_or(false),
+                };
+                let target = self.optional_card(args)?;
+                let view = api::library_list(&config, &request, target.as_ref())?;
+                Ok(ToolOutput {
+                    text: format!(
+                        "{} of {} game(s) shown ({} in the library)",
+                        view.rows.len(),
+                        view.matched,
+                        view.total
+                    ),
+                    data: to_data(&view)?,
+                })
+            }
+            "library_game" => {
+                let config = api::library_config(None)?;
+                let target = self.optional_card(args)?;
+                let view = api::library_game(
+                    &config,
+                    args["application_id"].as_str().unwrap_or(""),
+                    args["online_names"].as_bool().unwrap_or(false),
+                    target.as_ref(),
+                )?;
+                Ok(ToolOutput {
+                    text: format!(
+                        "{}: {} extra(s), {} file(s)",
+                        view.game.label,
+                        view.extras.len(),
+                        view.files.len()
+                    ),
+                    data: to_data(&view)?,
+                })
+            }
+            "library_select" => {
+                let config = api::library_config(None)?;
+                let ids: Vec<String> = args["application_ids"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                    .map(str::to_string)
+                    .collect();
+                let title_ids: Vec<String> = args["title_ids"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                    .map(str::to_string)
+                    .collect();
+                if !title_ids.is_empty() && ids.len() != 1 {
+                    return Err(ApiError::invalid(
+                        "title_ids picks parts of ONE game: give exactly one application id with it",
+                    ));
+                }
+                let request = api::LibrarySelectRequest {
+                    items: ids
+                        .into_iter()
+                        .map(|application_id| super::gamelibrary::SelectItem {
+                            application_id,
+                            title_ids: title_ids.clone(),
+                        })
+                        .collect(),
+                    online_names: args["online_names"].as_bool().unwrap_or(false),
+                };
+                let target = self.optional_card(args)?;
+                let view = api::library_select(&config, &request, target.as_ref())?;
+                Ok(ToolOutput {
+                    text: format!(
+                        "{} game(s) to add in {} package(s), {} refused",
+                        view.games.len(),
+                        view.packages.len(),
+                        view.refused.len()
+                    ),
+                    data: to_data(&view)?,
+                })
+            }
             "library_plan" => {
                 let config_path = match args["config"].as_str() {
                     Some(p) => Some(self.check_path(p)?),
@@ -2599,6 +2856,10 @@ mod tests {
             "care_cards",
             "care_status",
             "firmware_latest",
+            "library_folders",
+            "library_list",
+            "library_game",
+            "library_select",
             "installed_titles",
             "title_names",
             "install_plan",
@@ -3141,6 +3402,10 @@ mod tests {
         ("library_config", "cmd_games_library_config"),
         ("library_set_config", "cmd_games_library_set_config"),
         ("library_scan", "cmd_games_library_scan"),
+        ("library_folders", "cmd_games_library_folders"),
+        ("library_list", "cmd_games_library_list"),
+        ("library_game", "cmd_games_library_game"),
+        ("library_select", "cmd_games_library_select"),
         ("library_plan", "cmd_games_library_plan"),
         ("install_plan", "cmd_games_install_plan"),
         ("install_build", "cmd_games_install_build"),

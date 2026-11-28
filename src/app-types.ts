@@ -6,6 +6,7 @@ export type ThemeMode = "dark" | "light";
 export type LogType = "info" | "warn" | "error" | "success";
 export type ActiveTab =
   | "mygames"
+  | "library"
   | "addgames"
   | "updategames"
   | "makeroom"

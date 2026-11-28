@@ -10,6 +10,7 @@
 Sidebar (top to bottom)                      What the person wants
   Card selector (one compact dropdown)       "Which card am I looking at?"  (space left, health in words, Look only)
   My Games              (default)            "What is on my card?"
+  Game library                               "What do my game folders hold?" (needs no card; reads, never writes)
   Add games                                  "Put games on my card"
   Update my games      (count)               "Make everything current"
   Make room                                  "I am running out of space"
@@ -114,14 +115,52 @@ Where the names come from, in this order: the optional online title list (Settin
 kept on this computer for three days, nothing about the card or the person is sent), then your library's file names (a package that holds exactly that one extra), then
 the stand-in. Opening My Games with the setting on reads the list in the background and re-reads the games when it brought names.
 
+### 3.2b Game library (the games your folders hold)
+Nav name **Game library**. It needs no card: the folders and the games in them belong to the computer. It never changes a card or a file.
+1. Header "Game library" - "Your game files, one row for each game." (with games: "520 games in your folders"). Right side: **Choose games** (secondary; needs a card
+   that can be changed) and the one primary **Look for games** ("Look again" once games are listed).
+2. **Your game folders**. With no folder at all the page holds one centred sentence and one button: "Where are your game files?" - "Tell us where your game files
+   are. We only read them." - **Add a folder**. Otherwise one row per folder: its name (the path only in a tooltip), what it holds from the saved index ("142 games,
+   59 updates, 186 extras, 1 damaged · looked through 2 hours ago", right even before any scan in this session), its state in words (Ready, Not looked through
+   yet, Paused, Can't reach this right now) and a menu: **Look through it again**, **Pause** / **Use it again**, **Remove from list** (a dialog says "Your files are
+   not deleted."). **Add a folder** has a "Used for" choice (Games, System software, Apps, Themes): one folder list serves every screen that needs a folder; folders
+   for another purpose are listed apart and not searched for games.
+3. **Looking**: the library loader (loader kit, 8.8) with the real counts ("Looked at 140 of 530 files. Found 118 games, 12 updates and 40 extras."), a short name
+   for what it is looking at ("Looking at Pokemon Quest", never a path) and a safe **Stop**. The list below FILLS while it runs (the saved index is flushed as the
+   scan goes), and each folder's counts follow. A scan that was stopped keeps what it found and carries on later.
+4. **The list**, one row per GAME, windowed (only what is on screen is drawn; 2,000 games stay inside a few dozen elements): cover, name with the maker under it,
+   **Game version**, **Update**, **Extras** (have of known), **Size** and state tags (**Damaged**, **Game file missing**, **Missing update**, **Missing extra content**,
+   **In several folders**, **On SWITCHTEST** / **Not on SWITCHTEST**, **Complete**); at most two tags. Group headers (a letter, a folder or a status) are real
+   headings with a sticky bar naming the group in force. Toolbar: search (name, maker, id), **Show** (filters with live counts), folder, **Sort by** (Name,
+   Newest first, Biggest first), **Group by** (No groups, Letter, Folder, Status; remembered). On a phone the versions move under the name and one tag is shown.
+5. **The drawer** (click a row): the cover, maker, versions and size; **What your folders are missing** (an update or extras whose game is not there, an update the
+   card has that the folders lack, extras only the card has); **On the card**; the **Parts of this game** (the game, its update, every extra on its own row with
+   number, name or stand-in, copyable id, size and "Will be added" / "Already on the card" / "Only on the card"); **Where the files are** ("Found in folder Switch as
+   Name.nsp", damaged files say so). **Add to card** opens the Add games step with this game chosen.
+6. Names come from each game's own data (read once per package at a scan: "N games are still waiting for their name and picture. 'Look for games' reads them.").
+   A game nothing can name shows "Game 0100...".
+
 ### 3.3 Add games (wizard)
-Steps: **Where from -> Choose -> Check -> Add -> Done**.
-1. *Where from*: "Where are your games?" - tick the places (folders or shared drives); each shows "412 game files" or
-   "Can't reach this place right now"; the first is tagged "Checked first". Buttons: **Add a folder**, primary **Look for games**.
-   While looking: "Looking for games..." with "You can keep using the app."
-2. *Choose*: every found item has a state tag (New to this card / Update / Extra content / Already here / Can't be added)
-   and a size. New items, updates and extra content are ticked for you. "Put new games on: The memory card / Console storage".
-   Summary line "5 chosen, 9.1 GB". Primary **Next** (disabled until something is chosen **or while it does not fit**).
+Steps: **Where from -> Choose -> Check -> Add -> Done**. The folders are NOT edited here: they are the Game library's (3.2b); this step shows them and looks
+through them, so the same list serves everything.
+1. *Where from*: "Where are your games?" and "Your game folders come from the Game library." One quiet row per game folder: its name, what it holds ("142 games,
+   59 updates, 186 extras") or its state in words ("Not looked through yet", "Can't reach this right now"). Buttons: **Change folders** (opens the Game library),
+   **Choose games** (when the library has been looked through already: goes straight on) and the primary **Look for games** ("Look again, then choose" after the
+   first time). While looking the same streaming loader as the library shows ("Found 118 games, 12 updates and 40 extras.", Stop is safe). With no folders:
+   "There are no game folders yet. Add one in the Game library, then come back." and **Open the Game library**. Opened from the library with games chosen
+   ("Add to card"), the wizard starts at *Choose* with those ticked.
+2. *Choose what to add*: a per-GAME list from the engine (`library_list` with the card), the same rows as the Game library. One row per game: a cover (the
+   package's own icon, a neutral tile when it has none), a clean name from the content meta and the maker, **Game version**, **Update** (what the library has,
+   and under it what the card has: "On the card: Release 1" or "Not on the card"), **Extras** (have of known, and "2 to add"), **To add** (the size of what
+   adding brings), and a state in plain words: **New to this card**, **Update ready**, **Extras to add**, or **Can't be added** with the reason ("Its files are
+   damaged.", "The game itself is not in your folders."). A file name is never shown as a name (a game nothing can name shows "Game 0100...", built from its
+   title id); files appear only in the detail as "Found in folder X as ...". The row's checkbox chooses the game with its sensible parts (what the card
+   lacks or has older); **Choose parts** opens the game's parts (the game, its update, every extra on its own row with its number, name or stand-in and id)
+   each with a tick, so the person can add only the update or only some extras. Filter chips with counts (Ready to add, New to this card, Update ready, Extras
+   to add, Can't be added, Everything), search, **Choose everything new**, **Clear choices**. Up to 30 ready games are ticked for the person when the step
+   opens; with more, nothing is ticked on its own and a sentence says so. "Put new games on: The memory card / Console storage" (a game already on the card
+   keeps the storage it lives on). A running total: "12 games, 38.2 GB; 20.1 GB free after" (or "...; 4.1 GB too big for the card"). Primary **Next** (disabled
+   until something is chosen **or while it does not fit**).
    **Space check, before anything is installed** (engine: `install_plan.space`, `deselect_to_fit`; `library_plan.space` and the per-action
    `no_space` verdict mark what cannot fit at all as "This does not fit on the card"): a bar for the chosen storage showing needed against
    free with the part that is over in red ("You need 4.2 GB more." and the legend Needed / Free / Over by, so colour is never the only signal),
@@ -457,7 +496,7 @@ the loader of that topic, a stage without a colon reaches every loader. The mock
 | Where | Scene | What it shows |
 | --- | --- | --- |
 | Card health, Make room, plan reads, Clone plan, Setup | **Card** | A stylised SD card with 48 segments that fill with a colour per category as things are found (apps, games, saved progress, emuMMC, everything else), a beam scanning down it, a counter ("21 of 28" or "47 found" or "812 files read"), a legend with every count and the newest finds as chips |
-| My Games, Add games (looking), Add games rows | **Library** | Cover tiles that arrive and settle into a grid as titles are found, and three counters (games, updates, extra content) |
+| My Games, Game library and Add games (looking), Add games rows | **Library** | Cover tiles that arrive and settle into a grid as titles are found, and three counters (games, updates, extra content); the engine now sends the real `found` counts and the games by name for the library scan, the card read of My Games and the update comparison |
 | Update my games, the older Updates and Catalog source check | **Updates** | A grid of package tiles, each a quiet dot until its answer arrives, then a tick (up to date), an arrow (update available) or a dash (not installed); counts under it. With only a count from the engine, tiles say "Checked" and claim no outcome |
 | Copying, applying, checking (every job: add, remove, move, repair, undo, queue) | **Stages** | A stepper (plan, prepare, apply, check, or the engine's own numbered steps and sentences, or the steps a flow names) joined by a line that flows while the current step runs, with the real bar beneath and the safe Stop button |
 | Downloads, archive jobs, a single wait | **Orbit** | Two dots orbiting a soft glow and the real bar |

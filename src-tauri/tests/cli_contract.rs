@@ -578,3 +578,94 @@ fn title_names_works_offline_names_from_the_cached_list_and_never_asks_the_netwo
     assert_eq!(out.status.code(), Some(2));
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// `games <args>` with the user's config and cache folders pointed at a throwaway folder (the library commands read
+/// `library.json` and the saved index from them), so the real library is never touched.
+fn library(dir: &std::path::Path, args: &[&str]) -> Output {
+    program()
+        .env("XDG_CACHE_HOME", dir.join("cache"))
+        .env("XDG_CONFIG_HOME", dir.join("config"))
+        .env("HOME", dir)
+        .arg("games")
+        .args(args)
+        .output()
+        .expect("the program starts")
+}
+
+#[test]
+fn the_library_commands_report_folders_and_an_empty_library_read_only_and_refuse_in_three_parts() {
+    let dir = scratch("library-faces");
+    let games = dir.join("games");
+    let firmware = dir.join("firmware");
+    std::fs::create_dir_all(&games).unwrap();
+    std::fs::create_dir_all(&firmware).unwrap();
+    std::fs::create_dir_all(dir.join("config/switch-sd-mgr")).unwrap();
+    let config = serde_json::json!({
+        "version": 1,
+        "sources": [
+            { "label": "Games", "path": games, "priority": 2, "enabled": true },
+            { "label": "Firmware", "path": firmware, "priority": 1, "enabled": true, "purpose": "firmware" },
+            { "label": "Gone", "path": dir.join("no-such-share"), "priority": 0, "enabled": true }
+        ]
+    });
+    std::fs::write(
+        dir.join("config/switch-sd-mgr/library.json"),
+        serde_json::to_vec_pretty(&config).unwrap(),
+    )
+    .unwrap();
+
+    let out = library(&dir, &["library-folders"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let json: serde_json::Value = serde_json::from_slice(&out.stdout).expect("JSON");
+    let folders = json["folders"].as_array().unwrap();
+    assert_eq!(folders.len(), 3);
+    let state = |label: &str| {
+        folders
+            .iter()
+            .find(|f| f["label"] == label)
+            .map(|f| f["state"].as_str().unwrap_or("").to_string())
+            .unwrap()
+    };
+    assert_eq!(state("Games"), "not_scanned");
+    assert_eq!(state("Firmware"), "not_scanned_here");
+    assert_eq!(state("Gone"), "unreachable");
+    assert_eq!(folders[0]["counts"]["files"], 0);
+    assert_eq!(json["packages"], 0);
+
+    // An empty library lists nothing, with the counts and groups in place.
+    let out = library(&dir, &["library-list", "--group", "letter"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let json: serde_json::Value = serde_json::from_slice(&out.stdout).expect("JSON");
+    assert_eq!(json["total"], 0);
+    assert_eq!(json["matched"], 0);
+    assert!(json["rows"].as_array().unwrap().is_empty());
+    assert_eq!(json["counts"]["all"], 0);
+
+    // A filter that does not exist, and a game the library does not hold, are refused in three parts.
+    let out = library(&dir, &["library-list", "--filters", "moon"]);
+    assert_eq!(out.status.code(), Some(2), "{}", text(&out.stderr));
+    for part in ["What happened:", "What is still safe:", "What to do:"] {
+        assert!(text(&out.stderr).contains(part), "{}", text(&out.stderr));
+    }
+    let out = library(
+        &dir,
+        &["library-game", "--application-id", "0100000000001000"],
+    );
+    assert_eq!(out.status.code(), Some(1));
+    assert!(text(&out.stderr).contains("What happened:"));
+    let out = library(
+        &dir,
+        &["library-select", "--application-ids", "0100000000001000"],
+    );
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let json: serde_json::Value = serde_json::from_slice(&out.stdout).expect("JSON");
+    assert_eq!(json["refused"][0]["code"], "unknown_game");
+    assert!(json["packages"].as_array().unwrap().is_empty());
+    // Looking never writes a file of its own: the index and caches are not created by a read.
+    assert!(
+        !files_below(&dir.join("cache"))
+            .iter()
+            .any(|f| f.ends_with("library-index.json"))
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}

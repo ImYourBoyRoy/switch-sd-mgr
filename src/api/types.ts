@@ -119,6 +119,209 @@ export interface LibrarySource {
   reachable: boolean;
 }
 
+// ---- The game library (one row per game; see docs/API_SURFACE.md "Game library") --------------------------------------
+
+/** What a library folder is for: only `games` folders are scanned for packages. */
+export type FolderPurpose = "games" | "firmware" | "apps" | "themes";
+/** In words on screen: ready, never looked in, paused, can't be reached, or a folder for another screen. */
+export type FolderState = "ready" | "not_scanned" | "paused" | "unreachable" | "not_scanned_here";
+
+export interface LibraryFolderCounts {
+  files: number;
+  games: number;
+  updates: number;
+  extras: number;
+  damaged: number;
+}
+
+export interface LibraryFolder {
+  /** The folder's label: unique, and what rows say as "found in folder X". */
+  id: string;
+  label: string;
+  path: string;
+  purpose: FolderPurpose;
+  /** False = paused (kept in the list, not scanned, its games not listed). */
+  enabled: boolean;
+  priority: number;
+  state: FolderState;
+  /** Whether the folder answered just now; null when it was not asked. */
+  reachable: boolean | null;
+  /** Unix seconds the index was last brought up to date; null when nothing is indexed for the folder. */
+  lastScan: number | null;
+  counts: LibraryFolderCounts;
+}
+
+export interface LibraryFolders {
+  folders: LibraryFolder[];
+  packages: number;
+  lastScan: number | null;
+}
+
+/** What the person can change about a folder (the engine keeps the rest). */
+export interface LibraryFolderEdit {
+  label: string;
+  path: string;
+  purpose: FolderPurpose;
+  enabled: boolean;
+  priority: number;
+}
+
+export type LibraryTag = "damaged" | "no_base" | "missing_update" | "missing_extras" | "duplicate" | "new_to_card" | "update_ready" | "extras_ready" | "on_card" | "not_on_card" | "cant_add" | "complete";
+export type LibraryFilterId = "complete" | "missing_update" | "missing_extras" | "damaged" | "duplicate" | "no_base" | "on_card" | "not_on_card" | "new_to_card" | "update_ready" | "extras_ready" | "ready" | "cant_add";
+export type LibrarySort = "name" | "newest" | "size";
+export type LibraryGroup = "none" | "letter" | "folder" | "status";
+
+export interface LibraryVersion {
+  version: number;
+  /** An update's release number (`version >> 16`). */
+  release?: number;
+  /** The label the game shows ("1.0.4") when its own data belongs to this part. */
+  display?: string;
+}
+
+/** How a card compares with one game (only when the list was asked with a card). */
+export interface LibraryCardState {
+  onCard: boolean;
+  baseVersion?: number;
+  updateVersion?: number;
+  extras: number;
+  newToCard: boolean;
+  updateReady: boolean;
+  extrasToAdd: number;
+  /** The card has a newer update than the library holds. */
+  libraryMissingUpdate: boolean;
+  /** Extras on the card the library does not hold. */
+  extrasOnlyOnCard: number;
+  /** Why the library cannot add it: its files are damaged, or it has no game, only parts of one. */
+  cantAdd?: "damaged" | "no_game";
+  /** The parts "Add" brings by default (title ids) and how big that is. */
+  addTitleIds: string[];
+  addBytes: number;
+}
+
+/** One game of the library: a light row. */
+export interface LibraryGame {
+  /** The application id (16 hex digits). */
+  id: string;
+  /** Null when nothing could name the game (then `label` is a stand-in built from its id). */
+  name?: string;
+  nameSource: "control" | "online" | "title_id";
+  label: string;
+  publisher: string;
+  /** The artwork file in the engine's icon cache; the view turns it into a picture with `libraryIcon`. */
+  iconPath?: string;
+  /** The picture itself, when the adapter already has it (the mock). */
+  iconUrl?: string;
+  base?: LibraryVersion;
+  update?: LibraryVersion;
+  extras: { have: number; known: number };
+  sizeBytes: number;
+  folders: string[];
+  files: number;
+  tags: LibraryTag[];
+  /** The group the row sits in for the grouping asked for (a letter, a folder, a status). */
+  group: string;
+  card?: LibraryCardState;
+}
+
+export interface LibraryQuery {
+  query: string;
+  filters: LibraryFilterId[];
+  folder?: string;
+  sort: LibrarySort;
+  group: LibraryGroup;
+  /** Compare the games with this card. */
+  cardId?: string;
+}
+
+export type LibraryCounts = Record<LibraryFilterId | "all", number>;
+
+export interface LibraryList {
+  total: number;
+  matched: number;
+  rows: LibraryGame[];
+  /** Counts per filter over the games matching the search and the folder. */
+  counts: LibraryCounts;
+  groups: Array<{ key: string; count: number; start: number }>;
+  folders: Array<{ label: string; games: number }>;
+  packages: number;
+  /** Packages waiting for their game name and artwork to be read (the next scan reads them). */
+  namesPending: number;
+  /** The card the rows were compared with. */
+  card?: string;
+}
+
+export interface LibraryPart {
+  titleId: string;
+  kind: PartKind;
+  /** Extras: the number shown ("Extra 3"). */
+  number?: number;
+  shortId: string;
+  version: number;
+  release?: number;
+  sizeBytes: number;
+  name?: string;
+  nameSource?: NameSource;
+  /** The name or a plain stand-in. */
+  label: string;
+  inLibrary: boolean;
+  folder?: string;
+  /** Only the file name; the folder is `folder`. */
+  file?: string;
+  compressed: boolean;
+  damaged: boolean;
+  onCard?: boolean;
+  cardVersion?: number;
+  /** Adding would bring it (the card lacks it or has an older one). */
+  addable: boolean;
+  selectedByDefault: boolean;
+}
+
+export interface LibraryFile {
+  path: string;
+  folder: string;
+  file: string;
+  sizeBytes: number;
+  kinds: PartKind[];
+  damaged: boolean;
+  problem?: string;
+  compressed: boolean;
+}
+
+export interface LibraryGameDetail {
+  game: LibraryGame;
+  base?: LibraryPart;
+  update?: LibraryPart;
+  extras: LibraryPart[];
+  extrasSummary: { have: number; known: number; sizeBytes: number; named: number };
+  files: LibraryFile[];
+}
+
+/** A game to add: with no `titleIds` the sensible default (what the card lacks or has older); otherwise exactly those parts. */
+export interface LibrarySelectItem {
+  applicationId: string;
+  titleIds?: string[];
+}
+
+export interface LibrarySelection {
+  /** Games that can be added with their parts and sizes. */
+  games: Array<{ applicationId: string; label: string; parts: Array<{ titleId: string; kind: PartKind; version: number; sizeBytes: number }> }>;
+  /** Games that cannot, with the plain reason code. */
+  refused: Array<{ applicationId: string; label: string; code: "unknown_game" | "damaged" | "no_game" | "nothing_to_add" }>;
+  sizeBytes: number;
+  packageCount: number;
+}
+
+/** What a library scan reports when it ends. */
+export interface LibraryScanSummary {
+  packages: number;
+  inspected: number;
+  reused: number;
+  failed: number;
+  cancelled: boolean;
+  elapsedMs: number;
+}
+
 export type FoundState = "new" | "update" | "extra" | "have" | "problem";
 
 export interface FoundGame {

@@ -378,6 +378,85 @@ pub async fn cmd_games_library_plan(
     .await
 }
 
+/// The library's folders with what the saved index holds for each: `{ folders: [{ label, path, purpose, enabled, priority,
+/// state, reachable, last_scan, counts: { files, games, updates, extras, damaged } }], packages, last_scan }`. A folder that does
+/// not answer within three seconds counts as unreachable. Nothing is scanned.
+#[tauri::command]
+pub async fn cmd_games_library_folders() -> ApiResult<api::LibraryFoldersView> {
+    blocking(|| {
+        let config = api::library_config(None)?;
+        api::library_folders(&config)
+    })
+    .await
+}
+
+/// The library as light rows, one per GAME: `{ total, matched, offset, limit, rows: [{ id, name, name_source, label, publisher,
+/// icon, base, update, extras: { have, known }, size_bytes, folders, files, tags, group, card? }], counts, groups, folders,
+/// packages, names_pending, card }`. Search, filters, sort, grouping and paging run in the engine. `target` (optional) compares
+/// the games with that card.
+#[tauri::command]
+pub async fn cmd_games_library_list(
+    state: tauri::State<'_, crate::AppState>,
+    target: Option<TargetSpec>,
+    request: api::LibraryListRequest,
+) -> ApiResult<crate::core::gamelibrary::ListView> {
+    let ws = workspace_of(&state);
+    blocking(move || {
+        let target = target
+            .map(|spec| api::resolve_target(&keyed(&ws, spec), api::MAIN_CARD_LABEL))
+            .transpose()?;
+        let config = api::library_config(None)?;
+        api::library_list(&config, &request, target.as_ref())
+    })
+    .await
+}
+
+/// One game, part by part: `{ game (the row), base, update, extras: [{ title_id, kind, number, short_id, version, release,
+/// size_bytes, name, name_source, label, in_library, folder, file, compressed, damaged, on_card, card_version, addable,
+/// selected_by_default }], extras_summary, files: [{ path, folder, file, size_bytes, kinds, damaged, problem, compressed }] }`.
+#[tauri::command]
+pub async fn cmd_games_library_game(
+    state: tauri::State<'_, crate::AppState>,
+    target: Option<TargetSpec>,
+    application_id: String,
+    online_names: Option<bool>,
+) -> ApiResult<crate::core::gamelibrary::GameDetail> {
+    let ws = workspace_of(&state);
+    blocking(move || {
+        let target = target
+            .map(|spec| api::resolve_target(&keyed(&ws, spec), api::MAIN_CARD_LABEL))
+            .transpose()?;
+        let config = api::library_config(None)?;
+        api::library_game(
+            &config,
+            &application_id,
+            online_names.unwrap_or(false),
+            target.as_ref(),
+        )
+    })
+    .await
+}
+
+/// Turns "add these games or parts" into the packages to install: `{ packages: [{ path, folder, application_id, title_ids,
+/// storage, size_bytes, whole_file }], games: [{ application_id, label, parts }], refused: [{ application_id, label, code }],
+/// size_bytes }`. Give the packages to `cmd_games_install_plan`.
+#[tauri::command]
+pub async fn cmd_games_library_select(
+    state: tauri::State<'_, crate::AppState>,
+    target: Option<TargetSpec>,
+    request: api::LibrarySelectRequest,
+) -> ApiResult<crate::core::gamelibrary::Selection> {
+    let ws = workspace_of(&state);
+    blocking(move || {
+        let target = target
+            .map(|spec| api::resolve_target(&keyed(&ws, spec), api::MAIN_CARD_LABEL))
+            .transpose()?;
+        let config = api::library_config(None)?;
+        api::library_select(&config, &request, target.as_ref())
+    })
+    .await
+}
+
 /// A game's icon as a `data:image/jpeg;base64,...` URL; `path` is `meta[appId].icon_path` from
 /// `cmd_games_installed`. Only files in the icon cache are served.
 #[tauri::command]

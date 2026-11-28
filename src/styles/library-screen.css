@@ -1,0 +1,496 @@
+/* ./src/styles/library-screen.css */
+/* The Game library screen and the Add games list: folders, the windowed one-row-per-game list, group headers, the add picker. */
+
+/* ---- The page: it scrolls as a whole; the list has its own height so the folders and the loader never squeeze it ---- */
+.library-view {
+  height: auto;
+  gap: var(--space-4);
+}
+
+.library-view > * {
+  flex-shrink: 0;
+}
+
+.lib-toolbar .kit-search {
+  flex: 1 1 16rem;
+  min-width: 12rem;
+}
+
+/* The empty state of a library with no folder: one sentence and one button, centred in the page. */
+.library-empty {
+  display: grid;
+  place-items: center;
+  min-height: 55vh;
+  text-align: center;
+}
+
+.library-empty .empty-kit {
+  align-items: center;
+}
+
+.library-nothing {
+  display: grid;
+  place-items: center;
+  text-align: center;
+}
+
+.library-nothing .empty-kit {
+  align-items: center;
+}
+
+/* ---- Folders: rows with a hairline, never boxes in boxes ---- */
+.library-folders {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.library-folders-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.library-folders-head h2 {
+  margin: 0;
+  font-size: var(--text-section);
+}
+
+.library-folders-add {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.folder-list {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-top: 1px solid var(--border);
+}
+
+.folder-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  align-items: center;
+  column-gap: var(--space-3);
+  min-height: var(--row-h);
+  border-bottom: 1px solid var(--border);
+}
+
+.folder-icon {
+  color: var(--muted);
+}
+
+.folder-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.folder-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.folder-meta {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+  font-size: var(--text-caption);
+}
+
+.folder-meta:empty {
+  display: none;
+}
+
+.folder-row[data-state="paused"] .folder-name,
+.folder-row[data-state="not_scanned_here"] .folder-name {
+  color: var(--muted);
+}
+
+.folder-others {
+  margin: var(--space-3) 0 0;
+  font-size: var(--text-body);
+}
+
+.folder-menu {
+  position: relative;
+}
+
+.folder-menu-panel {
+  position: absolute;
+  top: 100%;
+  right: 0;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--space-1);
+  min-width: 14rem;
+  max-width: 18rem;
+  padding: var(--space-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  box-shadow: var(--elev);
+}
+
+.folder-menu-panel .btn-ghost {
+  justify-content: flex-start;
+  text-align: left;
+}
+
+/* ---- The list: sticky column labels, a sticky group bar, rows of one fixed height ---- */
+.lib-scroll {
+  position: relative;
+  flex: none;
+  height: clamp(18rem, 68vh, 50rem);
+  overflow-x: hidden;
+  overflow-y: auto;
+  border-top: 1px solid var(--border);
+  container: lib / inline-size;
+}
+
+.lib-head,
+.lib-row {
+  display: grid;
+  align-items: center;
+  column-gap: var(--space-4);
+  padding: 0 var(--space-3);
+  grid-template-columns: var(--art-md) minmax(10rem, 1fr) 6.5rem 6.5rem 4.5rem 5.5rem minmax(8.5rem, 12rem);
+}
+
+.lib-head[data-selectable="true"],
+.lib-row[data-selectable="true"] {
+  grid-template-columns: 1.5rem var(--art-md) minmax(10rem, 1fr) 6.5rem 6.5rem 4.5rem 5.5rem minmax(8.5rem, 12rem);
+}
+
+.lib-head[data-mode="add"],
+.lib-row[data-mode="add"] {
+  grid-template-columns: 1.5rem var(--art-md) minmax(9rem, 1fr) 6.5rem 6.5rem 5rem 5rem minmax(8rem, 11rem) 2.25rem;
+  column-gap: var(--space-3);
+}
+
+.lib-head {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  height: 2rem;
+  background: var(--bg);
+  border-bottom: 1px solid var(--border);
+  color: var(--muted);
+  font-size: var(--text-caption);
+  font-weight: var(--weight-medium);
+}
+
+.lib-space {
+  position: relative;
+}
+
+.lib-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.lib-row {
+  position: relative;
+  border-bottom: 1px solid var(--border);
+}
+
+.lib-row:hover {
+  background: var(--sunken);
+}
+
+.lib-row[data-selected="true"] {
+  background: var(--tint);
+}
+
+.lib-row .lib-check,
+.lib-row .lib-parts {
+  position: relative;
+  z-index: 1;
+}
+
+.lib-main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  text-align: left;
+}
+
+/* The whole row is the target of the one "open" button. */
+.lib-main::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+
+.lib-main:focus-visible {
+  box-shadow: none;
+}
+
+.lib-main:focus-visible::after {
+  box-shadow: inset 0 0 0 2px var(--accent);
+  border-radius: var(--radius);
+}
+
+.lib-name,
+.lib-sub,
+.lib-summary,
+.lib-value,
+.lib-note {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lib-name {
+  font-weight: var(--weight-medium);
+}
+
+.lib-sub,
+.lib-summary,
+.lib-note {
+  color: var(--muted);
+  font-size: var(--text-caption);
+}
+
+.lib-summary {
+  display: none;
+}
+
+.lib-cell {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.lib-value {
+  font-variant-numeric: tabular-nums;
+}
+
+.lib-col-size {
+  align-items: flex-end;
+  text-align: right;
+}
+
+.lib-col-tags {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-1);
+}
+
+.lib-row[data-damaged="true"] .lib-name {
+  color: var(--danger);
+}
+
+/* A group header sits in the list like a row of its own; the sticky bar repeats the one in force. */
+.lib-group,
+.lib-sticky-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: 0 var(--space-3);
+  background: var(--bg);
+  border-bottom: 1px solid var(--border);
+}
+
+.lib-group h3,
+.lib-sticky-name {
+  margin: 0;
+  font-size: var(--text-body);
+  font-weight: var(--weight-strong);
+}
+
+.lib-group-count {
+  color: var(--muted);
+  font-size: var(--text-caption);
+}
+
+.lib-sticky {
+  position: sticky;
+  top: 2rem;
+  z-index: 2;
+  height: 0;
+}
+
+.lib-sticky-bar {
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: 0;
+  height: 2.25rem;
+}
+
+.lib-tags {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+
+/* ---- Narrower than the screen: fewer columns, the same information on the name's own lines. Measured on the list, not the window. ---- */
+@container lib (max-width: 860px) {
+  .lib-head,
+  .lib-row {
+    grid-template-columns: var(--art-md) minmax(8rem, 1fr) 5rem minmax(8rem, 10rem);
+  }
+
+  .lib-head[data-selectable="true"],
+  .lib-row[data-selectable="true"] {
+    grid-template-columns: 1.5rem var(--art-md) minmax(8rem, 1fr) 5rem minmax(8rem, 10rem);
+  }
+
+  .lib-head[data-mode="add"],
+  .lib-row[data-mode="add"] {
+    grid-template-columns: 1.5rem var(--art-md) minmax(8rem, 1fr) 5rem minmax(8rem, 10rem) 2.5rem;
+  }
+
+  .lib-col-base,
+  .lib-col-update,
+  .lib-col-extras {
+    display: none;
+  }
+
+  .lib-summary {
+    display: block;
+  }
+}
+
+@container lib (max-width: 560px) {
+  .lib-head,
+  .lib-row {
+    grid-template-columns: var(--art-md) minmax(0, 1fr) minmax(5.5rem, 7rem);
+    column-gap: var(--space-3);
+  }
+
+  .lib-head[data-selectable="true"],
+  .lib-row[data-selectable="true"] {
+    grid-template-columns: 1.5rem var(--art-md) minmax(0, 1fr) minmax(5.5rem, 7rem);
+  }
+
+  .lib-head[data-mode="add"],
+  .lib-row[data-mode="add"] {
+    grid-template-columns: 1.5rem var(--art-md) minmax(0, 1fr) minmax(5.5rem, 7rem) 2.25rem;
+  }
+
+  .lib-col-size,
+  .lib-sub {
+    display: none;
+  }
+
+  /* One tag is enough on a phone: the most important one. */
+  .lib-col-tags > :nth-child(n + 2) {
+    display: none;
+  }
+}
+
+/* ---- The detail drawer ---- */
+.lib-part {
+  align-items: center;
+}
+
+.lib-files {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.lib-files li {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.lib-file-name {
+  overflow-wrap: anywhere;
+}
+
+.lib-file-meta {
+  color: var(--muted);
+  font-size: var(--text-caption);
+}
+
+.lib-file-bad {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  color: var(--danger);
+  font-size: var(--text-caption);
+}
+
+/* ---- The Add games step ---- */
+.add-picker {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.add-picker .lib-scroll {
+  flex: none;
+  height: min(32rem, 60vh);
+}
+
+.add-total {
+  font-weight: var(--weight-medium);
+}
+
+/* The Add games step is wider than the reading column so the version columns fit. */
+.add-view .flow-column {
+  max-width: 62rem;
+}
+
+.lib-toolbar .sort-select {
+  min-width: 9rem;
+}
+
+/* A part line with a tick in front (choosing parts) has three columns, like an extra's row. */
+.part-line.lib-part[data-choosing="true"] {
+  grid-template-columns: auto minmax(0, 1fr) auto;
+}
+
+.lib-row .lib-parts {
+  display: grid;
+  place-items: center;
+  width: 2.25rem;
+  min-width: 0;
+  padding: 0;
+}
+
+/* On a phone the state badge drops under the folder's name so the name is never cut to a few letters. */
+@media (max-width: 560px) {
+  .folder-row {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    row-gap: var(--space-1);
+    padding: var(--space-2) 0;
+  }
+
+  .folder-row > .kit-badge {
+    grid-column: 2;
+    grid-row: 2;
+    justify-self: start;
+  }
+
+  .folder-row > .folder-menu {
+    grid-column: 3;
+    grid-row: 1 / span 2;
+  }
+
+  .library-folders-add {
+    width: 100%;
+  }
+}

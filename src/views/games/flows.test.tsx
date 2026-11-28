@@ -528,7 +528,8 @@ describe("Add games wizard", () => {
     );
     fireEvent.click(await screen.findByRole("button", { name: t("add.where.look") }));
     expect(await screen.findByText(t("add.pick.title"))).toBeTruthy();
-    expect(screen.getByText(/chosen/)).toBeTruthy();
+    // The games that are new to the card are ticked for the person (a handful), with a running total: games, size, space left after.
+    expect(await screen.findByText(/games?, .* free after/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: t("common.next") }));
     expect(await screen.findByText(/to your card and uses/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: t("add.check.confirm") }));
@@ -546,9 +547,11 @@ describe("Add games wizard", () => {
     );
     fireEvent.click(await screen.findByRole("button", { name: t("add.where.look") }));
     await screen.findByText(t("add.pick.title"));
+    await screen.findByText(/games?, .* free after/);
     fireEvent.click(screen.getByRole("button", { name: t("add.pick.clear") }));
     expect((screen.getByRole("button", { name: t("common.next") }) as HTMLButtonElement).disabled).toBe(true);
     fireEvent.click(screen.getByRole("button", { name: t("add.pick.selectAll") }));
+    await waitFor(() => expect((screen.getByRole("button", { name: t("common.next") }) as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(screen.getByRole("button", { name: t("common.next") }));
     await screen.findByText(/to your card and uses/);
     fireEvent.click(screen.getByRole("button", { name: t("add.check.confirm") }));

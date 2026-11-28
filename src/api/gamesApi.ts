@@ -18,6 +18,14 @@ import type {
   GameDetail,
   HelperStatus,
   JobProgress,
+  LibraryFolderEdit,
+  LibraryFolders,
+  LibraryGameDetail,
+  LibraryList,
+  LibraryQuery,
+  LibraryScanSummary,
+  LibrarySelectItem,
+  LibrarySelection,
   LibrarySource,
   NamesStatus,
   Plan,
@@ -58,7 +66,7 @@ export function toUiError(value: unknown): UiError {
 export type ProgressListener = (progress: JobProgress) => void;
 
 export interface AddSelection {
-  /** Ids of found games the user ticked. */
+  /** Ids of found games the user ticked, or selection keys of library games (`selectionKey`, remembered by `librarySelect`). */
   foundIds: string[];
   storage: StorageKind;
 }
@@ -84,6 +92,27 @@ export interface GamesApi {
   saveLibrarySources(sources: LibrarySource[]): Promise<LibrarySource[]>;
   /** Looks through the sources and returns what could be added or updated for this card. */
   scanLibrary(cardId: string, onProgress?: ProgressListener): Promise<FoundGame[]>;
+
+  /** The library's folders with state in words and the counts the saved index holds (right before any scan has run in this session). */
+  libraryFolders(): Promise<LibraryFolders>;
+  /** Replaces the folder list (adding, pausing, removing; the person's files are never touched). Returns the folders as they now stand. */
+  saveLibraryFolders(folders: LibraryFolderEdit[]): Promise<LibraryFolders>;
+  /**
+   * Looks through the games folders and fills the saved index. Streams `onProgress` events with running `found` counts (games, updates,
+   * extras, damaged) and the things `discovered` along the way. `cancel()` stops it safely; a stopped scan resumes.
+   */
+  scanLibraryFolders(options?: { rescan?: boolean }, onProgress?: ProgressListener): Promise<LibraryScanSummary>;
+  /** One light row per game, searched, filtered, sorted and grouped by the engine; with `cardId` each row says how that card compares. */
+  libraryList(query: LibraryQuery): Promise<LibraryList>;
+  /** One game part by part (the game, its update, every extra) and every file with its folder. */
+  libraryGame(applicationId: string, cardId?: string): Promise<LibraryGameDetail>;
+  /**
+   * Resolves "add these games or parts" into what will be installed (sizes, refusals) and remembers it under `selectionKey(item)` so
+   * `checkSpace` and `planAdd` take those keys as `foundIds`. With a card the default parts are what the card lacks or has older.
+   */
+  librarySelect(cardId: string | undefined, items: LibrarySelectItem[]): Promise<LibrarySelection>;
+  /** The picture for a game's artwork file (from the engine's icon cache), or undefined when there is none. */
+  libraryIcon(iconPath: string): Promise<string | undefined>;
 
   planAdd(cardId: string, selection: AddSelection): Promise<Plan>;
   /** The space check for a selection, before anything is planned in full (needs no confirmation). */
@@ -157,7 +186,9 @@ export function shouldUseMock(): boolean {
 
 export function createDefaultApi(): GamesApi {
   // In the browser preview the mock paces its scans so the loading scenes can be seen (tests build their own, unpaced mock).
-  return shouldUseMock() ? createMockApi({ paced: true }) : createRealApi();
+  const search = typeof window === "undefined" ? "" : (window.location?.search ?? "");
+  // `?mock=1&library=empty` starts the preview with no game folders at all (the centred "Add a folder" state).
+  return shouldUseMock() ? createMockApi({ paced: true, libraryEmpty: /[?&]library=empty\b/.test(search) }) : createRealApi();
 }
 
 export function GamesApiProvider({ api, children }: { api?: GamesApi; children: ReactNode }) {

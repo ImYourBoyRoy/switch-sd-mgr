@@ -11,6 +11,8 @@ import { MockCloneRefusal, mockClonePlan } from "./cloneMock";
 import { mapCloneError } from "./errors";
 import { cardBeats, libraryBeats, play, updateBeats } from "./mockLoading";
 import type { Narration } from "./mockLoading";
+import { buildMockCard, buildMockLibrary, detailMock, mockFolders, queryMock, selectMock } from "./mockLibrary";
+import { isLibraryKey, selectionKey } from "./libraryKeys";
 import { artwork, buildArchivedGames, buildCards, buildGames, buildGameWith99Extras, buildGameWithExtras, buildPartlyArchivedGame, buildHealth, buildSources, MOCK_NOW } from "./mockData";
 import type {
   AppUpdateInfo,
@@ -24,6 +26,10 @@ import type {
   GameDetail,
   GamePart,
   HealthReport,
+  LibraryFolderEdit,
+  LibraryFolders,
+  LibraryScanSummary,
+  LibrarySelectItem,
   LibrarySource,
   Plan,
   PlanItem,
@@ -55,6 +61,12 @@ export interface MockOptions {
   appUpdate?: Partial<AppUpdateInfo>;
   /** Plays scans slowly, with progress and discoveries (about 1.5 to 2 seconds), so the loading scenes can be seen in the browser preview. */
   paced?: boolean;
+  /** Games in the made-up library (default 520 when paced, as in the browser preview, otherwise 24 so tests stay quick). */
+  libraryGames?: number;
+  /** Whether the game folders have already been looked through (default: not when paced, so the preview shows the first scan filling the list). */
+  libraryScanned?: boolean;
+  /** Start with no game folders at all (the centred "Add a folder" state). */
+  libraryEmpty?: boolean;
 }
 
 const LIBRARY_ONLY: Array<[string, string, number]> = [
@@ -79,6 +91,13 @@ export function createMockApi(options: MockOptions = {}): GamesApi {
     ["card-rcm", []],
   ]);
   let sources = buildSources();
+  // The made-up game library: a scan reveals its games batch by batch, the same way the real engine fills its index.
+  const lib = buildMockLibrary(options.libraryGames ?? (options.paced ? 520 : 24));
+  const cardHeld = buildMockCard(lib);
+  let libRevealed = options.libraryScanned ?? !options.paced ? lib.length : 0;
+  let libScanned = libRevealed > 0;
+  let libFolders: LibraryFolderEdit[] = options.libraryEmpty ? [] : mockFolders(lib, true, null).map((f) => ({ label: f.label, path: f.path, purpose: f.purpose, enabled: f.enabled, priority: f.priority }));
+  const libSelections = new Map<string, { name: string; iconUrl?: string; sizeBytes: number; what: string; hasBase: boolean }>();
   const plans = new Map<string, { plan: Plan; apply: () => void; revert?: () => void }>();
   const reverts = new Map<string, () => void>();
   const exportDirs = new Map<string, string[]>();
@@ -184,6 +203,90 @@ export function createMockApi(options: MockOptions = {}): GamesApi {
       sources = next.map((s) => ({ ...s }));
       return sources.map((s) => ({ ...s }));
     },
+    async libraryFolders(): Promise<LibraryFolders> {
+      await sleep(delay / 4);
+      const shown = libRevealed > 0 || libScanned;
+      const lastScan = Math.floor(Date.now() / 1000) - 7200;
+      const all = mockFolders(lib.slice(0, libRevealed), shown, lastScan);
+      const folders = libFolders.map((edit) => {
+        const known = all.find((f) => f.label === edit.label);
+        // A folder added in this session has nothing indexed until the next scan, and it can be reached.
+        return known ? { ...known, path: edit.path, purpose: edit.purpose, enabled: edit.enabled, priority: edit.priority, state: edit.purpose !== "games" ? ("not_scanned_here" as const) : !edit.enabled ? ("paused" as const) : known.state } : { id: edit.label, label: edit.label, path: edit.path, purpose: edit.purpose, enabled: edit.enabled, priority: edit.priority, state: edit.purpose !== "games" ? ("not_scanned_here" as const) : !edit.enabled ? ("paused" as const) : ("not_scanned" as const), reachable: edit.enabled && edit.purpose === "games" ? true : null, lastScan: null, counts: { files: 0, games: 0, updates: 0, extras: 0, damaged: 0 } };
+      });
+      return { folders, packages: lib.slice(0, libRevealed).reduce((sum, g) => sum + (g.base ? 1 : 0) + (g.update ? 1 : 0) + g.extras.length, 0), lastScan: libRevealed > 0 ? lastScan : null };
+    },
+    async saveLibraryFolders(next: LibraryFolderEdit[]): Promise<LibraryFolders> {
+      libFolders = next.map((f) => ({ ...f }));
+      return api.libraryFolders();
+    },
+    async scanLibraryFolders(scanOptions, onProgress): Promise<LibraryScanSummary> {
+      cancelled = false;
+      const total = lib.length;
+      const files = (g: (typeof lib)[number]) => (g.base ? 1 : 0) + (g.update ? 1 : 0) + g.extras.length;
+      const allFiles = lib.reduce((sum, g) => sum + files(g), 0);
+      // A fresh library (or "look again") fills from the start; a rescan of a full one just confirms it.
+      const fresh = scanOptions?.rescan === true || libRevealed === 0;
+      if (fresh && options.paced) libRevealed = 0;
+      const batch = options.paced ? Math.max(1, Math.ceil(total / 70)) : total;
+      let seenFiles = lib.slice(0, libRevealed).reduce((sum, g) => sum + files(g), 0);
+      const emit = (from: number, to: number, last: string | undefined) => {
+        const slice = lib.slice(from, to);
+        const found = lib.slice(0, to).reduce((acc, g) => ({ games: acc.games + (g.base ? 1 : 0), updates: acc.updates + (g.update ? 1 : 0), extras: acc.extras + g.extras.length, damaged: acc.damaged + (g.damaged ? 1 : 0) }), { games: 0, updates: 0, extras: 0, damaged: 0 });
+        const discovered = slice.slice(-4).flatMap((g, i) => [{ id: `${g.id}-b${i}`, label: g.name, kind: "game" }, ...(g.update ? [{ id: `${g.id}-u`, label: g.name, kind: "update" }] : [])]);
+        narrate(onProgress).emit({ stage: to >= total ? "library:done" : "library:inspecting", message: to >= total ? t("library.scan.finished") : t("library.scan.looking", { name: last ?? "" }), done: seenFiles, total: allFiles, found, discovered });
+      };
+      let from = libRevealed;
+      if (!options.paced) {
+        libRevealed = total;
+        seenFiles = allFiles;
+        emit(0, total, lib[total - 1]?.name);
+      } else {
+        while (from < total) {
+          if (cancelled) break;
+          const to = Math.min(total, from + batch);
+          seenFiles += lib.slice(from, to).reduce((sum, g) => sum + files(g), 0);
+          libRevealed = to;
+          emit(from, to, lib[to - 1]?.name);
+          from = to;
+          await sleep(110);
+        }
+      }
+      libScanned = true;
+      return { packages: allFiles, inspected: libRevealed, reused: 0, failed: 0, cancelled: libRevealed < total, elapsedMs: 0 };
+    },
+    async libraryList(query) {
+      await sleep(delay / 4);
+      const held = query.cardId ? (query.cardId === "card-test" ? cardHeld : new Map()) : null;
+      const label = query.cardId ? card(query.cardId).label : undefined;
+      const active = new Set(libFolders.filter((f) => f.enabled && f.purpose === "games").map((f) => f.label));
+      return queryMock(lib, libRevealed, query, held, label, active);
+    },
+    async libraryGame(applicationId, cardId) {
+      await sleep(delay / 4);
+      const game = lib.find((g) => g.id === applicationId);
+      if (!game) throw new UiErrorException({ kind: "not_found", detail: applicationId });
+      return detailMock(game, cardId === "card-test" ? cardHeld.get(game.id) : undefined, cardId !== undefined);
+    },
+    async librarySelect(cardId, items: LibrarySelectItem[]) {
+      await sleep(delay / 4);
+      const held = cardId ? (cardId === "card-test" ? cardHeld : new Map()) : null;
+      const picked = selectMock(lib, held, items);
+      for (const item of items) {
+        const key = selectionKey(item);
+        const g = picked.games.find((x) => x.applicationId === item.applicationId);
+        const game = lib.find((x) => x.id === item.applicationId);
+        if (!g || !game) {
+          libSelections.delete(key);
+          continue;
+        }
+        const what = g.parts.map((p) => (p.kind === "base" ? t("found.brings.game") : p.kind === "update" ? t("found.brings.update") : t("found.brings.extra"))).filter((w, i, all) => all.indexOf(w) === i).join(", ");
+        libSelections.set(key, { name: game.name, iconUrl: game.iconUrl, sizeBytes: g.parts.reduce((sum, p) => sum + p.sizeBytes, 0), what, hasBase: g.parts.some((p) => p.kind === "base") });
+      }
+      return picked;
+    },
+    async libraryIcon() {
+      return undefined;
+    },
     async scanLibrary(cardId, onProgress?: ProgressListener): Promise<FoundGame[]> {
       const installed = new Set(gamesOf(cardId).map((g) => g.name));
       const found: FoundGame[] = [];
@@ -204,22 +307,34 @@ export function createMockApi(options: MockOptions = {}): GamesApi {
     async checkSpace(cardId, selection: AddSelection) {
       await sleep(delay / 4);
       const library = await api.scanLibrary(cardId);
-      return spaceFor(cardId, selection.storage, library.filter((f) => selection.foundIds.includes(f.id) && f.state !== "problem" && f.state !== "have").map((f) => ({ id: f.id, name: f.name, sizeBytes: f.sizeBytes })));
+      const legacy = library.filter((f) => selection.foundIds.includes(f.id) && f.state !== "problem" && f.state !== "have").map((f) => ({ id: f.id, name: f.name, sizeBytes: f.sizeBytes }));
+      const chosen = selection.foundIds.filter(isLibraryKey).flatMap((id) => {
+        const entry = libSelections.get(id);
+        return entry ? [{ id, name: entry.name, sizeBytes: entry.sizeBytes }] : [];
+      });
+      return spaceFor(cardId, selection.storage, [...legacy, ...chosen]);
     },
     async planAdd(cardId, selection: AddSelection) {
       await sleep(delay / 2);
       protect(cardId);
       const library = await api.scanLibrary(cardId);
       const chosen = library.filter((f) => selection.foundIds.includes(f.id));
-      const items: PlanItem[] = chosen.map((f) => ({ gameName: f.name, iconUrl: f.iconUrl, what: f.brings.join(", "), sizeBytes: f.sizeBytes }));
-      const added = chosen.reduce((s, f) => s + f.sizeBytes, 0);
-      const space = spaceFor(cardId, selection.storage, chosen.filter((f) => f.state !== "problem").map((f) => ({ id: f.id, name: f.name, sizeBytes: f.sizeBytes })));
+      const fromLibrary = selection.foundIds.filter(isLibraryKey).flatMap((id) => {
+        const entry = libSelections.get(id);
+        return entry ? [{ id, ...entry }] : [];
+      });
+      const items: PlanItem[] = [...chosen.map((f) => ({ gameName: f.name, iconUrl: f.iconUrl, what: f.brings.join(", "), sizeBytes: f.sizeBytes })), ...fromLibrary.map((l) => ({ gameName: l.name, iconUrl: l.iconUrl, what: l.what, sizeBytes: l.sizeBytes }))];
+      const added = items.reduce((s, i) => s + i.sizeBytes, 0);
+      const space = spaceFor(cardId, selection.storage, [...chosen.filter((f) => f.state !== "problem").map((f) => ({ id: f.id, name: f.name, sizeBytes: f.sizeBytes })), ...fromLibrary.map((l) => ({ id: l.id, name: l.name, sizeBytes: l.sizeBytes }))]);
       const plan = makePlan(cardId, "add", items, added, 0, () => {
         const list = gamesOf(cardId);
         chosen.forEach((f) => {
           if (f.state === "new") {
             list.unshift({ id: nextId("g"), name: f.name, publisher: f.publisher, displayVersion: "1.0.0", iconUrl: f.iconUrl, sizeBytes: f.sizeBytes, storage: selection.storage, parts: [], extraMissing: 0, problems: [] });
           }
+        });
+        fromLibrary.forEach((l) => {
+          if (l.hasBase) list.unshift({ id: nextId("g"), name: l.name, publisher: "", displayVersion: "1.0.0", iconUrl: l.iconUrl, sizeBytes: l.sizeBytes, storage: selection.storage, parts: [], extraMissing: 0, problems: [] });
         });
       });
       plan.space = space;

@@ -1297,6 +1297,7 @@ impl Walker<'_> {
                     message: format!("reading the card: {} files so far", self.scan.files),
                     done: Some(self.scan.files),
                     total: None,
+                    ..Default::default()
                 });
             }
         }
@@ -1476,6 +1477,7 @@ fn report(progress: &dyn Progress, stage: &str, message: &str) -> ApiResult<()> 
         message: message.into(),
         done: None,
         total: None,
+        ..Default::default()
     });
     Ok(())
 }

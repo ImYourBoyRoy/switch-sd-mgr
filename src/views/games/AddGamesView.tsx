@@ -1,65 +1,104 @@
 // ./src/views/games/AddGamesView.tsx
-/** Add games wizard: where from, choose, check, add, done. Plain words, one primary button per step. */
+/**
+ * Add games wizard: where from, choose, check, add, done. Plain words, one primary button per step. The folders come from the Game library
+ * (this step only shows them and looks through them); the choosing step is a per-GAME list (see AddPicker), one row per game with its parts.
+ */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { FolderPlus, Search } from "lucide-react";
+import { Search } from "lucide-react";
 import { t } from "../../i18n";
-import type { StringKey } from "../../i18n";
 import { formatBytes } from "../../api/format";
-import { chooseFolder } from "../../api/folderPicker";
 import { toUiError, useGamesApi } from "../../api/gamesApi";
-import type { FoundGame, JobProgress as JobProgressValue, LibrarySource, Plan, SpaceCheck, StorageKind, UiError } from "../../api/types";
+import { LIBRARY_KEY_PREFIX, selectionKey } from "../../api/libraryKeys";
+import type { LibrarySelection, Plan, SpaceCheck, StorageKind, UiError } from "../../api/types";
 import { PageHeader } from "../../components/ui";
-import { Badge, EmptyState, ErrorPanel, GameArt, JobProgress, LiveLoader, PlanReview, SkeletonRows, SpaceCheckBar, Stepper, UndoBar, useSnapshotOf, useToast } from "../../components/kit";
+import { Badge, EmptyState, ErrorPanel, JobProgress, LiveLoader, PlanReview, SkeletonRows, SpaceCheckBar, Stepper, UndoBar, useSnapshotOf, useToast } from "../../components/kit";
 import { useGames, useJob } from "./GamesContext";
+import { AddPicker } from "./AddPicker";
+import { folderCounts, folderState } from "./LibraryFolders";
+import { chosenItems } from "./libraryModel";
+import type { Choices } from "./libraryModel";
+import { useLibraryFolders, useLibraryScan } from "./useLibrary";
 
 type Step = "where" | "pick" | "check" | "add" | "done";
 
-const STATE_TONE = { new: "good", update: "info", extra: "info", have: "neutral", problem: "danger" } as const;
+/** The game a selection key (`lib:<game>` or `lib:<game>:<parts>`) belongs to. */
+const gameOfKey = (key: string): string | null => (key.startsWith(LIBRARY_KEY_PREFIX) ? (key.slice(LIBRARY_KEY_PREFIX.length).split(":")[0] ?? null) : null);
 
-export function AddGamesView({ openGames }: { openGames: () => void }) {
+/** The running total in words: "12 games, 38.2 GB; 20.1 GB free after" (or how much is too big when it does not fit). */
+function totalLine(count: number, bytes: number, space: SpaceCheck | null): string {
+  const size = formatBytes(bytes);
+  if (space && space.freeBytes !== null && !space.fits) return t("add.pick.total.over", { count, size, over: formatBytes(space.overByBytes) });
+  if (space && space.freeBytes !== null) return t("add.pick.total", { count, size, free: formatBytes(Math.max(0, space.freeBytes - space.neededBytes)) });
+  return t("add.pick.total.nofree", { count, size });
+}
+
+/** Takes the games of the given selection keys out of the choices. */
+function dropKeys(current: Choices, keys: string[]): Choices {
+  const gone = new Set(keys.map((key) => gameOfKey(key) ?? key));
+  return new Map([...current].filter(([id]) => !gone.has(id)));
+}
+
+export interface AddGamesProps {
+  openGames: () => void;
+  /** Opens the Game library (where the folders are changed). */
+  openLibrary?: () => void;
+  /** Games chosen in the Game library: the step opens on "Choose" with these ticked. */
+  preselected?: string[];
+}
+
+export function AddGamesView({ openGames, openLibrary, preselected }: AddGamesProps) {
   const api = useGamesApi();
   const { card } = useGames();
   const toast = useToast();
   const job = useJob();
-  const [step, setStep] = useState<Step>("where");
-  const [sources, setSources] = useState<LibrarySource[] | null>(null);
-  const [found, setFound] = useState<FoundGame[] | null>(null);
-  const [scanning, setScanning] = useState(false);
-  const [scanProgress, setScanProgress] = useState<JobProgressValue | null>(null);
-  const scanSnapshot = useSnapshotOf(scanProgress);
-  const [chosen, setChosen] = useState<ReadonlySet<string>>(new Set());
+  const folders = useLibraryFolders();
+  const [step, setStep] = useState<Step>(preselected && preselected.length > 0 ? "pick" : "where");
+  const [version, setVersion] = useState(0);
+  const scan = useLibraryScan(() => {
+    void folders.reload();
+    setVersion((n) => n + 1);
+  });
+  const scanSnapshot = useSnapshotOf(scan.progress);
+  const [choices, setChoices] = useState<Choices>(new Map());
   const [storage, setStorage] = useState<StorageKind>("card");
   const [plan, setPlan] = useState<Plan | null>(null);
   const [error, setError] = useState<UiError | null>(null);
   const [undoId, setUndoId] = useState<string | null>(null);
   const [space, setSpace] = useState<SpaceCheck | null>(null);
+  const [selection, setSelection] = useState<LibrarySelection | null>(null);
   const spaceRun = useRef(0);
 
-  // The space check runs before anything is installed: every change of the choice asks the engine again.
-  const chosenKey = [...chosen].sort().join("|");
+  // What is chosen is resolved by the engine (the packages, sizes and any refusal), then the space check runs before anything is installed:
+  // every change of the choice asks again.
+  const items = useMemo(() => chosenItems(choices), [choices]);
+  const keys = useMemo(() => items.map(selectionKey), [items]);
+  const itemsKey = keys.slice().sort().join("|");
   useEffect(() => {
-    if (step !== "pick" || !card || chosen.size === 0) {
+    if (step !== "pick" || !card || items.length === 0) {
       setSpace(null);
+      setSelection(null);
       return;
     }
     const run = (spaceRun.current += 1);
     const timer = window.setTimeout(() => {
-      api.checkSpace(card.id, { foundIds: [...chosen], storage }).then(
-        (check) => {
+      api
+        .librarySelect(card.id, items)
+        .then(async (picked) => {
+          if (run !== spaceRun.current) return;
+          setSelection(picked);
+          const check = await api.checkSpace(card.id, { foundIds: keys, storage });
           if (run === spaceRun.current) setSpace(check);
-        },
-        () => {
-          if (run === spaceRun.current) setSpace(null);
-        },
-      );
+        })
+        .catch(() => {
+          if (run === spaceRun.current) {
+            setSelection(null);
+            setSpace(null);
+          }
+        });
     }, 250);
     return () => window.clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [api, card, step, storage, chosenKey]);
-
-  useEffect(() => {
-    api.librarySources().then(setSources, (raw) => setError(toUiError(raw)));
-  }, [api]);
+  }, [api, card, step, storage, itemsKey]);
 
   const steps = useMemo(
     () => [
@@ -72,44 +111,18 @@ export function AddGamesView({ openGames }: { openGames: () => void }) {
     [],
   );
 
-  const toggleSource = async (id: string) => {
-    if (!sources) return;
-    setSources(await api.saveLibrarySources(sources.map((s) => (s.id === id ? { ...s, enabled: !s.enabled } : s))));
-  };
-
-  const addFolder = async () => {
-    if (!sources) return;
-    const path = await chooseFolder();
-    if (!path) return;
-    const label = path.split(/[\\/]/).filter(Boolean).pop() ?? path;
-    setSources(await api.saveLibrarySources([...sources, { id: `s-${Date.now()}`, label, path, priority: sources.length + 1, enabled: true, files: 0, reachable: true }]));
-  };
-
+  const gameFolders = (folders.data?.folders ?? []).filter((f) => f.purpose === "games");
+  const hasLibrary = (folders.data?.packages ?? 0) > 0;
   const look = useCallback(async () => {
-    if (!card) return;
-    setScanning(true);
-    setError(null);
-    try {
-      const result = await api.scanLibrary(card.id, setScanProgress);
-      setFound(result);
-      setChosen(new Set(result.filter((f) => f.state === "new" || f.state === "update" || f.state === "extra").map((f) => f.id)));
-      setStep("pick");
-    } catch (raw) {
-      setError(toUiError(raw));
-    } finally {
-      setScanning(false);
-      setScanProgress(null);
-    }
-  }, [api, card]);
-
-  const selected = (found ?? []).filter((f) => chosen.has(f.id));
-  const total = selected.reduce((s, f) => s + f.sizeBytes, 0);
+    const result = await scan.start(false);
+    if (result && !result.cancelled) setStep("pick");
+  }, [scan]);
 
   const check = async () => {
     if (!card) return;
     setError(null);
     try {
-      setPlan(await api.planAdd(card.id, { foundIds: [...chosen], storage }));
+      setPlan(await api.planAdd(card.id, { foundIds: keys, storage }));
       setStep("check");
     } catch (raw) {
       setError(toUiError(raw));
@@ -139,18 +152,10 @@ export function AddGamesView({ openGames }: { openGames: () => void }) {
   const restart = () => {
     job.reset();
     setStep("where");
-    setFound(null);
+    setChoices(new Map());
     setPlan(null);
     setUndoId(null);
   };
-
-  const toggle = (id: string) =>
-    setChosen((current) => {
-      const next = new Set(current);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
 
   return (
     <div className="view view-flow add-view">
@@ -163,67 +168,51 @@ export function AddGamesView({ openGames }: { openGames: () => void }) {
         {step === "where" ? (
           <>
             <h2>{t("add.where.title")}</h2>
-            <p>{t("add.where.body")}</p>
-            {!sources ? <SkeletonRows kind="sources" count={3} /> : null}
-            {sources && sources.length === 0 ? <EmptyState title={t("add.where.empty")} /> : null}
+            <p>{t("add.where.library")}</p>
+            {!folders.data && !folders.error ? <SkeletonRows kind="sources" count={3} /> : null}
+            {folders.data && gameFolders.length === 0 ? <EmptyState title={t("add.where.empty.library")} action={openLibrary ? <button type="button" className="btn-primary" onClick={openLibrary}>{t("add.where.openLibrary")}</button> : undefined} /> : null}
             <ul className="source-list">
-              {(sources ?? []).map((s) => (
-                <li key={s.id} className="source-item">
-                  <label className="source-label" aria-label={s.label}>
-                    <input type="checkbox" checked={s.enabled} onChange={() => void toggleSource(s.id)} disabled={!s.reachable} />
-                    <span>
-                      <strong>{s.label}</strong>
-                      <br />
-                      <small>{s.reachable ? t("add.where.found", { count: s.files }) : t("add.where.offline")}</small>
+              {gameFolders.map((f) => {
+                const state = folderState(f);
+                return (
+                  <li key={f.id} className="source-item">
+                    <span className="source-label">
+                      <span>
+                        <strong title={f.path}>{f.label}</strong>
+                        <br />
+                        <small>{f.counts.files > 0 ? folderCounts(f) : state.text}</small>
+                      </span>
                     </span>
-                  </label>
-                  {s.priority === 1 ? <Badge tone="info">{t("add.where.priority")}</Badge> : null}
-                </li>
-              ))}
+                    <Badge tone={state.tone}>{state.text}</Badge>
+                  </li>
+                );
+              })}
             </ul>
-            {scanning ? <LiveLoader scene="library" snapshot={scanSnapshot.message ? scanSnapshot : { ...scanSnapshot, message: t("add.where.looking") }} title={t("loader.title.library")} note={t("progress.canUse")} /> : null}
+            {scan.scanning ? <LiveLoader scene="library" snapshot={scanSnapshot.message ? scanSnapshot : { ...scanSnapshot, message: t("add.where.looking") }} title={t("loader.title.library")} note={`${t("progress.canUse")} ${t("progress.cancelSafe")}`} actions={<button type="button" className="btn-secondary" onClick={scan.stop}>{t("progress.cancel")}</button>} /> : null}
+            {scan.error ? <ErrorPanel error={scan.error} onRetry={scan.clearError} /> : null}
             <div className="wizard-footer">
-              <button type="button" className="btn-secondary" onClick={() => void addFolder()}>
-                <FolderPlus size={18} aria-hidden="true" /> {t("add.where.addFolder")}
-              </button>
-              <button type="button" className="btn-primary" onClick={() => void look()} disabled={scanning || !card?.writable || !(sources ?? []).some((s) => s.enabled)}>
-                <Search size={18} aria-hidden="true" /> {t("add.where.look")}
+              {openLibrary ? (
+                <button type="button" className="btn-secondary" onClick={openLibrary}>
+                  {t("add.where.manage")}
+                </button>
+              ) : null}
+              {hasLibrary ? (
+                <button type="button" className="btn-secondary" onClick={() => setStep("pick")} disabled={scan.scanning || !card?.writable}>
+                  {t("add.where.choose")}
+                </button>
+              ) : null}
+              <button type="button" className="btn-primary" onClick={() => void look()} disabled={scan.scanning || !card?.writable || !gameFolders.some((f) => f.enabled)}>
+                <Search size={18} aria-hidden="true" /> {hasLibrary ? t("add.where.lookAgain") : t("add.where.look")}
               </button>
             </div>
           </>
         ) : null}
 
-        {step === "pick" && found ? (
+        {step === "pick" && card ? (
           <>
             <h2>{t("add.pick.title")}</h2>
             <p>{t("add.pick.body")}</p>
-            <div className="button-row">
-              <button type="button" className="btn-ghost" onClick={() => setChosen(new Set(found.filter((f) => f.state === "new" || f.state === "update" || f.state === "extra").map((f) => f.id)))}>
-                {t("add.pick.selectAll")}
-              </button>
-              <button type="button" className="btn-ghost" onClick={() => setChosen(new Set())}>
-                {t("add.pick.clear")}
-              </button>
-            </div>
-            <ul className="found-list">
-              {found.map((f) => {
-                const disabled = f.state === "have" || f.state === "problem";
-                return (
-                  <li key={f.id} className="found-item" data-disabled={disabled}>
-                    <div className="found-label">
-                      <input id={`found-${f.id}`} type="checkbox" checked={chosen.has(f.id)} disabled={disabled} onChange={() => toggle(f.id)} />
-                      <GameArt url={f.iconUrl} name={f.name} size="sm" />
-                      <label className="found-text" htmlFor={`found-${f.id}`}>
-                        <strong>{f.name}</strong>
-                        <small>{f.problem ? t(`problem.${f.problem}` as StringKey) : f.brings.join(" · ")}</small>
-                      </label>
-                    </div>
-                    <Badge tone={STATE_TONE[f.state]}>{t(`add.pick.state.${f.state}` as StringKey)}</Badge>
-                    <span className="found-size">{f.sizeBytes ? formatBytes(f.sizeBytes) : ""}</span>
-                  </li>
-                );
-              })}
-            </ul>
+            <AddPicker cardId={card.id} cardLabel={card.label} choices={choices} onChoices={setChoices} initialIds={preselected} version={version} />
             <fieldset className="where-fieldset">
               <legend>{t("add.pick.where")}</legend>
               <label>
@@ -233,24 +222,20 @@ export function AddGamesView({ openGames }: { openGames: () => void }) {
                 <input type="radio" name="storage" checked={storage === "console"} onChange={() => setStorage("console")} /> {t("add.pick.whereConsole")}
               </label>
             </fieldset>
-            <p aria-live="polite">{chosen.size ? t("add.pick.selected", { count: chosen.size, size: formatBytes(total) }) : t("add.pick.none")}</p>
-            {space ? (
-              <SpaceCheckBar
-                check={space}
-                onDeselect={(ids) =>
-                  setChosen((current) => {
-                    const next = new Set(current);
-                    ids.forEach((id) => next.delete(id));
-                    return next;
-                  })
-                }
-              />
+            <p aria-live="polite" className="add-total">
+              {items.length === 0 ? t("add.pick.none") : totalLine(items.length, selection?.sizeBytes ?? 0, space)}
+            </p>
+            {selection && selection.refused.length > 0 ? (
+              <p className="drawer-note">
+                {selection.refused.map((r) => r.label).join(", ")}: {t("library.cant.damaged")}
+              </p>
             ) : null}
+            {space ? <SpaceCheckBar check={space} onDeselect={(ids) => setChoices((current) => dropKeys(current, ids))} /> : null}
             <div className="wizard-footer">
               <button type="button" className="btn-secondary" onClick={() => setStep("where")}>
                 {t("common.back")}
               </button>
-              <button type="button" className="btn-primary" onClick={() => void check()} disabled={chosen.size === 0 || (space !== null && !space.fits)}>
+              <button type="button" className="btn-primary" onClick={() => void check()} disabled={items.length === 0 || (space !== null && !space.fits) || (selection !== null && selection.games.length === 0)}>
                 {t("common.next")}
               </button>
             </div>
@@ -264,7 +249,7 @@ export function AddGamesView({ openGames }: { openGames: () => void }) {
             onConfirm={() => void add()}
             onBack={() => setStep("pick")}
             onDeselect={(ids) => {
-              setChosen((current) => new Set([...current].filter((id) => !ids.includes(id))));
+              setChoices((current) => dropKeys(current, ids));
               setStep("pick");
             }}
           />

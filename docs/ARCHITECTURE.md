@@ -12,7 +12,7 @@ React/Tauri GUI (src/) ─┐
 CLI (src-tauri/src/main.rs) ─┼─> core::api (typed requests/results, progress, cancellation, one operation lock)
 MCP server (core/mcp.rs) ─┘        │
                                    ├─ planners: installplan, uninstallplan, moveplan, library, queue, cardhealth
-                                   ├─ names of extras (read-only): titlenames; card care (read-only): cardfacts, cardrecord, careonline, fwverdict -> care (care_cards, care_status, firmware_latest); guard = the one main-card write switch
+                                   ├─ names of extras (read-only): titlenames; card care (read-only): cardfacts, cardrecord, careonline, fwverdict -> care (care_cards, care_status, firmware_latest); the game library (read-only): library (index, streaming scan) -> gamelibrary (library_folders, library_list, library_game, library_select); guard = the one main-card write switch
                                    ├─ engines: installer, titleops, mover, savefs, nand, ncmdb, sdstorage, ncz, nspfile, nspwrite
                                    ├─ card writer: overlay (copy-on-write), deltaapply, cardapply, platform::{devices, rawio, elevate, helper}
                                    └─ journals: finishjournal (SD cleanup after the delta), queue
@@ -39,7 +39,7 @@ external tool is required to use any feature; shell scripts exist only for build
 - Library sources and index: the command line uses `<workspace>/configs/library.json` and `library-index.json`; the GUI and the MCP
   server (`core/api.rs`) use `library.json` in the user config folder and `library-index.json` in the user cache folder under
   `switch-sd-mgr/` (`XDG_CONFIG_HOME` / `XDG_CACHE_HOME`, else `~/.config` / `~/.cache`; `APPDATA` / `LOCALAPPDATA` on Windows); the work queue: `~/.switch-sd-mgr/queue.json`;
-  delta files, undo files and the finish journal (`finish-journal.json`): `~/switch-sd-backups/`.
+  delta files, undo files and the finish journal (`finish-journal.json`): `~/switch-sd-backups/`. Each library folder has a `purpose` (`games` by default) and the index also holds each game's name, maker, version label and artwork file (`icons/` in the same cache folder), read once per package at a scan.
 - The optional online name list for extras (`blawar/titledb`'s `US.en.json` reduced to id and name, only when the lookup is on): `title-names.json` in the user cache folder (`core/titlenames.rs`). The card care status's online answers (NinUpdates feed, Atmosphere and Hekate releases, the firmware source's catalogue) and their validators for conditional requests: `care-online.json` in the user cache folder (`core/careonline.rs`). A card's own records live on the card (`switch/switch-sd-mgr/installed.json`, read only for now); libget's are in `switch/.get`.
 - Lab captures and scratch: `scratch/` (git-ignored).
 
@@ -208,6 +208,7 @@ external tool is required to use any feature; shell scripts exist only for build
 | `src-tauri/src/core/firmware.rs` | Firmware catalog and comparison helpers shared by the CLI and GUI backends; the catalog never lists key files. |
 | `src-tauri/src/core/fwinstall.rs` | Offline firmware install into an emuMMC image: planning and application. |
 | `src-tauri/src/core/fwverdict.rs` | The system software version type and the plain verdict for a card (up to date, update ready, stay on, folder missing, unknown), a pure function with no version list. |
+| `src-tauri/src/core/gamelibrary.rs` | The game library as people see it, read-only: groups the saved index into one entry per GAME (base, newest update, every extra, files and folders, names from the Control content or a plain stand-in built from the title id, never a file name), light rows with state tags and a card comparison (new to the card, update ready, extras to add, newer on the card than in the library, why it cannot be added), search, filters with live counts, sort, grouping and paging (`library_list`), one game part by part (`library_game`), the choice resolved to packages (`library_select`) and the folder status with counts from the saved index (`library_folders`). |
 | `src-tauri/src/core/guard.rs` | The one switch behind "the main card is never written" (a testing lock the owner lifts later): every write path asks `main_card_write_allowed` and its helpers. |
 | `src-tauri/src/core/imagetools.rs` | Verified working copies of emuMMC images and the byte-for-byte comparison of an image with a card's emuMMC partition (`image-copy`, `image-verify`). |
 | `src-tauri/src/core/hosts.rs` | Atmosphere hosts-file coverage check shared by the Security Shield and SD preflight. |
@@ -218,7 +219,7 @@ external tool is required to use any feature; shell scripts exist only for build
 | `src-tauri/src/core/installplan.rs` | Read-only install planning: what an offline install of a package into an emuMMC would write, |
 | `src-tauri/src/core/keyfile.rs` | Finds the console keys file (`prod.keys`: the keys folder, the card in use, every plugged-in card read in place, `~/.switch`) and reports what it holds, without ever exposing a key; counts the entries of a `title.keys` beside it. |
 | `src-tauri/src/core/lab.rs` | Hardware-lab tooling in Rust: a read-only "light snapshot" of a test card (`lab-capture`) and a |
-| `src-tauri/src/core/library.rs` | Multi-source package library: an on-disk index of every game package below one or more folders |
+| `src-tauri/src/core/library.rs` | Multi-source package library: an on-disk index of every game package below one or more folders (each folder has a `purpose`; only `games` folders are scanned), the scan that STREAMS (`found` counts and `discovered` items per event, a short friendly name instead of a path, the walk reports files seen) and reads each game's name, maker, version label and artwork once from its Control content (`IndexedControl`, a sidecar of the index that does not change its format), and the planner against an emuMMC. |
 | `src-tauri/src/core/manifest.rs` | Persistent package manifest with durable writes and rollback-friendly updates. |
 | `src-tauri/src/core/mcp.rs` | A Model Context Protocol server (stdio transport) over the console-content API. |
 | `src-tauri/src/core/mod.rs` | Core services for safe workspace management, downloads, transport, and diagnostics. |
@@ -311,12 +312,18 @@ external tool is required to use any feature; shell scripts exist only for build
 | `src/api/devTauriShim.ts` | Development only (`?mock=1` on the dev server): demo answers for the older tool screens' Tauri commands. |
 | `src/api/format.ts` | Small formatting helpers shared by screens; no jargon, no hidden rounding surprises. |
 | `src/api/gamesApi.ts` | The typed Games API contract the screens call, with the provider and hooks (real or mock). |
+| `src/api/libraryKeys.ts` | The key a library selection is remembered under between `librarySelect` and `checkSpace` / `planAdd` (the ids the Add games step ticks). |
+| `src/api/libraryMap.test.ts` | Tests for the library mapping: folders, rows, nameless games, parts, the selection and the scan's progress events (a sentence, never a path). |
+| `src/api/libraryMap.ts` | Pure mapping of the engine's game library JSON (`library_folders`, `library_list`, `library_game`, `library_select`, the scan's progress events) to the screens' shapes. |
 | `src/api/mockApi.ts` | In-memory engine used by tests, `?mock=1` and browser development. Behaves like the real one: plans, refusals, undo. |
 | `src/api/mockData.ts` | Deterministic, realistic demo data for the mock engine: 40 games (and one with 6 extras, some named, one archived, and one with 99), cards, sources, health findings. |
+| `src/api/mockLibrary.test.ts` | Tests for the mock game library: 500+ games, filter counts equal to what each filter lists, streaming order, cancelling, folders, parts and choices. |
+| `src/api/mockLibrary.ts` | A made-up game library for the mock engine (500+ games, updates, extras, two folders, a damaged game, a duplicate, an orphan update, a card that holds some): answers the library list, one game and the selection the way `core/gamelibrary.rs` does. |
 | `src/api/mockLoading.ts` | Scripted "what a real scan reports" for the mock engine (card read, library scan, update check): progress, running counts and discoveries, paced in the browser preview and finished at once in tests. |
 | `src/api/partLabel.ts` | The words for one part of a game: an extra's name or its plain stand-in ("Extra 3 (…b003)"), the one-line label used in plans, and where a name came from. |
 | `src/api/mockLoading.test.ts` | Tests for the scripted scans and for `subscribeProgress` on the mock engine. |
 | `src/api/realApi.test.ts` | The real adapter against a scripted Tauri `invoke`: command names, camelCase arguments, confirm tokens, order of steps. |
+| `src/api/realApi.library.test.ts` | The real adapter's game library methods against a scripted Tauri `invoke`: saved folder counts, the streaming scan's events, the list, the fallback without a card and the selection keys the add flow takes. |
 | `src/api/realApi.ts` | Real adapter: maps every Games API call to Tauri commands, in the plan, build, apply, finish order. |
 | `src/api/realMap.ts` | Pure mapping of engine results to the GUI view models in plain words. |
 | `src/api/setupApi.test.ts` | Tests for the setup report's mapping (counts and flags only), the setup controller's commands and the sources and setup error mapping. |
@@ -397,6 +404,7 @@ external tool is required to use any feature; shell scripts exist only for build
 | `src/styles/dialogs.css` | Dialogs, the side panel, toasts, three-part errors and the undo bar: the only things that float. |
 | `src/styles/flows.css` | Flows: footer bar, stepper, plan review, space check and space map. |
 | `src/styles/library-panels.css` | My Games continued: filter menu, bulk bar, detail panel and the narrow-list rules. |
+| `src/styles/library-screen.css` | The Game library screen and the per-game Add games list: folders, the windowed rows, group headers, the sticky bar, the narrow rules and the parts drawer. |
 | `src/styles/library.css` | My Games: art tile, list rows, picture tiles, status marks. |
 | `src/styles/loader-gallery.css` | The hidden loader gallery page: a reading column with every loading scene in a grid. |
 | `src/styles/loader-motion.css` | The moving version of the loading scenes: every animation, only inside `prefers-reduced-motion: no-preference` and only for `data-motion="alive"`, transform and opacity only. |
@@ -449,7 +457,8 @@ external tool is required to use any feature; shell scripts exist only for build
 | File | What it does |
 | --- | --- |
 | `src/views/games/ActionFlow.tsx` | Runs a plan with progress, cancel, result and undo; the shared flow of the game screens. |
-| `src/views/games/AddGamesView.tsx` | Add games wizard: where from, choose, check, add, done. Plain words, one primary button per step. |
+| `src/views/games/AddGamesView.tsx` | Add games wizard: where from (the Game library's folders, looked through here), choose (per game, see AddPicker), check, add, done. Plain words, one primary button per step. |
+| `src/views/games/AddPicker.tsx` | The "Choose what to add" step as a per-GAME list from `library_list` with the card: filter chips with counts, the games chosen with their default parts, "Choose parts" in the drawer, "Choose everything new" and "Clear choices". |
 | `src/views/games/BackupsView.tsx` | Backups and undo: undo files that are still valid. |
 | `src/views/games/CardHealthView.tsx` | Card health: findings in three parts, fixes and system software version. |
 | `src/views/games/CardSwitcher.tsx` | The compact card selector at the top of the sidebar and one line about the chosen card. The main card is always look-only. |
@@ -462,8 +471,17 @@ external tool is required to use any feature; shell scripts exist only for build
 | `src/views/games/gameFilters.test.ts` | Tests for game search, sort and filter. |
 | `src/views/games/gameFilters.ts` | Pure search, filter and sort for the My Games screen (kept separate so it is unit tested); archived games are their own list. |
 | `src/views/games/GameParts.tsx` | The parts of a game in the Game details panel: the game and its update with copyable ids, and every extra on its own row with a count header, search, state filter, sort, paging, select-many and the removal actions. |
+| `src/views/games/GameLibrary.test.tsx` | The Game library screen and the Add games step against the mock engine: folders, a scan that fills the list, the 2,000-game DOM budget, search, filters with live counts, grouping, the drawer, choosing and the parts. |
+| `src/views/games/GameLibraryView.tsx` | The Game library screen: folders (centred "Add a folder" when empty), one "Look for games", the scan filling a windowed list, search, filters, sort, grouping, the detail drawer and "Add to card". |
 | `src/views/games/GamesContext.tsx` | Shared state for the game screens: connected cards, the selected card, a job runner and local favourites. |
 | `src/views/games/GamesShell.tsx` | Wires the game-management screens into the app: nav model, onboarding and the routed views. |
+| `src/views/games/LibraryDrawer.tsx` | The detail drawer of one library game (parts with their numbers, names and ids, what the folders are missing, the card, every file with its folder); tickable parts in the Add games step. |
+| `src/views/games/LibraryFolders.tsx` | The game folders section (state in words, counts, a menu to look again, pause or remove from the list) and the centred empty state. |
+| `src/views/games/libraryModel.test.ts` | Tests for the list model: group headers, windowing over 2,000 games, the sticky header, versions in words and the choices of the Add step. |
+| `src/views/games/libraryModel.ts` | Pure model of the library list (headers, layout, windowing, words for versions and tags, choices of games and parts). |
+| `src/views/games/LibraryRows.tsx` | One row per game (cover, name and maker, versions, extras, size, tags) and the hand-windowed list with group headers and a sticky bar; shared by the library and the Add games step. |
+| `src/views/games/LibraryToolbar.tsx` | Search, filter menu with live counts, folder, sort and group-by above the library list. |
+| `src/views/games/useLibrary.ts` | Shared state of the library screens: the folder list (counts from the saved index) and the scan (progress, safe stop, summary). |
 | `src/views/games/MakeRoomView.tsx` | Make room: the space map, friendly ideas, leftovers and one-click tidy. |
 | `src/views/games/MyGamesView.tsx` | My Games: a list (default) or pictures of everything on the selected card, with search, a filter menu, favourites and a detail panel; archived games sit behind one chip with their own panel and the "Clean up archived games" button. |
 | `src/views/games/partsModel.test.ts` | Tests for the extras list: numbers, stand-ins, search, state filter, sort and "remove all extras" over a game with 6 and one with 99 extras. |

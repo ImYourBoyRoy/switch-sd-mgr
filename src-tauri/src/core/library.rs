@@ -12,6 +12,7 @@
 use super::installplan::{self, InstallContext, Target};
 use super::nand::Keys;
 use super::nspfile::{self, Container, ContentInfo, MetaInfo, PackageReport, TicketInfo};
+use super::titleinfo::{self, IconCache};
 use super::titles::Inventory;
 use anyhow::{Context, Result, anyhow, bail};
 use serde::{Deserialize, Serialize};
@@ -36,6 +37,15 @@ fn one() -> u32 {
     1
 }
 
+fn games_purpose() -> String {
+    PURPOSE_GAMES.to_string()
+}
+
+/// What a library folder is for. `games` folders hold packages (they are scanned); the others are plain folders the
+/// firmware, apps and themes screens offer wherever they need a folder (older files without the field are `games`).
+pub const PURPOSE_GAMES: &str = "games";
+pub const PURPOSES: [&str; 4] = [PURPOSE_GAMES, "firmware", "apps", "themes"];
+
 /// One place packages live: a folder or the mount point of a share.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct LibrarySource {
@@ -52,6 +62,16 @@ pub struct LibrarySource {
     /// Globs that exclude a package.
     #[serde(default)]
     pub exclude: Vec<String>,
+    /// `games` (default), `firmware`, `apps` or `themes`: only `games` folders are scanned for packages.
+    #[serde(default = "games_purpose")]
+    pub purpose: String,
+}
+
+impl LibrarySource {
+    /// A folder that holds game packages and is switched on: the ones the scan reads.
+    pub fn scans_games(&self) -> bool {
+        self.enabled && self.purpose == PURPOSE_GAMES
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -87,6 +107,7 @@ impl LibraryConfig {
                 enabled: true,
                 include: Vec::new(),
                 exclude: Vec::new(),
+                purpose: games_purpose(),
             })
             .collect();
         Self {
@@ -114,6 +135,11 @@ impl LibraryConfig {
             }
             if !(-1000..=1000).contains(&source.priority) {
                 bail!("library source {label:?}: priority must be between -1000 and 1000");
+            }
+            if !PURPOSES.contains(&source.purpose.as_str()) {
+                bail!(
+                    "library source {label:?}: the purpose must be games, firmware, apps or themes"
+                );
             }
             for glob in source.include.iter().chain(&source.exclude) {
                 if glob.is_empty() || glob.len() > 256 || glob.contains('\0') {
@@ -278,6 +304,35 @@ impl IndexedPackage {
     }
 }
 
+/// The game's own name, maker, version label and artwork as one package's Control content says (read once, next to the headers).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct IndexedControl {
+    pub application_id: String,
+    /// Empty when the Control content could not be read (`problem` says why).
+    pub name: String,
+    pub publisher: String,
+    /// The version label the game shows ("1.0.4"): of the newest update when the Control content came from one, else of the base.
+    pub display_version: String,
+    /// `application` or `patch`: which of the package's titles the Control content belongs to.
+    pub from: String,
+    /// The version of the title that carries the Control content.
+    pub control_version: Option<u32>,
+    /// The artwork in the icon cache (`icons` folder of the cache), when it could be stored.
+    pub icon: Option<String>,
+    pub problem: Option<String>,
+}
+
+/// What reading one package's Control content gave, valid while the package keeps its size and modification time.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+pub struct PackageControls {
+    pub size_bytes: u64,
+    pub mtime_secs: i64,
+    pub mtime_nanos: u32,
+    pub apps: Vec<IndexedControl>,
+    /// The package could not be opened for this read; it is tried again only with `rescan`.
+    pub error: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct LibraryIndex {
     #[serde(default)]
@@ -285,6 +340,20 @@ pub struct LibraryIndex {
     /// Keyed by the package path.
     pub packages: BTreeMap<String, IndexedPackage>,
     pub updated_at: i64,
+    /// Names and artwork per package path (added after the first index format; an index without it just reads them on the next
+    /// scan, so `INDEX_VERSION` did not change).
+    #[serde(default)]
+    pub controls: BTreeMap<String, PackageControls>,
+}
+
+impl LibraryIndex {
+    /// The Control data of a package, when it was read and the package has not changed since.
+    pub fn controls_of(&self, package: &IndexedPackage) -> Option<&PackageControls> {
+        self.controls.get(&package.path).filter(|c| {
+            c.size_bytes == package.size_bytes
+                && (c.mtime_secs, c.mtime_nanos) == (package.mtime_secs, package.mtime_nanos)
+        })
+    }
 }
 
 impl LibraryIndex {
@@ -614,14 +683,45 @@ pub enum ScanPhase {
     Done,
 }
 
+/// What a scan has found so far, counted from the packages' own content meta (titles, not files).
+#[derive(Debug, Clone, Copy, Serialize, Default, PartialEq, Eq)]
+pub struct ScanFound {
+    /// Base games.
+    pub games: usize,
+    /// Updates.
+    pub updates: usize,
+    /// Extra content (DLC).
+    pub extras: usize,
+    /// Packages that cannot be installed as they are.
+    pub damaged: usize,
+}
+
+/// One thing a scan came across, for a screen that shows the list filling while it runs.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct ScanDiscovery {
+    /// Stable (title id and version), so a screen never shows one thing twice.
+    pub id: String,
+    /// The game's name from its own Control content when it was read, else a tidied file name, else the title id: a label, never a path.
+    pub label: String,
+    /// `game`, `update` or `extra`.
+    pub kind: &'static str,
+    pub version: u32,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct ScanProgress {
     pub phase: ScanPhase,
     pub source: String,
-    /// Packages handled so far (inspected or reused) and the total found.
+    /// Packages handled so far (inspected or reused) and the total found. While walking, `done` is the files seen so far and `total` is 0.
     pub done: usize,
     pub total: usize,
+    /// The path being looked at (for logs and the command line; screens use `name`).
     pub current: Option<String>,
+    /// A short friendly name for the item being looked at (a tidied file name, or the folder while walking): never a path.
+    pub name: Option<String>,
+    pub found: ScanFound,
+    /// The things found since the previous event.
+    pub discovered: Vec<ScanDiscovery>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -643,6 +743,8 @@ pub struct ScanReport {
     pub reused: usize,
     pub failed: usize,
     pub removed: usize,
+    /// Packages whose game name and artwork were read in this scan.
+    pub names_read: usize,
     pub cancelled: bool,
     pub elapsed_ms: u64,
 }
@@ -663,6 +765,13 @@ pub struct ScanControl<'a> {
     pub progress: Option<&'a dyn Fn(&ScanProgress)>,
 }
 
+/// Asks a scan to also read each game's name, maker, version label and artwork from its Control content (a small read per base
+/// or update package, once; unchanged packages keep what was read).
+pub struct NameReading<'a> {
+    /// Where the artwork is stored; None reads the names only.
+    pub icons: Option<&'a IconCache>,
+}
+
 fn glob_matches(globs: &[String], relative: &str, name: &str) -> bool {
     globs.iter().any(|g| {
         let pattern = wildmatch::WildMatch::new(&g.to_lowercase());
@@ -673,7 +782,20 @@ fn glob_matches(globs: &[String], relative: &str, name: &str) -> bool {
 /// Walks the enabled sources and returns the package files found, each with the source it came
 /// through (the highest-priority source wins when folders overlap), plus the status of every source.
 pub fn walk_sources(config: &LibraryConfig) -> (BTreeMap<PathBuf, String>, Vec<SourceStatus>) {
-    let mut ordered: Vec<&LibrarySource> = config.sources.iter().collect();
+    walk_sources_with(config, &mut |_, _| {})
+}
+
+/// `walk_sources` that tells `on_file(source label, files found so far in it)` as it goes (walking a share can take a while).
+/// Only folders whose purpose is `games` are walked.
+pub fn walk_sources_with(
+    config: &LibraryConfig,
+    on_file: &mut dyn FnMut(&str, usize),
+) -> (BTreeMap<PathBuf, String>, Vec<SourceStatus>) {
+    let mut ordered: Vec<&LibrarySource> = config
+        .sources
+        .iter()
+        .filter(|s| s.purpose == PURPOSE_GAMES)
+        .collect();
     ordered.sort_by_key(|s| std::cmp::Reverse(s.priority));
     let mut found: BTreeMap<PathBuf, String> = BTreeMap::new();
     let mut statuses = Vec::new();
@@ -730,6 +852,7 @@ pub fn walk_sources(config: &LibraryConfig) -> (BTreeMap<PathBuf, String>, Vec<S
                 continue;
             }
             status.files_found += 1;
+            on_file(&source.label, status.files_found);
             found
                 .entry(path.to_path_buf())
                 .or_insert_with(|| source.label.clone());
@@ -737,6 +860,159 @@ pub fn walk_sources(config: &LibraryConfig) -> (BTreeMap<PathBuf, String>, Vec<S
         statuses.push(status);
     }
     (found, statuses)
+}
+
+/// Reads the Control content of a package: one entry per application in it.
+fn read_package_controls(
+    path: &Path,
+    keys: &Keys,
+    icons: Option<&IconCache>,
+    stamp: (u64, (i64, u32)),
+) -> PackageControls {
+    let mut out = PackageControls {
+        size_bytes: stamp.0,
+        mtime_secs: (stamp.1).0,
+        mtime_nanos: (stamp.1).1,
+        ..PackageControls::default()
+    };
+    match titleinfo::package_titles_info(path, keys, icons) {
+        Ok(infos) => {
+            out.apps = infos
+                .into_iter()
+                .map(|info| {
+                    let from =
+                        if info.control_title_id.as_deref() == Some(info.application_id.as_str()) {
+                            "application"
+                        } else {
+                            "patch"
+                        };
+                    IndexedControl {
+                        from: from.to_string(),
+                        application_id: info.application_id,
+                        name: info.name,
+                        publisher: info.publisher,
+                        display_version: info.display_version,
+                        control_version: info.control_version,
+                        icon: info.icon.and_then(|i| i.path),
+                        problem: info.problem,
+                    }
+                })
+                .collect();
+        }
+        Err(error) => out.error = Some(format!("{error:#}")),
+    }
+    out
+}
+
+/// A package whose titles can carry Control content (a base game or an update).
+fn can_carry_control(package: &IndexedPackage) -> bool {
+    package.error.is_none()
+        && package
+            .titles
+            .iter()
+            .any(|t| matches!(t.meta_type, 0x80 | 0x81))
+}
+
+/// The label a screen shows for something a scan came across.
+fn discovery_label(index: &LibraryIndex, package: &IndexedPackage, title: &IndexedTitle) -> String {
+    index
+        .controls_of(package)
+        .and_then(|c| {
+            c.apps
+                .iter()
+                .find(|a| a.application_id == title.application_id && !a.name.is_empty())
+        })
+        .map(|a| a.name.clone())
+        .or_else(|| super::titlenames::clean_file_name(&package.display_hint))
+        .unwrap_or_else(|| title.title_id.clone())
+}
+
+/// Collects what a scan has found and sends progress at a calm pace (every inspected package, otherwise about every 150 ms).
+struct Streamer<'a> {
+    control: &'a ScanControl<'a>,
+    found: ScanFound,
+    pending: Vec<ScanDiscovery>,
+    last: Option<Instant>,
+}
+
+impl<'a> Streamer<'a> {
+    fn new(control: &'a ScanControl<'a>) -> Self {
+        Self {
+            control,
+            found: ScanFound::default(),
+            pending: Vec::new(),
+            last: None,
+        }
+    }
+
+    /// Counts a package's titles and queues them as discoveries.
+    fn note(&mut self, index: &LibraryIndex, package: &IndexedPackage) {
+        if package.damaged() {
+            self.found.damaged += 1;
+        }
+        for title in &package.titles {
+            let kind = match title.meta_type {
+                0x80 => {
+                    self.found.games += 1;
+                    "game"
+                }
+                0x81 => {
+                    self.found.updates += 1;
+                    "update"
+                }
+                0x82 => {
+                    self.found.extras += 1;
+                    "extra"
+                }
+                _ => continue,
+            };
+            self.pending.push(ScanDiscovery {
+                id: format!("{}-{}", title.title_id, title.version),
+                label: discovery_label(index, package, title),
+                kind,
+                version: title.version,
+            });
+        }
+    }
+
+    fn say(
+        &mut self,
+        phase: ScanPhase,
+        source: &str,
+        done: usize,
+        total: usize,
+        current: Option<&str>,
+        force: bool,
+    ) {
+        let Some(progress) = self.control.progress else {
+            return;
+        };
+        if !force
+            && self
+                .last
+                .is_some_and(|at| at.elapsed() < std::time::Duration::from_millis(150))
+        {
+            return;
+        }
+        self.last = Some(Instant::now());
+        let name = match phase {
+            ScanPhase::Walking => (!source.is_empty()).then(|| source.to_string()),
+            _ => current.map(|c| {
+                let stem = display_hint(c);
+                super::titlenames::clean_file_name(&stem).unwrap_or(stem)
+            }),
+        };
+        progress(&ScanProgress {
+            phase,
+            source: source.to_string(),
+            done,
+            total,
+            current: current.map(str::to_string),
+            name,
+            found: self.found,
+            discovered: std::mem::take(&mut self.pending),
+        });
+    }
 }
 
 /// Updates the index at `index_path` from the sources. Packages whose (path, size, mtime) are
@@ -750,23 +1026,35 @@ pub fn scan(
     options: &ScanOptions,
     control: &ScanControl,
 ) -> Result<(LibraryIndex, ScanReport)> {
+    scan_with(config, index_path, keys, options, control, None)
+}
+
+/// `scan` that can also read the names and artwork of the games (`names`), and streams what it finds through
+/// `control.progress` (`found` counts and `discovered` items) while it runs.
+pub fn scan_with(
+    config: &LibraryConfig,
+    index_path: &Path,
+    keys: &Keys,
+    options: &ScanOptions,
+    control: &ScanControl,
+    names: Option<&NameReading>,
+) -> Result<(LibraryIndex, ScanReport)> {
     config.validate()?;
     let started = Instant::now();
     let mut index = LibraryIndex::load(index_path)?;
     let mut report = ScanReport::default();
-    let say = |phase: ScanPhase, source: &str, done: usize, total: usize, current: Option<&str>| {
-        if let Some(progress) = control.progress {
-            progress(&ScanProgress {
-                phase,
-                source: source.to_string(),
-                done,
-                total,
-                current: current.map(str::to_string),
-            });
-        }
+    let mut stream = Streamer::new(control);
+    stream.say(ScanPhase::Walking, "", 0, 0, None, true);
+    let mut walked = 0usize;
+    let (found, statuses) = {
+        let stream = &mut stream;
+        let mut on_file = |label: &str, count: usize| {
+            walked += 1;
+            // While walking, `done` is every file seen so far across the folders.
+            stream.say(ScanPhase::Walking, label, walked.max(count), 0, None, false);
+        };
+        walk_sources_with(config, &mut on_file)
     };
-    say(ScanPhase::Walking, "", 0, 0, None);
-    let (found, statuses) = walk_sources(config);
     report.sources = statuses;
     let readable_roots: Vec<&Path> = config
         .sources
@@ -791,6 +1079,7 @@ pub fn scan(
         .collect();
     for path in &gone {
         index.packages.remove(path);
+        index.controls.remove(path);
     }
     report.removed = gone.len();
 
@@ -803,14 +1092,12 @@ pub fn scan(
             break;
         }
         let key = path.display().to_string();
-        say(ScanPhase::Inspecting, source, done, total, Some(&key));
         let meta = match std::fs::metadata(path) {
             Ok(meta) => meta,
             Err(error) => {
-                index.packages.insert(
-                    key,
-                    failed_package(path, source, 0, (0, 0), error.to_string()),
-                );
+                let failed = failed_package(path, source, 0, (0, 0), error.to_string());
+                stream.note(&index, &failed);
+                index.packages.insert(key, failed);
                 report.failed += 1;
                 done += 1;
                 continue;
@@ -822,6 +1109,15 @@ pub fn scan(
                 && (old.mtime_secs, old.mtime_nanos) == mtime
                 && old.error.is_none()
         });
+        // A package that will be read is announced at once; reused ones go out at a calm pace.
+        stream.say(
+            ScanPhase::Inspecting,
+            source,
+            done,
+            total,
+            Some(&key),
+            !(unchanged && !options.rescan),
+        );
         if unchanged && !options.rescan {
             // The source label may have changed (priority reshuffle); keep it current.
             if let Some(old) = index.packages.get_mut(&key) {
@@ -836,23 +1132,39 @@ pub fn scan(
                     failed_package(path, source, meta.len(), mtime, error.to_string())
                 }
             };
-            index.packages.insert(key, entry);
+            index.packages.insert(key.clone(), entry);
             report.inspected += 1;
             since_flush += 1;
-            if options.flush_every > 0 && since_flush >= options.flush_every {
-                index.updated_at = now_secs();
-                index.save(index_path)?;
-                since_flush = 0;
+        }
+        // The game's name and artwork: once per package (again with `rescan`, or when the package changed).
+        if let Some(reading) = names {
+            let wanted = index.packages.get(&key).is_some_and(|package| {
+                can_carry_control(package)
+                    && (options.rescan || index.controls_of(package).is_none())
+            });
+            if wanted {
+                let read = read_package_controls(path, keys, reading.icons, (meta.len(), mtime));
+                index.controls.insert(key.clone(), read);
+                report.names_read += 1;
+                since_flush += 1;
             }
         }
+        if let Some(package) = index.packages.get(&key) {
+            stream.note(&index, package);
+        }
         done += 1;
+        if options.flush_every > 0 && since_flush >= options.flush_every {
+            index.updated_at = now_secs();
+            index.save(index_path)?;
+            since_flush = 0;
+        }
     }
     index.updated_at = now_secs();
     index.version = INDEX_VERSION;
     index.save(index_path)?;
     report.packages = index.packages.len();
     report.elapsed_ms = started.elapsed().as_millis() as u64;
-    say(ScanPhase::Done, "", done, total, None);
+    stream.say(ScanPhase::Done, "", done, total, None, true);
     Ok((index, report))
 }
 
@@ -2052,6 +2364,7 @@ mod tests {
             enabled: true,
             include: vec![],
             exclude: vec![],
+            purpose: games_purpose(),
         });
         let (index, report) = scan(
             &config,
@@ -2097,6 +2410,7 @@ mod tests {
                     enabled: true,
                     include: vec![],
                     exclude: vec!["skip/*".into()],
+                    purpose: games_purpose(),
                 },
                 LibrarySource {
                     label: "high".into(),
@@ -2105,6 +2419,7 @@ mod tests {
                     enabled: true,
                     include: vec!["*.NSP".into()],
                     exclude: vec![],
+                    purpose: games_purpose(),
                 },
             ],
         };
@@ -2238,6 +2553,7 @@ mod tests {
             version: INDEX_VERSION,
             packages: packages.into_iter().map(|p| (p.path.clone(), p)).collect(),
             updated_at: 0,
+            controls: BTreeMap::new(),
         }
     }
 
@@ -2764,5 +3080,121 @@ mod tests {
         assert_eq!(application_of(&meta), (hex_id(BASE), false));
         meta.related_id = Some("0100aaaaaaaaa000".into());
         assert_eq!(application_of(&meta), ("0100aaaaaaaaa000".into(), true));
+    }
+
+    #[test]
+    fn a_scan_streams_found_counts_and_discoveries_and_reads_each_games_names_once() {
+        let dir = temp_dir("stream");
+        std::fs::write(dir.join("a.nsp"), nsp(BASE, 0, 0x80, BASE, 0x10)).unwrap();
+        std::fs::write(dir.join("b.nsp"), nsp(PATCH, 65536, 0x81, BASE, 0x20)).unwrap();
+        std::fs::write(dir.join("c.nsp"), nsp(DLC1, 0, 0x82, BASE, 0x30)).unwrap();
+        let index_path = dir.join("index.json");
+        let events: std::cell::RefCell<Vec<ScanProgress>> = std::cell::RefCell::new(Vec::new());
+        let progress = |p: &ScanProgress| events.borrow_mut().push(p.clone());
+        let config = config_for(&dir);
+        let run = |progress: &dyn Fn(&ScanProgress)| {
+            scan_with(
+                &config,
+                &index_path,
+                &test_keys(),
+                &ScanOptions {
+                    flush_every: 1,
+                    ..ScanOptions::default()
+                },
+                &ScanControl {
+                    cancel: None,
+                    progress: Some(progress),
+                },
+                Some(&NameReading { icons: None }),
+            )
+            .unwrap()
+        };
+        let (index, report) = run(&progress);
+        let events = events.into_inner();
+        let last = events.last().unwrap();
+        assert_eq!(last.phase, ScanPhase::Done);
+        assert_eq!(
+            last.found,
+            ScanFound {
+                games: 1,
+                updates: 1,
+                extras: 1,
+                damaged: 0
+            }
+        );
+        // Counts only grow, every discovery arrives once, and no event names a path.
+        let mut previous = ScanFound::default();
+        let mut seen = std::collections::BTreeSet::new();
+        for event in &events {
+            assert!(event.found.games >= previous.games && event.found.extras >= previous.extras);
+            previous = event.found;
+            for d in &event.discovered {
+                assert!(seen.insert(d.id.clone()), "{} arrived twice", d.id);
+            }
+            assert!(
+                event.name.as_deref().is_none_or(|n| !n.contains('/')),
+                "a short name, never a path: {:?}",
+                event.name
+            );
+        }
+        let kinds: std::collections::BTreeSet<&str> = events
+            .iter()
+            .flat_map(|e| e.discovered.iter().map(|d| d.kind))
+            .collect();
+        assert_eq!(
+            kinds,
+            std::collections::BTreeSet::from(["game", "update", "extra"])
+        );
+        assert_eq!(
+            report.names_read, 2,
+            "the base and the update carry Control content"
+        );
+        assert_eq!(index.controls.len(), 2);
+        assert!(index.controls.values().all(|c| c.error.is_none()));
+        assert!(
+            index
+                .packages
+                .values()
+                .all(|p| index.controls_of(p).is_some() || p.titles[0].meta_type == 0x82)
+        );
+        // A second pass reads nothing again.
+        let (_, again) = run(&|_| {});
+        assert_eq!((again.reused, again.inspected, again.names_read), (3, 0, 0));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_folder_without_a_purpose_is_a_games_folder_and_other_purposes_are_not_scanned() {
+        let json = r#"{"version":1,"sources":[{"label":"a","path":"/x"},{"label":"b","path":"/y","purpose":"firmware"}]}"#;
+        let config: LibraryConfig = serde_json::from_str(json).unwrap();
+        assert_eq!(config.sources[0].purpose, "games");
+        config.validate().unwrap();
+        assert!(config.sources[0].scans_games() && !config.sources[1].scans_games());
+        let mut bad = config.clone();
+        bad.sources[1].purpose = "movies".into();
+        assert!(bad.validate().is_err());
+        let dir = temp_dir("purposes");
+        std::fs::create_dir_all(dir.join("games")).unwrap();
+        std::fs::create_dir_all(dir.join("fw")).unwrap();
+        std::fs::write(dir.join("games/a.nsp"), nsp(BASE, 0, 0x80, BASE, 0x10)).unwrap();
+        std::fs::write(dir.join("fw/b.nsp"), nsp(PATCH, 65536, 0x81, BASE, 0x20)).unwrap();
+        let config = LibraryConfig {
+            version: 1,
+            sources: vec![
+                LibrarySource {
+                    purpose: "games".into(),
+                    ..LibraryConfig::from_roots(&[dir.join("games")]).sources[0].clone()
+                },
+                LibrarySource {
+                    label: "fw".into(),
+                    purpose: "firmware".into(),
+                    ..LibraryConfig::from_roots(&[dir.join("fw")]).sources[0].clone()
+                },
+            ],
+        };
+        let (found, statuses) = walk_sources(&config);
+        assert_eq!(found.len(), 1);
+        assert_eq!(statuses.len(), 1, "a firmware folder is not a games folder");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
