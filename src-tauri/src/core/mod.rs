@@ -47,6 +47,7 @@ pub mod savefs;
 pub mod sdbackup;
 pub mod sdinstall;
 pub mod sdstorage;
+pub mod selfupdate;
 pub mod ssh;
 pub mod storage;
 pub mod sysmodules;

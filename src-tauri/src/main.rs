@@ -11,6 +11,8 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use switch_sd_mgr_lib as lib;
 
+mod gamescli;
+
 #[derive(Parser)]
 #[command(
     name = "switch-sd-manager",
@@ -34,14 +36,31 @@ struct Cli {
     command: Option<Commands>,
 }
 
+/// The long help of `mcp --allow-write`: the write tools, read from the tool list so it cannot drift.
+fn mcp_write_help() -> String {
+    format!(
+        "Also offer the tools that change something (they build delta files, write the queue or the program file, or write a card, and each needs a `confirm` value from the matching plan): {}.",
+        lib::core::mcp::write_tool_names().join(", ")
+    )
+}
+
 #[derive(Subcommand)]
 enum Commands {
+    /// Checks every source (or one with --id) against its latest release and reports `update_available`, `up_to_date`, `not_installed`, `ahead_of_remote` or `error`. Needs the network; nothing is installed.
+    ///
+    /// Example: switch-sd-manager check --id atmosphere --json
     Check {
+        /// Only this source id (default: every source).
         #[arg(short, long)]
         id: Option<String>,
     },
+    /// Installs the updates of the given sources (`--all` for every source with a newer release) with the same safe staging, backup and rollback as the app.
+    ///
+    /// Example: switch-sd-manager update atmosphere hekate
     Update {
+        /// Source ids (see `check`).
         ids: Vec<String>,
+        /// Update every source that has a newer release.
         #[arg(short, long)]
         all: bool,
     },
@@ -74,6 +93,7 @@ enum Commands {
         /// Unpacked firmware folder (the `*.nca` files, for example SD/firmware).
         #[arg(long)]
         dir: PathBuf,
+        /// The console's prod.keys (never printed or logged).
         #[arg(long)]
         keys: PathBuf,
         /// Extracted `/save/8000000000000120` file to compare against.
@@ -82,8 +102,10 @@ enum Commands {
     },
     /// Read-only: lists or extracts the RomFS files of an NCA (for example a boot image package).
     NcaRomfs {
+        /// The NCA file.
         #[arg(long)]
         nca: PathBuf,
+        /// The console's prod.keys (never printed or logged).
         #[arg(long)]
         keys: PathBuf,
         /// Write the files here (owner-only); without it only names and sizes are listed.
@@ -92,29 +114,38 @@ enum Commands {
     },
     /// Read-only: writes one decrypted raw partition (for example BCPKG2-1-Normal-Main) to a file.
     NandPartition {
+        /// The emuMMC to work on: `card:LABEL` for an attached card (never a device letter) or an image file.
         #[arg(long)]
         image: PathBuf,
+        /// The console's prod.keys (never printed or logged).
         #[arg(long)]
         keys: PathBuf,
+        /// Byte offset of the GPP inside the image (a `card:LABEL` supplies its own).
         #[arg(long, default_value_t = 0)]
         base_offset: u64,
+        /// The partition's name.
         #[arg(long)]
         name: String,
         /// BIS key to decrypt with, for example bis_key_00.
         #[arg(long)]
         bis_key: String,
+        /// File to write the decrypted partition to.
         #[arg(long)]
         out: PathBuf,
     },
     /// Read-only: checks the four BCPKG2 boot partitions of an image against the boot image
     /// packages of a firmware folder.
     FirmwareBoot {
+        /// The folder to read.
         #[arg(long)]
         dir: PathBuf,
+        /// The console's prod.keys (never printed or logged).
         #[arg(long)]
         keys: PathBuf,
+        /// The emuMMC to work on: `card:LABEL` for an attached card (never a device letter) or an image file.
         #[arg(long)]
         image: PathBuf,
+        /// Byte offset of the GPP inside the image (a `card:LABEL` supplies its own).
         #[arg(long, default_value_t = 0)]
         base_offset: u64,
         /// mariko or erista (selects which boot image packages apply).
@@ -123,6 +154,7 @@ enum Commands {
     },
     /// Read-only: verifies a save container (header hash, header signature, every IVFC level).
     SaveVerify {
+        /// The save container file.
         #[arg(long)]
         save: PathBuf,
         /// prod.keys; when given the header signature is checked with its save_mac_key.
@@ -131,29 +163,36 @@ enum Commands {
     },
     /// Read-only: copies one file out of a save container (any length) to a new file.
     SaveRead {
+        /// The save container file.
         #[arg(long)]
         save: PathBuf,
+        /// The file's path inside the save.
         #[arg(long)]
         path: String,
+        /// The new file to write.
         #[arg(long)]
         out: PathBuf,
     },
     /// Read-only: lists the files inside a save container (path and length).
     SaveLs {
+        /// The save container file.
         #[arg(long)]
         save: PathBuf,
     },
     /// Read-only: compares two saves file by file and reports added, removed and changed files,
     /// with the changed byte ranges of files whose length is unchanged.
     SaveDiff {
+        /// The save container from before.
         #[arg(long)]
         before: PathBuf,
+        /// The save container from after.
         #[arg(long)]
         after: PathBuf,
     },
     /// Writes a NEW save file in which one file's content is replaced (the input is never
     /// modified). Meant for rehearsal on extracted saves.
     SaveReplace {
+        /// The save container file.
         #[arg(long)]
         save: PathBuf,
         /// Path inside the save, for example /meta/imkvdb.arc.
@@ -162,8 +201,10 @@ enum Commands {
         /// File whose bytes become the new content (at most one 16 KiB block).
         #[arg(long)]
         data: PathBuf,
+        /// The console's prod.keys (never printed or logged).
         #[arg(long)]
         keys: PathBuf,
+        /// The new save container to write.
         #[arg(long)]
         out: PathBuf,
         /// Unix time stored in the save; defaults to now.
@@ -174,17 +215,22 @@ enum Commands {
     /// modified, an existing --out is refused). Order: --delete, --rmdir, --mkdir, --set, --patch.
     /// The result is re-parsed, structure-checked and fully verified before it is written.
     SaveEdit {
+        /// The save container file.
         #[arg(long)]
         save: PathBuf,
+        /// The console's prod.keys (never printed or logged).
         #[arg(long)]
         keys: PathBuf,
+        /// The new save container to write.
         #[arg(long)]
         out: PathBuf,
         /// Delete a file, for example /kvs/00a00708105d0001.val (repeatable).
         #[arg(long)]
         delete: Vec<String>,
+        /// Delete this empty directory inside the save.
         #[arg(long)]
         rmdir: Vec<String>,
+        /// Create this directory inside the save.
         #[arg(long)]
         mkdir: Vec<String>,
         /// PATH=FILE: create or replace a file with the bytes of FILE, any length (repeatable).
@@ -199,10 +245,13 @@ enum Commands {
     },
     /// Read-only: lists a SYSTEM directory with each entry's FAT attribute byte.
     NandLs {
+        /// The emuMMC to work on: `card:LABEL` for an attached card (never a device letter) or an image file.
         #[arg(long)]
         image: PathBuf,
+        /// The console's prod.keys (never printed or logged).
         #[arg(long)]
         keys: PathBuf,
+        /// Byte offset of the GPP inside the image (a `card:LABEL` supplies its own).
         #[arg(long, default_value_t = 0)]
         base_offset: u64,
         /// Directory inside the partition, for example Contents/registered.
@@ -211,6 +260,7 @@ enum Commands {
         /// BIS-encrypted FAT partition to read: SYSTEM (default) or USER.
         #[arg(long, default_value = "SYSTEM")]
         partition: String,
+        /// Stop after this many entries.
         #[arg(long, default_value_t = 20)]
         limit: usize,
     },
@@ -219,12 +269,16 @@ enum Commands {
     /// the installer, which the console cannot move or delete cleanly. Builds a DELTA only (the card
     /// is never written here); apply it with `delta-apply`. `--image` may be `card:LABEL`.
     RepairContentFolders {
+        /// The emuMMC to work on: `card:LABEL` for an attached card (never a device letter) or an image file.
         #[arg(long)]
         image: PathBuf,
+        /// The console's prod.keys (never printed or logged).
         #[arg(long)]
         keys: PathBuf,
+        /// Byte offset of the GPP inside the image (a `card:LABEL` supplies its own).
         #[arg(long, default_value_t = 0)]
         base_offset: u64,
+        /// Write the change as a delta file instead of changing the image (a card is never written by this).
         #[arg(long)]
         delta_out: PathBuf,
     },
@@ -233,15 +287,19 @@ enum Commands {
     /// first cluster, size, long-name entries). Use it to compare how two tools wrote the same kind of
     /// entry. `--image` may be `card:LABEL`.
     FatDump {
+        /// The emuMMC to work on: `card:LABEL` for an attached card (never a device letter) or an image file.
         #[arg(long)]
         image: PathBuf,
+        /// The console's prod.keys (never printed or logged).
         #[arg(long)]
         keys: PathBuf,
+        /// Byte offset of the GPP inside the image (a `card:LABEL` supplies its own).
         #[arg(long, default_value_t = 0)]
         base_offset: u64,
         /// Directory inside the partition, for example Contents/registered/00000002/<id>.nca
         #[arg(long)]
         path: String,
+        /// The partition to read, for example USER or SYSTEM.
         #[arg(long, default_value = "USER")]
         partition: String,
     },
@@ -249,20 +307,25 @@ enum Commands {
     /// works on any image or device). With --apply --yes it writes, but only to a regular file:
     /// use it on a copy of an image, never on a card or the original backup.
     FirmwareInstall {
+        /// The emuMMC to work on: `card:LABEL` for an attached card (never a device letter) or an image file.
         #[arg(long)]
         image: PathBuf,
         /// Unpacked firmware folder (the `*.nca` files).
         #[arg(long)]
         dir: PathBuf,
+        /// The console's prod.keys (never printed or logged).
         #[arg(long)]
         keys: PathBuf,
+        /// Byte offset of the GPP inside the image (a `card:LABEL` supplies its own).
         #[arg(long, default_value_t = 0)]
         base_offset: u64,
         /// mariko or erista (selects the boot image packages).
         #[arg(long)]
         hardware: String,
+        /// Write for real (an image file only; without it only the plan is shown).
         #[arg(long)]
         apply: bool,
+        /// Confirms --apply.
         #[arg(long)]
         yes: bool,
         /// With --apply: write only the package1 copies in BOOT0/BOOT1 (for an image installed
@@ -272,10 +335,13 @@ enum Commands {
     },
     /// Read-only: writes the decrypted sections of an NCA to a folder and prints the section table.
     NcaDecrypt {
+        /// The NCA file.
         #[arg(long)]
         nca: PathBuf,
+        /// The console's prod.keys (never printed or logged).
         #[arg(long)]
         keys: PathBuf,
+        /// Where to write the result (a new file or folder).
         #[arg(long)]
         out: PathBuf,
     },
@@ -285,21 +351,26 @@ enum Commands {
         /// Folder holding the hash-split subfolders, for example .../Contents/registered.
         #[arg(long)]
         dir: PathBuf,
+        /// The console's prod.keys (never printed or logged).
         #[arg(long)]
         keys: PathBuf,
     },
     /// Read-only: writes a JSON map (path -> size, SHA-256) of every file in a BIS-encrypted FAT
     /// partition, to compare before and after something changes it (see nand-mapdiff).
     NandFileMap {
+        /// The emuMMC to work on: `card:LABEL` for an attached card (never a device letter) or an image file.
         #[arg(long)]
         image: PathBuf,
+        /// The console's prod.keys (never printed or logged).
         #[arg(long)]
         keys: PathBuf,
+        /// Byte offset of the GPP inside the image (a `card:LABEL` supplies its own).
         #[arg(long, default_value_t = 0)]
         base_offset: u64,
         /// SYSTEM (default) or USER.
         #[arg(long, default_value = "SYSTEM")]
         partition: String,
+        /// Where to write the file map (JSON).
         #[arg(long)]
         out: PathBuf,
     },
@@ -307,10 +378,13 @@ enum Commands {
     /// emuMMC into a new folder, to compare before and after something changes it. `--image` may
     /// be `card:LABEL`.
     NandSnapshot {
+        /// The emuMMC to work on: `card:LABEL` for an attached card (never a device letter) or an image file.
         #[arg(long)]
         image: PathBuf,
+        /// The console's prod.keys (never printed or logged).
         #[arg(long)]
         keys: PathBuf,
+        /// Byte offset of the GPP inside the image (a `card:LABEL` supplies its own).
         #[arg(long, default_value_t = 0)]
         base_offset: u64,
         /// New folder to create (owner-only); refuses an existing one.
@@ -320,6 +394,7 @@ enum Commands {
     /// Read-only: lists what an NSP, XCI, NSZ or XCZ package contains (files, tickets, and with
     /// --keys the title, version, type and contents of each title) without reading file data.
     NspInspect {
+        /// The package file (.nsp, .xci, .nsz or .xcz).
         #[arg(long)]
         file: PathBuf,
         /// prod.keys; without it the meta NCAs are not decoded.
@@ -337,8 +412,10 @@ enum Commands {
     /// checks every NCA against the content id in its name; with --keys also against the sizes
     /// and ids the meta NCAs record. Reports decoded MB/s. Never writes.
     PackageVerify {
+        /// The package file (.nsp, .xci, .nsz or .xcz).
         #[arg(long)]
         file: PathBuf,
+        /// The console's prod.keys (never printed or logged).
         #[arg(long)]
         keys: Option<PathBuf>,
     },
@@ -348,6 +425,7 @@ enum Commands {
         /// Folder to walk; repeat for several folders.
         #[arg(long, required = true)]
         root: Vec<PathBuf>,
+        /// The console's prod.keys (never printed or logged).
         #[arg(long)]
         keys: Option<PathBuf>,
         /// New JSON file with per-file facts and the summary (owner-only; refuses an existing file).
@@ -372,6 +450,7 @@ enum Commands {
         /// Source folder; repeat for several (overrides the configuration file).
         #[arg(long)]
         root: Vec<PathBuf>,
+        /// The console's prod.keys (never printed or logged).
         #[arg(long)]
         keys: PathBuf,
         /// Index file (default: <workspace>/configs/library-index.json).
@@ -392,21 +471,28 @@ enum Commands {
     /// items without a base game), installed games with no package and outdated records are reported.
     /// `--image` may be `card:LABEL`; `--sd ROOT` includes SD-stored titles.
     LibraryPlan {
+        /// The emuMMC to work on: `card:LABEL` for an attached card (never a device letter) or an image file.
         #[arg(long)]
         image: PathBuf,
+        /// The console's prod.keys (never printed or logged).
         #[arg(long)]
         keys: PathBuf,
+        /// Byte offset of the GPP inside the image (a `card:LABEL` supplies its own).
         #[arg(long, default_value_t = 0)]
         base_offset: u64,
+        /// Library configuration file (default: configs/library.json in the workspace).
         #[arg(long)]
         config: Option<PathBuf>,
+        /// A library folder to scan (repeatable); replaces the configured sources.
         #[arg(long)]
         root: Vec<PathBuf>,
+        /// The library index JSON (default: configs/library-index.json in the workspace).
         #[arg(long)]
         index: Option<PathBuf>,
         /// Only these applications (16 hex digits, comma separated); naming one also selects its install.
         #[arg(long, value_delimiter = ',')]
         only: Vec<String>,
+        /// Leave out these application ids (16 hex digits, comma separated).
         #[arg(long, value_delimiter = ',')]
         exclude: Vec<String>,
         /// Never update an application past a patch version: APP=VERSION (repeatable).
@@ -418,6 +504,7 @@ enum Commands {
         /// Select install actions for every library game that is not installed.
         #[arg(long)]
         include_installs: bool,
+        /// Leave out updates; only add games and extra content.
         #[arg(long)]
         no_updates: bool,
         /// Where new installs go: nand, sd or auto (SD when given with --sd and it has room).
@@ -432,12 +519,16 @@ enum Commands {
     /// or compressed packages, missing keys or content, downgrades, no space...). Writes nothing.
     /// `--image` may be `card:LABEL`; `--package` and `--root` may be repeated.
     InstallPlan {
+        /// The emuMMC to work on: `card:LABEL` for an attached card (never a device letter) or an image file.
         #[arg(long)]
         image: PathBuf,
+        /// The console's prod.keys (never printed or logged).
         #[arg(long)]
         keys: PathBuf,
+        /// Byte offset of the GPP inside the image (a `card:LABEL` supplies its own).
         #[arg(long, default_value_t = 0)]
         base_offset: u64,
+        /// A package file (.nsp, .xci, .nsz or .xcz); repeat for several.
         #[arg(long)]
         package: Vec<PathBuf>,
         /// Folder to walk for .nsp/.xci/.nsz/.xcz files.
@@ -460,10 +551,13 @@ enum Commands {
     /// content files that go, and the content that stays because another title uses it. Writes
     /// nothing. `--image` may be `card:LABEL`.
     UninstallPlan {
+        /// The emuMMC to work on: `card:LABEL` for an attached card (never a device letter) or an image file.
         #[arg(long)]
         image: PathBuf,
+        /// The console's prod.keys (never printed or logged).
         #[arg(long)]
         keys: PathBuf,
+        /// Byte offset of the GPP inside the image (a `card:LABEL` supplies its own).
         #[arg(long, default_value_t = 0)]
         base_offset: u64,
         /// Title id (16 hex digits) of the application, update or add-on to remove.
@@ -485,11 +579,13 @@ enum Commands {
         /// A regular emuMMC image file (never a card or device).
         #[arg(long)]
         image: PathBuf,
+        /// The console's prod.keys (never printed or logged).
         #[arg(long)]
         keys: PathBuf,
         /// Byte offset of the GPP inside the image (25165824 for an image of an emuMMC partition).
         #[arg(long, default_value_t = 25165824)]
         base_offset: u64,
+        /// A package to install (.nsp, .xci, .nsz or .xcz); repeat for several.
         #[arg(long)]
         package: Vec<PathBuf>,
         /// Allow installing the same title and version again.
@@ -510,7 +606,7 @@ enum Commands {
         yes: bool,
         /// Run the install on a copy-on-write overlay and write the result as a DELTA file instead of
         /// changing the image. The base (an image or a card, `--image` may be `card:LABEL`) is only ever
-        /// opened read-only; apply the delta to a card with tools/card/apply-delta.sh.
+        /// opened read-only; apply the delta to a card with `delta-apply` (the platform's own administrator prompt).
         #[arg(long)]
         delta_out: Option<PathBuf>,
         /// Fixed unix time for registration fields (reproducible installs, for tests).
@@ -533,10 +629,13 @@ enum Commands {
     /// The removal steps are not yet confirmed by a console uninstall lab, so --apply needs
     /// --unverified-ok. Same safety rules as `install`.
     Uninstall {
+        /// The emuMMC to work on: `card:LABEL` for an attached card (never a device letter) or an image file.
         #[arg(long)]
         image: PathBuf,
+        /// The console's prod.keys (never printed or logged).
         #[arg(long)]
         keys: PathBuf,
+        /// Byte offset of the GPP inside the image (a `card:LABEL` supplies its own).
         #[arg(long, default_value_t = 25165824)]
         base_offset: u64,
         /// Title id (16 hex digits) of the application, update or add-on.
@@ -546,10 +645,13 @@ enum Commands {
         /// removes them too.
         #[arg(long, default_value_t = true, action = clap::ArgAction::Set)]
         keep_tickets: bool,
+        /// Remove only the title given, not its update and add-ons.
         #[arg(long)]
         no_cascade: bool,
+        /// Write for real (an image file; without it only the plan is shown).
         #[arg(long)]
         apply: bool,
+        /// Confirms --apply.
         #[arg(long)]
         yes: bool,
         /// Run steps that no real console has confirmed yet.
@@ -571,13 +673,16 @@ enum Commands {
     /// Read-only: summarises a delta file built by `install --delta-out`: target card, ranges and bytes
     /// per partition, and what applying it would change.
     DeltaInfo {
+        /// The delta file.
         file: PathBuf,
     },
     /// Read-only: checks a delta file against a card or image: whether every range still holds the
     /// bytes the delta was computed from (ready to apply), or the new bytes (already applied).
     /// `--image` may be `card:LABEL`.
     DeltaVerify {
+        /// The delta file.
         file: PathBuf,
+        /// The card or image to check the delta against (`card:LABEL`).
         #[arg(long)]
         image: PathBuf,
     },
@@ -587,10 +692,13 @@ enum Commands {
     /// installed-titles inventory. `--image` is `card:LABEL` or an image; the main card is refused;
     /// the output folder must not exist.
     LabCapture {
+        /// The test card to capture: `card:LABEL` (the main card is refused).
         #[arg(long)]
         image: PathBuf,
+        /// The console's prod.keys (never printed or logged).
         #[arg(long)]
         keys: PathBuf,
+        /// Byte offset of the GPP inside the image (a `card:LABEL` supplies its own).
         #[arg(long, default_value_t = 0)]
         base_offset: u64,
         /// New folder to create (owner-only).
@@ -604,8 +712,10 @@ enum Commands {
     /// in the ns records and index, version lists, ES tickets, content database, USER content and SD
     /// tree. The text output is the format the earlier lab notes use; `--json` gives the same data.
     LabDiff {
+        /// The capture folder from before.
         #[arg(long)]
         before: PathBuf,
+        /// The capture folder from after.
         #[arg(long)]
         after: PathBuf,
     },
@@ -613,10 +723,13 @@ enum Commands {
     /// tickets and registration), decoded from the console's own system saves and cross-checked.
     /// `--image` may be `card:LABEL`.
     InstalledTitles {
+        /// The emuMMC to work on: `card:LABEL` for an attached card (never a device letter) or an image file.
         #[arg(long)]
         image: PathBuf,
+        /// The console's prod.keys (never printed or logged).
         #[arg(long)]
         keys: PathBuf,
+        /// Byte offset of the GPP inside the image (a `card:LABEL` supplies its own).
         #[arg(long, default_value_t = 0)]
         base_offset: u64,
         /// Also read each application's name, publisher, display version, icon and size breakdown
@@ -629,10 +742,13 @@ enum Commands {
     /// global `--sd ROOT`) or of package files (`--package`, NSP/NSZ/XCI/XCZ, repeatable). The newest
     /// installed update's Control content supplies the metadata. Icons go to `--icons-out DIR`.
     TitleInfo {
+        /// The emuMMC to work on: `card:LABEL` for an attached card (never a device letter) or an image file.
         #[arg(long)]
         image: Option<PathBuf>,
+        /// The console's prod.keys (never printed or logged).
         #[arg(long)]
         keys: PathBuf,
+        /// Byte offset of the GPP inside the image (a `card:LABEL` supplies its own).
         #[arg(long, default_value_t = 0)]
         base_offset: u64,
         /// Package file to read instead of an emuMMC; repeat for several.
@@ -650,10 +766,13 @@ enum Commands {
     /// ticket and certificate chain, with every NCA verified against its content id on the way.
     /// Read-only on the card; `--image` may be `card:LABEL`. One NSP per record unless `--combine`.
     NspExport {
+        /// The emuMMC to work on: `card:LABEL` for an attached card (never a device letter) or an image file.
         #[arg(long)]
         image: PathBuf,
+        /// The console's prod.keys (never printed or logged).
         #[arg(long)]
         keys: PathBuf,
+        /// Byte offset of the GPP inside the image (a `card:LABEL` supplies its own).
         #[arg(long, default_value_t = 0)]
         base_offset: u64,
         /// Application id, or the title id of any of its records (hex).
@@ -676,6 +795,7 @@ enum Commands {
     /// Nintendo folder) and checks each file's encryption header against the console's SD seed.
     /// Use the global --sd for the card root.
     SdLs {
+        /// The console's prod.keys (never printed or logged).
         #[arg(long)]
         keys: PathBuf,
         /// Also decrypt for real: parse every save, the SD content database, hash the N smallest
@@ -686,21 +806,54 @@ enum Commands {
         /// so it can be studied with save-ls / save-read. Refuses an existing output file.
         #[arg(long)]
         decrypt_save: Option<String>,
+        /// Where --decrypt-save writes the plain save (owner-only; an existing file is refused).
         #[arg(long)]
         out: Option<PathBuf>,
         /// The emuMMC NAND that holds the SD seed (`card:LABEL`, a device or an image).
         #[arg(long)]
         image: PathBuf,
+        /// Byte offset of the GPP inside the image (a `card:LABEL` supplies its own).
         #[arg(long, default_value_t = 0)]
         base_offset: u64,
+    },
+    /// Manage the games on a card: plan, build, apply and finish every change (install, remove, move,
+    /// repair, clean up, export, work queue). One command per MCP tool, with the same arguments and the
+    /// same JSON; run `games --help` for the list and `games <command> --help` for an example.
+    #[command(disable_help_flag = true)]
+    Games {
+        /// The games command and its flags (for example: install-plan --image card:SWITCHTEST ...).
+        #[arg(
+            trailing_var_arg = true,
+            allow_hyphen_values = true,
+            value_name = "COMMAND"
+        )]
+        args: Vec<String>,
+    },
+    /// Looks for a newer version of this program and installs it. `--check` only looks (read-only):
+    /// it prints the current and the latest version, the release notes and whether this copy can
+    /// update itself. Without it the newer version is shown, confirmed (`--yes`, or a typed yes) and
+    /// installed: the download is checked against the release's SHA-256 checksums, only the program
+    /// file is replaced (never configs, the SD folder or your data), the old program is kept aside
+    /// until the next start, and nothing that was downloaded is ever run. A copy installed by a
+    /// package manager, or in a folder you cannot write to, is told what to do instead. The start-up
+    /// check in the app can be switched off with the `update_check` setting.
+    ///
+    /// Example: switch-sd-manager self-update --check --json
+    SelfUpdate {
+        /// Only look for an update; install nothing.
+        #[arg(long)]
+        check: bool,
+        /// Install without asking (needed when there is no terminal).
+        #[arg(long)]
+        yes: bool,
     },
     /// Runs a Model Context Protocol server on stdin/stdout (JSON-RPC 2.0, one message per line) so
     /// an AI agent can inspect cards and plan installs. Read-only unless `--allow-write` is given;
     /// writing tools build delta files (never a block device) and need a `confirm` value from the
     /// matching plan. Logs go to stderr only.
     Mcp {
-        /// Also offer install_build, uninstall_build, apply_delta and export_nsp.
-        #[arg(long)]
+        /// Also offer the write tools (listed in the long help; they need a `confirm` from the plan).
+        #[arg(long, long_help = mcp_write_help())]
         allow_write: bool,
         /// A folder path arguments may point into (repeatable). Without any, only card:LABEL works.
         #[arg(long = "allow-root")]
@@ -738,10 +891,13 @@ enum Commands {
     /// the memory card root. `--fix` lists the SAFE clean-ups; with `--delta-out` it also writes them as
     /// a delta file (never applied by this command). `--image` may be `card:LABEL`.
     CardHealth {
+        /// The emuMMC to work on: `card:LABEL` for an attached card (never a device letter) or an image file.
         #[arg(long)]
         image: PathBuf,
+        /// The console's prod.keys (never printed or logged).
         #[arg(long)]
         keys: PathBuf,
+        /// Byte offset of the GPP inside the image (a `card:LABEL` supplies its own).
         #[arg(long, default_value_t = 0)]
         base_offset: u64,
         /// Hash this many of the smallest game files against their ids (0 = none).
@@ -753,8 +909,10 @@ enum Commands {
         /// A library index JSON (from library-scan) so the advisor knows what could be added again.
         #[arg(long)]
         library_index: Option<PathBuf>,
+        /// List the SAFE clean-ups; with --delta-out also build them as a delta (never applied).
         #[arg(long)]
         fix: bool,
+        /// Write the change as a delta file instead of changing the image (a card is never written by this).
         #[arg(long)]
         delta_out: Option<PathBuf>,
     },
@@ -763,10 +921,13 @@ enum Commands {
     /// console performs itself (docs/FORMATS.md, lab round 7). Nothing is written. `--image` may be
     /// `card:LABEL`; `--sd` is the mounted memory card.
     MovePlan {
+        /// The emuMMC to work on: `card:LABEL` for an attached card (never a device letter) or an image file.
         #[arg(long)]
         image: PathBuf,
+        /// The console's prod.keys (never printed or logged).
         #[arg(long)]
         keys: PathBuf,
+        /// Byte offset of the GPP inside the image (a `card:LABEL` supplies its own).
         #[arg(long, default_value_t = 0)]
         base_offset: u64,
         /// Title id of the game, its update or its extra content.
@@ -786,8 +947,10 @@ enum Commands {
     /// storage, run the same command again without `--delta-out` to delete the game's files from the
     /// memory card. Safe to run again after any interruption. `--image` may be `card:LABEL`.
     Move {
+        /// The emuMMC to work on: `card:LABEL` for an attached card or an image file.
         #[arg(long)]
         image: PathBuf,
+        /// The console's prod.keys (never printed or logged).
         #[arg(long)]
         keys: PathBuf,
         /// Byte offset of the GPP (25165824 for an emuMMC image file; a `card:LABEL` uses its own).
@@ -822,35 +985,52 @@ enum Commands {
         #[arg(long)]
         fast: bool,
     },
-    /// Finishes (`--direction forward`) or undoes (`--direction back`) a game move that was left
-    /// half done (an interrupted console move, a failed one, or a run of `move` that stopped):
-    /// the same engine and safety rules as `move`; files are only deleted after a verified copy
-    /// exists on the storage that keeps the game. `card-health` shows which games are half moved.
+    /// Gets a game out of a move that was left half done (an interrupted console move, a failed
+    /// one, or a run of `move` that stopped). Name where the game should end up with `--choice`:
+    /// `keep-on-console` or `finish-move-to-card` for a game the console records on its own storage
+    /// (with copies left on the card), `keep-on-card` or `finish-move-to-console` for the opposite
+    /// state. `card-health` lists the half moved games and the two choices for each; it cannot tell
+    /// which way the move was heading, so you choose. Same engine and safety rules as `move`: files
+    /// are only deleted after a verified copy exists on the storage that keeps the game.
+    ///
+    /// Example: switch-sd-manager move-repair --image card:SWITCHTEST --keys prod.keys --title 0100... --choice keep-on-console
     MoveRepair {
+        /// The emuMMC to work on: `card:LABEL` for an attached card (never a device letter) or an image file.
         #[arg(long)]
         image: PathBuf,
+        /// The console's prod.keys (never printed or logged).
         #[arg(long)]
         keys: PathBuf,
+        /// Byte offset of the GPP inside the image (a `card:LABEL` supplies its own).
         #[arg(long, default_value_t = 25165824)]
         base_offset: u64,
         /// Title id of the game, its update or its extra content.
         #[arg(long)]
         title: String,
-        /// forward (finish the move) or back (put it back where it came from).
-        #[arg(long)]
-        direction: String,
+        /// Where the game should end up: keep-on-console, finish-move-to-card, keep-on-card or
+        /// finish-move-to-console (`card-health` says which two fit the game). Without --apply --yes
+        /// nothing is written. The older words forward and back are still accepted.
+        #[arg(long, alias = "direction", value_name = "CHOICE")]
+        choice: String,
+        /// Write for real (without it only the plan is shown).
         #[arg(long)]
         apply: bool,
+        /// Confirms --apply.
         #[arg(long)]
         yes: bool,
+        /// Write the change as a delta file instead of changing the image (a card is never written by this).
         #[arg(long)]
         delta_out: Option<PathBuf>,
+        /// Fixed unix time for registration fields (reproducible results, for tests).
         #[arg(long)]
         timestamp: Option<u32>,
+        /// Write a small image holding only what changed (for tests and labs).
         #[arg(long)]
         minimal_image: Option<PathBuf>,
+        /// The card's mounted SD side (found automatically for a `card:LABEL`).
         #[arg(long)]
         sd_root: Option<PathBuf>,
+        /// Skip reading each copy back before the source is deleted (faster, trusts the write).
         #[arg(long)]
         fast: bool,
     },
@@ -860,21 +1040,28 @@ enum Commands {
         /// Queue file (default: $SWITCH_SD_MGR_QUEUE or ~/.switch-sd-mgr/queue.json).
         #[arg(long)]
         queue: Option<PathBuf>,
+        /// The emuMMC every queued item works on: `card:LABEL` or an image file.
         #[arg(long)]
         image: String,
+        /// The console's prod.keys (never printed or logged).
         #[arg(long)]
         keys: PathBuf,
+        /// The card's mounted SD side (found automatically for a `card:LABEL`).
         #[arg(long)]
         sd_root: Option<String>,
+        /// A package to install (repeatable).
         #[arg(long)]
         package: Vec<PathBuf>,
+        /// A title id to remove (repeatable).
         #[arg(long)]
         uninstall: Vec<String>,
         /// Install to the memory card instead of the console storage.
         #[arg(long)]
         to_sd: bool,
+        /// Allow installing the same title and version again.
         #[arg(long)]
         reinstall: bool,
+        /// Allow installing a patch that is not newer than the installed one.
         #[arg(long)]
         allow_downgrade: bool,
         /// Keep tickets when removing (default true).
@@ -883,11 +1070,13 @@ enum Commands {
         /// Remove only the named title, not the whole game.
         #[arg(long)]
         no_cascade: bool,
+        /// Run steps no console lab has confirmed yet.
         #[arg(long)]
         unverified_ok: bool,
     },
     /// Lists the persistent queue in plain words.
     QueueList {
+        /// Queue file (default: ~/.switch-sd-mgr/queue.json).
         #[arg(long)]
         queue: Option<PathBuf>,
     },
@@ -896,33 +1085,43 @@ enum Commands {
     /// apply" with the delta files. Safe to run again after any stop. `--dry-run` plans only.
     /// `--apply --yes` also writes prepared deltas to the card through the guarded helper.
     QueueRun {
+        /// Queue file (default: ~/.switch-sd-mgr/queue.json).
         #[arg(long)]
         queue: Option<PathBuf>,
+        /// Plan only; write nothing.
         #[arg(long)]
         dry_run: bool,
+        /// Also write the prepared deltas to the card through the guarded helper (needs --yes).
         #[arg(long)]
         apply: bool,
+        /// Confirms --apply: you agreed to writing the card.
         #[arg(long)]
         yes: bool,
     },
     /// Removes finished entries from the queue (everything with `--all`).
     QueueClear {
+        /// Queue file (default: ~/.switch-sd-mgr/queue.json).
         #[arg(long)]
         queue: Option<PathBuf>,
+        /// Remove every item, not only the finished ones.
         #[arg(long)]
         all: bool,
     },
     /// Compares two folders written by nand-snapshot: added, removed and changed files per partition.
     NandSnapshotDiff {
+        /// The snapshot folder from before.
         #[arg(long)]
         before: PathBuf,
+        /// The snapshot folder from after.
         #[arg(long)]
         after: PathBuf,
     },
     /// Compares two maps written by nand-filemap: added, removed and changed files.
     NandMapDiff {
+        /// The file map from before.
         #[arg(long)]
         before: PathBuf,
+        /// The file map from after.
         #[arg(long)]
         after: PathBuf,
     },
@@ -965,36 +1164,50 @@ enum Commands {
     DeltaUndo {
         /// The undo file.
         undo: PathBuf,
+        /// The card, by label (`card:LABEL`).
         #[arg(long)]
         card: Option<String>,
+        /// Where to write the undo file (default: ~/switch-sd-backups/deltas).
         #[arg(long)]
         undo_out: Option<PathBuf>,
+        /// Confirms writing the undo file back to the card.
         #[arg(long)]
         yes: bool,
+        /// Run every check but write nothing.
         #[arg(long)]
         dry_run: bool,
+        /// Use this image file instead of a card (tests only).
         #[arg(long)]
         test_image: Option<PathBuf>,
+        /// Label of the main card, which is never written (default SWITCH SD).
         #[arg(long, default_value = "SWITCH SD")]
         main_label: String,
     },
     /// Internal: the elevated half of `delta-apply`. It re-runs every gate itself; do not call it by hand.
     #[command(hide = true)]
     ElevatedApply {
+        /// The delta file.
         #[arg(long)]
         delta: PathBuf,
+        /// The card, by label (`card:LABEL`).
         #[arg(long)]
         card: String,
+        /// Label of the main card, which is never written (default SWITCH SD).
         #[arg(long, default_value = "SWITCH SD")]
         main_label: String,
+        /// Where to write the undo file (default: ~/switch-sd-backups/deltas).
         #[arg(long)]
         undo_out: Option<PathBuf>,
+        /// Where the elevated helper writes its result.
         #[arg(long)]
         result_file: Option<PathBuf>,
+        /// Run every check but write nothing.
         #[arg(long)]
         dry_run: bool,
+        /// The person confirmed the write.
         #[arg(long)]
         confirmed: bool,
+        /// The user id that started the elevated helper.
         #[arg(long)]
         invoker_uid: Option<u32>,
     },
@@ -1002,12 +1215,14 @@ enum Commands {
     /// short or empty read. `--consistency N` (Linux) reads the range N times with direct I/O and reports
     /// whether every pass gives the same digest.
     DeviceHash {
+        /// The device or image file to hash.
         path: PathBuf,
         /// Number of bytes (default: to the end).
         length: Option<u64>,
         /// Offset to start at.
         #[arg(long, default_value_t = 0)]
         start: u64,
+        /// Also hash the range twice and compare the answers.
         #[arg(long)]
         consistency: Option<usize>,
     },
@@ -1015,14 +1230,18 @@ enum Commands {
     /// decide whether an overlay is compatible with Atmosphere 1.10+. Give a file or a folder
     /// (for example switch/.overlays on the card, or a downloaded release).
     OverlayCheck {
+        /// The overlay or delta file to check.
         path: PathBuf,
     },
     /// Copies files out of the SYSTEM partition of a NAND image or device, read-only.
     NandExtract {
+        /// The emuMMC to work on: `card:LABEL` for an attached card (never a device letter) or an image file.
         #[arg(long)]
         image: PathBuf,
+        /// The console's prod.keys (never printed or logged).
         #[arg(long)]
         keys: PathBuf,
+        /// Byte offset of the GPP inside the image (a `card:LABEL` supplies its own).
         #[arg(long, default_value_t = 0)]
         base_offset: u64,
         /// Paths such as /save/8000000000000120 (repeatable).
@@ -1038,10 +1257,13 @@ enum Commands {
     /// Read-only comparison of two NAND/emuMMC images: which partitions and which SYSTEM files
     /// changed (for example before and after a firmware update).
     NandDiff {
+        /// The image from before.
         #[arg(long)]
         before: PathBuf,
+        /// The image from after.
         #[arg(long)]
         after: PathBuf,
+        /// The console's prod.keys (never printed or logged).
         #[arg(long)]
         keys: PathBuf,
         /// GPP offset inside the "before" image, see nand-info --base-offset.
@@ -1056,22 +1278,26 @@ enum Commands {
     },
     /// Verified backups of the card's folders (read-only on the card).
     Backup {
+        /// What to do (see the subcommands).
         #[command(subcommand)]
         action: BackupAction,
     },
     /// Inventory and compatibility audit of atmosphere/contents, with reversible quarantine.
     Contents {
+        /// What to do (see the subcommands).
         #[command(subcommand)]
         action: ContentsAction,
     },
     /// Firmware catalog, comparison with the installed version, and verified download.
     Firmware {
+        /// What to do (see the subcommands).
         #[command(subcommand)]
         action: FirmwareAction,
     },
     /// Dry run: resolve releases, show the chosen assets and what each archive contains.
     /// Downloads into the temp folder only; the SD and RCM roots are never touched.
     Plan {
+        /// Source ids (see `check`).
         ids: Vec<String>,
     },
     /// Read-only SD card preflight (blank vs set-up card, health, leftovers). Never writes.
@@ -1080,7 +1306,13 @@ enum Commands {
         #[arg(long)]
         path: Option<PathBuf>,
     },
+    /// Lists the packages installed on the card with their versions.
+    ///
+    /// Example: switch-sd-manager list --json
     List,
+    /// Mirrors the files in Custom_stuff/ onto the SD folder (your own additions); nothing is downloaded.
+    ///
+    /// Example: switch-sd-manager sync
     Sync,
 }
 
@@ -1105,7 +1337,10 @@ enum BackupAction {
         dry_run: bool,
     },
     /// Re-hash every file of an existing backup against its manifest.
-    Verify { dir: PathBuf },
+    Verify {
+        /// The backup folder to check.
+        dir: PathBuf,
+    },
 }
 
 #[derive(Subcommand)]
@@ -1121,6 +1356,7 @@ enum ContentsAction {
     /// Switch entries off without deleting anything: autostart sysmodules lose their boot2
     /// flag, Home Menu mods move to atmosphere/contents_quarantine/.
     Quarantine {
+        /// Title ids (16 hex digits) of the entries to switch off.
         title_ids: Vec<String>,
         /// Quarantine everything the audit recommends for a first boot on the target firmware.
         #[arg(long)]
@@ -1134,9 +1370,12 @@ enum ContentsAction {
     },
     /// Undo a quarantine for the given title ids, or for every quarantined entry with --all.
     Restore {
+        /// Title ids (16 hex digits) of the entries to switch back on.
         title_ids: Vec<String>,
+        /// Restore every quarantined entry.
         #[arg(long)]
         all: bool,
+        /// Confirm the change; without it only a plan is shown.
         #[arg(long)]
         yes: bool,
     },
@@ -1146,6 +1385,7 @@ enum ContentsAction {
 enum FirmwareAction {
     /// List stable firmware releases from the catalog.
     List {
+        /// How many releases to list.
         #[arg(long, default_value_t = 10)]
         limit: usize,
         /// GitHub repository to use instead of the default catalog.
@@ -1163,8 +1403,10 @@ enum FirmwareAction {
         /// Whole-card device to read a partition-based emuMMC from (needs read access).
         #[arg(long)]
         disk: Option<PathBuf>,
+        /// prod.keys path; defaults to <sd>/switch/prod.keys.
         #[arg(long)]
         keys: Option<PathBuf>,
+        /// GitHub repository to use instead of the default catalog.
         #[arg(long)]
         repo: Option<String>,
     },
@@ -1184,6 +1426,7 @@ enum FirmwareAction {
         /// Confirm that SD/firmware may be replaced. Without it only a plan is shown.
         #[arg(long)]
         yes: bool,
+        /// GitHub repository to use instead of the default catalog.
         #[arg(long)]
         repo: Option<String>,
     },
@@ -1193,7 +1436,20 @@ enum FirmwareAction {
 struct CommandSummary<'a> {
     status: &'a str,
     message: &'a str,
+    /// Errors only: what the failed command did not change.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    still_safe: Option<&'a str>,
+    /// Errors only: the usual next step.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    what_to_do: Option<&'a str>,
 }
+
+/// What every error of the older commands says about safety and the next step (the message itself says
+/// what happened): the failed step changed nothing, and the fix is to read the message and run it again.
+const ERROR_STILL_SAFE: &str =
+    "The step that failed changed nothing; steps that finished before it are as they were.";
+const ERROR_WHAT_TO_DO: &str =
+    "Read the message above, fix what it names and run the command again (--help shows the flags).";
 
 fn workspace_has_seed_data(path: &Path) -> bool {
     path.join("configs").join("config.json").is_file()
@@ -2000,8 +2256,7 @@ fn run_library_plan(
     flags: (bool, bool, bool, bool),
     storage: &str,
 ) -> Result<LibraryPlanOutput, String> {
-    use lib::core::{installplan as ip, library, nand, preflight, titles};
-    use preflight::VolumeProbe;
+    use lib::core::{api, library, nand};
     let (only, exclude, pin) = selection;
     let (include_dlc, include_installs, no_updates, no_deep) = flags;
     let keys = nand::Keys::load(keys_path).map_err(|e| e.to_string())?;
@@ -2014,79 +2269,49 @@ fn run_library_plan(
         ));
     }
     let index = library::LibraryIndex::load(&index_path).map_err(|e| e.to_string())?;
-    let view = library::aggregate(&index, &library::priorities(&config));
-
-    let id = |text: &str| -> Result<u64, String> {
-        u64::from_str_radix(text.trim().trim_start_matches("0x"), 16)
-            .map_err(|_| format!("{text:?} is not a 16-digit hex application id"))
-    };
-    let mut policy = library::PlanPolicy {
-        include_dlc,
-        include_installs,
-        no_updates,
-        deep: !no_deep,
-        ..library::PlanPolicy::default()
-    };
-    for text in &only {
-        policy.only.insert(id(text)?);
-    }
-    for text in &exclude {
-        policy.exclude.insert(id(text)?);
-    }
+    let mut pins = std::collections::BTreeMap::new();
     for text in &pin {
         let (app, version) = text
             .split_once('=')
             .ok_or_else(|| format!("--pin wants APP=VERSION, not {text:?}"))?;
-        policy.pin.insert(
-            id(app)?,
+        pins.insert(
+            app.trim().to_string(),
             version
                 .trim()
                 .parse()
                 .map_err(|_| format!("{version:?} is not a patch version number"))?,
         );
     }
-    policy.storage = match storage {
-        "nand" => library::StoragePolicy::Nand,
-        "sd" => library::StoragePolicy::Sd,
-        "auto" => library::StoragePolicy::Auto,
-        other => return Err(format!("--storage must be nand, sd or auto, not {other}")),
+    let request = api::LibraryPlanRequest {
+        only,
+        exclude,
+        pin: pins,
+        include_dlc,
+        include_installs,
+        no_updates,
+        storage: Some(storage.to_string()),
     };
-
-    let source = nand::SplitImage::open(image).map_err(|e| e.to_string())?;
-    let firmware = nand::read_firmware(source, base_offset, &keys, "library-plan")
-        .map_err(|e| e.to_string())?
-        .version
-        .map(|v| v.as_triplet());
-    let source = nand::SplitImage::open(image).map_err(|e| e.to_string())?;
-    let mut raw =
-        titles::load_from_system(source, base_offset, &keys).map_err(|e| e.to_string())?;
-    if let Some(sd) = &sd_root {
-        let seed = nand::SplitImage::open(image)
-            .and_then(|src| lib::core::sdstorage::read_seed_from_nand(src, base_offset, &keys))
-            .map(|(seed, _)| seed);
-        match seed.and_then(|seed| titles::read_sd_content_db(sd, &keys, &seed)) {
-            Ok(db) => raw.ncm_sd_db = db,
-            Err(error) => eprintln!("[note] SD-stored titles are not cross-checked: {error}"),
-        }
-    }
-    let inventory = titles::inventory(&raw).map_err(|e| e.to_string())?;
-    let free_sd = sd_root
-        .as_deref()
-        .and_then(|sd| preflight::SystemProbe.probe(sd).free_bytes);
-    let env = library::PlanEnvironment {
-        installed: &inventory,
-        firmware: firmware.as_deref().and_then(ip::pack_firmware),
-        free_nand: None,
-        free_sd,
-        free_ticket_slots: Some(16000usize.saturating_sub(inventory.ticket_count + 1)),
-        keys: Some(&keys),
-    };
-    let plan = library::plan(&view, &index, &env, &policy);
+    // The same code path as the API and the MCP tool: same inventory, same free space on both
+    // storages, same policy (compressed packages are planned like plain ones).
+    let view = api::library_plan_with(
+        &api::LibraryPlanInputs {
+            image,
+            base_offset,
+            label: None,
+            keys: &keys,
+            sd_root: sd_root.as_deref(),
+            deep: !no_deep,
+        },
+        &index,
+        &config,
+        &request,
+    )
+    .map_err(|e| e.message)?;
     Ok(LibraryPlanOutput {
-        firmware,
-        installed_applications: inventory.apps.len(),
-        library_applications: view.apps.len(),
-        plan,
+        firmware: view.firmware,
+        installed_applications: view.installed_applications,
+        library_applications: view.library_applications,
+        plan: view.plan,
     })
 }
 
@@ -2252,7 +2477,7 @@ fn finish_delta(
         "bytes": summary.bytes,
         "pages_written": summary.pages_written,
         "pages_unchanged": summary.pages_unchanged,
-        "note": "No device was written. Review it with delta-info, check it with delta-verify, then apply it with tools/card/apply-delta.sh",
+        "note": "No device was written. Review it with delta-info, check it with delta-verify, then apply it with delta-apply",
     });
     if let Some(min) = &mode.minimal_image {
         let pages = shared.with(|d| d.write_read_pages_image(min))?;
@@ -2318,7 +2543,9 @@ fn print_delta_info(value: &serde_json::Value) {
             );
         }
     }
-    println!("  apply with: sudo bash tools/card/apply-delta.sh <card label> <this file>");
+    println!(
+        "  apply with: switch-sd-manager delta-apply <this file> (asks the operating system for administrator rights)"
+    );
 }
 
 /// Read-only check of a delta against a device or image. Returns the report and whether it is
@@ -2637,13 +2864,13 @@ fn print_health(report: &lib::core::cardhealth::HealthReport, fixed: Option<&ser
     }
     for r in &report.repairs {
         println!(
-            "\nRepair plan for {} ({:?}, {} -> {}){}:",
+            "\nChoice `{}` for {}{}: {}",
+            r.choice,
             r.application_id,
-            r.direction,
-            r.from,
-            r.to,
-            if r.safe { "" } else { " [not fully safe]" }
+            if r.safe { "" } else { " [not fully safe]" },
+            r.summary
         );
+        println!("  (move-repair --choice {} ...)", r.choice);
         for step in &r.steps {
             println!(
                 "  {} {}",
@@ -2752,7 +2979,7 @@ fn print_move_plan(plan: &lib::core::moveplan::MovePlan) {
 }
 
 /// `move` and `move-repair`: makes a game live entirely on one storage. `repair` is the direction of
-/// a half-moved game (`forward` or `back`) and then `to` is ignored.
+/// a half-moved game (`choice`: where it should end up, see `cardhealth::parse_repair_choice`) and then `to` is ignored.
 #[allow(clippy::too_many_arguments)]
 fn run_move(
     image: &std::path::Path,
@@ -2818,7 +3045,7 @@ fn run_move(
             "sd" => Storage::Card,
             other => anyhow::bail!("--to must be nand or sd, not {other}"),
         },
-        (_, Some(direction)) => {
+        (_, Some(choice)) => {
             let inputs = cardhealth::gather(
                 &target,
                 Some(&sd_root),
@@ -2833,11 +3060,8 @@ fn run_move(
                         application.application_id
                     )
                 })?;
-            let direction = match direction {
-                "forward" => RepairDirection::RollForward,
-                "back" => RepairDirection::RollBack,
-                other => anyhow::bail!("--direction must be forward or back, not {other}"),
-            };
+            let direction = cardhealth::parse_repair_choice(&half, choice)
+                .map_err(|message| anyhow::anyhow!(message))?;
             let repair = cardhealth::repair_plan(&inputs, &half, direction).ok_or_else(|| {
                 anyhow::anyhow!(
                     "some of the game's files exist on neither storage: no repair is possible from this card"
@@ -3910,9 +4134,17 @@ fn print_json<T: Serialize>(value: &T) {
 
 fn print_summary(json: bool, status: &str, message: &str) {
     if json {
-        print_json(&CommandSummary { status, message });
+        let failed = status == "error";
+        print_json(&CommandSummary {
+            status,
+            message,
+            still_safe: failed.then_some(ERROR_STILL_SAFE),
+            what_to_do: failed.then_some(ERROR_WHAT_TO_DO),
+        });
     } else if status == "error" {
         eprintln!("[ERROR] {message}");
+        eprintln!("[SAFE] {ERROR_STILL_SAFE}");
+        eprintln!("[NEXT] {ERROR_WHAT_TO_DO}");
     } else {
         println!("[{status}] {message}");
     }
@@ -3929,6 +4161,15 @@ async fn main() {
         lib::run();
         return;
     };
+
+    // These two need no workspace: they work from anywhere.
+    match &command {
+        Commands::Games { args } => std::process::exit(gamescli::run(args, cli.json)),
+        Commands::SelfUpdate { check, yes } => {
+            std::process::exit(gamescli::self_update(*check, *yes, cli.json))
+        }
+        _ => {}
+    }
 
     if let Err(error) = resolve_card_images(&mut command) {
         print_summary(cli.json, "error", &error);
@@ -6043,6 +6284,7 @@ async fn main() {
                 exit_code = 1;
             }
         },
+        Commands::Games { .. } | Commands::SelfUpdate { .. } => unreachable!("handled above"),
         Commands::Mcp {
             allow_write,
             allow_root,
@@ -6054,6 +6296,7 @@ async fn main() {
                 roots: allow_root,
                 main_label,
                 default_keys: keys.map(|k| k.display().to_string()),
+                any_path: false,
             });
             eprintln!(
                 "[mcp] switch-sd-mgr {} ready ({})",
@@ -6313,7 +6556,7 @@ async fn main() {
             keys,
             base_offset,
             title,
-            direction,
+            choice,
             apply,
             yes,
             delta_out,
@@ -6337,7 +6580,7 @@ async fn main() {
                 sd_root,
                 &title,
                 None,
-                Some(direction.as_str()),
+                Some(choice.as_str()),
                 apply && yes,
                 fast,
                 &mode,
@@ -6788,4 +7031,171 @@ async fn main() {
     }
 
     std::process::exit(exit_code);
+}
+
+#[cfg(test)]
+mod cli_help_tests {
+    use super::*;
+    use clap::CommandFactory;
+
+    fn walk(command: &clap::Command, path: &str, problems: &mut Vec<String>) {
+        for sub in command.get_subcommands() {
+            let name = format!("{path} {}", sub.get_name());
+            if sub.get_name() == "help" {
+                continue;
+            }
+            let about = sub.get_about().map(|a| a.to_string()).unwrap_or_default();
+            if about.trim().is_empty() {
+                problems.push(format!("`{name}` has no one-line description"));
+            }
+            for arg in sub.get_arguments() {
+                let id = arg.get_id().as_str();
+                if matches!(id, "help" | "version") {
+                    continue;
+                }
+                if arg
+                    .get_help()
+                    .map(|h| h.to_string())
+                    .unwrap_or_default()
+                    .trim()
+                    .is_empty()
+                {
+                    problems.push(format!("`{name}`: `{id}` has no help text"));
+                }
+                // The same thing is called the same everywhere.
+                for (id_name, long) in [
+                    ("image", "image"),
+                    ("keys", "keys"),
+                    ("base_offset", "base-offset"),
+                    ("delta_out", "delta-out"),
+                ] {
+                    if id == id_name && arg.get_long() != Some(long) {
+                        problems.push(format!("`{name}`: --{id} should be spelled --{long}"));
+                    }
+                }
+            }
+            walk(sub, &name, problems);
+        }
+    }
+
+    /// Building the whole command tree needs more stack than a test thread has by default.
+    fn on_big_stack(test: impl FnOnce() + Send + 'static) {
+        std::thread::Builder::new()
+            .stack_size(32 * 1024 * 1024)
+            .spawn(test)
+            .unwrap()
+            .join()
+            .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+    }
+
+    #[test]
+    fn every_command_line_command_and_flag_has_help_and_shared_flags_have_one_spelling() {
+        on_big_stack(every_command_has_help);
+    }
+
+    fn every_command_has_help() {
+        let mut problems = Vec::new();
+        walk(&Cli::command(), "switch-sd-manager", &mut problems);
+        assert!(problems.is_empty(), "{}", problems.join("\n"));
+        // The mcp help lists the write tools from the tool list (it cannot drift).
+        let mcp = Cli::command();
+        let sub = mcp.find_subcommand("mcp").unwrap();
+        let allow = sub
+            .get_arguments()
+            .find(|a| a.get_id() == "allow_write")
+            .unwrap();
+        let long = allow
+            .get_long_help()
+            .map(|h| h.to_string())
+            .unwrap_or_default();
+        for name in lib::core::mcp::write_tool_names() {
+            assert!(long.contains(name), "mcp --allow-write help misses {name}");
+        }
+    }
+
+    #[test]
+    fn games_and_self_update_are_listed_in_the_top_level_help() {
+        on_big_stack(top_level_commands);
+    }
+
+    fn top_level_commands() {
+        let cli = Cli::command();
+        for name in ["games", "self-update", "mcp", "move-repair"] {
+            assert!(cli.find_subcommand(name).is_some(), "{name}");
+        }
+        // `games` hands every word after it (flags included, even --help) to its own generated parser.
+        for words in [
+            vec!["x", "games", "--help"],
+            vec!["x", "games", "install-plan", "--image", "card:X", "--json"],
+            vec!["x", "--json", "games", "move-plan", "--to", "sd"],
+        ] {
+            let parsed = Cli::try_parse_from(&words).unwrap_or_else(|e| panic!("{words:?}: {e}"));
+            match parsed.command {
+                Some(Commands::Games { args }) => {
+                    assert_eq!(
+                        args.len(),
+                        words.iter().skip_while(|w| **w != "games").count() - 1
+                    );
+                }
+                _ => panic!("{words:?} is not the games command"),
+            }
+        }
+        // move-repair takes the plain choice names, and `--direction` stays as a hidden alias.
+        let repair = cli.find_subcommand("move-repair").unwrap();
+        let choice = repair
+            .get_arguments()
+            .find(|a| a.get_id() == "choice")
+            .unwrap();
+        assert_eq!(choice.get_long(), Some("choice"));
+        assert!(
+            choice
+                .get_all_aliases()
+                .is_some_and(|a| a.contains(&"direction"))
+        );
+        assert!(
+            Cli::try_parse_from([
+                "x",
+                "move-repair",
+                "--image",
+                "a",
+                "--keys",
+                "k",
+                "--title",
+                "01",
+                "--direction",
+                "forward"
+            ])
+            .is_ok()
+        );
+        assert!(
+            Cli::try_parse_from([
+                "x",
+                "move-repair",
+                "--image",
+                "a",
+                "--keys",
+                "k",
+                "--title",
+                "01",
+                "--choice",
+                "keep-on-console"
+            ])
+            .is_ok()
+        );
+        assert_eq!(
+            Cli::try_parse_from([
+                "x",
+                "move-repair",
+                "--image",
+                "a",
+                "--keys",
+                "k",
+                "--title",
+                "01"
+            ])
+            .err()
+            .map(|e| e.exit_code()),
+            Some(2)
+        );
+    }
 }

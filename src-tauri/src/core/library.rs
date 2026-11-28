@@ -1178,6 +1178,7 @@ pub struct LibraryPlan {
     pub warnings: Vec<String>,
 }
 
+#[derive(Clone)]
 pub struct PlanPolicy {
     /// Only these applications (empty: all). Naming an application also selects its install.
     pub only: BTreeSet<u64>,
@@ -1204,7 +1205,8 @@ impl Default for PlanPolicy {
             no_updates: false,
             storage: StoragePolicy::Auto,
             deep: true,
-            compressed_supported: false,
+            // The installer streams NSZ and XCZ, so a plan must not block them by default.
+            compressed_supported: true,
         }
     }
 }
@@ -2605,7 +2607,8 @@ mod tests {
         assert!(!result.blocked.is_empty());
         let verdict = result.blocked[0].verdict.as_ref().unwrap();
         assert!(!verdict.installable && !verdict.refusals.is_empty());
-        // A compressed package is blocked while compressed sources are not enabled.
+        // A compressed package is planned like a plain one by default (the installer streams it) and
+        // blocked only when compressed sources are switched off.
         let mut compressed = pkg(
             "/lib/c.nsz",
             "main",
@@ -2615,7 +2618,10 @@ mod tests {
         compressed.compressed = true;
         let index = index_of(vec![compressed]);
         let view = aggregate(&index, &BTreeMap::new());
-        let result = plan(&view, &index, &environment(&fresh), &p);
+        assert!(PlanPolicy::default().compressed_supported);
+        let mut plain_only = p.clone();
+        plain_only.compressed_supported = false;
+        let result = plan(&view, &index, &environment(&fresh), &plain_only);
         assert!(
             result.blocked[0]
                 .verdict
@@ -2627,7 +2633,6 @@ mod tests {
         );
         let mut p = policy();
         p.include_installs = true;
-        p.compressed_supported = true;
         assert_eq!(plan(&view, &index, &environment(&fresh), &p).queue.len(), 1);
     }
 

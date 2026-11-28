@@ -241,3 +241,72 @@ fn the_guard_recognises_what_it_forbids() {
     assert!(is_pending("tools/card/apply-delta.py"));
     assert!(!is_pending("tools/card/new-tool.sh"));
 }
+
+/// Where the architecture index applies: source, tests, scripts, tools, docs, CI and agent configuration.
+const INDEXED_PREFIXES: [&str; 8] = [
+    "src-tauri/src/",
+    "src-tauri/tests/",
+    "src/",
+    "scripts/",
+    "tools/",
+    "docs/",
+    ".github/",
+    ".claude/",
+];
+const INDEXED_ROOT_FILES: [&str; 10] = [
+    "AGENTS.md",
+    "CLAUDE.md",
+    "Makefile",
+    "Build.bat",
+    "package.json",
+    "eslint.config.js",
+    "vite.config.ts",
+    "vitest.config.ts",
+    "rust-toolchain.toml",
+    "src-tauri/Cargo.toml",
+];
+
+fn is_indexed(rel: &str) -> bool {
+    let binary = [".png", ".ico", ".icns", ".svg", ".woff", ".woff2", ".lock"];
+    if binary.iter().any(|e| rel.ends_with(e)) {
+        return false;
+    }
+    INDEXED_PREFIXES.iter().any(|p| rel.starts_with(p)) || INDEXED_ROOT_FILES.contains(&rel)
+}
+
+/// The file paths named in the index, written as `` `path` `` in the first column of a table row.
+fn indexed_paths(doc: &str) -> Vec<String> {
+    doc.lines()
+        .filter_map(|l| l.strip_prefix("| `"))
+        .filter_map(|l| l.split_once("` |").map(|(p, _)| p.to_string()))
+        .collect()
+}
+
+#[test]
+fn every_source_file_is_in_the_architecture_index() {
+    let doc = std::fs::read_to_string(repo_root().join("docs/ARCHITECTURE.md"))
+        .expect("docs/ARCHITECTURE.md must exist");
+    let listed = indexed_paths(&doc);
+    let missing: Vec<String> = all_files()
+        .into_iter()
+        .filter(|f| is_indexed(f) && !listed.contains(f))
+        .collect();
+    assert!(
+        missing.is_empty(),
+        "add these files to docs/ARCHITECTURE.md (a row with what the file does): {missing:?}"
+    );
+}
+
+#[test]
+fn the_architecture_index_lists_no_deleted_files() {
+    let doc = std::fs::read_to_string(repo_root().join("docs/ARCHITECTURE.md"))
+        .expect("docs/ARCHITECTURE.md must exist");
+    let stale: Vec<String> = indexed_paths(&doc)
+        .into_iter()
+        .filter(|p| !repo_root().join(p).exists())
+        .collect();
+    assert!(
+        stale.is_empty(),
+        "these files are listed in docs/ARCHITECTURE.md but no longer exist: {stale:?}"
+    );
+}

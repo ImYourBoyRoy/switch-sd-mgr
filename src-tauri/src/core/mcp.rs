@@ -31,6 +31,9 @@ pub struct McpOptions {
     pub main_label: String,
     /// prod.keys used when a call does not pass `keys`.
     pub default_keys: Option<String>,
+    /// Accept any path (the command line: the person typing the command is the one who owns the
+    /// files). The MCP server never sets this: its paths must lie inside `roots`.
+    pub any_path: bool,
 }
 
 impl Default for McpOptions {
@@ -40,6 +43,7 @@ impl Default for McpOptions {
             roots: Vec::new(),
             main_label: api::MAIN_CARD_LABEL.to_string(),
             default_keys: None,
+            any_path: false,
         }
     }
 }
@@ -50,12 +54,16 @@ pub struct McpServer {
     initialized: Mutex<bool>,
 }
 
-struct Tool {
-    name: &'static str,
-    title: &'static str,
-    description: &'static str,
-    schema: Value,
-    write: bool,
+/// One tool: also the definition the command line (`games ...`) is generated from, so the two can
+/// never differ.
+pub struct Tool {
+    pub name: &'static str,
+    pub title: &'static str,
+    pub description: &'static str,
+    pub schema: Value,
+    /// True when the tool changes something (a file, the queue, a card): it needs `--allow-write`
+    /// on the server and a `confirm` value where the tool says so.
+    pub write: bool,
 }
 
 // JSON-RPC error codes.
@@ -111,8 +119,13 @@ fn b(desc: &str) -> Value {
 fn n(desc: &str) -> Value {
     json!({"type": "integer", "description": desc})
 }
+/// A string that must be one of `values`.
+fn e(values: &[&str], desc: &str) -> Value {
+    json!({"type": "string", "enum": values, "description": desc})
+}
 
-fn all_tools() -> Vec<Tool> {
+/// Every tool the server can offer (write tools included).
+pub fn all_tools() -> Vec<Tool> {
     let packages = json!({"type": "array", "items": {"type": "string"}, "minItems": 1,
         "description": "Package files (.nsp, .xci, .nsz, .xcz) inside an allowed folder. What a file is (base, update, DLC) is read from its content meta, never from its name."});
     let install_options = [
@@ -151,6 +164,11 @@ fn all_tools() -> Vec<Tool> {
             b("Run steps no console lab has confirmed yet."),
         ),
     ];
+    let mut queue_install_props: Vec<(&str, Value)> = vec![(
+        "package",
+        s("Package file (.nsp, .xci, .nsz, .xcz) inside an allowed folder."),
+    )];
+    queue_install_props.extend(install_options.iter().cloned());
     let mut install_build_props = install_props.clone();
     install_build_props.push((
         "confirm",
@@ -177,7 +195,10 @@ fn all_tools() -> Vec<Tool> {
         ),
         (
             "to",
-            s("nand (the console storage) or sd (the memory card)."),
+            e(
+                &["nand", "sd"],
+                "nand (the console storage) or sd (the memory card).",
+            ),
         ),
     ];
     let mut uninstall_build_props = uninstall_props.clone();
@@ -254,6 +275,20 @@ fn all_tools() -> Vec<Tool> {
             write: false,
         },
         Tool {
+            name: "move_repair_plan",
+            title: "Plan the way out of a half done move",
+            description: "Read-only. For a game whose move was left half done (found by card_health: `half_moved_game`), lists the two ways out, each named by where the game ends up and with what it does: `keep-on-console` / `finish-move-to-card` when the console's records point at the console storage, `keep-on-card` / `finish-move-to-console` when they point at the card. The card cannot tell which way the move was heading, so it never chooses. Each choice has its own `plan_hash` for `move_repair_build`. Needs the mounted card (`sd_root`). Refused when the game is not half moved.",
+            schema: schema(
+                &[(
+                    "title_id",
+                    s("16 hex digits of the game, its update or its extra content."),
+                )],
+                &["title_id"],
+                true,
+            ),
+            write: false,
+        },
+        Tool {
             name: "keys_status",
             title: "Check the console keys file",
             description: "Reports whether the console keys (prod.keys) are set up and what they can do (master keys, SD card key sources, whether installing, moving and reading games is possible). Key values are never returned.",
@@ -293,7 +328,7 @@ fn all_tools() -> Vec<Tool> {
                         "firmware_dir",
                         s("Folder of the firmware's .nca files inside an allowed folder."),
                     ),
-                    ("hardware", s("mariko or erista.")),
+                    ("hardware", e(&["mariko", "erista"], "mariko or erista.")),
                 ],
                 &["firmware_dir", "hardware"],
                 true,
@@ -441,7 +476,17 @@ fn all_tools() -> Vec<Tool> {
                         b("Include base games that are not installed."),
                     ),
                     ("no_updates", b("Leave out updates.")),
-                    ("storage", s("nand, sd or auto (default).")),
+                    (
+                        "storage",
+                        e(
+                            &["nand", "sd", "auto"],
+                            "Where installs go: nand, sd or auto (default).",
+                        ),
+                    ),
+                    (
+                        "pin",
+                        json!({"type": "object", "additionalProperties": {"type": "integer"}, "description": "Application id (16 hex digits) -> update version to stop at instead of the newest."}),
+                    ),
                 ],
                 &[],
                 true,
@@ -455,7 +500,7 @@ fn all_tools() -> Vec<Tool> {
             schema: schema(
                 &[
                     ("title_id", s("16 hex digits of the game.")),
-                    ("to", s("nand or sd.")),
+                    ("to", e(&["nand", "sd"], "nand or sd.")),
                     ("confirm", s("The plan_hash returned by move_plan.")),
                     (
                         "delta_out",
@@ -472,13 +517,46 @@ fn all_tools() -> Vec<Tool> {
             write: true,
         },
         Tool {
+            name: "move_repair_build",
+            title: "Build the chosen way out of a half done move (writes a delta file and card files)",
+            description: "WRITES a delta file for the console records and the game's files on the mounted memory card (never a block device): the same engine and result as move_build, aimed at the outcome the person chose. Re-plans, requires `confirm` equal to that choice's `plan_hash` from move_repair_plan. Apply the delta with apply_delta, then call move_finish with the choice's `to` (nand or sd).",
+            schema: schema(
+                &[
+                    ("title_id", s("16 hex digits of the game.")),
+                    (
+                        "choice",
+                        json!({"type": "string", "enum": ["keep-on-console", "finish-move-to-card", "keep-on-card", "finish-move-to-console"],
+                            "description": "Where the game should end up, as listed by move_repair_plan."}),
+                    ),
+                    (
+                        "confirm",
+                        s("The plan_hash of that choice from move_repair_plan."),
+                    ),
+                    (
+                        "delta_out",
+                        s("Delta file to write (inside an allowed folder)."),
+                    ),
+                    (
+                        "fast",
+                        b("Skip reading every copy back before deleting the source."),
+                    ),
+                ],
+                &["title_id", "choice", "confirm"],
+                true,
+            ),
+            write: true,
+        },
+        Tool {
             name: "move_finish",
             title: "Finish a move after its delta was applied",
             description: "WRITES the memory card's files: removes what is left on the old storage once the move's delta has been applied. `confirm` repeats the title id. Safe to repeat: when everything is already in place the answer is a success with `already_complete: true`.",
             schema: schema(
                 &[
                     ("title_id", s("16 hex digits of the game.")),
-                    ("to", s("nand or sd (the same as in move_build).")),
+                    (
+                        "to",
+                        e(&["nand", "sd"], "nand or sd (the same as in move_build)."),
+                    ),
                     ("confirm", s("The title id, again.")),
                     ("fast", b("Skip read-back checks.")),
                 ],
@@ -607,7 +685,137 @@ fn all_tools() -> Vec<Tool> {
             ),
             write: true,
         },
+        Tool {
+            name: "library_config",
+            title: "Read the library sources",
+            description: "Read-only. The saved library sources (folders and share mount points with priority, include and exclude lists) that library_scan and library_plan use. Empty when never configured.",
+            schema: schema(&[], &[], false),
+            write: false,
+        },
+        Tool {
+            name: "library_set_config",
+            title: "Save the library sources (writes the app's settings file)",
+            description: "WRITES the app's library settings file (never a card): replaces the saved library sources. Validated before it is saved; every enabled source must lie inside an allowed folder.",
+            schema: schema(
+                &[(
+                    "config",
+                    json!({"type": "object", "description": "{ version, sources: [{ label, path, priority, enabled, include[], exclude[] }] } exactly as library_config returns it."}),
+                )],
+                &["config"],
+                false,
+            ),
+            write: true,
+        },
+        Tool {
+            name: "queue_list",
+            title: "List the work queue",
+            description: "Read-only. The saved work queue (installs, removals and moves waiting to run) with each item's state in plain words: waiting, in progress, ready to apply, done or needs attention.",
+            schema: schema(&[], &[], false),
+            write: false,
+        },
+        Tool {
+            name: "queue_add_install",
+            title: "Add an install to the work queue (writes the queue file)",
+            description: "WRITES only the queue file: adds installing one package to the queue and returns the new item id. Nothing is installed until queue_run.",
+            schema: schema(&queue_install_props, &["package"], true),
+            write: true,
+        },
+        Tool {
+            name: "queue_add_uninstall",
+            title: "Add a removal to the work queue (writes the queue file)",
+            description: "WRITES only the queue file: adds removing a game, update or add-on to the queue and returns the new item id. Nothing is removed until queue_run. For export-first and many games at once use uninstall_bulk_build instead.",
+            schema: schema(
+                &[
+                    ("title_id", s("16 hex digits of the title to remove.")),
+                    ("keep_tickets", b("Keep tickets in ES (default true).")),
+                    (
+                        "cascade",
+                        b("Remove an application with its update and add-ons (default true)."),
+                    ),
+                    (
+                        "unverified_ok",
+                        b("Run steps no console lab has confirmed yet."),
+                    ),
+                ],
+                &["title_id"],
+                true,
+            ),
+            write: true,
+        },
+        Tool {
+            name: "queue_add_move",
+            title: "Add a move to the work queue (writes the queue file)",
+            description: "WRITES only the queue file: adds moving a game between the console storage and the memory card and returns the new item id. Nothing is moved until queue_run.",
+            schema: schema(
+                &[
+                    ("title_id", s("16 hex digits of the game.")),
+                    ("to", e(&["nand", "sd"], "nand or sd.")),
+                ],
+                &["title_id", "to"],
+                true,
+            ),
+            write: true,
+        },
+        Tool {
+            name: "queue_clear",
+            title: "Clear finished items from the work queue (writes the queue file)",
+            description: "WRITES only the queue file: removes finished items (everything with `all`). Returns how many were removed.",
+            schema: schema(
+                &[("all", b("Remove every item, not only the finished ones."))],
+                &[],
+                false,
+            ),
+            write: true,
+        },
+        Tool {
+            name: "queue_run",
+            title: "Run the work queue (writes delta files; applying writes the card)",
+            description: "WRITES: prepares every waiting step (delta files, card files on the mounted card) and stops at ready to apply; safe to call again after any stop. `dry_run` plans only. With `apply` the prepared deltas are written to the CARD through the helper (Linux only, never the main card) and `confirmed` must be true because the person agreed.",
+            schema: schema(
+                &[
+                    ("dry_run", b("Plan only; write nothing.")),
+                    (
+                        "apply",
+                        b("Also apply the prepared deltas to the card (needs confirmed)."),
+                    ),
+                    ("confirmed", b("The person said yes to writing the card.")),
+                ],
+                &[],
+                false,
+            ),
+            write: true,
+        },
+        Tool {
+            name: "app_update_check",
+            title: "Check for a newer version of this program",
+            description: "Read-only. Looks up the newest release on GitHub (release information only, nothing is downloaded or installed) and returns `{ current, latest, newer, notes, asset, install }`, where `install` says whether this copy can update itself (a portable install can; a package-managed or read-only one is told what to do instead).",
+            schema: schema(&[], &[], false),
+            write: false,
+        },
+        Tool {
+            name: "app_update_apply",
+            title: "Install the newer version of this program (replaces the program file)",
+            description: "WRITES the program file: downloads the newest release for this computer, checks it against the release's checksums, and replaces the program with the old one parked as a way back. Needs `confirm` equal to the `latest` version app_update_check showed. Never runs the downloaded program; restart it yourself afterwards. Refused for package-managed or read-only installs.",
+            schema: schema(
+                &[(
+                    "confirm",
+                    s("The `latest` version shown by app_update_check."),
+                )],
+                &["confirm"],
+                false,
+            ),
+            write: true,
+        },
     ]
+}
+
+/// The names of the tools that change something, in the order the server lists them.
+pub fn write_tool_names() -> Vec<&'static str> {
+    all_tools()
+        .into_iter()
+        .filter(|t| t.write)
+        .map(|t| t.name)
+        .collect()
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -631,7 +839,11 @@ pub fn validate_args(schema: &Value, args: &Value) -> Result<(), String> {
             return Err(format!("unknown argument `{key}`"));
         };
         let ok = match def["type"].as_str() {
-            Some("string") => value.is_string(),
+            Some("string") => value.as_str().is_some_and(|text| {
+                def["enum"]
+                    .as_array()
+                    .is_none_or(|allowed| allowed.iter().any(|a| a.as_str() == Some(text)))
+            }),
             Some("boolean") => value.is_boolean(),
             Some("integer") => value.is_i64() || value.is_u64(),
             Some("array") => value.as_array().is_some_and(|items| {
@@ -643,10 +855,20 @@ pub fn validate_args(schema: &Value, args: &Value) -> Result<(), String> {
             _ => true,
         };
         if !ok {
-            return Err(format!(
-                "argument `{key}` must be {}",
-                def["type"].as_str().unwrap_or("valid")
-            ));
+            return Err(match def["enum"].as_array() {
+                Some(allowed) if value.is_string() => format!(
+                    "argument `{key}` must be one of {}",
+                    allowed
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ),
+                _ => format!(
+                    "argument `{key}` must be {}",
+                    def["type"].as_str().unwrap_or("valid")
+                ),
+            });
         }
     }
     Ok(())
@@ -869,13 +1091,15 @@ impl McpServer {
                 "isError": false,
             }),
             Err(error) => {
-                let text = match &error.hint {
-                    Some(h) => format!("{:?}: {} ({h})", error.code, error.message),
-                    None => format!("{:?}: {}", error.code, error.message),
-                };
+                // The three parts of every message: what happened, what is still safe, what to do.
+                let plain = error.plain();
+                let text = format!(
+                    "{:?}: {}\nStill safe: {}\nWhat to do: {}",
+                    error.code, plain.what_happened, plain.still_safe, plain.what_to_do
+                );
                 json!({
                     "content": [{"type": "text", "text": text}],
-                    "structuredContent": {"error": error},
+                    "structuredContent": {"error": error.to_plain_json()},
                     "isError": true,
                 })
             }
@@ -931,7 +1155,38 @@ impl McpServer {
     // ----- path and target helpers -----
 
     fn check_path(&self, text: &str) -> ApiResult<PathBuf> {
-        self.policy.check(Path::new(text))
+        self.check_pathbuf(Path::new(text))
+    }
+
+    fn check_pathbuf(&self, path: &Path) -> ApiResult<PathBuf> {
+        if self.options.any_path {
+            return Ok(std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf()));
+        }
+        self.policy.check(path)
+    }
+
+    /// Runs one tool by name with the same checks `tools/call` makes (unknown names, write gating,
+    /// argument validation) and returns the one-line text and the JSON data. This is what the
+    /// command line calls, so it prints exactly what a client would get as `structuredContent`.
+    pub fn call_direct(
+        &self,
+        name: &str,
+        args: &Value,
+        progress: &dyn Progress,
+    ) -> ApiResult<(String, Value)> {
+        let tools = all_tools();
+        let tool = tools
+            .iter()
+            .find(|t| t.name == name)
+            .ok_or_else(|| ApiError::invalid(format!("unknown tool: {name}")))?;
+        if tool.write && !self.options.allow_write {
+            return Err(ApiError::refused(
+                "write tools are disabled: start the server with --allow-write",
+            ));
+        }
+        validate_args(&tool.schema, args).map_err(ApiError::invalid)?;
+        let out = self.run_tool(name, args, progress)?;
+        Ok((out.text, out.data))
     }
 
     fn target_spec(&self, args: &Value) -> ApiResult<TargetSpec> {
@@ -1217,6 +1472,157 @@ impl McpServer {
                     data: to_data(&view)?,
                 })
             }
+            "library_config" => {
+                let config = api::library_config(None)?;
+                Ok(ToolOutput {
+                    text: format!("{} library source(s)", config.sources.len()),
+                    data: to_data(&config)?,
+                })
+            }
+            "library_set_config" => {
+                self.require_write()?;
+                let config: super::library::LibraryConfig =
+                    serde_json::from_value(args["config"].clone()).map_err(|e| {
+                        ApiError::invalid(format!("config is not a library configuration: {e}"))
+                    })?;
+                for source in config.sources.iter().filter(|s| s.enabled) {
+                    self.check_pathbuf(&source.path).map_err(|e| {
+                        ApiError::new(
+                            e.code,
+                            format!("library source `{}`: {}", source.label, e.message),
+                        )
+                    })?;
+                }
+                api::library_save_config(&config, None)?;
+                Ok(ToolOutput {
+                    text: format!("saved {} library source(s)", config.sources.len()),
+                    data: json!({ "saved": true, "sources": config.sources.len() }),
+                })
+            }
+            "queue_list" => {
+                let view = api::queue_view()?;
+                Ok(ToolOutput {
+                    text: format!("{} queue item(s)", view.queue.items.len()),
+                    data: to_data(&view)?,
+                })
+            }
+            "queue_add_install" => {
+                self.require_write()?;
+                let package = self.check_path(args["package"].as_str().unwrap_or(""))?;
+                let id = api::queue_add_install(
+                    self.target_spec(args)?,
+                    &package,
+                    &Self::install_options(args),
+                )?;
+                Ok(ToolOutput {
+                    text: format!("queued as item {id}"),
+                    data: json!({ "id": id }),
+                })
+            }
+            "queue_add_uninstall" => {
+                self.require_write()?;
+                let id = api::queue_add_uninstall(
+                    self.target_spec(args)?,
+                    args["title_id"].as_str().unwrap_or(""),
+                    &self.uninstall_options(args)?,
+                )?;
+                Ok(ToolOutput {
+                    text: format!("queued as item {id}"),
+                    data: json!({ "id": id }),
+                })
+            }
+            "queue_add_move" => {
+                self.require_write()?;
+                let id = api::queue_add_move(
+                    self.target_spec(args)?,
+                    args["title_id"].as_str().unwrap_or(""),
+                    args["to"].as_str().unwrap_or(""),
+                )?;
+                Ok(ToolOutput {
+                    text: format!("queued as item {id}"),
+                    data: json!({ "id": id }),
+                })
+            }
+            "queue_clear" => {
+                self.require_write()?;
+                let removed = api::queue_clear(args["all"].as_bool().unwrap_or(false))?;
+                Ok(ToolOutput {
+                    text: format!("removed {removed} item(s)"),
+                    data: json!({ "removed": removed }),
+                })
+            }
+            "queue_run" => {
+                self.require_write()?;
+                let report = api::queue_run(
+                    &api::QueueRunOptions {
+                        dry_run: args["dry_run"].as_bool().unwrap_or(false),
+                        apply: args["apply"].as_bool().unwrap_or(false),
+                        confirmed: args["confirmed"].as_bool().unwrap_or(false),
+                    },
+                    progress,
+                )?;
+                let text = format!(
+                    "{} step(s), {} waiting to apply, {} failed",
+                    report.batches.len(),
+                    report.waiting_for_apply.len(),
+                    report.failed.len()
+                );
+                Ok(ToolOutput {
+                    text,
+                    data: to_data(&report)?,
+                })
+            }
+            "app_update_check" => {
+                let info = super::selfupdate::app_update_check()?;
+                let text = if info.newer {
+                    format!(
+                        "version {} is available (this is {})",
+                        info.latest, info.current
+                    )
+                } else {
+                    format!("{} is the newest version", info.current)
+                };
+                Ok(ToolOutput {
+                    text,
+                    data: to_data(&info)?,
+                })
+            }
+            "app_update_apply" => {
+                self.require_write()?;
+                let result = super::selfupdate::app_update_apply(
+                    args["confirm"].as_str().unwrap_or(""),
+                    progress,
+                )?;
+                let text = if result.updated {
+                    format!("updated to {}: restart the program to use it", result.to)
+                } else {
+                    format!("{} is already the newest version", result.from)
+                };
+                Ok(ToolOutput {
+                    text,
+                    data: to_data(&result)?,
+                })
+            }
+            "move_repair_plan" => {
+                let view = api::move_repair_plan(
+                    &self.target(args)?,
+                    args["title_id"].as_str().unwrap_or(""),
+                    progress,
+                )?;
+                let text = format!(
+                    "{} is half moved; choices: {}",
+                    view.application_id,
+                    view.choices
+                        .iter()
+                        .map(|c| format!("{} (plan_hash {})", c.choice, c.plan_hash))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                );
+                Ok(ToolOutput {
+                    text,
+                    data: to_data(&view)?,
+                })
+            }
             "keys_status" => {
                 let workspace = std::env::current_dir().unwrap_or_default();
                 let status = api::keys_status(&workspace, None);
@@ -1363,7 +1769,7 @@ impl McpServer {
                 };
                 let config = api::library_config(config_path.as_deref())?;
                 for source in config.sources.iter().filter(|s| s.enabled) {
-                    self.policy.check(&source.path).map_err(|e| {
+                    self.check_pathbuf(&source.path).map_err(|e| {
                         ApiError::new(
                             e.code,
                             format!("library source `{}`: {}", source.label, e.message),
@@ -1403,7 +1809,7 @@ impl McpServer {
                 let request = api::LibraryPlanRequest {
                     only: strings("only"),
                     exclude: strings("exclude"),
-                    pin: Default::default(),
+                    pin: serde_json::from_value(args["pin"].clone()).unwrap_or_default(),
                     include_dlc: args["include_dlc"].as_bool().unwrap_or(false),
                     include_installs: args["include_installs"].as_bool().unwrap_or(false),
                     no_updates: args["no_updates"].as_bool().unwrap_or(false),
@@ -1430,6 +1836,33 @@ impl McpServer {
                     &target,
                     args["title_id"].as_str().unwrap_or(""),
                     args["to"].as_str().unwrap_or(""),
+                    &api::MoveRunOptions {
+                        fast: args["fast"].as_bool().unwrap_or(false),
+                    },
+                    &out,
+                    args["confirm"].as_str().unwrap_or(""),
+                    progress,
+                )?;
+                let text = match &result.delta {
+                    Some(d) => format!(
+                        "delta written: {} ({} range(s)); delta_id {}",
+                        d.path, d.ranges, d.delta_id
+                    ),
+                    None => "image written".to_string(),
+                };
+                Ok(ToolOutput {
+                    text,
+                    data: to_data(&result)?,
+                })
+            }
+            "move_repair_build" => {
+                self.require_write()?;
+                let target = self.target(args)?;
+                let out = self.delta_out(args)?;
+                let result = api::move_repair_build(
+                    &target,
+                    args["title_id"].as_str().unwrap_or(""),
+                    args["choice"].as_str().unwrap_or(""),
                     &api::MoveRunOptions {
                         fast: args["fast"].as_bool().unwrap_or(false),
                     },
@@ -2081,5 +2514,292 @@ mod tests {
             assert_eq!(n["params"]["progressToken"], "tok");
         }
         assert_eq!(v["result"]["isError"], true);
+    }
+
+    // ----- quality: every tool, walked -----
+
+    /// The write tools that only touch the app's own files (the queue, the library settings): they
+    /// are gated by `--allow-write` like the rest but have no plan to confirm.
+    const WRITES_APP_FILES_ONLY: [&str; 6] = [
+        "library_set_config",
+        "queue_add_install",
+        "queue_add_uninstall",
+        "queue_add_move",
+        "queue_clear",
+        "queue_run",
+    ];
+
+    #[test]
+    fn every_tool_has_a_name_title_description_schema_and_a_write_flag_that_matches_its_words() {
+        let mut seen = std::collections::BTreeSet::new();
+        for tool in all_tools() {
+            assert!(seen.insert(tool.name), "{} is listed twice", tool.name);
+            assert!(
+                tool.name
+                    .chars()
+                    .all(|c| c.is_ascii_lowercase() || c == '_' || c.is_ascii_digit()),
+                "{}: tool names are snake_case",
+                tool.name
+            );
+            assert!(tool.title.len() >= 8, "{}: needs a real title", tool.name);
+            assert!(
+                tool.description.len() >= 60,
+                "{}: the description must say what it does",
+                tool.name
+            );
+            // The description says whether the tool writes, and agrees with the flag.
+            let says_writes = tool.description.starts_with("WRITES");
+            assert_eq!(
+                says_writes, tool.write,
+                "{}: the description must start with WRITES exactly when the tool writes",
+                tool.name
+            );
+            if !tool.write {
+                assert!(
+                    !tool.description.contains("WRITES"),
+                    "{}: a read-only tool must not say it writes",
+                    tool.name
+                );
+                assert!(
+                    !tool.title.to_ascii_lowercase().contains("writes"),
+                    "{}",
+                    tool.name
+                );
+            }
+            // A write tool needs a confirmation from its plan, unless it only touches the app's own files.
+            let required: Vec<&str> = tool.schema["required"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter_map(Value::as_str)
+                .collect();
+            if tool.write && !WRITES_APP_FILES_ONLY.contains(&tool.name) {
+                assert!(
+                    required.contains(&"confirm"),
+                    "{}: a write tool must require `confirm`",
+                    tool.name
+                );
+            }
+            if !tool.write {
+                assert!(
+                    !tool.schema["properties"]
+                        .as_object()
+                        .unwrap()
+                        .contains_key("confirm"),
+                    "{}: a read-only tool takes no confirm",
+                    tool.name
+                );
+            }
+            // Enumerated arguments say so in the schema.
+            for (key, def) in tool.schema["properties"].as_object().unwrap() {
+                if let Some(values) = def.get("enum") {
+                    assert!(
+                        values.as_array().is_some_and(|v| !v.is_empty()),
+                        "{}.{key}",
+                        tool.name
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_server_without_allow_write_neither_lists_nor_runs_any_write_tool() {
+        let s = server(false, vec![]);
+        init(&s);
+        let list = rpc(
+            &s,
+            json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}),
+        );
+        let listed: Vec<&str> = list["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t["name"].as_str().unwrap())
+            .collect();
+        for tool in all_tools() {
+            if tool.write {
+                assert!(!listed.contains(&tool.name), "{} is listed", tool.name);
+                let r = call(&s, tool.name, json!({}));
+                assert_eq!(r["error"]["code"], INVALID_PARAMS, "{}", tool.name);
+                assert!(
+                    r["error"]["message"]
+                        .as_str()
+                        .unwrap()
+                        .contains("--allow-write")
+                );
+                // And a direct call (the command line's path) is refused the same way.
+                let direct = s
+                    .call_direct(tool.name, &json!({}), &NoProgress)
+                    .unwrap_err();
+                assert_eq!(direct.code, ErrorCode::Refused);
+            } else {
+                assert!(listed.contains(&tool.name), "{} is not listed", tool.name);
+            }
+        }
+        assert_eq!(
+            write_tool_names().len(),
+            all_tools().iter().filter(|t| t.write).count()
+        );
+    }
+
+    #[test]
+    fn tool_errors_carry_the_three_plain_parts() {
+        let s = server(false, vec![]);
+        init(&s);
+        let r = call(&s, "title_detail", json!({"image": "card:X"}));
+        assert_eq!(r["result"]["isError"], true);
+        let text = r["result"]["content"][0]["text"].as_str().unwrap();
+        assert!(
+            text.contains("Still safe:") && text.contains("What to do:"),
+            "{text}"
+        );
+        let error = &r["result"]["structuredContent"]["error"];
+        for key in ["code", "message", "still_safe", "what_to_do"] {
+            assert!(error[key].is_string(), "{key}: {error}");
+        }
+    }
+
+    #[test]
+    fn enumerated_arguments_reject_other_values() {
+        let s = server(false, vec![]);
+        init(&s);
+        let r = call(
+            &s,
+            "move_plan",
+            json!({"image": "card:X", "title_id": "0100000000001000", "to": "moon"}),
+        );
+        assert_eq!(r["result"]["isError"], true);
+        assert_eq!(
+            r["result"]["structuredContent"]["error"]["code"],
+            "invalid_argument"
+        );
+        assert!(
+            r["result"]["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .contains("nand, sd")
+        );
+        let schema = &all_tools()
+            .into_iter()
+            .find(|t| t.name == "move_plan")
+            .unwrap()
+            .schema;
+        assert!(
+            validate_args(
+                schema,
+                &json!({"image": "card:X", "title_id": "01", "to": "sd"})
+            )
+            .is_ok()
+        );
+    }
+
+    /// Every face of every capability: the MCP tool, the command (`games <tool>` is generated from the
+    /// tool list, see gamescli.rs) and the app's Tauri command. A new tool without its Tauri command
+    /// (or the reverse) fails here. Documented in docs/API_SURFACE.md ("Parity matrix").
+    const TAURI_PARITY: &[(&str, &str)] = &[
+        ("cards", "cmd_games_cards"),
+        ("helper_status", "cmd_games_helper_status"),
+        ("keys_status", "cmd_keys_status"),
+        ("installed_titles", "cmd_games_installed"),
+        ("title_detail", "cmd_games_title_detail"),
+        ("package_inspect", "cmd_games_package_inspect"),
+        ("sd_ls", "cmd_games_sd_ls"),
+        ("library_config", "cmd_games_library_config"),
+        ("library_set_config", "cmd_games_library_set_config"),
+        ("library_scan", "cmd_games_library_scan"),
+        ("library_plan", "cmd_games_library_plan"),
+        ("install_plan", "cmd_games_install_plan"),
+        ("install_build", "cmd_games_install_build"),
+        ("uninstall_plan", "cmd_games_uninstall_plan"),
+        ("uninstall_build", "cmd_games_uninstall_build"),
+        ("uninstall_bulk_plan", "cmd_games_uninstall_bulk_plan"),
+        ("uninstall_bulk_build", "cmd_games_uninstall_bulk_build"),
+        ("uninstall_finish", "cmd_games_uninstall_finish"),
+        ("move_plan", "cmd_games_move_plan"),
+        ("move_build", "cmd_games_move_build"),
+        ("move_finish", "cmd_games_move_finish"),
+        ("move_repair_plan", "cmd_games_move_repair_plan"),
+        ("move_repair_build", "cmd_games_move_repair_build"),
+        ("card_health", "cmd_games_card_health"),
+        ("fix_plan", "cmd_games_fix_plan"),
+        ("fix_build", "cmd_games_fix_build"),
+        ("firmware_status", "cmd_games_firmware_status"),
+        ("firmware_plan", "cmd_games_firmware_plan"),
+        ("delta_info", "cmd_games_delta_info"),
+        ("delta_verify", "cmd_games_delta_verify"),
+        ("apply_delta", "cmd_games_delta_apply"),
+        ("undo_files", "cmd_games_undo_files"),
+        ("export_nsp", "cmd_games_export_nsp"),
+        ("queue_list", "cmd_queue_list"),
+        ("queue_add_install", "cmd_queue_add_install"),
+        ("queue_add_uninstall", "cmd_queue_add_uninstall"),
+        ("queue_add_move", "cmd_queue_add_move"),
+        ("queue_clear", "cmd_queue_clear"),
+        ("queue_run", "cmd_queue_run"),
+        ("app_update_check", "cmd_app_update_check"),
+    ];
+
+    /// Tauri commands without an MCP tool, and why.
+    const TAURI_ONLY: &[(&str, &str)] = &[
+        (
+            "cmd_games_icon",
+            "artwork for a screen: a data URL, no use for an agent",
+        ),
+        (
+            "cmd_games_operation",
+            "which heavy operation runs: a stateless call has none",
+        ),
+        (
+            "cmd_games_cancel",
+            "stopping a running call: MCP clients cancel the request itself, the command line is stopped with Ctrl-C",
+        ),
+        (
+            "cmd_games_undo",
+            "the card writer's undo: MCP uses apply_delta with the undo file",
+        ),
+    ];
+
+    #[test]
+    fn every_capability_exists_on_all_three_faces() {
+        let lib_rs = include_str!("../lib.rs");
+        let tools: Vec<&str> = all_tools().iter().map(|t| t.name).collect();
+        let mut mapped: Vec<&str> = TAURI_PARITY.iter().map(|(tool, _)| *tool).collect();
+        mapped.push("app_update_apply");
+        mapped.sort_unstable();
+        let mut sorted_tools = tools.clone();
+        sorted_tools.sort_unstable();
+        assert_eq!(
+            mapped, sorted_tools,
+            "the parity table must list every MCP tool exactly once"
+        );
+        for (tool, command) in TAURI_PARITY
+            .iter()
+            .chain([("app_update_apply", "cmd_app_update_apply")].iter())
+        {
+            assert!(
+                lib_rs.contains(&format!("::{command},")),
+                "{tool}: the app has no `{command}` registered in lib.rs"
+            );
+        }
+        // The other direction: every registered game or queue command is a tool or a documented exception.
+        let known: Vec<&str> = TAURI_PARITY
+            .iter()
+            .map(|(_, c)| *c)
+            .chain(TAURI_ONLY.iter().map(|(c, _)| *c))
+            .chain(["cmd_app_update_apply"])
+            .collect();
+        for line in lib_rs.lines() {
+            let line = line.trim();
+            for prefix in ["commands::games::", "commands::app_update::"] {
+                if let Some(name) = line.strip_prefix(prefix) {
+                    let name = name.trim_end_matches(',');
+                    assert!(
+                        known.contains(&name),
+                        "{name} is a Tauri command without an MCP tool or a documented exception (TAURI_ONLY)"
+                    );
+                }
+            }
+        }
     }
 }

@@ -56,6 +56,10 @@ pub struct ApiError {
     pub code: ErrorCode,
     pub message: String,
     pub hint: Option<String>,
+    /// What was not changed, when the default for the code does not fit (for example an update that
+    /// could not be downloaded). Left out of the JSON when empty.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub still_safe: Option<String>,
 }
 
 pub type ApiResult<T> = Result<T, ApiError>;
@@ -66,7 +70,13 @@ impl ApiError {
             code,
             message: message.into(),
             hint: None,
+            still_safe: None,
         }
+    }
+    /// Says what stays safe when the usual wording for the error code does not fit.
+    pub fn safe(mut self, still_safe: impl Into<String>) -> Self {
+        self.still_safe = Some(still_safe.into());
+        self
     }
     pub fn hint(mut self, hint: impl Into<String>) -> Self {
         self.hint = Some(hint.into());
@@ -77,6 +87,89 @@ impl ApiError {
     }
     pub fn refused(message: impl Into<String>) -> Self {
         Self::new(ErrorCode::Refused, message)
+    }
+}
+
+/// An error in the three parts every message to a person has: what happened, what is still safe,
+/// what to do next (docs/PRODUCT_DESIGN.md section 2).
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct PlainError {
+    pub what_happened: String,
+    pub still_safe: String,
+    pub what_to_do: String,
+}
+
+impl ApiError {
+    /// The three-part message for this error: `what_happened` is the message itself, `still_safe` says
+    /// what was not changed (the plan, build and apply steps each change only what their step is for),
+    /// and `what_to_do` is the hint when there is one, else the usual next step for the code.
+    pub fn plain(&self) -> PlainError {
+        let still_safe = match self.code {
+            ErrorCode::InvalidArgument
+            | ErrorCode::NotFound
+            | ErrorCode::Refused
+            | ErrorCode::Busy
+            | ErrorCode::Unsupported
+            | ErrorCode::HelperMissing
+            | ErrorCode::ConfirmationRequired
+            | ErrorCode::PathNotAllowed => "Nothing was changed.",
+            ErrorCode::Cancelled => {
+                "Nothing was changed after the last finished step. Running it again continues safely."
+            }
+            ErrorCode::Io | ErrorCode::Internal => {
+                "Nothing was applied to the card's console storage. If a move or a removal was under way, run the card health check to see where things stand; finishing steps are safe to repeat."
+            }
+        };
+        let default_todo = match self.code {
+            ErrorCode::InvalidArgument => {
+                "Check the command's help for the right arguments and try again."
+            }
+            ErrorCode::NotFound => {
+                "Check the name or path, and that the card is plugged in (list the cards to see them)."
+            }
+            ErrorCode::Refused => "Read the reason, change the request and plan again.",
+            ErrorCode::Busy => "Wait for the other operation to finish, then try again.",
+            ErrorCode::Cancelled => "Run it again when you are ready.",
+            ErrorCode::Io => {
+                "Check that the card and the folder are plugged in and writable, then try again."
+            }
+            ErrorCode::Unsupported => {
+                "Build the change here and apply it on a computer that supports it (Linux)."
+            }
+            ErrorCode::HelperMissing => {
+                "Install the card helper once (see the helper status), then try again."
+            }
+            ErrorCode::ConfirmationRequired => {
+                "Plan again and pass the new plan_hash (or the delta id) as the confirmation."
+            }
+            ErrorCode::PathNotAllowed => "Use a folder the server was started with (--allow-root).",
+            ErrorCode::Internal => {
+                "Try again. If it keeps happening, report it with the text above."
+            }
+        };
+        PlainError {
+            what_happened: self.message.clone(),
+            still_safe: self
+                .still_safe
+                .clone()
+                .unwrap_or_else(|| still_safe.to_string()),
+            what_to_do: self
+                .hint
+                .clone()
+                .unwrap_or_else(|| default_todo.to_string()),
+        }
+    }
+
+    /// The error as JSON with the three plain parts next to `code`, `message` and `hint`.
+    pub fn to_plain_json(&self) -> serde_json::Value {
+        let plain = self.plain();
+        serde_json::json!({
+            "code": self.code,
+            "message": self.message,
+            "hint": self.hint,
+            "still_safe": plain.still_safe,
+            "what_to_do": plain.what_to_do,
+        })
     }
 }
 
@@ -1506,6 +1599,14 @@ fn plan_uninstall_items(
     Ok(planned)
 }
 
+/// Whether a bulk plan must look up game names (reading control data takes a moment). The plan the
+/// person sees always has them. The re-plan a build does must have them whenever the plan hash covers
+/// them: with `export_first` the export folder names come from the game names, so a build that
+/// planned without names could never match the plan that was confirmed.
+fn bulk_plan_with_names(options: &UninstallOptions, for_build: bool) -> bool {
+    !for_build || options.export_first
+}
+
 fn uninstall_bulk_plan_inner(
     target: &Target,
     items: &[UninstallItem],
@@ -1516,6 +1617,56 @@ fn uninstall_bulk_plan_inner(
     if items.is_empty() {
         return Err(ApiError::invalid("no game was given"));
     }
+    let inventory = uninstall_inventory(target, image)?;
+    let meta = if details {
+        let applications =
+            removal_applications(&inventory, items, options, target.sd_root.is_some())?;
+        if applications.is_empty() {
+            BTreeMap::new()
+        } else {
+            let only = (applications.len() == 1)
+                .then(|| applications.iter().next())
+                .flatten()
+                .and_then(|a| u64::from_str_radix(a, 16).ok());
+            app_metadata_for(target, image.keys, only).0
+        }
+    } else {
+        BTreeMap::new()
+    };
+    bulk_plan_from(
+        target.label.as_deref(),
+        target.sd_root.is_some(),
+        &inventory,
+        &meta,
+        items,
+        options,
+    )
+}
+
+/// The applications the items would remove something of (their names are looked up for the plan).
+fn removal_applications(
+    inventory: &titles::Inventory,
+    items: &[UninstallItem],
+    options: &UninstallOptions,
+    sd_available: bool,
+) -> ApiResult<BTreeSet<String>> {
+    let planned = plan_uninstall_items(inventory, items, options.keep_tickets, sd_available)?;
+    Ok(planned
+        .iter()
+        .filter_map(|p| p.plan.application_id.clone())
+        .collect())
+}
+
+/// The plan itself, from an inventory and the names already looked up: no card access, so it can be
+/// tested with a made-up inventory.
+fn bulk_plan_from(
+    label: Option<&str>,
+    sd_available: bool,
+    inventory: &titles::Inventory,
+    meta: &BTreeMap<String, AppMeta>,
+    items: &[UninstallItem],
+    options: &UninstallOptions,
+) -> ApiResult<BulkUninstallPlanView> {
     let export_dir = options
         .export_dir
         .as_deref()
@@ -1526,28 +1677,7 @@ fn uninstall_bulk_plan_inner(
             "export_first needs export_dir: the folder the NSP files go to",
         ));
     }
-    let inventory = uninstall_inventory(target, image)?;
-    let planned = plan_uninstall_items(
-        &inventory,
-        items,
-        options.keep_tickets,
-        target.sd_root.is_some(),
-    )?;
-
-    // Names, only when asked for: reading the control data takes a moment.
-    let applications: BTreeSet<String> = planned
-        .iter()
-        .filter_map(|p| p.plan.application_id.clone())
-        .collect();
-    let meta = if details && !applications.is_empty() {
-        let only = (applications.len() == 1)
-            .then(|| applications.iter().next())
-            .flatten()
-            .and_then(|a| u64::from_str_radix(a, 16).ok());
-        app_metadata_for(target, image.keys, only).0
-    } else {
-        BTreeMap::new()
-    };
+    let planned = plan_uninstall_items(inventory, items, options.keep_tickets, sd_available)?;
 
     // What each application needs exported (the union over the items that remove something of it).
     let sizes: BTreeMap<&str, u64> = inventory
@@ -1768,7 +1898,7 @@ fn uninstall_bulk_plan_inner(
         "options": [options.keep_tickets, options.unverified_ok, options.export_first, export_dir],
         "export": export.jobs.iter().map(|j| [&j.application_id, &j.records, &j.path]).collect::<Vec<_>>(),
     })];
-    let hash = plan_hash("uninstall", target.label.as_deref(), &parts);
+    let hash = plan_hash("uninstall", label, &parts);
     Ok(BulkUninstallPlanView {
         items: item_plans,
         executable,
@@ -1797,7 +1927,13 @@ pub fn uninstall_bulk_plan(
     )?;
     let keys = target.keys()?;
     let image = inst::Image::file(&target.image, target.base_offset, &keys);
-    uninstall_bulk_plan_inner(target, items, options, &image, true)
+    uninstall_bulk_plan_inner(
+        target,
+        items,
+        options,
+        &image,
+        bulk_plan_with_names(options, false),
+    )
 }
 
 fn single(title: &str, options: &UninstallOptions) -> Vec<UninstallItem> {
@@ -1997,7 +2133,13 @@ pub fn uninstall_bulk_build(
     let probe = inst::Image::file(&target.image, target.base_offset, &keys);
     // With an export the folder names come from the game names, and the plan hash covers those paths:
     // look the names up here too, or the re-plan can never match the plan the user confirmed.
-    let view = uninstall_bulk_plan_inner(target, items, options, &probe, options.export_first)?;
+    let view = uninstall_bulk_plan_inner(
+        target,
+        items,
+        options,
+        &probe,
+        bulk_plan_with_names(options, true),
+    )?;
     check_confirm(&view.plan_hash, confirm, "uninstall plan")?;
     if !view.executable {
         return Err(ApiError::refused(if view.refusals.is_empty() {
@@ -2420,7 +2562,7 @@ pub fn apply_delta_with(
             ErrorCode::Unsupported,
             "writing a card is supported on Linux only",
         )
-        .hint("the delta file is complete: apply it on a Linux machine with tools/card/apply-delta.sh"));
+        .hint("the delta file is complete: apply it with the Rust `delta-apply` on a computer that supports card writing"));
     }
     let _guard = OperationGuard::acquire("apply_delta")?;
     let info = delta_info(path)?;
@@ -2771,10 +2913,15 @@ pub struct LibraryPlanRequest {
 pub struct LibraryPlanView {
     pub plan: library::LibraryPlan,
     pub plan_hash: String,
+    /// Firmware version of the emuMMC (for example "23.5.0"), when it could be read.
+    pub firmware: Option<String>,
+    pub installed_applications: usize,
+    pub library_applications: usize,
 }
 
 /// What the library offers an emuMMC: installs, updates and DLC, ordered into an install queue.
-/// Read-only; the queue's packages go to `install_plan` / `install_build` one by one.
+/// Read-only; the queue's packages go to `install_plan` / `install_build` one by one. Compressed
+/// packages (NSZ, XCZ) are planned like plain ones: the installer streams them.
 pub fn library_plan(
     target: &Target,
     config: &library::LibraryConfig,
@@ -2789,15 +2936,50 @@ pub fn library_plan(
     )?;
     let keys = target.keys()?;
     let index = library::LibraryIndex::load(&library_index_path())?;
+    library_plan_with(
+        &LibraryPlanInputs {
+            image: &target.image,
+            base_offset: target.base_offset,
+            label: target.label.as_deref(),
+            keys: &keys,
+            sd_root: target.sd_root.as_deref(),
+            deep: true,
+        },
+        &index,
+        config,
+        request,
+    )
+}
+
+/// What `library_plan_with` needs to read the emuMMC.
+pub struct LibraryPlanInputs<'a> {
+    pub image: &'a Path,
+    pub base_offset: u64,
+    pub label: Option<&'a str>,
+    pub keys: &'a nand::Keys,
+    pub sd_root: Option<&'a Path>,
+    /// Read the packages' NCA headers to catch missing keys and ticketless content.
+    pub deep: bool,
+}
+
+/// The planning itself, shared by `library_plan` and the command line (one code path: the same
+/// inventory, the same free-space numbers for both storages, the same policy).
+pub fn library_plan_with(
+    inputs: &LibraryPlanInputs<'_>,
+    index: &library::LibraryIndex,
+    config: &library::LibraryConfig,
+    request: &LibraryPlanRequest,
+) -> ApiResult<LibraryPlanView> {
     if index.packages.is_empty() {
         return Err(ApiError::new(
             ErrorCode::NotFound,
             "the library index is empty: scan the library first",
         ));
     }
-    let view = library::aggregate(&index, &library::priorities(config));
-    let image = inst::Image::file(&target.image, target.base_offset, &keys);
-    let inventory = match &target.sd_root {
+    let keys = inputs.keys;
+    let view = library::aggregate(index, &library::priorities(config));
+    let image = inst::Image::file(inputs.image, inputs.base_offset, keys);
+    let inventory = match inputs.sd_root {
         Some(sd_root) => match sdi::SdTarget::for_image(sd_root, &image) {
             Ok(sd) => sdi::inventory_with_sd(&image, &sd)?,
             Err(_) => image.inventory()?,
@@ -2828,31 +3010,36 @@ pub fn library_plan(
                 )));
             }
         },
-        deep: true,
-        compressed_supported: false,
+        deep: inputs.deep,
+        // The installer accepts NSZ and XCZ everywhere, so the plan must too.
+        compressed_supported: true,
     };
+    let firmware = image.firmware();
     let env = library::PlanEnvironment {
         installed: &inventory,
-        firmware: image.firmware(),
+        firmware,
         free_nand: image.user_free_bytes().ok(),
-        free_sd: target.sd_root.as_deref().and_then(|root| {
+        free_sd: inputs.sd_root.and_then(|root| {
             use super::preflight::{SystemProbe, VolumeProbe};
             SystemProbe.probe(root).free_bytes
         }),
         free_ticket_slots: Some(
             super::titleops::ES_SLOTS.saturating_sub(inventory.ticket_count + 1),
         ),
-        keys: Some(&keys),
+        keys: Some(keys),
     };
-    let plan = library::plan(&view, &index, &env, &policy);
+    let plan = library::plan(&view, index, &env, &policy);
     let parts = vec![serde_json::json!({
         "queue": plan.queue.iter().map(|q| serde_json::json!([q.application_id, q.package.path, q.storage, q.title_ids])).collect::<Vec<_>>(),
         "bytes": [plan.totals.nand_bytes, plan.totals.sd_bytes],
     })];
-    let hash = plan_hash("library", target.label.as_deref(), &parts);
+    let hash = plan_hash("library", inputs.label, &parts);
     Ok(LibraryPlanView {
         plan,
         plan_hash: hash,
+        firmware: firmware.map(installplan::unpack_firmware),
+        installed_applications: inventory.apps.len(),
+        library_applications: view.apps.len(),
     })
 }
 
@@ -3288,15 +3475,14 @@ pub fn move_build(
 ) -> ApiResult<BuildResult> {
     let _guard = OperationGuard::acquire("move_build")?;
     target.refuse_main(MAIN_CARD_LABEL)?;
-    let id = parse_title_id(title)?;
-    let destination = move_destination(to)?;
-    let sd_root = target
-        .sd_root
-        .clone()
-        .ok_or_else(|| ApiError::invalid("a move needs the mounted memory card (sd_root)"))?;
+    move_destination(to)?;
+    if target.sd_root.is_none() {
+        return Err(ApiError::invalid(
+            "a move needs the mounted memory card (sd_root)",
+        ));
+    }
     // A damaged journal is found before anything is copied, not after.
-    let journal_path = finish_journal_path();
-    open_journal(&journal_path)?;
+    open_journal(&finish_journal_path())?;
     stage(
         progress,
         "move_build",
@@ -3305,6 +3491,27 @@ pub fn move_build(
     )?;
     let view = move_plan(target, title, to, progress)?;
     check_confirm(&view.plan_hash, confirm, "move plan")?;
+    move_build_run(target, title, to, options, out, view.plan_hash, progress)
+}
+
+/// The part of a move build after the plan was confirmed (shared with `move_repair_build`).
+fn move_build_run(
+    target: &Target,
+    title: &str,
+    to: &str,
+    options: &MoveRunOptions,
+    out: &BuildOutput,
+    plan_hash: String,
+    progress: &dyn Progress,
+) -> ApiResult<BuildResult> {
+    let id = parse_title_id(title)?;
+    let destination = move_destination(to)?;
+    let sd_root = target
+        .sd_root
+        .clone()
+        .ok_or_else(|| ApiError::invalid("a move needs the mounted memory card (sd_root)"))?;
+    let journal_path = finish_journal_path();
+    open_journal(&journal_path)?;
     let timestamp = out.timestamp.unwrap_or_else(inst::unix_now);
     let direct = !target.is_card && out.write_image_directly;
     let (report, delta) = with_target(
@@ -3344,7 +3551,7 @@ pub fn move_build(
         ));
     }
     Ok(BuildResult {
-        plan_hash: view.plan_hash,
+        plan_hash,
         delta,
         report,
         note: Some(note),
@@ -3447,6 +3654,314 @@ pub fn move_finish(
         value["journal_warning"] = serde_json::json!(message);
     }
     Ok(value)
+}
+
+// ---------------------------------------------------------------------------------------------
+// The work queue (core::queue): add operations, then run it
+
+/// The queue as a screen shows it: every item plus its plain-words state.
+#[derive(Debug, Serialize)]
+pub struct QueueView {
+    pub path: String,
+    pub queue: super::queue::Queue,
+    /// Item id -> "waiting" | "in progress (...)" | "ready to apply" | "done" | "needs attention: ...".
+    pub state_text: BTreeMap<u64, String>,
+    /// Item id -> short name (package file name, "remove ID", "move ID to nand").
+    pub labels: BTreeMap<u64, String>,
+}
+
+/// Lists the queue (`~/.switch-sd-mgr/queue.json`).
+pub fn queue_view() -> ApiResult<QueueView> {
+    let path = super::queue::default_path();
+    let queue = super::queue::Queue::load(&path)?;
+    let state_text = queue
+        .items
+        .iter()
+        .map(|i| (i.id, super::queue::describe_state(i)))
+        .collect();
+    let labels = queue.items.iter().map(|i| (i.id, i.label())).collect();
+    Ok(QueueView {
+        path: path.display().to_string(),
+        queue,
+        state_text,
+        labels,
+    })
+}
+
+fn queue_edit(edit: impl FnOnce(&mut super::queue::Queue) -> ApiResult<u64>) -> ApiResult<u64> {
+    let path = super::queue::default_path();
+    let _lock = super::queue::QueueLock::acquire(&path)?;
+    let mut queue = super::queue::Queue::load(&path)?;
+    let id = edit(&mut queue)?;
+    queue.save(&path)?;
+    Ok(id)
+}
+
+/// Adds installing `package` to the queue; returns the new item id. Only the queue file changes.
+pub fn queue_add_install(
+    spec: TargetSpec,
+    package: &Path,
+    options: &InstallOptions,
+) -> ApiResult<u64> {
+    let keys = spec
+        .keys
+        .as_deref()
+        .and_then(|k| nand::Keys::load(Path::new(k)).ok());
+    queue_edit(|q| {
+        q.add_install(
+            package,
+            spec,
+            keys.as_ref(),
+            options.to_sd,
+            options.reinstall,
+            options.allow_downgrade,
+        )
+    })
+}
+
+/// Adds removing a game (or update, or DLC) to the queue; returns the new item id.
+pub fn queue_add_uninstall(
+    spec: TargetSpec,
+    title_id: &str,
+    options: &UninstallOptions,
+) -> ApiResult<u64> {
+    queue_edit(|q| {
+        q.add_uninstall(
+            title_id,
+            spec,
+            options.keep_tickets,
+            options.cascade,
+            options.unverified_ok,
+        )
+    })
+}
+
+/// Adds a move to the queue (`to` = "nand" or "sd"); returns the new item id.
+pub fn queue_add_move(spec: TargetSpec, title_id: &str, to: &str) -> ApiResult<u64> {
+    queue_edit(|q| q.add_move(title_id, to, spec))
+}
+
+/// Removes finished items (or everything with `all`); returns how many were removed.
+pub fn queue_clear(all: bool) -> ApiResult<usize> {
+    let path = super::queue::default_path();
+    let _lock = super::queue::QueueLock::acquire(&path)?;
+    let mut queue = super::queue::Queue::load(&path)?;
+    let removed = queue.clear(all);
+    queue.save(&path)?;
+    Ok(removed)
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct QueueRunOptions {
+    /// Plan only.
+    #[serde(default)]
+    pub dry_run: bool,
+    /// Also write the prepared deltas to the card through the helper (needs `confirmed`).
+    #[serde(default)]
+    pub apply: bool,
+    /// The person said yes to writing the card.
+    #[serde(default)]
+    pub confirmed: bool,
+}
+
+/// Runs the queue once (safe to call again after any stop). With `apply` the prepared deltas are
+/// written to the card through the helper, and `confirmed` must be true.
+pub fn queue_run(
+    options: &QueueRunOptions,
+    progress: &dyn Progress,
+) -> ApiResult<super::queue::RunReport> {
+    if options.apply && !options.dry_run && !options.confirmed {
+        return Err(ApiError::new(
+            ErrorCode::ConfirmationRequired,
+            "applying writes to the card: pass confirmed = true after the person agreed",
+        ));
+    }
+    let executor = super::queue::ApiExecutor::default();
+    super::queue::run(
+        &super::queue::default_path(),
+        &executor,
+        &super::queue::RunOptions {
+            dry_run: options.dry_run,
+            apply: options.apply && !options.dry_run,
+            fault_at: None,
+        },
+        progress,
+    )
+}
+
+// ---------------------------------------------------------------------------------------------
+// Move repair: a game left half moved
+
+/// One way out of a half-done move, named by where the game ends up.
+#[derive(Debug, Serialize)]
+pub struct MoveRepairChoiceView {
+    /// `keep-on-console`, `finish-move-to-card`, `keep-on-card` or `finish-move-to-console`: what
+    /// `move_repair_build` takes.
+    pub choice: String,
+    /// `console storage` or `memory card`: where the game lives afterwards.
+    pub ends_on: &'static str,
+    /// `nand` or `sd`: the `to` of `move_finish` once the delta of this choice was applied.
+    pub to: &'static str,
+    /// One plain sentence: what this choice does.
+    pub summary: String,
+    pub repair: cardhealth::RepairPlan,
+    /// What `move_repair_build` needs as `confirm` for THIS choice.
+    pub plan_hash: String,
+}
+
+/// A game stuck half way through a move, with both ways out. Card health cannot know which way the
+/// move was heading, so it never picks one: the person chooses.
+#[derive(Debug, Serialize)]
+pub struct MoveRepairPlanView {
+    pub application_id: String,
+    /// Why the game counts as half moved, in plain words.
+    pub evidence: Vec<String>,
+    /// `console storage` or `memory card`: where the console's records point now.
+    pub recorded_on: &'static str,
+    pub choices: Vec<MoveRepairChoiceView>,
+    pub note: String,
+}
+
+fn move_repair_inner(
+    target: &Target,
+    title: &str,
+) -> ApiResult<(cardhealth::HalfMove, MoveRepairPlanView)> {
+    let id = parse_title_id(title)?;
+    let sd_root = target
+        .sd_root
+        .clone()
+        .ok_or_else(|| ApiError::invalid("this needs the mounted memory card (sd_root)"))?;
+    let keys = target.keys()?;
+    let image = inst::Image::file(&target.image, target.base_offset, &keys);
+    let inputs = cardhealth::gather(
+        &image,
+        Some(&sd_root),
+        &cardhealth::HealthOptions::default(),
+    )?;
+    let application = application_in(&inputs.inventory, id)?
+        .application_id
+        .clone();
+    let half = cardhealth::detect_half_moves(&inputs)
+        .into_iter()
+        .find(|h| h.application_id == application)
+        .ok_or_else(|| {
+            ApiError::refused(format!(
+                "The card check finds nothing left half done for {application}. If you want to move a game, use a normal move."
+            ))
+            .hint("move_plan")
+        })?;
+    let mut choices = Vec::new();
+    for direction in [
+        cardhealth::RepairDirection::RollForward,
+        cardhealth::RepairDirection::RollBack,
+    ] {
+        let Some(repair) = cardhealth::repair_plan(&inputs, &half, direction) else {
+            continue;
+        };
+        let ends_on = half.ends_on(direction);
+        let to = if ends_on == "memory card" {
+            "sd"
+        } else {
+            "nand"
+        };
+        let choice = half.choice_name(direction);
+        let parts = vec![serde_json::json!({
+            "application": half.application_id,
+            "choice": choice,
+            "to": to,
+            "evidence": half.evidence,
+            "steps": repair.steps.iter().map(|s| s.description.as_str()).collect::<Vec<_>>(),
+            "bytes": repair.bytes_involved,
+        })];
+        choices.push(MoveRepairChoiceView {
+            plan_hash: plan_hash("move_repair", target.label.as_deref(), &parts),
+            summary: half.choice_summary(direction),
+            choice,
+            ends_on,
+            to,
+            repair,
+        });
+    }
+    if choices.is_empty() {
+        return Err(ApiError::refused(
+            "Some of this game's files exist on neither the console storage nor the memory card, so it cannot be repaired from this card. Nothing was changed.",
+        )
+        .hint("add the game again from its package"));
+    }
+    let view = MoveRepairPlanView {
+        application_id: half.application_id.clone(),
+        evidence: half.evidence.clone(),
+        recorded_on: half.to,
+        choices,
+        note: "The card cannot tell which way the move was heading, so both ways out are offered. Nothing is deleted until the copy that stays has been checked; saves are never touched.".to_string(),
+    };
+    Ok((half, view))
+}
+
+/// Read-only: a game left half moved (a move that was interrupted or failed) and the two ways out,
+/// each named by where the game ends up (`keep-on-console` / `finish-move-to-card` when the records
+/// point at the console storage, `keep-on-card` / `finish-move-to-console` when they point at the card).
+/// Refused when the game is not half moved. Needs the mounted card (`sd_root`).
+pub fn move_repair_plan(
+    target: &Target,
+    title: &str,
+    progress: &dyn Progress,
+) -> ApiResult<MoveRepairPlanView> {
+    let _guard = OperationGuard::acquire("move_repair_plan")?;
+    stage(
+        progress,
+        "move_repair_plan",
+        "check",
+        "looking at the half done move",
+    )?;
+    Ok(move_repair_inner(target, title)?.1)
+}
+
+/// Builds the chosen way out of a half-done move: the same engine and the same result shape as
+/// `move_build` (the game's files go to the chosen storage on the mounted card, the console-side
+/// changes into a delta). `choice` is one of the plan's `choices[].choice` (the old `forward` and
+/// `back` are still accepted); `confirm` is that choice's `plan_hash`. Apply the delta with
+/// `apply_delta`, then call `move_finish` with the choice's `to`.
+pub fn move_repair_build(
+    target: &Target,
+    title: &str,
+    choice: &str,
+    options: &MoveRunOptions,
+    out: &BuildOutput,
+    confirm: &str,
+    progress: &dyn Progress,
+) -> ApiResult<BuildResult> {
+    let _guard = OperationGuard::acquire("move_repair_build")?;
+    target.refuse_main(MAIN_CARD_LABEL)?;
+    open_journal(&finish_journal_path())?;
+    stage(
+        progress,
+        "move_repair_build",
+        "plan",
+        "re-checking the half done move",
+    )?;
+    let (half, view) = move_repair_inner(target, title)?;
+    let direction = cardhealth::parse_repair_choice(&half, choice).map_err(ApiError::invalid)?;
+    let wanted = half.choice_name(direction);
+    let chosen = view
+        .choices
+        .iter()
+        .find(|c| c.choice == wanted)
+        .ok_or_else(|| {
+            ApiError::refused(format!(
+                "\"{wanted}\" is not possible for this game: some of its files exist on neither storage. Nothing was changed."
+            ))
+        })?;
+    check_confirm(&chosen.plan_hash, confirm, "move repair plan")?;
+    move_build_run(
+        target,
+        title,
+        chosen.to,
+        options,
+        out,
+        chosen.plan_hash.clone(),
+        progress,
+    )
 }
 
 /// Reads an icon from the icon cache as a `data:image/jpeg;base64,...` URL for the GUI. Only files
@@ -4200,6 +4715,93 @@ mod tests {
         assert!(!without_card[0].plan.executable());
     }
 
+    /// Names for the made-up inventory, as the control data would give them.
+    fn game_names() -> BTreeMap<String, AppMeta> {
+        BTreeMap::from([(
+            "0100000000001000".to_string(),
+            AppMeta {
+                name: Some("Fake Game".into()),
+                ..AppMeta::default()
+            },
+        )])
+    }
+
+    /// The plan a person confirms, and the plan the build computes again before it writes anything.
+    /// Both go through `bulk_plan_with_names`, exactly as `uninstall_bulk_plan` and
+    /// `uninstall_bulk_build` do.
+    fn confirmed_and_rebuilt(
+        options: &UninstallOptions,
+    ) -> (BulkUninstallPlanView, BulkUninstallPlanView) {
+        let inventory = game_inventory();
+        let names = game_names();
+        let items = [item("0100000000001000", true)];
+        let plan_for = |for_build: bool| {
+            let known = if bulk_plan_with_names(options, for_build) {
+                names.clone()
+            } else {
+                BTreeMap::new()
+            };
+            bulk_plan_from(
+                Some("SWITCHTEST"),
+                false,
+                &inventory,
+                &known,
+                &items,
+                options,
+            )
+            .unwrap()
+        };
+        (plan_for(false), plan_for(true))
+    }
+
+    #[test]
+    fn the_build_replans_to_the_hash_the_person_confirmed_with_and_without_export_first() {
+        let base =
+            std::env::temp_dir().join(format!("switch-sd-mgr-export-hash-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+
+        // Export first: the export folder is named after the game, and the hash covers it.
+        let with_export = UninstallOptions {
+            export_first: true,
+            export_dir: Some(base.display().to_string()),
+            ..UninstallOptions::default()
+        };
+        let (confirmed, rebuilt) = confirmed_and_rebuilt(&with_export);
+        assert!(confirmed.executable, "{:?}", confirmed.refusals);
+        assert!(
+            confirmed.export.jobs[0].path.contains("Fake Game"),
+            "the plan names the export folder after the game"
+        );
+        assert_eq!(
+            confirmed.plan_hash, rebuilt.plan_hash,
+            "a build that re-plans must see the same export folders as the plan the person confirmed"
+        );
+        assert!(check_confirm(&rebuilt.plan_hash, &confirmed.plan_hash, "uninstall plan").is_ok());
+
+        // This is what the bug did: a re-plan without the names has other folder names, so another hash.
+        let inventory = game_inventory();
+        let items = [item("0100000000001000", true)];
+        let nameless = bulk_plan_from(
+            Some("SWITCHTEST"),
+            false,
+            &inventory,
+            &BTreeMap::new(),
+            &items,
+            &with_export,
+        )
+        .unwrap();
+        assert_ne!(nameless.plan_hash, confirmed.plan_hash);
+
+        // Without an export the names are not part of the hash, so skipping the lookup is fine.
+        let plain = UninstallOptions::default();
+        let (confirmed, rebuilt) = confirmed_and_rebuilt(&plain);
+        assert_eq!(confirmed.plan_hash, rebuilt.plan_hash);
+        assert!(!bulk_plan_with_names(&plain, true));
+        assert!(bulk_plan_with_names(&plain, false));
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
     #[test]
     fn export_folders_are_safe_names_and_the_selection_is_spelled_out() {
         assert_eq!(
@@ -4351,6 +4953,45 @@ mod tests {
                 &NoProgress,
             )
             .map(|_| ()),
+            // The rest of the write paths: every build refuses the main card before reading anything.
+            install_build(
+                &main,
+                &[PathBuf::from("/nonexistent.nsp")],
+                &InstallOptions::default(),
+                &out,
+                "x",
+                &NoProgress,
+            )
+            .map(|_| ()),
+            uninstall_build(
+                &main,
+                "0100000000001000",
+                &UninstallOptions::default(),
+                &out,
+                "x",
+                &NoProgress,
+            )
+            .map(|_| ()),
+            move_build(
+                &main,
+                "0100000000001000",
+                "sd",
+                &options,
+                &out,
+                "x",
+                &NoProgress,
+            )
+            .map(|_| ()),
+            move_repair_build(
+                &main,
+                "0100000000001000",
+                "keep-on-card",
+                &options,
+                &out,
+                "x",
+                &NoProgress,
+            )
+            .map(|_| ()),
         ] {
             assert_eq!(result.unwrap_err().code, ErrorCode::Refused);
         }
@@ -4364,6 +5005,64 @@ mod tests {
                 .unwrap_err()
                 .code,
             ErrorCode::ConfirmationRequired
+        );
+    }
+
+    #[test]
+    fn every_error_code_has_the_three_plain_parts() {
+        for code in [
+            ErrorCode::InvalidArgument,
+            ErrorCode::NotFound,
+            ErrorCode::Refused,
+            ErrorCode::Busy,
+            ErrorCode::Cancelled,
+            ErrorCode::Io,
+            ErrorCode::Unsupported,
+            ErrorCode::HelperMissing,
+            ErrorCode::ConfirmationRequired,
+            ErrorCode::PathNotAllowed,
+            ErrorCode::Internal,
+        ] {
+            let plain = ApiError::new(code, "Something went wrong.").plain();
+            assert_eq!(plain.what_happened, "Something went wrong.");
+            assert!(plain.still_safe.len() > 12, "{code:?}");
+            assert!(plain.what_to_do.len() > 12, "{code:?}");
+        }
+        // A hint becomes the next step; a specific still-safe sentence wins over the default.
+        let plain = ApiError::refused("no")
+            .hint("do x")
+            .safe("Your games were not changed.")
+            .plain();
+        assert_eq!(plain.what_to_do, "do x");
+        assert_eq!(plain.still_safe, "Your games were not changed.");
+        let json = ApiError::refused("no").to_plain_json();
+        for key in ["code", "message", "still_safe", "what_to_do"] {
+            assert!(json.get(key).is_some(), "{key}");
+        }
+        // The plain parts do not appear in the error's own serialization (the app's contract is unchanged).
+        let wire = serde_json::to_value(ApiError::refused("no")).unwrap();
+        assert!(wire.get("still_safe").is_none());
+    }
+
+    #[test]
+    fn a_move_repair_needs_the_mounted_card_and_a_known_game() {
+        let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let target = Target {
+            image: PathBuf::from("/nonexistent"),
+            base_offset: 0,
+            label: Some("SWITCHTEST".into()),
+            keys_path: PathBuf::from("/nonexistent"),
+            sd_root: None,
+            is_card: true,
+        };
+        let error = move_repair_plan(&target, "0100000000001000", &NoProgress).unwrap_err();
+        assert_eq!(error.code, ErrorCode::InvalidArgument);
+        assert!(error.message.contains("memory card"));
+        assert_eq!(
+            move_repair_plan(&target, "zzz", &NoProgress)
+                .unwrap_err()
+                .code,
+            ErrorCode::InvalidArgument
         );
     }
 

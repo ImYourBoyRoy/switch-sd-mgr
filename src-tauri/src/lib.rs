@@ -33,6 +33,10 @@ pub struct PortableSettings {
     pub walkthrough_completed: Option<bool>,
     #[serde(default)]
     pub backup_before_config_apply: bool,
+    /// Look for a newer version of this program when the app starts (release information only:
+    /// nothing is downloaded or installed without a click). On by default.
+    #[serde(default = "default_true")]
+    pub update_check: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -69,6 +73,8 @@ pub struct UiSettings {
     pub payload_output_enabled: bool,
     pub payload_naming_template: String,
     pub backup_before_config_apply: bool,
+    /// The one setting for "check for updates automatically at start" (default true).
+    pub update_check: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
@@ -78,6 +84,7 @@ pub struct UiSettingsUpdate {
     pub payload_output_enabled: Option<bool>,
     pub payload_naming_template: Option<String>,
     pub backup_before_config_apply: Option<bool>,
+    pub update_check: Option<bool>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -564,6 +571,30 @@ fn parse_source_url_impl(url: &str) -> Option<Value> {
     )
 }
 
+/// Event the start-up check emits when a newer version exists: the payload is `selfupdate::UpdateInfo`.
+pub const UPDATE_AVAILABLE_EVENT: &str = "app://update-available";
+
+/// At start: sweeps the parked old program an earlier update left, then (only when the `update_check`
+/// setting is on) looks for a newer release a few seconds later, off the UI thread. It reads release
+/// information only; nothing is downloaded or installed, and a failure (offline) is silent.
+fn start_update_check(app: tauri::AppHandle, settings_path: PathBuf) {
+    std::thread::spawn(move || {
+        crate::core::selfupdate::cleanup_after_update();
+        let enabled = std::fs::read_to_string(&settings_path)
+            .map(|text| update_check_enabled(&text))
+            .unwrap_or(true);
+        if !enabled {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_secs(8));
+        if let Ok(info) = crate::core::selfupdate::app_update_check()
+            && info.newer
+        {
+            let _ = app.emit(UPDATE_AVAILABLE_EVENT, info);
+        }
+    });
+}
+
 fn current_portable_settings(state: &AppState) -> PortableSettings {
     let paths = state.config_mgr.lock().unwrap().workspace_paths();
     let stored = std::fs::read_to_string(&state.portable_settings_path)
@@ -591,7 +622,25 @@ fn current_portable_settings(state: &AppState) -> PortableSettings {
             .as_ref()
             .map(|settings| settings.backup_before_config_apply)
             .unwrap_or(false),
+        update_check: stored
+            .as_ref()
+            .map(|settings| settings.update_check)
+            .unwrap_or_else(default_true),
     }
+}
+
+/// Whether the start-up check for a newer version is switched on in the settings file's text. On when
+/// the key (or the whole file) is missing or unreadable: the check only reads release information and is
+/// disclosed in Settings and the README; turning it off is one switch.
+pub fn update_check_enabled(settings_json: &str) -> bool {
+    #[derive(Deserialize)]
+    struct Only {
+        #[serde(default = "default_true")]
+        update_check: bool,
+    }
+    serde_json::from_str::<Only>(settings_json)
+        .map(|only| only.update_check)
+        .unwrap_or(true)
 }
 
 fn write_portable_settings(path: &Path, settings: &PortableSettings) -> Result<(), String> {
@@ -2409,6 +2458,7 @@ pub fn run() {
                 payload_naming_template: settings.payload_naming_template.clone(),
                 walkthrough_completed: settings.walkthrough_completed,
                 backup_before_config_apply: settings.backup_before_config_apply,
+                update_check: settings.update_check,
             },
         );
     }
@@ -2445,6 +2495,7 @@ pub fn run() {
         }
     };
 
+    let startup_settings_path = p_settings_path.clone();
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
@@ -2458,6 +2509,10 @@ pub fn run() {
             portable_settings_path: p_settings_path,
             cached_updates: Mutex::new(None),
         })
+        .setup(move |app| {
+            start_update_check(app.handle().clone(), startup_settings_path);
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             commands::paths::cmd_get_paths,
             commands::keys::cmd_keys_status,
@@ -2467,6 +2522,8 @@ pub fn run() {
             commands::paths::cmd_local_create_directory,
             commands::ui::cmd_get_ui_settings,
             commands::ui::cmd_set_ui_settings,
+            commands::app_update::cmd_app_update_check,
+            commands::app_update::cmd_app_update_apply,
             commands::blacklist::cmd_get_global_blacklist,
             commands::blacklist::cmd_set_global_blacklist,
             commands::updates::cmd_check_updates,
@@ -2507,6 +2564,8 @@ pub fn run() {
             commands::games::cmd_games_move_plan,
             commands::games::cmd_games_move_build,
             commands::games::cmd_games_move_finish,
+            commands::games::cmd_games_move_repair_plan,
+            commands::games::cmd_games_move_repair_build,
             commands::games::cmd_games_card_health,
             commands::games::cmd_games_firmware_status,
             commands::games::cmd_games_firmware_plan,
@@ -2572,4 +2631,31 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .unwrap_or_else(|error| eprintln!("Error while running Tauri application: {error}"));
+}
+
+#[cfg(test)]
+mod update_check_tests {
+    use super::*;
+
+    #[test]
+    fn the_start_up_update_check_is_on_unless_the_setting_says_no() {
+        // Missing key, empty or unreadable settings: on (it only reads release information).
+        assert!(update_check_enabled("{}"));
+        assert!(update_check_enabled(""));
+        assert!(update_check_enabled("not json"));
+        assert!(update_check_enabled(r#"{"update_check": true}"#));
+        assert!(!update_check_enabled(r#"{"update_check": false}"#));
+        // The whole settings file keeps working, and old files without the key read as on.
+        let full = r#"{"workspace_root":"/w","data_root":"/d","sd_root":"/s","rcm_root":"/r","custom_stuff_root":"/c"}"#;
+        let parsed: PortableSettings = serde_json::from_str(full).unwrap();
+        assert!(parsed.update_check);
+        assert!(update_check_enabled(full));
+        let off = full.replace('}', r#","update_check":false}"#);
+        assert!(!update_check_enabled(&off));
+        assert!(
+            !serde_json::from_str::<PortableSettings>(&off)
+                .unwrap()
+                .update_check
+        );
+    }
 }

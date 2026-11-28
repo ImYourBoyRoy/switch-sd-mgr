@@ -441,6 +441,55 @@ pub async fn cmd_games_move_finish(
     .await
 }
 
+/// A game left half moved and the ways out, each named by where the game ends up
+/// (`keep-on-console` / `finish-move-to-card`, or `keep-on-card` / `finish-move-to-console`), with
+/// what it does and its own `plan_hash`. Card health cannot know which way the move was heading, so the
+/// person chooses. `refused` when the game is not half moved.
+#[tauri::command]
+pub async fn cmd_games_move_repair_plan(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, crate::AppState>,
+    target: TargetSpec,
+    title_id: String,
+) -> ApiResult<api::MoveRepairPlanView> {
+    let ws = workspace_of(&state);
+    blocking(move || {
+        let target = api::resolve_target(&keyed(&ws, target), api::MAIN_CARD_LABEL)?;
+        api::move_repair_plan(&target, &title_id, &emitter(app))
+    })
+    .await
+}
+
+/// Builds the chosen way out: same shape and same next steps as `cmd_games_move_build` (apply the
+/// delta, then `cmd_games_move_finish` with the choice's `to`). `confirm` is that choice's `plan_hash`.
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub async fn cmd_games_move_repair_build(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, crate::AppState>,
+    target: TargetSpec,
+    title_id: String,
+    choice: String,
+    options: api::MoveRunOptions,
+    output: BuildOutput,
+    confirm: String,
+) -> ApiResult<api::BuildResult> {
+    let ws = workspace_of(&state);
+    blocking(move || {
+        let target = api::resolve_target(&keyed(&ws, target), api::MAIN_CARD_LABEL)?;
+        api::move_repair_build(
+            &target,
+            &title_id,
+            &choice,
+            &options,
+            &output,
+            &confirm,
+            &emitter(app),
+        )
+    })
+    .await
+}
+
 /// Read-only card health report: `{ findings[], space, suggestions[], safe_fixes[], ... }` (see
 /// `cardhealth::HealthReport`); `verify` hashes that many of the smallest content files.
 #[tauri::command]
@@ -608,47 +657,10 @@ pub async fn cmd_games_uninstall_finish(
 // ---------------------------------------------------------------------------------------------
 // The work queue (core::queue): add operations, then run it; progress arrives as `games://progress`.
 
-/// The queue as the screen shows it: every item plus its plain-words state.
-#[derive(serde::Serialize)]
-pub struct QueueView {
-    pub path: String,
-    pub queue: crate::core::queue::Queue,
-    /// Item id -> "waiting" | "in progress (...)" | "ready to apply" | "done" | "needs attention: ...".
-    pub state_text: std::collections::BTreeMap<u64, String>,
-    /// Item id -> short name (package file name, "remove ID", "move ID to nand").
-    pub labels: std::collections::BTreeMap<u64, String>,
-}
-
-fn queue_view(path: &Path) -> ApiResult<QueueView> {
-    let queue = crate::core::queue::Queue::load(path)?;
-    let state_text = queue
-        .items
-        .iter()
-        .map(|i| (i.id, crate::core::queue::describe_state(i)))
-        .collect();
-    let labels = queue.items.iter().map(|i| (i.id, i.label())).collect();
-    Ok(QueueView {
-        path: path.display().to_string(),
-        queue,
-        state_text,
-        labels,
-    })
-}
-
+/// The queue as the screen shows it: `{ path, queue, state_text, labels }` (see `api::QueueView`).
 #[tauri::command]
-pub async fn cmd_queue_list() -> ApiResult<QueueView> {
-    blocking(|| queue_view(&crate::core::queue::default_path())).await
-}
-
-fn queue_edit(
-    edit: impl FnOnce(&mut crate::core::queue::Queue) -> ApiResult<u64> + Send + 'static,
-) -> ApiResult<u64> {
-    let path = crate::core::queue::default_path();
-    let _lock = crate::core::queue::QueueLock::acquire(&path)?;
-    let mut queue = crate::core::queue::Queue::load(&path)?;
-    let id = edit(&mut queue)?;
-    queue.save(&path)?;
-    Ok(id)
+pub async fn cmd_queue_list() -> ApiResult<api::QueueView> {
+    blocking(api::queue_view).await
 }
 
 /// Adds installing `package` to the queue; returns the new item id.
@@ -660,24 +672,8 @@ pub async fn cmd_queue_add_install(
     options: InstallOptions,
 ) -> ApiResult<u64> {
     let ws = workspace_of(&state);
-    blocking(move || {
-        let spec = keyed(&ws, target);
-        let keys = spec
-            .keys
-            .as_deref()
-            .and_then(|k| crate::core::nand::Keys::load(Path::new(k)).ok());
-        queue_edit(move |q| {
-            q.add_install(
-                Path::new(&package),
-                spec,
-                keys.as_ref(),
-                options.to_sd,
-                options.reinstall,
-                options.allow_downgrade,
-            )
-        })
-    })
-    .await
+    blocking(move || api::queue_add_install(keyed(&ws, target), Path::new(&package), &options))
+        .await
 }
 
 /// Adds removing a game (or update, or DLC) to the queue; returns the new item id.
@@ -689,19 +685,7 @@ pub async fn cmd_queue_add_uninstall(
     options: UninstallOptions,
 ) -> ApiResult<u64> {
     let ws = workspace_of(&state);
-    blocking(move || {
-        let spec = keyed(&ws, target);
-        queue_edit(move |q| {
-            q.add_uninstall(
-                &title_id,
-                spec,
-                options.keep_tickets,
-                options.cascade,
-                options.unverified_ok,
-            )
-        })
-    })
-    .await
+    blocking(move || api::queue_add_uninstall(keyed(&ws, target), &title_id, &options)).await
 }
 
 /// Adds a move to the queue. Running it builds the move, (with `apply`) applies its delta and then
@@ -714,25 +698,13 @@ pub async fn cmd_queue_add_move(
     to: String,
 ) -> ApiResult<u64> {
     let ws = workspace_of(&state);
-    blocking(move || {
-        let spec = keyed(&ws, target);
-        queue_edit(move |q| q.add_move(&title_id, &to, spec))
-    })
-    .await
+    blocking(move || api::queue_add_move(keyed(&ws, target), &title_id, &to)).await
 }
 
 /// Removes finished items (or everything with `all`); returns how many were removed.
 #[tauri::command]
 pub async fn cmd_queue_clear(all: Option<bool>) -> ApiResult<usize> {
-    blocking(move || {
-        let path = crate::core::queue::default_path();
-        let _lock = crate::core::queue::QueueLock::acquire(&path)?;
-        let mut queue = crate::core::queue::Queue::load(&path)?;
-        let removed = queue.clear(all.unwrap_or(false));
-        queue.save(&path)?;
-        Ok(removed)
-    })
-    .await
+    blocking(move || api::queue_clear(all.unwrap_or(false))).await
 }
 
 /// Runs the queue once (safe to call again after any stop). `dry_run` plans only. With `apply`
@@ -746,26 +718,10 @@ pub async fn cmd_queue_run(
     apply: Option<bool>,
     confirmed: Option<bool>,
 ) -> ApiResult<crate::core::queue::RunReport> {
-    let dry_run = dry_run.unwrap_or(false);
-    let apply = apply.unwrap_or(false);
-    if apply && !dry_run && confirmed != Some(true) {
-        return Err(ApiError::new(
-            ErrorCode::ConfirmationRequired,
-            "applying writes to the card: pass confirmed = true after the user agreed",
-        ));
-    }
-    blocking(move || {
-        let executor = crate::core::queue::ApiExecutor::default();
-        crate::core::queue::run(
-            &crate::core::queue::default_path(),
-            &executor,
-            &crate::core::queue::RunOptions {
-                dry_run,
-                apply: apply && !dry_run,
-                fault_at: None,
-            },
-            &emitter(app),
-        )
-    })
-    .await
+    let options = api::QueueRunOptions {
+        dry_run: dry_run.unwrap_or(false),
+        apply: apply.unwrap_or(false),
+        confirmed: confirmed == Some(true),
+    };
+    blocking(move || api::queue_run(&options, &emitter(app))).await
 }

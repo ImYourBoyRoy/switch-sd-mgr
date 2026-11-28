@@ -4341,6 +4341,7 @@ dependencies = [
  "crc32fast",
  "ctr",
  "fatfs",
+ "flate2",
  "futures-util",
  "hex",
  "libc",

@@ -141,12 +141,21 @@ jobs:
           path: ${{ matrix.archive_name }}
           if-no-files-found: error
 
+  # The release assets are the stable names `src-tauri/src/core/selfupdate.rs` (module `assets`) expects:
+  # the three portable archives, one `<archive>.sha256` each, a combined `SHA256SUMS` and the SBOM.
+  # The app's self-update refuses a release without checksums. A test in selfupdate.rs checks that
+  # every name below is still in this file.
   publish:
     needs: build
     runs-on: ubuntu-22.04
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
       - name: Download platform artifacts
         uses: actions/download-artifact@v8
         with:
@@ -154,14 +163,42 @@ jobs:
           path: release-artifacts
           merge-multiple: true
 
+      - name: Scan dependencies into an SBOM
+        uses: anchore/sbom-action@v0
+        with:
+          file: src-tauri/Cargo.lock
+          format: cyclonedx-json
+          output-file: Switch-SD-Manager.sbom.cdx.json
+          upload-artifact: false
+          upload-release-assets: false
+
+      - name: Write checksums
+        run: |
+          set -euo pipefail
+          test "$(find release-artifacts -maxdepth 1 -type f | wc -l)" -eq 3
+          mv Switch-SD-Manager.sbom.cdx.json release-artifacts/
+          cd release-artifacts
+          # One `<hash>  <name>` file per archive (the asset's own checksum) ...
+          for f in Switch-SD-Manager_Windows_Portable.zip Switch-SD-Manager_macOS_Portable.tar.gz Switch-SD-Manager_Linux_Portable.tar.gz; do
+            test -f "$f"
+            sha256sum "$f" > "$f.sha256"
+          done
+          # ... and the combined list SHA256SUMS (archives and SBOM).
+          sha256sum Switch-SD-Manager_Windows_Portable.zip Switch-SD-Manager_macOS_Portable.tar.gz Switch-SD-Manager_Linux_Portable.tar.gz Switch-SD-Manager.sbom.cdx.json > SHA256SUMS
+          sha256sum --check SHA256SUMS
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@v3
+        with:
+          subject-path: release-artifacts/*
+
       - name: Create GitHub release and upload portable artifacts
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ github.ref_name }}
         run: |
           set -euo pipefail
-          test "$(find release-artifacts -maxdepth 1 -type f | wc -l)" -eq 3
           gh release create "$TAG" release-artifacts/* \
             --title "Switch SD Manager $TAG" \
-            --notes "Cross-platform portable release. Extract the platform archive and launch Switch_SD_Manager. The application creates or uses configs/, SD/, RCMLoader/, and Custom_stuff/ beside the executable. See the README for supported CFW workflows." \
+            --notes "Cross-platform portable release. Extract the platform archive and launch Switch_SD_Manager. The application creates or uses configs/, SD/, RCMLoader/, and Custom_stuff/ beside the executable. See the README for supported CFW workflows. Every file has a .sha256 and is listed in SHA256SUMS; the app's built-in updater checks them. To check where a file came from: gh attestation verify <file> --repo ImYourBoyRoy/switch-sd-mgr" \
             --verify-tag

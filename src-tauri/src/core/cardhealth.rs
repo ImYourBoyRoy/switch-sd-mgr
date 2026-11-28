@@ -140,6 +140,14 @@ pub struct RepairStep {
 pub struct RepairPlan {
     pub application_id: String,
     pub direction: RepairDirection,
+    /// The plain name of this choice, named by the outcome: `keep-on-console`, `finish-move-to-card`,
+    /// `keep-on-card` or `finish-move-to-console` (see `HalfMove::choice_name`). Apps and commands take
+    /// this name; `direction` is the older technical word for the same thing.
+    pub choice: String,
+    /// `console storage` or `memory card`: where the game lives once this choice is done.
+    pub ends_on: &'static str,
+    /// One plain sentence saying what this choice does.
+    pub summary: String,
     /// `console storage` or `memory card`: where the game came from and where it was going.
     pub from: &'static str,
     pub to: &'static str,
@@ -157,6 +165,94 @@ pub struct HalfMove {
     pub evidence: Vec<String>,
     pub from: &'static str,
     pub to: &'static str,
+}
+
+/// `console` or `card`, the word used in the choice names.
+fn short_storage(name: &str) -> &'static str {
+    if name == "memory card" {
+        "card"
+    } else {
+        "console"
+    }
+}
+
+/// Both words are also used in plain sentences ("the console storage", "the memory card").
+fn other_storage(name: &str) -> &'static str {
+    if name == "memory card" {
+        "console storage"
+    } else {
+        "memory card"
+    }
+}
+
+/// Every name `parse_repair_choice` accepts that is not a technical alias (all four are documented).
+pub const REPAIR_CHOICES: [&str; 4] = [
+    "keep-on-console",
+    "finish-move-to-card",
+    "keep-on-card",
+    "finish-move-to-console",
+];
+
+impl HalfMove {
+    /// Where the game lives once `direction` is done.
+    pub fn ends_on(&self, direction: RepairDirection) -> &'static str {
+        match direction {
+            RepairDirection::RollForward => self.to,
+            RepairDirection::RollBack => self.from,
+        }
+    }
+
+    /// The plain name of a way out, named by the outcome. The records are the best guess of where the
+    /// game is meant to be (`to`), so leaving it there is `keep-on-X` and the other way is
+    /// `finish-move-to-Y`: for a game recorded on the console with copies on the card the two choices are
+    /// `keep-on-console` and `finish-move-to-card`; for the opposite state `keep-on-card` and
+    /// `finish-move-to-console`.
+    pub fn choice_name(&self, direction: RepairDirection) -> String {
+        let place = short_storage(self.ends_on(direction));
+        match direction {
+            RepairDirection::RollForward => format!("keep-on-{place}"),
+            RepairDirection::RollBack => format!("finish-move-to-{place}"),
+        }
+    }
+
+    /// What a choice does, in one plain sentence.
+    pub fn choice_summary(&self, direction: RepairDirection) -> String {
+        let end = self.ends_on(direction);
+        let other = other_storage(end);
+        match direction {
+            RepairDirection::RollForward => format!(
+                "Keep the game on the {end}: anything missing there is copied over, then the leftover copy on the {other} is deleted once the {end}'s copy is checked."
+            ),
+            RepairDirection::RollBack => format!(
+                "Finish moving the game to the {end}: anything missing there is copied over, the game is pointed at the {end}, then the copy on the {other} is deleted once the {end}'s copy is checked."
+            ),
+        }
+    }
+}
+
+/// Reads a choice the person made. Accepts the plain names for THIS game (see `HalfMove::choice_name`)
+/// and, for compatibility, the older `forward` (= the first choice, `keep-on-...`) and `back` (= the
+/// second, `finish-move-to-...`). A plain name that is right for the opposite state is refused with the
+/// two names that fit this game.
+pub fn parse_repair_choice(half: &HalfMove, text: &str) -> Result<RepairDirection, String> {
+    let wanted = text.trim().to_ascii_lowercase();
+    let forward = half.choice_name(RepairDirection::RollForward);
+    let back = half.choice_name(RepairDirection::RollBack);
+    if wanted == forward || wanted == "forward" {
+        return Ok(RepairDirection::RollForward);
+    }
+    if wanted == back || wanted == "back" {
+        return Ok(RepairDirection::RollBack);
+    }
+    let fits = format!("The choices for this game are {forward} and {back}.");
+    if REPAIR_CHOICES.contains(&wanted.as_str()) {
+        Err(format!(
+            "\"{text}\" does not fit this game: it is recorded on the {}. {fits}",
+            half.to
+        ))
+    } else {
+        Err(format!("\"{text}\" is not one of the choices. {fits}"))
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -995,11 +1091,27 @@ pub fn analyze(inputs: &HealthInputs) -> HealthReport {
                 moves.len()
             ),
             still_safe: "Your save data and the game files that are still in their original place were not touched.".into(),
-            what_to_do: "Choose 'Put it back' to undo the move safely, or 'Finish the move'.".into(),
+            what_to_do: "Card health cannot tell which way the move was heading, so it does not choose for you. Pick where the game should end up: 'keep it' where the console's records already put it (the extra copy is deleted), or 'finish moving it' to the other place (the missing files are copied there first). Either way nothing is deleted until the copy that stays has been checked; the choices for each game are listed below.".into(),
             details: capped(
                 moves
                     .iter()
-                    .flat_map(|m| m.evidence.iter().map(|e| format!("{}: {e}", m.application_id)))
+                    .flat_map(|m| {
+                        let choices = format!(
+                            "{}: choices are {} ({}) or {} ({})",
+                            m.application_id,
+                            m.choice_name(RepairDirection::RollForward),
+                            m.choice_summary(RepairDirection::RollForward),
+                            m.choice_name(RepairDirection::RollBack),
+                            m.choice_summary(RepairDirection::RollBack),
+                        );
+                        std::iter::once(choices)
+                            .chain(
+                                m.evidence
+                                    .iter()
+                                    .map(|e| format!("{}: {e}", m.application_id)),
+                            )
+                            .collect::<Vec<_>>()
+                    })
                     .collect(),
             ),
             bytes: None,
@@ -1595,6 +1707,9 @@ pub fn repair_plan(
     Some(RepairPlan {
         application_id: half.application_id.clone(),
         direction,
+        choice: half.choice_name(direction),
+        ends_on: half.ends_on(direction),
+        summary: half.choice_summary(direction),
         from: from_name,
         to: to_name,
         steps,
@@ -2231,6 +2346,115 @@ mod tests {
             "{:?}",
             back.steps
         );
+    }
+
+    #[test]
+    fn the_two_ways_out_of_a_half_move_are_named_by_where_the_game_ends_up() {
+        let mut inputs = healthy_inputs();
+        inputs.inventory.apps[1].records[0].storage = "built-in user".into();
+        inputs
+            .console_scan
+            .as_mut()
+            .unwrap()
+            .files
+            .push(file("d1", "0000000E", 4000));
+        let halves = detect_half_moves(&inputs);
+        let half = &halves[0];
+        // Recorded on the console, a copy still on the card.
+        assert_eq!(
+            half.choice_name(RepairDirection::RollForward),
+            "keep-on-console"
+        );
+        assert_eq!(
+            half.choice_name(RepairDirection::RollBack),
+            "finish-move-to-card"
+        );
+        assert_eq!(
+            parse_repair_choice(half, "keep-on-console"),
+            Ok(RepairDirection::RollForward)
+        );
+        assert_eq!(
+            parse_repair_choice(half, " Finish-Move-To-Card "),
+            Ok(RepairDirection::RollBack)
+        );
+        // The old technical words still work.
+        assert_eq!(
+            parse_repair_choice(half, "forward"),
+            Ok(RepairDirection::RollForward)
+        );
+        assert_eq!(
+            parse_repair_choice(half, "back"),
+            Ok(RepairDirection::RollBack)
+        );
+        // A plain name for the opposite state is refused and the two that fit are named.
+        for wrong in ["keep-on-card", "finish-move-to-console"] {
+            let message = parse_repair_choice(half, wrong).unwrap_err();
+            assert!(
+                message.contains("keep-on-console") && message.contains("finish-move-to-card"),
+                "{message}"
+            );
+        }
+        assert!(
+            parse_repair_choice(half, "roll-back")
+                .unwrap_err()
+                .contains("not one of the choices")
+        );
+
+        // The plans carry the name, the outcome and a sentence the person can read.
+        let forward = repair_plan(&inputs, half, RepairDirection::RollForward).unwrap();
+        assert_eq!(forward.choice, "keep-on-console");
+        assert_eq!(forward.ends_on, "console storage");
+        assert!(
+            forward
+                .summary
+                .starts_with("Keep the game on the console storage")
+        );
+        let back = repair_plan(&inputs, half, RepairDirection::RollBack).unwrap();
+        assert_eq!(back.choice, "finish-move-to-card");
+        assert_eq!(back.ends_on, "memory card");
+        assert!(
+            back.summary
+                .contains("Finish moving the game to the memory card")
+        );
+
+        // The health check says it cannot know which way the move was heading and offers both.
+        let report = analyze(&inputs);
+        let finding = report
+            .findings
+            .iter()
+            .find(|f| f.code == "half_moved_game")
+            .unwrap();
+        assert!(
+            finding
+                .what_to_do
+                .contains("cannot tell which way the move was heading")
+        );
+        assert!(!finding.what_to_do.contains("Put it back"));
+        let listed = finding.details.join("\n");
+        assert!(listed.contains("keep-on-console") && listed.contains("finish-move-to-card"));
+    }
+
+    #[test]
+    fn the_opposite_state_gets_the_opposite_names() {
+        let half = HalfMove {
+            application_id: "0100000000002000".into(),
+            evidence: Vec::new(),
+            from: "console storage",
+            to: "memory card",
+        };
+        assert_eq!(
+            half.choice_name(RepairDirection::RollForward),
+            "keep-on-card"
+        );
+        assert_eq!(
+            half.choice_name(RepairDirection::RollBack),
+            "finish-move-to-console"
+        );
+        assert_eq!(
+            parse_repair_choice(&half, "finish-move-to-console"),
+            Ok(RepairDirection::RollBack)
+        );
+        assert!(parse_repair_choice(&half, "keep-on-console").is_err());
     }
 
     #[test]
