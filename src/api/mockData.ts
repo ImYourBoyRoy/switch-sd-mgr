@@ -1,6 +1,6 @@
 // ./src/api/mockData.ts
 /** Deterministic, realistic demo data for the mock engine: 40 games, cards, sources, health findings. */
-import type { CardInfo, Game, GamePart, HealthFinding, LibrarySource, StorageKind } from "./types";
+import type { CardInfo, Game, GamePart, HealthReport, LibrarySource, StorageKind } from "./types";
 
 const GB = 1_000_000_000;
 const MB = 1_000_000;
@@ -153,11 +153,16 @@ export function buildSources(): LibrarySource[] {
   ];
 }
 
-export function buildHealth(): HealthFinding[] {
-  return [
-    { id: "f1", code: "files_ok", severity: "ok" },
-    { id: "f2", code: "folders_leftover", severity: "info", count: 4, fixId: "fix-folders" },
-    { id: "f3", code: "content_unused", severity: "warning", count: 3, fixId: "fix-unused" },
-    { id: "f4", code: "records_broken", severity: "problem", count: 1 },
-  ];
+export function buildHealth(): HealthReport {
+  return {
+    overall: "attention",
+    headline: "A few things to look at",
+    notChecked: [],
+    findings: [
+      { id: "f1", code: "files_verified", severity: "ok", title: "Your files are all in the right places", whatHappened: "We read the files of every game and they all look right.", stillSafe: "Your games were not changed.", whatToDo: "Nothing to do." },
+      { id: "f2", code: "empty_folders", severity: "advice", count: 4, fixId: "fix-folders", safeFix: true, title: "Some empty folders are left over", whatHappened: "4 folders on the card have nothing in them.", stillSafe: "Your games were not changed.", whatToDo: "Tidy them away.", details: ["Contents/registered/ab12", "Contents/registered/cd34"] },
+      { id: "f3", code: "leftover_files", severity: "warning", count: 3, fixId: "fix-unused", safeFix: true, bytes: 900_000_000, title: "Some files are not used by any game", whatHappened: "3 files take up 900 MB and no game needs them.", stillSafe: "Your games were not changed.", whatToDo: "Tidy them away to get the space back." },
+      { id: "f4", code: "broken_games", severity: "problem", count: 1, title: "One game is broken", whatHappened: "One game has its entry but some of its files are missing.", stillSafe: "Your other games are fine.", whatToDo: "Removing the game and adding it again usually does it." },
+    ],
+  };
 }

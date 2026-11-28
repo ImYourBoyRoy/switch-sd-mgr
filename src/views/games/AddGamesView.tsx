@@ -1,15 +1,15 @@
 // ./src/views/games/AddGamesView.tsx
 /** Add games wizard: where from, choose, check, add, done. Plain words, one primary button per step. */
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { FolderPlus, Search } from "lucide-react";
 import { t } from "../../i18n";
 import type { StringKey } from "../../i18n";
 import { formatBytes } from "../../api/format";
 import { chooseFolder } from "../../api/folderPicker";
 import { toUiError, useGamesApi } from "../../api/gamesApi";
-import type { FoundGame, LibrarySource, Plan, StorageKind, UiError } from "../../api/types";
+import type { FoundGame, LibrarySource, Plan, SpaceCheck, StorageKind, UiError } from "../../api/types";
 import { PageHeader } from "../../components/ui";
-import { Badge, EmptyState, ErrorPanel, GameArt, JobProgress, PlanReview, Skeleton, Stepper, UndoBar, useToast } from "../../components/kit";
+import { Badge, EmptyState, ErrorPanel, GameArt, JobProgress, PlanReview, Skeleton, SpaceCheckBar, Stepper, UndoBar, useToast } from "../../components/kit";
 import { useGames, useJob } from "./GamesContext";
 
 type Step = "where" | "pick" | "check" | "add" | "done";
@@ -31,6 +31,30 @@ export function AddGamesView({ openGames }: { openGames: () => void }) {
   const [plan, setPlan] = useState<Plan | null>(null);
   const [error, setError] = useState<UiError | null>(null);
   const [undoId, setUndoId] = useState<string | null>(null);
+  const [space, setSpace] = useState<SpaceCheck | null>(null);
+  const spaceRun = useRef(0);
+
+  // The space check runs before anything is installed: every change of the choice asks the engine again.
+  const chosenKey = [...chosen].sort().join("|");
+  useEffect(() => {
+    if (step !== "pick" || !card || chosen.size === 0) {
+      setSpace(null);
+      return;
+    }
+    const run = (spaceRun.current += 1);
+    const timer = window.setTimeout(() => {
+      api.checkSpace(card.id, { foundIds: [...chosen], storage }).then(
+        (check) => {
+          if (run === spaceRun.current) setSpace(check);
+        },
+        () => {
+          if (run === spaceRun.current) setSpace(null);
+        },
+      );
+    }, 250);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [api, card, step, storage, chosenKey]);
 
   useEffect(() => {
     api.librarySources().then(setSources, (raw) => setError(toUiError(raw)));
@@ -131,6 +155,7 @@ export function AddGamesView({ openGames }: { openGames: () => void }) {
       <PageHeader title={t("add.title")} subtitle={t("add.subtitle")} />
       <Stepper steps={steps} current={step} label={t("add.title")} />
       {error ? <ErrorPanel error={error} onRetry={() => setError(null)} /> : null}
+      {card && !card.writable ? <ErrorPanel error={{ kind: "protected", subject: card.label }} /> : null}
       <div className="wizard-body elevated-card add-body">
         {step === "where" ? (
           <>
@@ -206,18 +231,41 @@ export function AddGamesView({ openGames }: { openGames: () => void }) {
               </label>
             </fieldset>
             <p aria-live="polite">{chosen.size ? t("add.pick.selected", { count: chosen.size, size: formatBytes(total) }) : t("add.pick.none")}</p>
+            {space ? (
+              <SpaceCheckBar
+                check={space}
+                onDeselect={(ids) =>
+                  setChosen((current) => {
+                    const next = new Set(current);
+                    ids.forEach((id) => next.delete(id));
+                    return next;
+                  })
+                }
+              />
+            ) : null}
             <div className="wizard-footer">
               <button type="button" className="btn-secondary" onClick={() => setStep("where")}>
                 {t("common.back")}
               </button>
-              <button type="button" className="btn-primary" onClick={() => void check()} disabled={chosen.size === 0}>
+              <button type="button" className="btn-primary" onClick={() => void check()} disabled={chosen.size === 0 || (space !== null && !space.fits)}>
                 {t("common.next")}
               </button>
             </div>
           </>
         ) : null}
 
-        {step === "check" && plan ? <PlanReview plan={plan} confirmLabel={t("add.check.confirm")} onConfirm={() => void add()} onBack={() => setStep("pick")} /> : null}
+        {step === "check" && plan ? (
+          <PlanReview
+            plan={plan}
+            confirmLabel={t("add.check.confirm")}
+            onConfirm={() => void add()}
+            onBack={() => setStep("pick")}
+            onDeselect={(ids) => {
+              setChosen((current) => new Set([...current].filter((id) => !ids.includes(id))));
+              setStep("pick");
+            }}
+          />
+        ) : null}
 
         {step === "add" ? (
           job.state === "error" && job.error ? (

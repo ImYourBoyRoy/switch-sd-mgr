@@ -2,16 +2,23 @@
 /** In-memory engine used by tests, `?mock=1` and browser development. Behaves like the real one: plans, refusals, undo. */
 import type { AddSelection, GamesApi, ProgressListener } from "./gamesApi";
 import { UiErrorException } from "./gamesApi";
+import { t } from "../i18n";
+import { moveSteps } from "./realMap";
 import { artwork, buildCards, buildGames, buildHealth, buildSources, MOCK_NOW } from "./mockData";
 import type {
   CardInfo,
   FoundGame,
   Game,
   GameDetail,
-  HealthFinding,
+  HealthReport,
   LibrarySource,
   Plan,
   PlanItem,
+  QueueEntry,
+  QueueOutcome,
+  RemoveItem,
+  RemoveOptions,
+  SpaceCheck,
   RunResult,
   SpaceReport,
   StorageKind,
@@ -19,6 +26,7 @@ import type {
 } from "./types";
 
 const GB = 1_000_000_000;
+const MB = 1_000_000;
 
 export interface MockOptions {
   /** Milliseconds each fake step takes; tests pass 0. */
@@ -26,6 +34,10 @@ export interface MockOptions {
   /** Fail the next run with this error kind (to test the error screens). */
   failNextRun?: "card_removed" | "no_space" | "helper_missing" | "damaged";
   helperInstalled?: boolean;
+  /** Free space of the test card in bytes (to test the space check); default is the demo card's. */
+  freeBytes?: number;
+  /** Free space where NSP copies go (to test the export check). */
+  exportFreeBytes?: number;
 }
 
 const LIBRARY_ONLY: Array<[string, string, number]> = [
@@ -40,13 +52,25 @@ export function createMockApi(options: MockOptions = {}): GamesApi {
   let failNext = options.failNextRun;
   const helperInstalled = options.helperInstalled ?? true;
   const cards = buildCards();
+  if (options.freeBytes !== undefined) {
+    const test = cards.find((c) => c.id === "card-test");
+    if (test) test.freeBytes = options.freeBytes;
+  }
   const gamesByCard = new Map<string, Game[]>([
     ["card-test", buildGames().slice(0, 12)],
     ["card-main", buildGames()],
     ["card-rcm", []],
   ]);
   let sources = buildSources();
-  const plans = new Map<string, { plan: Plan; apply: () => void }>();
+  const plans = new Map<string, { plan: Plan; apply: () => void; revert?: () => void }>();
+  const reverts = new Map<string, () => void>();
+  const exportDirs = new Map<string, string[]>();
+  let tidy = true;
+  let queue: QueueEntry[] = [
+    { id: 1, what: t("queue.what.install", { name: "Hero Hall" }), cardLabel: "SWITCHTEST", state: "waiting", attempts: 0 },
+    { id: 2, what: t("queue.what.move.card", { name: "Pocket Quest Heroes" }), cardLabel: "SWITCHTEST", state: "finishing", attempts: 1, note: "needs attention: tidying the old storage failed" },
+    { id: 3, what: t("queue.what.uninstall", { name: "Bug Safari" }), cardLabel: "SWITCHTEST", state: "done", attempts: 1 },
+  ];
   const undoByCard = new Map<string, UndoEntry[]>();
   const listeners = new Set<(c: CardInfo[]) => void>();
   let cancelled = false;
@@ -65,7 +89,23 @@ export function createMockApi(options: MockOptions = {}): GamesApi {
     if (!card(cardId).writable) throw new UiErrorException({ kind: "protected", subject: card(cardId).label });
   }
 
-  function makePlan(cardId: string, kind: Plan["kind"], items: PlanItem[], added: number, freed: number, apply: () => void, extra: Partial<Plan> = {}): Plan {
+  /** The space check: what is needed against the card's free space, and what to leave out (biggest first). */
+  function spaceFor(cardId: string, storage: StorageKind, chosen: Array<{ id: string; name: string; sizeBytes: number }>): SpaceCheck {
+    const free = card(cardId).freeBytes;
+    const needed = chosen.reduce((sum, c) => sum + c.sizeBytes, 0);
+    if (free === null) return { storage, neededBytes: needed, freeBytes: null, overByBytes: 0, fits: true, suggestions: [] };
+    const over = Math.max(0, needed - free);
+    const suggestions: SpaceCheck["suggestions"] = [];
+    let saved = 0;
+    for (const c of [...chosen].sort((a, b) => b.sizeBytes - a.sizeBytes)) {
+      if (saved >= over) break;
+      suggestions.push(c);
+      saved += c.sizeBytes;
+    }
+    return { storage, neededBytes: needed, freeBytes: free, overByBytes: over, fits: over === 0, suggestions };
+  }
+
+  function makePlan(cardId: string, kind: Plan["kind"], items: PlanItem[], added: number, freed: number, apply: () => void, extra: Partial<Plan> = {}, revert?: () => void): Plan {
     const c = card(cardId);
     const plan: Plan = {
       id: nextId("plan"),
@@ -73,7 +113,7 @@ export function createMockApi(options: MockOptions = {}): GamesApi {
       items,
       bytesAdded: added,
       bytesFreed: freed,
-      freeAfterBytes: c.freeBytes - added + freed,
+      freeAfterBytes: (c.freeBytes ?? 0) - added + freed,
       refusals: [],
       warnings: [],
       changesCard: true,
@@ -82,7 +122,7 @@ export function createMockApi(options: MockOptions = {}): GamesApi {
       ...extra,
     };
     if (plan.freeAfterBytes < 0) plan.refusals.push({ code: "no_space" });
-    plans.set(plan.id, { plan, apply });
+    plans.set(plan.id, { plan, apply, revert });
     return plan;
   }
 
@@ -127,6 +167,11 @@ export function createMockApi(options: MockOptions = {}): GamesApi {
       onProgress?.({ stage: "scan", message: "Done looking", done: 3, total: 3 });
       return found;
     },
+    async checkSpace(cardId, selection: AddSelection) {
+      await sleep(delay / 4);
+      const library = await api.scanLibrary(cardId);
+      return spaceFor(cardId, selection.storage, library.filter((f) => selection.foundIds.includes(f.id) && f.state !== "problem" && f.state !== "have").map((f) => ({ id: f.id, name: f.name, sizeBytes: f.sizeBytes })));
+    },
     async planAdd(cardId, selection: AddSelection) {
       await sleep(delay / 2);
       protect(cardId);
@@ -134,6 +179,7 @@ export function createMockApi(options: MockOptions = {}): GamesApi {
       const chosen = library.filter((f) => selection.foundIds.includes(f.id));
       const items: PlanItem[] = chosen.map((f) => ({ gameName: f.name, iconUrl: f.iconUrl, what: f.brings.join(", "), sizeBytes: f.sizeBytes }));
       const added = chosen.reduce((s, f) => s + f.sizeBytes, 0);
+      const space = spaceFor(cardId, selection.storage, chosen.filter((f) => f.state !== "problem").map((f) => ({ id: f.id, name: f.name, sizeBytes: f.sizeBytes })));
       const plan = makePlan(cardId, "add", items, added, 0, () => {
         const list = gamesOf(cardId);
         chosen.forEach((f) => {
@@ -142,45 +188,73 @@ export function createMockApi(options: MockOptions = {}): GamesApi {
           }
         });
       });
+      plan.space = space;
       chosen.forEach((f) => {
         if (f.state === "problem") plan.refusals.push({ code: "missing_content", gameName: f.name });
         if (f.state === "extra") plan.warnings.push({ code: "needs_newer_system", gameName: f.name });
       });
       return plan;
     },
-    async planUpdates(cardId) {
+    async planUpdates(cardId, exclude = []) {
       await sleep(delay / 2);
       protect(cardId);
-      const games = gamesOf(cardId).filter((g) => g.update);
+      const all = gamesOf(cardId).filter((g) => g.update);
+      const games = all.filter((g) => !exclude.includes(g.id));
       const items: PlanItem[] = games.map((g) => ({ gameName: g.name, iconUrl: g.iconUrl, what: `Update ${g.update?.toVersion}`, sizeBytes: g.update?.sizeBytes ?? 0 }));
       const added = items.reduce((s, i) => s + i.sizeBytes, 0);
+      const space = spaceFor(cardId, "card", games.map((g) => ({ id: g.id, name: g.name, sizeBytes: g.update?.sizeBytes ?? 0 })));
       const plan = makePlan(cardId, "update", items, added, 0, () => {
         games.forEach((g) => {
           g.displayVersion = g.update?.toVersion ?? g.displayVersion;
           g.update = undefined;
         });
-      });
-      return { plan, offers: games.map((g) => ({ gameId: g.id, what: `Update ${g.update?.toVersion}` })) };
+      }, { space });
+      return { plan, offers: all.map((g) => ({ gameId: g.id, what: `Update ${g.update?.toVersion}` })) };
     },
     async planRemove(cardId, gameId, parts) {
+      return api.planRemoveMany(cardId, [{ gameId, parts }], { exportFirst: false });
+    },
+    async planRemoveMany(cardId, requested: RemoveItem[], opts: RemoveOptions) {
       await sleep(delay / 2);
       protect(cardId);
-      const game = gamesOf(cardId).find((g) => g.id === gameId);
-      if (!game) throw new UiErrorException({ kind: "unknown", detail: "not found" });
-      const freed = parts === "everything" ? game.sizeBytes : game.parts.filter((p) => (parts === "extras" ? p.kind === "extra" : p.kind === "update")).reduce((s, p) => s + p.sizeBytes, 0);
-      return makePlan(cardId, "remove", [{ gameName: game.name, iconUrl: game.iconUrl, what: parts === "everything" ? "Everything" : parts === "extras" ? "Extra content" : "Update", sizeBytes: freed }], 0, freed, () => {
-        if (parts === "everything") gamesByCard.set(cardId, gamesOf(cardId).filter((g) => g.id !== gameId));
-        else game.parts = game.parts.filter((p) => (parts === "extras" ? p.kind !== "extra" : p.kind !== "update"));
+      const chosen = requested.map((r) => {
+        const game = gamesOf(cardId).find((g) => g.id === r.gameId);
+        if (!game) throw new UiErrorException({ kind: "unknown", detail: "not found" });
+        const total = r.parts === "everything" ? game.sizeBytes : game.parts.filter((p) => (r.parts === "extras" ? p.kind === "extra" : p.kind === "update")).reduce((sum, p) => sum + p.sizeBytes, 0);
+        return { game, parts: r.parts, total };
       });
+      const what = (parts: RemoveItem["parts"]) => (parts === "everything" ? t("plan.what.everything") : parts === "extras" ? t("plan.what.extra") : t("plan.what.update"));
+      const total = chosen.reduce((sum, c) => sum + c.total, 0);
+      const exporting = opts.exportFirst && Boolean(opts.exportDir);
+      const exportFree = options.exportFreeBytes ?? 500 * GB;
+      const plan = makePlan(cardId, "remove", chosen.map((c) => ({ gameName: c.game.name, iconUrl: c.game.iconUrl, what: what(c.parts), sizeBytes: c.total })), 0, total, () => {
+        for (const c of chosen) {
+          if (c.parts === "everything") gamesByCard.set(cardId, gamesOf(cardId).filter((g) => g.id !== c.game.id));
+          else c.game.parts = c.game.parts.filter((p) => (c.parts === "extras" ? p.kind !== "extra" : p.kind !== "update"));
+        }
+      });
+      plan.freeAfterBytes = -1;
+      plan.removal = {
+        games: chosen.map((c) => ({ name: c.game.name, iconUrl: c.game.iconUrl, what: what(c.parts), sizeBytes: c.total, freesBytes: c.total })),
+        export: exporting ? { planned: true, dir: opts.exportDir, neededBytes: total, freeBytes: exportFree, overByBytes: Math.max(0, total - exportFree), fits: total <= exportFree } : undefined,
+      };
+      if (plan.removal.export && !plan.removal.export.fits) plan.refusals.push({ code: "export_no_space" });
+      exportDirs.set(plan.id, exporting ? chosen.map((c) => `${opts.exportDir}/${c.game.name}`) : []);
+      return plan;
     },
     async planMove(cardId, gameId, to: StorageKind) {
       await sleep(delay / 2);
       protect(cardId);
       const game = gamesOf(cardId).find((g) => g.id === gameId);
       if (!game) throw new UiErrorException({ kind: "unknown", detail: "not found" });
-      return makePlan(cardId, "move", [{ gameName: game.name, iconUrl: game.iconUrl, what: to === "card" ? "Move to the memory card" : "Move to console storage", sizeBytes: game.sizeBytes }], 0, 0, () => {
+      if (game.storage === to) {
+        const plan = makePlan(cardId, "move", [{ gameName: game.name, iconUrl: game.iconUrl, what: t(to === "card" ? "drawer.action.moveToCard" : "drawer.action.moveToConsole"), sizeBytes: game.sizeBytes }], 0, 0, () => undefined, { steps: moveSteps(to) });
+        plan.refusals.push({ code: "already_there", gameName: game.name });
+        return plan;
+      }
+      return makePlan(cardId, "move", [{ gameName: game.name, iconUrl: game.iconUrl, what: t(to === "card" ? "drawer.action.moveToCard" : "drawer.action.moveToConsole"), sizeBytes: game.sizeBytes }], 0, 0, () => {
         game.storage = to;
-      }, { warnings: [{ code: "space_unchecked", gameName: game.name }] });
+      }, { warnings: [{ code: "space_unchecked", gameName: game.name }], steps: moveSteps(to) });
     },
     async runPlan(cardId, planId, onProgress): Promise<RunResult> {
       cancelled = false;
@@ -201,10 +275,14 @@ export function createMockApi(options: MockOptions = {}): GamesApi {
       }
       entry.apply();
       onProgress?.({ stage: "done", message: "All done", done: steps.length, total: steps.length });
-      const undo: UndoEntry = { id: nextId("undo"), createdAt: MOCK_NOW, description: entry.plan.items.map((i) => i.gameName).join(", "), sizeBytes: entry.plan.bytesAdded + entry.plan.bytesFreed, canUndo: true };
-      undoByCard.set(cardId, [undo, ...(undoByCard.get(cardId) ?? [])]);
       plans.delete(planId);
-      return { undoId: undo.id, summary: "Done. Your card is safe and checked." };
+      // A finished removal or move has no undo (going back from a move is moving the game back).
+      if (entry.plan.kind === "remove") return { summary: t("run.done"), removed: [...new Set(entry.plan.items.map((i) => i.gameName))], copies: exportDirs.get(planId)?.length ? exportDirs.get(planId) : undefined };
+      if (entry.plan.kind === "move") return { summary: t("run.done") };
+      const undo: UndoEntry = { id: nextId("undo"), createdAt: MOCK_NOW, description: entry.plan.items.map((i) => i.gameName).join(", "), sizeBytes: entry.plan.bytesAdded + entry.plan.bytesFreed, canUndo: true, status: "ready" };
+      if (entry.revert) reverts.set(undo.id, entry.revert);
+      undoByCard.set(cardId, [undo, ...(undoByCard.get(cardId) ?? [])]);
+      return { undoId: undo.id, summary: t("run.done") };
     },
     async cancel() {
       cancelled = true;
@@ -217,27 +295,65 @@ export function createMockApi(options: MockOptions = {}): GamesApi {
       const big = slices.filter((s) => s.sizeBytes > 3 * GB && (!s.lastPlayed || MOCK_NOW - s.lastPlayed > 90 * 86400)).slice(0, 3);
       return {
         totalBytes: c.sizeBytes,
-        freeBytes: c.freeBytes,
+        freeBytes: c.freeBytes ?? 0,
         slices,
         leftovers: [
           { id: "lo1", kind: "unused_content", sizeBytes: 0.9 * GB, count: 3 },
           { id: "lo2", kind: "empty_folders", sizeBytes: 0, count: 4 },
         ],
-        advice: big.length ? [{ id: "ad1", kind: "big_unplayed", gameIds: big.map((b) => b.gameId), savesBytes: big.reduce((s, b) => s + b.sizeBytes, 0) }, { id: "ad2", kind: "leftovers", gameIds: [], savesBytes: 0.9 * GB }] : [{ id: "ad2", kind: "leftovers", gameIds: [], savesBytes: 0.9 * GB }],
+        advice: big.length ? [{ id: "ad1", kind: "big_unplayed", gameIds: big.map((b) => b.gameId), savesBytes: big.reduce((s, b) => s + b.sizeBytes, 0) }, { id: "ad2", kind: "leftovers", gameIds: [], savesBytes: 0.9 * GB }, ...(tidy ? [{ id: "ad3", kind: "folders" as const, gameIds: [], savesBytes: 4, fixId: "fix-folders" }] : [])] : [{ id: "ad2", kind: "leftovers", gameIds: [], savesBytes: 0.9 * GB }, ...(tidy ? [{ id: "ad3", kind: "folders" as const, gameIds: [], savesBytes: 4, fixId: "fix-folders" }] : [])],
       };
     },
-    async cardHealth(cardId): Promise<HealthFinding[]> {
+    async cardHealth(cardId): Promise<HealthReport> {
       await sleep(delay / 2);
       const c = card(cardId);
-      if (!c.writable) return [{ id: "p1", code: "protected_card", severity: "info" }, { id: "p2", code: "files_ok", severity: "ok" }];
-      return buildHealth();
+      if (!c.writable) {
+        return {
+          overall: "good",
+          notChecked: [],
+          findings: [
+            { id: "p1", code: "protected_card", severity: "info", title: "This card is protected", whatHappened: "This is your main card, so we only look.", stillSafe: "Nothing was changed.", whatToDo: "Pick your test card to make changes." },
+            { id: "p2", code: "files_verified", severity: "ok", title: "Your files are all in the right places", whatHappened: "We read the files and they all look right.", stillSafe: "Your games were not changed.", whatToDo: "Nothing to do." },
+          ],
+        };
+      }
+      const report = buildHealth();
+      if (!tidy) {
+        report.findings = report.findings.filter((f) => !f.fixId);
+      }
+      return report;
     },
-    async runFix(cardId, fixId, onProgress): Promise<RunResult> {
+    async firmwareStatus(cardId) {
+      card(cardId);
+      return { installed: "23.5.0" };
+    },
+    async planFirmware() {
+      return { filesToAdd: 12, bytesToAdd: 480 * MB, filesToRemove: 3, problems: [] };
+    },
+    async planFix(cardId) {
+      await sleep(delay / 2);
       protect(cardId);
-      onProgress?.({ stage: "fix", message: "Tidying up", done: 0, total: 1 });
+      const items: PlanItem[] = tidy ? [{ gameName: t("fix.item.archive_bits"), what: t("fix.what.count", { count: 2 }), sizeBytes: 0 }, { gameName: t("fix.item.empty_folders"), what: t("fix.what.count", { count: 4 }), sizeBytes: 0 }] : [];
+      return makePlan(cardId, "fix", items, 0, 0, () => {
+        tidy = false;
+      }, { changesCard: tidy, freeAfterBytes: card(cardId).freeBytes ?? 0 }, () => {
+        tidy = true;
+      });
+    },
+    async listQueue() {
+      return queue.map((q) => ({ ...q }));
+    },
+    async runQueue(onProgress): Promise<QueueOutcome> {
+      onProgress?.({ stage: "queue", message: t("queue.running"), done: 0, total: 1 });
       await sleep(delay);
-      onProgress?.({ stage: "fix", message: "Tidied", done: 1, total: 1 });
-      return { summary: `Fixed (${fixId}).`, undoId: undefined };
+      queue = queue.map((q) => (q.state === "done" ? q : { ...q, state: "done", note: undefined, attempts: q.attempts + 1 }));
+      onProgress?.({ stage: "queue", message: t("queue.running"), done: 1, total: 1 });
+      return { summary: t("queue.done"), attention: 0 };
+    },
+    async clearQueue() {
+      const before = queue.length;
+      queue = queue.filter((q) => q.state !== "done");
+      return before - queue.length;
     },
     async listUndo(cardId) {
       return (undoByCard.get(cardId) ?? []).map((u) => ({ ...u }));
@@ -245,7 +361,8 @@ export function createMockApi(options: MockOptions = {}): GamesApi {
     async undo(cardId, undoId): Promise<RunResult> {
       protect(cardId);
       await sleep(delay);
-      undoByCard.set(cardId, (undoByCard.get(cardId) ?? []).map((u) => (u.id === undoId ? { ...u, canUndo: false } : u)));
+      reverts.get(undoId)?.();
+      undoByCard.set(cardId, (undoByCard.get(cardId) ?? []).map((u) => (u.id === undoId ? { ...u, canUndo: false, status: "undone" as const } : u)));
       return { summary: "Put back the way it was." };
     },
     async helperStatus() {

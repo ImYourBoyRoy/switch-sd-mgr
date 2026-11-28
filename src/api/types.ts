@@ -15,7 +15,8 @@ export interface CardInfo {
   label: string;
   role: CardRole;
   sizeBytes: number;
-  freeBytes: number;
+  /** Null when the engine has not measured the free space yet (cards are listed without a size check). */
+  freeBytes: number | null;
   health: Health;
   /** False for the main card and anything the app must never write. */
   writable: boolean;
@@ -40,7 +41,9 @@ export type ProblemCode =
   | "needs_newer_system"
   | "ticket_missing"
   | "leftover_records"
-  | "extra_without_game";
+  | "extra_without_game"
+  | "not_listed"
+  | "no_space";
 
 export interface Problem {
   code: ProblemCode;
@@ -114,7 +117,14 @@ export type RefusalCode =
   | "no_space"
   | "no_ticket_slot"
   | "empty"
-  | "card_protected";
+  | "card_protected"
+  | "already_there"
+  | "not_installed"
+  | "unsupported_storage"
+  | "sd_unavailable"
+  | "no_direct_write"
+  | "export_no_space"
+  | "other";
 
 export interface PlanRefusal {
   code: RefusalCode;
@@ -122,7 +132,7 @@ export interface PlanRefusal {
   detail?: string;
 }
 
-export type WarningCode = "no_base_game" | "needs_newer_system" | "space_unchecked";
+export type WarningCode = "no_base_game" | "needs_newer_system" | "space_unchecked" | "untested" | "other";
 
 export interface PlanWarning {
   code: WarningCode;
@@ -155,6 +165,52 @@ export interface Plan {
   needsHelper: boolean;
   /** Technical lines for the Details disclosure. */
   details: string[];
+  /** The plain-words steps of a longer job, shown before it starts (a move has four). */
+  steps?: string[];
+  /** The space check shown before an install (needed / free / how far over) when the engine measured it. */
+  space?: SpaceCheck;
+  /** Set for a removal: every game by name with what it frees, and the check of the folder for NSP copies. */
+  removal?: { games: RemovalGame[]; export?: ExportCheck };
+}
+
+/** Needed space against free space on the chosen storage; `freeBytes` null means unknown (never blocks). */
+export interface SpaceCheck {
+  storage: StorageKind;
+  neededBytes: number;
+  freeBytes: number | null;
+  overByBytes: number;
+  fits: boolean;
+  /** What to leave out to fit, biggest first (ids the screen can deselect). */
+  suggestions: Array<{ id: string; name: string; sizeBytes: number }>;
+}
+
+export interface ExportCheck {
+  planned: boolean;
+  dir?: string;
+  neededBytes: number;
+  freeBytes: number | null;
+  overByBytes: number;
+  fits: boolean;
+}
+
+export interface RemovalGame {
+  name: string;
+  iconUrl?: string;
+  /** Plain words: "Everything", "Update", "Extra content". */
+  what: string;
+  sizeBytes: number;
+  freesBytes: number;
+}
+
+export interface RemoveItem {
+  gameId: string;
+  parts: "everything" | "extras" | "update";
+}
+
+export interface RemoveOptions {
+  /** Save a copy of each game as NSP files before anything is removed. */
+  exportFirst: boolean;
+  exportDir?: string;
 }
 
 export interface HelperStatus {
@@ -175,7 +231,33 @@ export interface JobProgress {
 export interface RunResult {
   undoId?: string;
   summary: string;
+  /** Folders the NSP copies of removed games were saved to (when "save a copy first" was on). */
+  copies?: string[];
+  /** Names of the games a removal took off the card. */
+  removed?: string[];
 }
+
+export type QueueState = "waiting" | "working" | "ready" | "finishing" | "done" | "attention" | "stopped";
+
+export interface QueueEntry {
+  id: number;
+  /** Plain words: "Move Treasure Tides to the memory card". */
+  what: string;
+  cardLabel: string;
+  state: QueueState;
+  /** The engine's own words for what went wrong, for Details. */
+  note?: string;
+  attempts: number;
+}
+
+export interface QueueOutcome {
+  summary: string;
+  /** Items that still need attention after the run. */
+  attention: number;
+}
+
+/** ready: can be put back; undone: already put back; blocked: the card changed since, so it is no longer safe. */
+export type UndoStatus = "ready" | "undone" | "blocked";
 
 export interface UndoEntry {
   id: string;
@@ -183,6 +265,7 @@ export interface UndoEntry {
   description: string;
   sizeBytes: number;
   canUndo: boolean;
+  status?: UndoStatus;
 }
 
 export interface SpaceSlice {
@@ -200,13 +283,15 @@ export interface Leftover {
   count: number;
 }
 
-export type AdviceKind = "big_unplayed" | "duplicate" | "balance" | "leftovers";
+export type AdviceKind = "big_unplayed" | "duplicate" | "balance" | "leftovers" | "folders";
 
 export interface Advice {
   id: string;
   kind: AdviceKind;
   gameIds: string[];
   savesBytes: number;
+  /** Present when the engine can tidy this up with one click. */
+  fixId?: string;
 }
 
 export interface SpaceReport {
@@ -217,8 +302,9 @@ export interface SpaceReport {
   advice: Advice[];
 }
 
-export type Severity = "ok" | "info" | "warning" | "problem";
+export type Severity = "ok" | "info" | "advice" | "warning" | "problem";
 
+/** Codes the app has a one-line sentence for; the engine may report others (shown from its own text). */
 export type FindingCode =
   | "files_ok"
   | "archive_bits"
@@ -231,11 +317,44 @@ export type FindingCode =
 
 export interface HealthFinding {
   id: string;
-  code: FindingCode;
+  code: string;
   severity: Severity;
   count?: number;
-  /** Present when a safe one-click fix exists. */
+  /** Present when a safe one-click fix exists and the engine can apply it. */
   fixId?: string;
+  /** The engine's three plain sentences, shown as written. */
+  title?: string;
+  whatHappened?: string;
+  stillSafe?: string;
+  whatToDo?: string;
+  /** Technical lines for the Details disclosure. */
+  details?: string[];
+  bytes?: number;
+  /** The engine knows a safe automatic fix, even if this app cannot run it yet. */
+  safeFix?: boolean;
+}
+
+export type OverallHealth = "good" | "attention" | "problem";
+
+export interface HealthReport {
+  overall: OverallHealth;
+  headline?: string;
+  findings: HealthFinding[];
+  /** What could not be checked, in plain words. */
+  notChecked: string[];
+}
+
+export interface FirmwareInfo {
+  /** For example "23.5.0"; null when it could not be read. */
+  installed: string | null;
+}
+
+export interface FirmwarePlanSummary {
+  filesToAdd: number;
+  bytesToAdd: number;
+  filesToRemove: number;
+  /** Plain-words problems (missing or damaged files). */
+  problems: string[];
 }
 
 export type ErrorKind =
@@ -249,6 +368,16 @@ export type ErrorKind =
   | "cancelled"
   | "protected"
   | "unsupported"
+  | "card_changed"
+  | "move_back"
+  | "removal_final"
+  | "export_failed"
+  | "not_found"
+  | "keys_missing"
+  | "refused"
+  | "io"
+  | "path_not_allowed"
+  | "invalid"
   | "unknown";
 
 export interface UiError {
@@ -257,6 +386,8 @@ export interface UiError {
   detail?: string;
   /** Name of the thing involved (game, card). */
   subject?: string;
+  /** The engine's own hint (for the permission step: the one-time setup command). */
+  hint?: string;
 }
 
 export type Unsubscribe = () => void;

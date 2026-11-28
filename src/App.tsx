@@ -31,6 +31,7 @@ import {
 import { ThemeToggle } from "./components/ui";
 import { GAME_NAV, GamesCardHeader, GamesRoutes, isGameTab } from "./views/games/GamesShell";
 import { t } from "./i18n";
+import { shouldUseMock } from "./api/gamesApi";
 import { SourceEditorModal } from "./components/SourceEditorModal";
 import { StarterSourcesModal } from "./components/StarterSourcesModal";
 import { WalkthroughModal } from "./components/WalkthroughModal";
@@ -823,7 +824,7 @@ function App() {
       />
 
       <StarterSourcesModal
-        open={showStarterSourcesModal}
+        open={showStarterSourcesModal && !shouldUseMock()}
         close={() => setShowStarterSourcesModal(false)}
         startFresh={() => setShowStarterSourcesModal(false)}
         importLocal={() => void importSourcesFromFile()}
@@ -831,7 +832,7 @@ function App() {
       />
 
       <WalkthroughModal
-        open={showWalkthrough}
+        open={showWalkthrough && !shouldUseMock()}
         walkthroughStep={walkthroughStep}
         walkthroughSteps={walkthroughSteps}
         setWalkthroughStep={setWalkthroughStep}

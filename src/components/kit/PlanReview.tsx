@@ -8,6 +8,7 @@ import type { StringKey } from "../../i18n";
 import { formatBytes } from "../../api/format";
 import type { Plan } from "../../api/types";
 import { GameArt } from "./basics";
+import { SpaceCheckBar } from "./SpaceCheck";
 
 export function Disclosure({ label, children }: { label?: string; children: ReactNode }) {
   const [open, setOpen] = useState(false);
@@ -29,11 +30,11 @@ export function planHeadline(plan: Plan): string {
   return t(`plan.summary.${plan.kind}` as StringKey, { games, size });
 }
 
-export function PlanReview({ plan, confirmLabel, onConfirm, onBack, busy }: { plan: Plan; confirmLabel?: string; onConfirm: () => void; onBack?: () => void; busy?: boolean }) {
+export function PlanReview({ plan, confirmLabel, confirmTone = "primary", confirmDisabled, onConfirm, onBack, onDeselect, busy }: { plan: Plan; confirmLabel?: string; confirmTone?: "primary" | "danger"; confirmDisabled?: boolean; onConfirm: () => void; onBack?: () => void; onDeselect?: (ids: string[]) => void; busy?: boolean }) {
   const blocked = plan.refusals.length > 0;
   const nothing = plan.items.length === 0;
-  const refusalText = (r: Plan["refusals"][number]) => t(`plan.refusal.${r.code}` as StringKey, { game: r.gameName ?? "" });
-  const warningText = (w: Plan["warnings"][number]) => t(`plan.warning.${w.code}` as StringKey, { game: w.gameName ?? "" });
+  const refusalText = (r: Plan["refusals"][number]) => t(`plan.refusal.${r.code}` as StringKey, { game: r.gameName ?? "", detail: r.detail ?? "" });
+  const warningText = (w: Plan["warnings"][number]) => t(`plan.warning.${w.code}` as StringKey, { game: w.gameName ?? "", detail: w.detail ?? "" });
   return (
     <section className="plan-review" aria-labelledby="plan-headline">
       <h2 className="plan-headline" id="plan-headline">
@@ -54,6 +55,7 @@ export function PlanReview({ plan, confirmLabel, onConfirm, onBack, busy }: { pl
           ))}
         </ul>
       ) : null}
+      {plan.space ? <SpaceCheckBar check={plan.space} onDeselect={onDeselect} /> : null}
       {plan.freeAfterBytes >= 0 && !blocked && !nothing ? <p>{t("plan.space.after", { size: formatBytes(plan.freeAfterBytes) })}</p> : null}
       {blocked ? (
         <div className="plan-notes" data-tone="danger" role="alert">
@@ -77,8 +79,18 @@ export function PlanReview({ plan, confirmLabel, onConfirm, onBack, busy }: { pl
       ) : null}
       {!blocked && !nothing && plan.changesCard ? (
         <p className="plan-reassure">
-          <ShieldCheck size={18} aria-hidden="true" /> {t("plan.safe")}
+          <ShieldCheck size={18} aria-hidden="true" /> {t(plan.kind === "remove" ? "plan.safe.remove" : plan.kind === "move" ? "plan.safe.move" : "plan.safe")}
         </p>
+      ) : null}
+      {plan.steps && plan.steps.length > 0 && !blocked ? (
+        <div className="plan-steps">
+          <h3>{t("plan.steps.title")}</h3>
+          <ol>
+            {plan.steps.map((s) => (
+              <li key={s}>{s}</li>
+            ))}
+          </ol>
+        </div>
       ) : null}
       {plan.needsHelper ? <p className="job-note">{t("plan.helper")}</p> : null}
       <Disclosure>
@@ -92,7 +104,7 @@ export function PlanReview({ plan, confirmLabel, onConfirm, onBack, busy }: { pl
         ) : (
           <span />
         )}
-        <button type="button" className="btn-primary" onClick={onConfirm} disabled={blocked || nothing || busy}>
+        <button type="button" className={confirmTone === "danger" ? "btn-danger" : "btn-primary"} onClick={onConfirm} disabled={blocked || nothing || busy || confirmDisabled}>
           <CheckCircle2 size={18} aria-hidden="true" />
           {confirmLabel ?? t("plan.confirm")}
         </button>

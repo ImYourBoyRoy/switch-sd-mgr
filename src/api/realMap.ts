@@ -1,0 +1,578 @@
+// ./src/api/realMap.ts
+/**
+ * Pure translators from the JSON the Rust commands return (docs/API_SURFACE.md) to the UI model in types.ts.
+ * No invoke, no state: realApi.ts composes these with the commands, and the tests feed them literal JSON.
+ * Every sentence a person can read comes from src/locales/en.json through t(); the only text passed through
+ * from the engine is the card health findings (written for people, "shown as written") and the technical
+ * lines under Details.
+ */
+import { t } from "../i18n";
+import type {
+  Advice,
+  CardInfo,
+  CardRole,
+  FirmwarePlanSummary,
+  Game,
+  GamePart,
+  HealthFinding,
+  HealthReport,
+  Leftover,
+  OverallHealth,
+  Plan,
+  PlanItem,
+  PlanRefusal,
+  PlanWarning,
+  Problem,
+  QueueEntry,
+  QueueState,
+  RefusalCode,
+  RemovalGame,
+  ExportCheck,
+  SpaceCheck,
+  Severity,
+  SpaceReport,
+  SpaceSlice,
+  StorageKind,
+  UndoEntry,
+} from "./types";
+
+// ---- cards ------------------------------------------------------------------------------------
+
+export interface RustCard {
+  device: string;
+  size_bytes: number;
+  model?: string | null;
+  role: string;
+  /** File system size and free space of the mounted partitions; null (never 0) when not mounted. */
+  total_bytes?: number | null;
+  free_bytes?: number | null;
+  partitions?: Array<{ label?: string | null; emummc_partition?: boolean }>;
+}
+
+/** The card id is the engine's target string `card:LABEL`; a card without a label cannot be targeted. */
+export function mapCard(card: RustCard, extra: { health?: CardInfo["health"] } = {}): CardInfo {
+  const roles: Record<string, CardRole> = { main_card: "memory_card", test_card: "test_card", rcm_loader: "rcm_loader", switch_card: "memory_card" };
+  const role = roles[card.role] ?? "other";
+  const label = card.partitions?.find((p) => p.label && !p.emummc_partition)?.label ?? card.partitions?.find((p) => p.label)?.label ?? null;
+  const isMain = card.role === "main_card";
+  const writable = !isMain && role !== "rcm_loader" && role !== "other" && label !== null;
+  return {
+    id: label ? `card:${label}` : card.device,
+    label: label ?? card.model ?? card.device,
+    role,
+    sizeBytes: card.total_bytes ?? card.size_bytes,
+    freeBytes: card.free_bytes ?? null,
+    health: extra.health ?? "unknown",
+    writable,
+    reason: isMain ? "main" : role === "rcm_loader" ? "rcm" : writable ? undefined : "other",
+  };
+}
+
+export const targetOf = (cardId: string) => ({ image: cardId });
+
+// ---- installed games --------------------------------------------------------------------------
+
+export interface RustRecord {
+  title_id: string;
+  version: number;
+  kind: string;
+  storage: string;
+  in_content_db?: boolean | null;
+  contents?: Array<{ size: number }>;
+  ticket?: unknown;
+}
+export interface RustApp {
+  application_id: string;
+  records: RustRecord[];
+}
+export interface RustMeta {
+  name?: string | null;
+  publisher?: string | null;
+  display_version?: string | null;
+  icon_path?: string | null;
+  storage?: string | null;
+  update_version?: number | null;
+  dlc_count?: number;
+  sizes?: { total?: number } | null;
+  problem?: string | null;
+}
+export interface RustInstalled {
+  firmware?: string | null;
+  inventory: { apps: RustApp[] };
+  meta?: Record<string, RustMeta>;
+}
+
+/** Update numbers are stored as `release << 16`; people see the release number. */
+export const releaseNumber = (version: number): number => Math.floor(version / 65536);
+
+const storageOf = (value: string): StorageKind => (value.includes("sd") ? "card" : "console");
+
+function problemsOf(app: RustApp): Problem[] {
+  const out: Problem[] = [];
+  const base = app.records.some((r) => r.kind === "application");
+  if (app.records.some((r) => r.in_content_db === false)) out.push({ code: "not_listed" });
+  if (!base && app.records.length > 0) out.push({ code: "extra_without_game" });
+  return out;
+}
+
+export function mapApp(app: RustApp, meta: RustMeta | undefined | null, iconUrl?: string): Game {
+  const parts: GamePart[] = app.records.map((r) => ({
+    titleId: r.title_id,
+    kind: r.kind === "patch" ? "update" : r.kind === "add-on" ? "extra" : "base",
+    version: r.version,
+    displayVersion: r.kind === "patch" ? String(releaseNumber(r.version)) : undefined,
+    storage: storageOf(r.storage),
+    sizeBytes: (r.contents ?? []).reduce((s, c) => s + c.size, 0),
+  }));
+  const storages = new Set(parts.map((p) => p.storage));
+  const partsTotal = parts.reduce((s, p) => s + p.sizeBytes, 0);
+  return {
+    id: app.application_id,
+    name: meta?.name ?? t("games.unnamed"),
+    publisher: meta?.publisher ?? "",
+    displayVersion: meta?.display_version ?? "",
+    iconUrl,
+    sizeBytes: meta?.sizes?.total ?? partsTotal,
+    storage: storages.size > 1 ? "both" : (storages.values().next().value ?? "console"),
+    parts,
+    extraMissing: 0,
+    problems: problemsOf(app),
+  };
+}
+
+export function mapInstalled(view: RustInstalled, iconUrl: (path: string) => string | undefined = (p) => p): Game[] {
+  return view.inventory.apps.map((app) => {
+    const meta = view.meta?.[app.application_id];
+    return mapApp(app, meta, meta?.icon_path ? iconUrl(meta.icon_path) : undefined);
+  });
+}
+
+// ---- plan refusals and warnings -----------------------------------------------------------------
+
+const REFUSALS: Record<string, RefusalCode> = {
+  damaged_package: "damaged",
+  personalized_ticket: "personal_ticket",
+  unknown_ticket_format: "unknown_ticket",
+  missing_keys: "missing_keys",
+  missing_content: "missing_content",
+  ticketless_encrypted: "missing_content",
+  compressed_unsupported: "compressed",
+  not_a_game: "not_a_game",
+  already_installed: "already_installed",
+  not_newer: "not_newer",
+  no_space: "no_space",
+  no_ticket_slot: "no_ticket_slot",
+  empty: "empty",
+  // uninstall and bulk
+  export_no_space: "export_no_space",
+  not_installed: "not_installed",
+  sd_storage: "sd_unavailable",
+  // move
+  already_there: "already_there",
+  unsupported_storage: "unsupported_storage",
+};
+
+export const refusalCode = (code: string): RefusalCode => REFUSALS[code] ?? "other";
+
+export function mapRefusal(code: string, message: string, gameName?: string): PlanRefusal {
+  return { code: refusalCode(code), gameName, detail: message };
+}
+
+export function mapWarning(text: string, gameName?: string): PlanWarning {
+  const lower = text.toLowerCase();
+  if (lower.includes("base game")) return { code: "no_base_game", gameName, detail: text };
+  if (lower.includes("firmware") || lower.includes("system software")) return { code: "needs_newer_system", gameName, detail: text };
+  if (lower.includes("free space") || lower.includes("space")) return { code: "space_unchecked", gameName, detail: text };
+  return { code: "other", gameName, detail: text };
+}
+
+// ---- plans --------------------------------------------------------------------------------------
+
+export interface RustInstallPlan {
+  titles: Array<{ title_id: string; version: number; kind: string; action: string }>;
+  refusals: Array<{ code: string; message: string; title_id?: string | null }>;
+  warnings: string[];
+  bytes_to_copy: number;
+}
+export interface RustSpace {
+  needed_bytes: number;
+  free_bytes: number | null;
+  over_by_bytes: number;
+  fits: boolean;
+}
+export interface RustInstallPlanView {
+  packages: Array<{ package: string; shape: string; size_bytes?: number; needed_bytes?: number; plan: RustInstallPlan }>;
+  installable: boolean;
+  bytes_to_copy: number;
+  space?: { nand: RustSpace; sd: RustSpace };
+  refusals?: Array<{ code: string; message: string }>;
+  /** Package paths to leave out so the rest fits, biggest first. */
+  deselect_to_fit?: string[];
+  plan_hash: string;
+}
+export interface RustUninstallGame {
+  name?: string | null;
+  storage: string;
+  on_sd?: boolean;
+  sizes: { total: number };
+  frees_bytes: number;
+}
+export interface RustBulkUninstallView {
+  items: Array<{
+    title_id: string;
+    cascade: boolean;
+    plan: { refusals: Array<[string, string]>; warnings: string[] };
+    game?: RustUninstallGame | null;
+    covered_by?: string | null;
+  }>;
+  executable: boolean;
+  refusals: Array<{ title_id: string; code: string; message: string }>;
+  export: { planned: boolean; dir?: string | null; needed_bytes: number; free_bytes: number | null; over_by_bytes: number };
+  totals: { games: number; frees_bytes: number; sd_card_titles: number };
+  plan_hash: string;
+}
+export interface RustMovePlanView {
+  plan: {
+    application_id?: string | null;
+    to: string;
+    records: Array<{ title_id: string; kind: string; from: string; bytes: number }>;
+    steps: Array<{ kind: string; description: string; lab_verified: boolean }>;
+    refusals: Array<[string, string]>;
+    warnings: string[];
+    bytes_to_copy: number;
+    lab_verified: boolean;
+  };
+  plan_hash: string;
+}
+
+const kindWord = (kind: string): string => (kind === "patch" ? t("plan.what.update") : kind === "add-on" ? t("plan.what.extra") : t("plan.what.game"));
+
+export function freeAfter(freeBytes: number | null, delta: number): number {
+  return freeBytes === null ? -1 : freeBytes + delta;
+}
+
+export interface InstallPlanContext {
+  /** Package path -> the name the person knows it by and the found id the screen can deselect. */
+  names: Map<string, { name: string; iconUrl?: string; id?: string }>;
+  freeBytes: number | null;
+  /** Where the install goes: the check looks at that storage. */
+  storage?: StorageKind;
+}
+
+/** The space check of an install plan: needed, free, over by, and what to leave out (biggest first). */
+export function mapSpace(view: Pick<RustInstallPlanView, "space" | "packages" | "deselect_to_fit">, ctx: InstallPlanContext): SpaceCheck | undefined {
+  const storage: StorageKind = ctx.storage ?? "card";
+  const b = view.space?.[storage === "card" ? "sd" : "nand"];
+  if (!b) return undefined;
+  const sizes = new Map(view.packages.map((p) => [p.package, p.needed_bytes ?? p.size_bytes ?? p.plan.bytes_to_copy]));
+  const suggestions = (view.deselect_to_fit ?? []).flatMap((path) => {
+    const known = ctx.names.get(path);
+    return known?.id ? [{ id: known.id, name: known.name, sizeBytes: sizes.get(path) ?? 0 }] : [];
+  });
+  // Unknown free space never refuses and shows no bar.
+  const fits = b.free_bytes === null ? true : b.fits;
+  return { storage, neededBytes: b.needed_bytes, freeBytes: b.free_bytes, overByBytes: fits ? 0 : b.over_by_bytes, fits, suggestions };
+}
+
+export function mapInstallPlan(kind: Plan["kind"], view: RustInstallPlanView, ctx: InstallPlanContext): Plan {
+  const items = view.packages.map((p) => {
+    const known = ctx.names.get(p.package);
+    const kinds = [...new Set(p.plan.titles.filter((x) => x.action !== "skip").map((x) => kindWord(x.kind)))];
+    return { gameName: known?.name ?? t("games.unnamed"), iconUrl: known?.iconUrl, what: kinds.join(", ") || t("plan.what.game"), sizeBytes: p.needed_bytes ?? p.plan.bytes_to_copy };
+  });
+  const space = mapSpace(view, ctx);
+  // Refusals of the whole selection (for example "everything together does not fit") come first.
+  const refusals = [
+    ...(view.refusals ?? []).map((r) => mapRefusal(r.code, r.message)),
+    ...view.packages.flatMap((p) => p.plan.refusals.map((r) => mapRefusal(r.code, r.message, ctx.names.get(p.package)?.name))),
+  ];
+  const warnings = view.packages.flatMap((p) => p.plan.warnings.map((w) => mapWarning(w, ctx.names.get(p.package)?.name)));
+  return {
+    id: view.plan_hash,
+    kind,
+    items,
+    bytesAdded: view.bytes_to_copy,
+    bytesFreed: 0,
+    freeAfterBytes: space && space.freeBytes !== null ? space.freeBytes - space.neededBytes : freeAfter(ctx.freeBytes, -view.bytes_to_copy),
+    refusals,
+    warnings,
+    changesCard: true,
+    needsHelper: false,
+    details: view.packages.map((p) => `${p.package} (${p.shape}): ${p.plan.titles.length} title(s)`),
+    space,
+  };
+}
+
+/** A removal: every game by name with what it frees, per-title refusals in plain words, and the export folder check. */
+export function mapBulkUninstall(
+  view: RustBulkUninstallView,
+  requested: Array<{ titleId: string; name: string; iconUrl?: string; what: string; sizeBytes: number }>,
+): Plan {
+  const byTitle = new Map(requested.map((r) => [r.titleId.toLowerCase(), r]));
+  const games: RemovalGame[] = view.items
+    .filter((i) => !i.covered_by)
+    .map((i) => {
+      const r = byTitle.get(i.title_id.toLowerCase());
+      return { name: i.game?.name ?? r?.name ?? t("games.unnamed"), iconUrl: r?.iconUrl, what: r?.what ?? t("plan.what.everything"), sizeBytes: i.game?.sizes.total ?? r?.sizeBytes ?? 0, freesBytes: i.game?.frees_bytes ?? 0 };
+    });
+  const refusals = view.refusals.map((r) => {
+    const named = r.title_id ? byTitle.get(r.title_id.toLowerCase())?.name : undefined;
+    // An empty title id is a problem of the whole request: the NSP copies do not fit in their folder.
+    const code = !r.title_id && r.code === "no_space" ? "export_no_space" : r.code;
+    return mapRefusal(code, r.message, named);
+  });
+  const itemRefusals = view.items.flatMap((i) => (i.plan.refusals ?? []).map(([code, message]) => mapRefusal(code, message, byTitle.get(i.title_id.toLowerCase())?.name)));
+  for (const r of itemRefusals) if (!refusals.some((x) => x.code === r.code && x.gameName === r.gameName)) refusals.push(r);
+  const warnings = view.items.flatMap((i) => (i.plan.warnings ?? []).map((w) => mapWarning(w, byTitle.get(i.title_id.toLowerCase())?.name)));
+  const exp: ExportCheck | undefined = view.export.planned
+    ? { planned: true, dir: view.export.dir ?? undefined, neededBytes: view.export.needed_bytes, freeBytes: view.export.free_bytes, overByBytes: view.export.over_by_bytes, fits: view.export.free_bytes === null || view.export.over_by_bytes === 0 }
+    : undefined;
+  return {
+    id: view.plan_hash,
+    kind: "remove",
+    items: games.map((g) => ({ gameName: g.name, iconUrl: g.iconUrl, what: g.what, sizeBytes: g.sizeBytes })),
+    bytesAdded: 0,
+    bytesFreed: view.totals.frees_bytes,
+    freeAfterBytes: -1,
+    refusals,
+    warnings,
+    changesCard: true,
+    needsHelper: false,
+    details: view.items.map((i) => `remove ${i.title_id}${i.covered_by ? " (covered)" : ""}`),
+    removal: { games, export: exp },
+  };
+}
+
+export function mapMovePlan(view: RustMovePlanView, game: { name: string; iconUrl?: string }, to: StorageKind, cardFreeBytes: number | null): Plan {
+  const p = view.plan;
+  const refusals = p.refusals.map(([code, message]) => mapRefusal(code, message, game.name));
+  const warnings = p.warnings.map((w) => mapWarning(w, game.name));
+  if (!p.lab_verified) warnings.push({ code: "untested", gameName: game.name });
+  const moveWord = to === "card" ? t("drawer.action.moveToCard") : t("drawer.action.moveToConsole");
+  return {
+    id: view.plan_hash,
+    kind: "move",
+    items: [{ gameName: game.name, iconUrl: game.iconUrl, what: moveWord, sizeBytes: p.bytes_to_copy }],
+    bytesAdded: 0,
+    bytesFreed: 0,
+    // The card's free space after the move: less when the game goes onto it, more when it leaves (the engine refuses when it cannot fit).
+    freeAfterBytes: freeAfter(cardFreeBytes, to === "card" ? -p.bytes_to_copy : p.bytes_to_copy),
+    refusals,
+    warnings,
+    changesCard: true,
+    needsHelper: false,
+    details: [`move to ${p.to}: ${p.records.length} record(s), ${p.bytes_to_copy} bytes`, ...p.steps.map((s) => `${s.kind}: ${s.description}${s.lab_verified ? "" : " (not lab verified)"}`)],
+    steps: moveSteps(to),
+  };
+}
+
+/** What a move does, in four plain steps (shown before it starts and used as the progress sentences). */
+export function moveSteps(to: StorageKind): string[] {
+  return [
+    t(to === "card" ? "move.step.copy.card" : "move.step.copy.console"),
+    t("move.step.permission"),
+    t("move.step.tidy"),
+    t("move.step.check"),
+  ];
+}
+
+// ---- card health --------------------------------------------------------------------------------
+
+export interface RustFinding {
+  code: string;
+  severity: string;
+  title: string;
+  what_happened: string;
+  still_safe: string;
+  what_to_do: string;
+  details?: string[];
+  bytes?: number | null;
+  safe_fix?: boolean;
+}
+export interface RustHealth {
+  overall: string;
+  headline: string;
+  findings: RustFinding[];
+  storage?: Array<{ storage: string; total_bytes: number | null; free_bytes: number | null; games_bytes: number }>;
+  safe_fixes?: { archive_bits?: string[]; empty_hash_folders?: string[] };
+  space_map?: Array<{ application_id: string; storage: string; total_bytes: number; last_played?: number }>;
+  suggestions?: Array<{ kind: string; bytes_freed: number; application_id?: string | null; title_ids?: string[] }>;
+  not_checked?: string[];
+}
+
+export const SAFE_FIX_ID = "safe-fixes";
+
+const SEVERITIES: Record<string, Severity> = { good: "ok", info: "info", advice: "advice", warning: "warning", problem: "problem" };
+const OVERALL: Record<string, OverallHealth> = { good: "good", needs_attention: "attention", problem: "problem" };
+
+export function mapFinding(f: RustFinding, index: number): HealthFinding {
+  return {
+    id: `${f.code}:${index}`,
+    code: f.code,
+    severity: SEVERITIES[f.severity] ?? "info",
+    count: f.details?.length || undefined,
+    title: f.title,
+    whatHappened: f.what_happened,
+    stillSafe: f.still_safe,
+    whatToDo: f.what_to_do,
+    details: f.details ?? [],
+    bytes: f.bytes ?? undefined,
+    safeFix: f.safe_fix ?? false,
+    // One plan covers every safe clean-up (cmd_games_fix_plan), so every such finding offers the same fix.
+    fixId: f.safe_fix ? SAFE_FIX_ID : undefined,
+  };
+}
+
+export function mapHealth(report: RustHealth): HealthReport {
+  return {
+    overall: OVERALL[report.overall] ?? "attention",
+    headline: report.headline,
+    findings: report.findings.map(mapFinding),
+    notChecked: report.not_checked ?? [],
+  };
+}
+
+/** The "memory card" line of the health storage list, when the engine measured it. */
+export function cardSpace(report: RustHealth): { total: number | null; free: number | null } {
+  const entry = report.storage?.find((s) => s.storage === "memory card");
+  return { total: entry?.total_bytes ?? null, free: entry?.free_bytes ?? null };
+}
+
+const SPACE_STORAGE: Record<string, SpaceSlice["storage"]> = { "console storage": "console", "memory card": "card", both: "both" };
+
+/** The Make room screen is built from the same health report: space map, leftovers and suggestions. */
+export function mapSpaceReport(report: RustHealth, names: Map<string, string>, fallback: { total: number; free: number | null }): SpaceReport {
+  const space = cardSpace(report);
+  const slices: SpaceSlice[] = (report.space_map ?? [])
+    .map((e) => ({ gameId: e.application_id, name: names.get(e.application_id) ?? t("games.unnamed"), sizeBytes: e.total_bytes, storage: SPACE_STORAGE[e.storage] ?? "card", lastPlayed: e.last_played ? e.last_played : undefined }))
+    .sort((a, b) => b.sizeBytes - a.sizeBytes);
+  const findings = new Map(report.findings.map((f) => [f.code, f]));
+  const leftovers: Leftover[] = [];
+  const left = findings.get("leftover_files");
+  if (left) leftovers.push({ id: "leftover_files", kind: "unused_content", sizeBytes: left.bytes ?? 0, count: left.details?.length ?? 0 });
+  const empty = findings.get("empty_folders");
+  if (empty) leftovers.push({ id: "empty_folders", kind: "empty_folders", sizeBytes: 0, count: empty.details?.length ?? 0 });
+  const dupes = findings.get("duplicate_content");
+  if (dupes) leftovers.push({ id: "duplicate_content", kind: "duplicate_content", sizeBytes: dupes.bytes ?? 0, count: dupes.details?.length ?? 0 });
+  const broken = findings.get("broken_games");
+  if (broken) leftovers.push({ id: "broken_games", kind: "broken_record", sizeBytes: 0, count: broken.details?.length ?? 0 });
+
+  const advice: Advice[] = [];
+  const bigSuggestions = (report.suggestions ?? []).filter((s) => ["never_played_with_copy", "never_played", "large_old"].includes(s.kind) && s.application_id);
+  if (bigSuggestions.length > 0) advice.push({ id: "big_unplayed", kind: "big_unplayed", gameIds: [...new Set(bigSuggestions.map((s) => s.application_id as string))], savesBytes: bigSuggestions.reduce((sum, s) => sum + s.bytes_freed, 0) });
+  const dupSuggestion = (report.suggestions ?? []).find((s) => s.kind === "duplicate_content");
+  if (dupSuggestion) advice.push({ id: "duplicate", kind: "duplicate", gameIds: [], savesBytes: dupSuggestion.bytes_freed });
+  const leftSuggestion = (report.suggestions ?? []).find((s) => s.kind === "leftover_files");
+  // Unused files are listed but not removed automatically; only the safe clean-ups (folders) are one click.
+  if (leftSuggestion) advice.push({ id: "leftovers", kind: "leftovers", gameIds: [], savesBytes: leftSuggestion.bytes_freed });
+  const tidyCount = (report.safe_fixes?.archive_bits?.length ?? 0) + (report.safe_fixes?.empty_hash_folders?.length ?? 0);
+  if (tidyCount > 0) advice.push({ id: "folders", kind: "folders", gameIds: [], savesBytes: tidyCount, fixId: SAFE_FIX_ID });
+  return { totalBytes: space.total ?? fallback.total, freeBytes: space.free ?? fallback.free ?? 0, slices, leftovers, advice };
+}
+
+// ---- safe fixes ---------------------------------------------------------------------------------
+
+export interface RustFixPlanView {
+  safe_fixes: { archive_bits: string[]; empty_hash_folders: string[] };
+  archive_bits: number;
+  empty_folders: number;
+  fixable: boolean;
+  plan_hash: string;
+}
+
+/** "Tidy your card": the plan is a list of what gets tidied, never a game. */
+export function mapFixPlan(view: RustFixPlanView, freeBytes: number | null): Plan {
+  const items: PlanItem[] = [];
+  if (view.archive_bits > 0) items.push({ gameName: t("fix.item.archive_bits"), what: t("fix.what.count", { count: view.archive_bits }), sizeBytes: 0 });
+  if (view.empty_folders > 0) items.push({ gameName: t("fix.item.empty_folders"), what: t("fix.what.count", { count: view.empty_folders }), sizeBytes: 0 });
+  return {
+    id: view.plan_hash,
+    kind: "fix",
+    items,
+    bytesAdded: 0,
+    bytesFreed: 0,
+    freeAfterBytes: freeAfter(freeBytes, 0),
+    refusals: [],
+    warnings: [],
+    changesCard: view.fixable,
+    needsHelper: false,
+    details: [...view.safe_fixes.archive_bits.map((p) => `archive bit: ${p}`), ...view.safe_fixes.empty_hash_folders.map((p) => `empty folder: ${p}`)],
+  };
+}
+
+// ---- the waiting list ---------------------------------------------------------------------------
+
+export interface RustQueueItem {
+  id: number;
+  operation: { kind: string; package?: string; title_id?: string; to?: string };
+  target: { image?: string };
+  state: { state: string };
+  attempts: number;
+  note?: string | null;
+}
+export interface RustQueueView {
+  queue: { items: RustQueueItem[] };
+  state_text?: Record<string, string>;
+}
+
+const QUEUE_STATES: Record<string, QueueState> = { pending: "waiting", running: "working", ready_to_apply: "ready", finishing: "finishing", done: "done", failed: "attention", cancelled: "stopped" };
+
+const baseName = (path: string): string => (path.split(/[\\/]/).filter(Boolean).pop() ?? path).replace(/\.[^.]+$/, "");
+
+export function mapQueue(view: RustQueueView, nameOf: (titleId: string) => string | undefined): QueueEntry[] {
+  return view.queue.items.map((item) => {
+    const op = item.operation;
+    const game = op.title_id ? (nameOf(op.title_id) ?? t("queue.aGame")) : "";
+    const what = op.kind === "install" ? t("queue.what.install", { name: baseName(op.package ?? "") }) : op.kind === "uninstall" ? t("queue.what.uninstall", { name: game }) : t(op.to === "sd" ? "queue.what.move.card" : "queue.what.move.console", { name: game });
+    const text = view.state_text?.[String(item.id)] ?? "";
+    let state = QUEUE_STATES[item.state.state] ?? "waiting";
+    // The engine also reports "needs attention: ..." in its words, whatever the stored state is.
+    if (text.startsWith("needs attention") && state !== "done") state = "attention";
+    return { id: item.id, what, cardLabel: (item.target.image ?? "").replace(/^card:/, ""), state, note: item.note ?? (text.startsWith("needs attention") ? text : undefined), attempts: item.attempts };
+  });
+}
+
+// ---- firmware -----------------------------------------------------------------------------------
+
+export interface RustFirmwarePlan {
+  nca_to_add: number;
+  bytes_to_add: number;
+  nca_to_remove: number;
+  database_fits_one_block?: boolean;
+  content_referenced_but_missing?: string[];
+  damaged_package_files?: string[];
+  corrupt_nca_in_image_to_replace?: string[];
+}
+
+export function mapFirmwarePlan(plan: RustFirmwarePlan): FirmwarePlanSummary {
+  const problems: string[] = [];
+  const damaged = plan.damaged_package_files?.length ?? 0;
+  const missing = plan.content_referenced_but_missing?.length ?? 0;
+  const corrupt = plan.corrupt_nca_in_image_to_replace?.length ?? 0;
+  if (damaged > 0) problems.push(t("firmware.problem.damaged", { count: damaged }));
+  if (missing > 0) problems.push(t("firmware.problem.missing", { count: missing }));
+  if (corrupt > 0) problems.push(t("firmware.problem.corrupt", { count: corrupt }));
+  if (plan.database_fits_one_block === false) problems.push(t("firmware.problem.database"));
+  return { filesToAdd: plan.nca_to_add, bytesToAdd: plan.bytes_to_add, filesToRemove: plan.nca_to_remove, problems };
+}
+
+// ---- undo ---------------------------------------------------------------------------------------
+
+export interface RustUndoFile {
+  path?: string | null;
+  exists: boolean;
+  delta_id?: string | null;
+  info?: { description: string; created: number; label?: string | null; bytes: number } | null;
+}
+
+export function undoEntryOf(file: RustUndoFile, status: UndoEntry["status"]): UndoEntry | null {
+  if (!file.path || !file.exists) return null;
+  return {
+    id: file.path,
+    createdAt: file.info?.created ?? 0,
+    description: t("undo.entry.other"),
+    sizeBytes: file.info?.bytes ?? 0,
+    canUndo: status === "ready",
+    status,
+  };
+}

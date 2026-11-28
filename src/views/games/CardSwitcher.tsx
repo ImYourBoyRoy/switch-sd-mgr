@@ -55,7 +55,7 @@ export function CardSwitcher() {
               <span className="card-chip-text">
                 <strong>{t(`card.role.${c.role}` as StringKey)}</strong>
                 <small>
-                  {c.label} · {t("card.switcher.freeOf", { free: formatBytes(c.freeBytes), total: formatBytes(c.sizeBytes) })}
+                  {c.label} · {c.freeBytes === null ? t("card.switcher.total", { total: formatBytes(c.sizeBytes) }) : t("card.switcher.freeOf", { free: formatBytes(c.freeBytes), total: formatBytes(c.sizeBytes) })}
                 </small>
               </span>
               <HealthDot health={c.health} />

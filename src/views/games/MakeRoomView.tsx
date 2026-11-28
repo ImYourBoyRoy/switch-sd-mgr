@@ -6,22 +6,22 @@ import { t } from "../../i18n";
 import type { StringKey } from "../../i18n";
 import { formatBytes } from "../../api/format";
 import { useGamesApi } from "../../api/gamesApi";
-import type { Advice, Game } from "../../api/types";
+import type { Advice, Game, RemoveItem } from "../../api/types";
 import { PageHeader } from "../../components/ui";
-import { Badge, EmptyState, ErrorPanel, JobProgress, Skeleton, SpaceBar, useToast } from "../../components/kit";
+import { Badge, EmptyState, ErrorPanel, Skeleton, SpaceBar } from "../../components/kit";
 import type { SpaceSegment } from "../../components/kit";
 import { ActionFlow } from "./ActionFlow";
 import type { ActionRequest } from "./ActionFlow";
-import { useCardData, useGames, useJob } from "./GamesContext";
+import { RemoveFlow } from "./RemoveFlow";
+import { useCardData, useGames } from "./GamesContext";
 
 export function MakeRoomView() {
   const api = useGamesApi();
   const { card } = useGames();
-  const toast = useToast();
-  const job = useJob();
-  const { data, loading, error, reload } = useCardData((id) => api.spaceReport(id));
+      const { data, loading, error, reload } = useCardData((id) => api.spaceReport(id));
   const games = useCardData((id) => api.listGames(id));
   const [action, setAction] = useState<ActionRequest | null>(null);
+  const [removing, setRemoving] = useState<RemoveItem[] | null>(null);
   const byId = useMemo(() => new Map<string, Game>((games.data ?? []).map((g) => [g.id, g])), [games.data]);
 
   const segments: SpaceSegment[] = useMemo(() => {
@@ -37,15 +37,6 @@ export function MakeRoomView() {
     ];
   }, [data]);
 
-  const tidy = async () => {
-    if (!card) return;
-    const outcome = await job.run((onProgress) => api.runFix(card.id, "fix-unused", onProgress));
-    if (outcome) {
-      toast.push({ tone: "good", text: t("health.fixed") });
-      reload();
-    }
-  };
-
   const adviceText = (a: Advice) => t(`room.advice.${a.kind}` as StringKey, { size: formatBytes(a.savesBytes) });
   const writable = card?.writable ?? false;
 
@@ -54,8 +45,6 @@ export function MakeRoomView() {
       <PageHeader title={t("room.title")} subtitle={t("room.subtitle")} />
       {error ? <ErrorPanel error={error} onRetry={reload} /> : null}
       {loading && !data ? <Skeleton height={260} /> : null}
-      {job.state === "running" ? <JobProgress title={t("health.fixing")} progress={job.progress} reassurance="progress.canUse" /> : null}
-      {job.state === "error" && job.error ? <ErrorPanel error={job.error} onRetry={() => { job.reset(); void tidy(); }} /> : null}
       {data ? (
         <>
           <section className="elevated-card add-body" aria-labelledby="room-space">
@@ -78,7 +67,7 @@ export function MakeRoomView() {
                           <span>
                             {formatBytes(g.sizeBytes)}{" "}
                             {writable ? (
-                              <button type="button" className="btn-ghost" onClick={() => setAction({ kind: "remove", game: g, parts: "everything" })}>
+                              <button type="button" className="btn-ghost" onClick={() => setRemoving([{ gameId: g.id, parts: "everything" }])}>
                                 {t("common.remove")}
                               </button>
                             ) : null}
@@ -87,8 +76,8 @@ export function MakeRoomView() {
                       ))}
                     </ul>
                   ) : null}
-                  {a.kind === "leftovers" && writable ? (
-                    <button type="button" className="btn-primary" onClick={() => void tidy()} disabled={job.state === "running"}>
+                  {a.fixId && writable ? (
+                    <button type="button" className="btn-primary" onClick={() => setAction({ kind: "fix" })}>
                       {t("room.advice.tidy")}
                     </button>
                   ) : null}
@@ -112,7 +101,8 @@ export function MakeRoomView() {
           </section>
         </>
       ) : null}
-      {action ? <ActionFlow request={action} onClose={() => setAction(null)} /> : null}
+      {removing ? <RemoveFlow items={removing} onClose={() => { setRemoving(null); reload(); }} /> : null}
+      {action ? <ActionFlow request={action} onClose={() => { setAction(null); reload(); }} /> : null}
     </div>
   );
 }

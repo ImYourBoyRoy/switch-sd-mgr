@@ -1,39 +1,87 @@
 // ./src/views/games/CardHealthView.tsx
-/** Card health: green tick or a short list of findings, each with a safe fix button where one exists. */
-import { AlertTriangle, CheckCircle2, Info, XCircle } from "lucide-react";
+/**
+ * Card health: one summary, then every finding in three plain parts (what happened, what is still safe,
+ * what to do), written by the engine and shown as written. A "Fix it" button appears only when the engine
+ * can actually apply the fix; otherwise the finding says what to do.
+ */
+import { AlertTriangle, CheckCircle2, Info, Lightbulb, XCircle } from "lucide-react";
 import { t } from "../../i18n";
 import type { StringKey } from "../../i18n";
+import { hasString } from "../../i18n";
 import { useGamesApi } from "../../api/gamesApi";
 import type { HealthFinding, Severity } from "../../api/types";
 import { PageHeader } from "../../components/ui";
-import { ErrorPanel, JobProgress, Skeleton, useToast } from "../../components/kit";
-import { useCardData, useGames, useJob } from "./GamesContext";
+import { Badge, Disclosure, ErrorPanel, Skeleton } from "../../components/kit";
+import { ActionFlow } from "./ActionFlow";
+import { useState } from "react";
+import { useCardData, useGames } from "./GamesContext";
 
-const ICONS: Record<Severity, typeof Info> = { ok: CheckCircle2, info: Info, warning: AlertTriangle, problem: XCircle };
-const COLOURS: Record<Severity, string> = { ok: "var(--good)", info: "var(--info)", warning: "var(--attention)", problem: "var(--problem)" };
+const ICONS: Record<Severity, typeof Info> = { ok: CheckCircle2, info: Info, advice: Lightbulb, warning: AlertTriangle, problem: XCircle };
+const COLOURS: Record<Severity, string> = { ok: "var(--good)", info: "var(--info)", advice: "var(--info)", warning: "var(--attention)", problem: "var(--problem)" };
+const TONES: Record<Severity, "good" | "info" | "neutral" | "danger"> = { ok: "good", info: "info", advice: "info", warning: "neutral", problem: "danger" };
 
-export function overallHealth(findings: HealthFinding[]): "ok" | "attention" {
-  return findings.some((f) => f.severity === "warning" || f.severity === "problem") ? "attention" : "ok";
+/** The title, falling back to the one-line sentence the app knows for the code when the engine gave none. */
+function titleOf(f: HealthFinding): string {
+  if (f.title) return f.title;
+  const key = `health.code.${f.code}`;
+  return hasString(key) ? t(key as StringKey, { count: f.count ?? 0 }) : f.code;
+}
+
+function FindingItem({ finding, canFix, onFix }: { finding: HealthFinding; canFix: boolean; onFix: () => void }) {
+  const Icon = ICONS[finding.severity];
+  const threePart = Boolean(finding.whatHappened);
+  return (
+    <li className="finding-item elevated-card">
+      <Icon size={22} style={{ color: COLOURS[finding.severity] }} aria-hidden="true" />
+      <div className="finding-body">
+        <h3>{titleOf(finding)}</h3>
+        <Badge tone={TONES[finding.severity]}>{t(`health.severity.${finding.severity}` as StringKey)}</Badge>
+        {threePart ? (
+          <>
+            <p className="finding-part" data-part="what">
+              <small>{t("error.what")}</small>
+              {finding.whatHappened}
+            </p>
+            {finding.stillSafe ? (
+              <p className="finding-part" data-part="safe">
+                <small>{t("error.safe")}</small>
+                {finding.stillSafe}
+              </p>
+            ) : null}
+            {finding.whatToDo ? (
+              <p className="finding-part" data-part="next">
+                <small>{t("error.next")}</small>
+                {finding.whatToDo}
+              </p>
+            ) : null}
+          </>
+        ) : null}
+        {finding.code === "records_broken" && !threePart ? <small>{t("health.help.broken")}</small> : null}
+        {finding.details && finding.details.length > 0 ? (
+          <Disclosure label={t("health.technical")}>
+            <pre className="details-box">{finding.details.join("\n")}</pre>
+          </Disclosure>
+        ) : null}
+      </div>
+      {finding.fixId && canFix ? (
+        <button type="button" className="btn-secondary" onClick={onFix}>
+          {t("health.fix")}
+        </button>
+      ) : null}
+    </li>
+  );
 }
 
 export function CardHealthView() {
   const api = useGamesApi();
   const { card } = useGames();
-  const toast = useToast();
-  const job = useJob();
   const { data, loading, error, reload } = useCardData((id) => api.cardHealth(id));
+  const firmware = useCardData((id) => api.firmwareStatus(id));
+  const [tidying, setTidying] = useState(false);
 
-  const fix = async (finding: HealthFinding) => {
-    if (!card || !finding.fixId) return;
-    const fixId = finding.fixId;
-    const outcome = await job.run((onProgress) => api.runFix(card.id, fixId, onProgress));
-    if (outcome) {
-      toast.push({ tone: "good", text: t("health.fixed") });
-      reload();
-    }
-  };
-
-  const overall = data ? overallHealth(data) : null;
+  const overall = data?.overall ?? null;
+  const SummaryIcon = overall === "good" ? CheckCircle2 : overall === "problem" ? XCircle : AlertTriangle;
+  const summaryColour = overall === "good" ? "var(--good)" : overall === "problem" ? "var(--problem)" : "var(--attention)";
   return (
     <div className="view health-view">
       <PageHeader
@@ -47,37 +95,43 @@ export function CardHealthView() {
       />
       {error ? <ErrorPanel error={error} onRetry={reload} /> : null}
       {loading && !data ? <Skeleton height={220} /> : null}
-      {job.state === "running" ? <JobProgress title={t("health.fixing")} progress={job.progress} reassurance="progress.canUse" /> : null}
-      {job.state === "error" && job.error ? <ErrorPanel error={job.error} onRetry={job.reset} /> : null}
       {data ? (
         <>
           <section className="elevated-card add-body health-summary" data-state={overall}>
-            {overall === "ok" ? <CheckCircle2 size={34} style={{ color: "var(--good)" }} aria-hidden="true" /> : <AlertTriangle size={34} style={{ color: "var(--attention)" }} aria-hidden="true" />}
+            <SummaryIcon size={34} style={{ color: summaryColour }} aria-hidden="true" />
             <div>
-              <h2>{overall === "ok" ? t("health.ok.title") : t("health.attention.title")}</h2>
-              <p>{overall === "ok" ? t("health.ok.body") : t("health.attention.body")}</p>
+              <h2>{overall === "good" ? t("health.ok.title") : overall === "problem" ? t("health.problem.title") : t("health.attention.title")}</h2>
+              <p>{overall === "good" ? t("health.ok.body") : overall === "problem" ? t("health.problem.body") : t("health.attention.body")}</p>
+              {firmware.data?.installed ? <p className="drawer-note">{t("health.system", { version: firmware.data.installed })}</p> : firmware.error ? <p className="drawer-note">{t("health.system.unknown")}</p> : null}
             </div>
           </section>
           <ul className="finding-list">
-            {data.map((f) => {
-              const Icon = ICONS[f.severity];
-              return (
-                <li key={f.id} className="finding-item elevated-card">
-                  <Icon size={22} style={{ color: COLOURS[f.severity] }} aria-hidden="true" />
-                  <span className="finding-text">
-                    {t(`health.code.${f.code}` as StringKey, { count: f.count ?? 0 })}
-                    {f.code === "records_broken" ? <small>{t("health.help.broken")}</small> : null}
-                  </span>
-                  {f.fixId && card?.writable ? (
-                    <button type="button" className="btn-secondary" onClick={() => void fix(f)} disabled={job.state === "running"}>
-                      {t("health.fix")}
-                    </button>
-                  ) : null}
-                </li>
-              );
-            })}
+            {data.findings.map((f) => (
+              <FindingItem key={f.id} finding={f} canFix={card?.writable ?? false} onFix={() => setTidying(true)} />
+            ))}
           </ul>
+          {data.notChecked.length > 0 ? (
+            <section className="elevated-card add-body">
+              <h2>{t("health.notChecked.title")}</h2>
+              <ul className="part-list">
+                {data.notChecked.map((line) => (
+                  <li className="part-item" key={line}>
+                    {line}
+                  </li>
+                ))}
+              </ul>
+            </section>
+          ) : null}
         </>
+      ) : null}
+      {tidying ? (
+        <ActionFlow
+          request={{ kind: "fix" }}
+          onClose={() => {
+            setTidying(false);
+            reload();
+          }}
+        />
       ) : null}
     </div>
   );

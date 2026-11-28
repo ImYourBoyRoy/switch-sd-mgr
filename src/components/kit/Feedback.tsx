@@ -101,9 +101,14 @@ export function ErrorPanel({ error, onRetry, onAction }: { error: UiError; onRet
           </button>
         ) : null}
       </div>
-      {error.detail ? (
+      {error.kind === "helper_missing" && error.hint ? (
+        <p className="job-note">
+          {t("error.helper_missing.command")} <code>{error.hint}</code>
+        </p>
+      ) : null}
+      {error.detail || error.hint ? (
         <Disclosure label={t("error.details")}>
-          <pre className="details-box">{error.detail}</pre>
+          <pre className="details-box">{[error.detail, error.hint].filter(Boolean).join("\n")}</pre>
         </Disclosure>
       ) : null}
     </section>

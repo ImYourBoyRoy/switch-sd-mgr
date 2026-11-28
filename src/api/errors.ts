@@ -1,0 +1,108 @@
+// ./src/api/errors.ts
+/**
+ * Turns what the Rust layer rejects with (`{ code, message, hint }`, see docs/API_SURFACE.md "Errors") into
+ * the friendly error kinds of docs/UX.md section 5. Every code lands on a kind that has all three parts
+ * (what happened / what is still safe / what to do) in src/locales/en.json; the raw text is kept for the
+ * Details disclosure only.
+ */
+import type { ErrorKind, UiError } from "./types";
+
+/** The error codes of docs/API_SURFACE.md, in one list so a test can prove every one is mapped. */
+export const RUST_ERROR_CODES = [
+  "invalid_argument",
+  "not_found",
+  "refused",
+  "busy",
+  "cancelled",
+  "io",
+  "unsupported",
+  "helper_missing",
+  "confirmation_required",
+  "path_not_allowed",
+  "internal",
+] as const;
+
+export type RustErrorCode = (typeof RUST_ERROR_CODES)[number];
+
+interface RustApiError {
+  code?: string;
+  message?: string;
+  hint?: string | null;
+}
+
+const has = (text: string, ...needles: string[]) => needles.some((n) => text.includes(n));
+
+/** A refusal is a safety rule or a plan refusal: which one decides the sentence. The engine's hint comes first. */
+function refusedKind(lower: string, hint?: string): ErrorKind {
+  // The raw undo file of a finished move or removal is refused: going back is a move (a removal is final).
+  if (hint === "move_plan" || has(lower, "move the game back")) return "move_back";
+  if (has(lower, "removal") && has(lower, "finished", "already")) return "removal_final";
+  if (has(lower, "the export of", "export folder", "exports go")) return "export_failed";
+  if (has(lower, "main card", "protected")) return "protected";
+  if (has(lower, "not enough", "no space", "out of space", "free space")) return "no_space";
+  if (has(lower, "no longer", "changed", "does not match", "not match", "already applied", "stale")) return "card_changed";
+  if (has(lower, "personalized")) return "personal_ticket";
+  if (has(lower, "damaged", "truncated")) return "damaged";
+  if (has(lower, "firmware") && has(lower, "needs", "requires")) return "needs_newer_system";
+  return "refused";
+}
+
+/** Plain words about the failure of reading or writing, e.g. a card pulled out. */
+function ioKind(lower: string): ErrorKind {
+  if (has(lower, "no such device", "input/output error", "device not configured", "no medium", "not connected", "no such file or directory: /dev", "i/o error")) return "card_removed";
+  return "io";
+}
+
+function notFoundKind(lower: string): ErrorKind {
+  if (has(lower, "prod.keys", "keys file", "console keys", "keys were not found", "key file")) return "keys_missing";
+  if (has(lower, "no such device", "card")) return "card_removed";
+  return "not_found";
+}
+
+export function mapRustError(raw: unknown): UiError {
+  const error = (typeof raw === "object" && raw !== null ? raw : { message: String(raw) }) as RustApiError;
+  const message = error.message ?? String(raw);
+  const lower = message.toLowerCase();
+  const detail = message;
+  const hint = error.hint ?? undefined;
+  let kind: ErrorKind;
+  switch (error.code) {
+    case "busy":
+      kind = "busy";
+      break;
+    case "cancelled":
+      kind = "cancelled";
+      break;
+    case "helper_missing":
+      kind = "helper_missing";
+      break;
+    case "unsupported":
+      kind = "unsupported";
+      break;
+    case "confirmation_required":
+      kind = "card_changed";
+      break;
+    case "path_not_allowed":
+      kind = "path_not_allowed";
+      break;
+    case "invalid_argument":
+      kind = "invalid";
+      break;
+    case "not_found":
+      kind = notFoundKind(lower);
+      break;
+    case "io":
+      kind = ioKind(lower);
+      break;
+    case "refused":
+      kind = refusedKind(lower, hint);
+      break;
+    case "internal":
+      kind = "unknown";
+      break;
+    default:
+      // No code (a string rejection, a plain Error): decide from the words alone.
+      kind = has(lower, "main card") ? "protected" : has(lower, "no such device", "input/output error") ? "card_removed" : has(lower, "not enough", "no space") ? "no_space" : has(lower, "damaged", "truncated") ? "damaged" : has(lower, "personalized") ? "personal_ticket" : has(lower, "firmware") && has(lower, "needs") ? "needs_newer_system" : "unknown";
+  }
+  return { kind, detail, hint };
+}

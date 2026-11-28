@@ -1,56 +1,56 @@
 // ./src/views/games/ActionFlow.tsx
-/** One reusable flow for single-game changes: plan, review, (typed confirm when destructive), run, undo. */
-import { useEffect, useRef, useState } from "react";
+/**
+ * One reusable flow for single changes: plan, review, run, then Undo (an update or a fix) or Move back (a move).
+ * A move shows its four plain steps in the review (copy, permission, tidy, check). Removing is its own flow
+ * (RemoveFlow): it is final and asks first.
+ */
+import { useCallback, useEffect, useRef, useState } from "react";
 import { t } from "../../i18n";
 import { toUiError, useGamesApi } from "../../api/gamesApi";
 import type { Game, Plan, StorageKind, UiError } from "../../api/types";
-import { ConfirmDialog, Drawer, ErrorPanel, JobProgress, PlanReview, Skeleton, UndoBar, useToast } from "../../components/kit";
+import { Drawer, ErrorPanel, JobProgress, PlanReview, Skeleton, UndoBar, useToast } from "../../components/kit";
 import { useGames, useJob } from "./GamesContext";
 
-export type ActionRequest =
-  | { kind: "remove"; game: Game; parts: "everything" | "extras" | "update" }
-  | { kind: "move"; game: Game; to: StorageKind }
-  | { kind: "update"; game: Game };
+export type ActionRequest = { kind: "move"; game: Game; to: StorageKind } | { kind: "update"; game: Game } | { kind: "fix" };
 
 function labelFor(request: ActionRequest): string {
-  if (request.kind === "remove") return request.parts === "everything" ? t("drawer.action.removeAll") : request.parts === "extras" ? t("drawer.action.removeExtras") : t("drawer.action.removeUpdate");
   if (request.kind === "move") return request.to === "card" ? t("drawer.action.moveToCard") : t("drawer.action.moveToConsole");
+  if (request.kind === "fix") return t("fix.title");
   return t("drawer.action.update");
 }
 
-export function ActionFlow({ request, onClose }: { request: ActionRequest; onClose: () => void }) {
+export function ActionFlow({ request, onClose, onFollowUp }: { request: ActionRequest; onClose: () => void; onFollowUp?: (next: ActionRequest) => void }) {
   const api = useGamesApi();
   const { card } = useGames();
   const toast = useToast();
   const job = useJob();
   const [plan, setPlan] = useState<Plan | null>(null);
   const [planError, setPlanError] = useState<UiError | null>(null);
-  const [confirming, setConfirming] = useState(false);
   const [undoId, setUndoId] = useState<string | null>(null);
   const planned = useRef(false);
 
-  useEffect(() => {
-    if (!card || planned.current) return;
-    planned.current = true;
+  const makePlan = useCallback(() => {
+    if (!card) return;
+    setPlan(null);
+    setPlanError(null);
     const make = async (): Promise<Plan> => {
-      if (request.kind === "remove") return api.planRemove(card.id, request.game.id, request.parts);
       if (request.kind === "move") return api.planMove(card.id, request.game.id, request.to);
+      if (request.kind === "fix") return api.planFix(card.id);
       return (await api.planUpdates(card.id)).plan;
     };
     make().then(setPlan, (raw) => setPlanError(toUiError(raw)));
   }, [api, card, request]);
 
+  useEffect(() => {
+    if (planned.current) return;
+    planned.current = true;
+    makePlan();
+  }, [makePlan]);
+
   const start = async () => {
     if (!card || !plan) return;
-    setConfirming(false);
     const outcome = await job.run((onProgress) => api.runPlan(card.id, plan.id, onProgress));
     if (outcome?.undoId) setUndoId(outcome.undoId);
-    if (outcome) toast.push({ tone: "good", text: t("run.done") });
-  };
-
-  const onConfirmPressed = () => {
-    if (request.kind === "remove" && request.parts === "everything") setConfirming(true);
-    else void start();
   };
 
   const doUndo = async () => {
@@ -63,31 +63,48 @@ export function ActionFlow({ request, onClose }: { request: ActionRequest; onClo
     }
   };
 
+  // A stale plan ("the card changed") cannot be run again: make a fresh one and show it for approval.
+  const retryRun = () => {
+    const stale = job.error?.kind === "card_changed";
+    job.reset();
+    if (stale) makePlan();
+    else void start();
+  };
+
+  const isMove = request.kind === "move";
   return (
     <Drawer label={labelFor(request)} onClose={onClose}>
       <h2>{labelFor(request)}</h2>
-      {planError ? <ErrorPanel error={planError} onRetry={() => { planned.current = false; setPlanError(null); setPlan(null); }} /> : null}
+      {planError ? <ErrorPanel error={planError} onRetry={makePlan} /> : null}
       {!plan && !planError ? <Skeleton height={140} /> : null}
-      {plan && job.state === "idle" ? <PlanReview plan={plan} onConfirm={onConfirmPressed} onBack={onClose} confirmLabel={request.kind === "remove" ? t("remove.confirm") : undefined} /> : null}
+      {plan && job.state === "idle" ? <PlanReview plan={plan} onConfirm={() => void start()} onBack={onClose} /> : null}
       {job.state === "running" ? <JobProgress title={labelFor(request)} progress={job.progress} onCancel={job.cancel} /> : null}
-      {job.state === "error" && job.error ? <ErrorPanel error={job.error} onRetry={() => { job.reset(); void start(); }} /> : null}
+      {job.state === "error" && job.error ? (
+        <>
+          <ErrorPanel error={job.error} onRetry={retryRun} />
+          {isMove ? <p className="job-note">{t("move.partial")}</p> : null}
+        </>
+      ) : null}
       {job.state === "done" ? (
         <>
-          <UndoBar message={job.result?.summary ?? t("run.done")} onUndo={() => void doUndo()} onDismiss={onClose} />
+          {isMove ? (
+            // A move has no Undo: moving the game back is the way back.
+            <>
+              <p className="plan-reassure">{job.result?.summary ?? t("run.done")}</p>
+              <p className="drawer-note">{t("move.backHint")}</p>
+              {onFollowUp ? (
+                <button type="button" className="btn-secondary" onClick={() => onFollowUp({ kind: "move", game: request.game, to: request.to === "card" ? "console" : "card" })}>
+                  {t("move.back")}
+                </button>
+              ) : null}
+            </>
+          ) : (
+            <UndoBar message={job.result?.summary ?? t("run.done")} onUndo={() => void doUndo()} onDismiss={onClose} />
+          )}
           <button type="button" className="btn-primary" onClick={onClose}>
             {t("common.done")}
           </button>
         </>
-      ) : null}
-      {confirming && request.kind === "remove" ? (
-        <ConfirmDialog
-          title={t("remove.title", { name: request.game.name })}
-          body={t("remove.body", { name: request.game.name, size: String(Math.round(request.game.sizeBytes / 1e8) / 10) + " GB" })}
-          confirmLabel={t("remove.confirm")}
-          requireText={request.game.name}
-          onConfirm={() => void start()}
-          onCancel={() => setConfirming(false)}
-        />
       ) : null}
     </Drawer>
   );

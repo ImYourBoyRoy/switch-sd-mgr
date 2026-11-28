@@ -9,3 +9,4 @@ export * from "./PlanReview";
 export * from "./Dialogs";
 export * from "./Feedback";
 export * from "./Search";
+export * from "./SpaceCheck";

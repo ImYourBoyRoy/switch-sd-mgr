@@ -17,8 +17,15 @@ import type {
   LibrarySource,
   Plan,
   RunResult,
+  QueueEntry,
+  QueueOutcome,
+  RemoveItem,
+  RemoveOptions,
+  SpaceCheck,
   SpaceReport,
-  HealthFinding,
+  HealthReport,
+  FirmwareInfo,
+  FirmwarePlanSummary,
   UiError,
   UndoEntry,
   Unsubscribe,
@@ -62,8 +69,13 @@ export interface GamesApi {
   scanLibrary(cardId: string, onProgress?: ProgressListener): Promise<FoundGame[]>;
 
   planAdd(cardId: string, selection: AddSelection): Promise<Plan>;
-  planUpdates(cardId: string): Promise<{ plan: Plan; offers: Array<{ gameId: string; what: string }> }>;
+  /** The space check for a selection, before anything is planned in full (needs no confirmation). */
+  checkSpace(cardId: string, selection: AddSelection): Promise<SpaceCheck>;
+  /** `exclude`: found ids left out of the update (for example to make it fit). */
+  planUpdates(cardId: string, exclude?: string[]): Promise<{ plan: Plan; offers: Array<{ gameId: string; what: string }> }>;
   planRemove(cardId: string, gameId: string, parts: "everything" | "extras" | "update"): Promise<Plan>;
+  /** One plan, one confirmation, one change for many games; optionally saves an NSP copy of each first. Removing is final. */
+  planRemoveMany(cardId: string, items: RemoveItem[], options: RemoveOptions): Promise<Plan>;
   planMove(cardId: string, gameId: string, to: StorageKind): Promise<Plan>;
 
   /** Builds the change, applies it with the platform's permission step, and checks the result. */
@@ -71,8 +83,21 @@ export interface GamesApi {
   cancel(): Promise<void>;
 
   spaceReport(cardId: string): Promise<SpaceReport>;
-  cardHealth(cardId: string): Promise<HealthFinding[]>;
-  runFix(cardId: string, fixId: string, onProgress?: ProgressListener): Promise<RunResult>;
+  /** Read-only check of a card: three plain sentences per finding. */
+  cardHealth(cardId: string): Promise<HealthReport>;
+  /** What the safe clean-ups would do (read-only); run it with runPlan, then undo it like any change. */
+  planFix(cardId: string): Promise<Plan>;
+
+  /** The system software on the card (read-only). */
+  firmwareStatus(cardId: string): Promise<FirmwareInfo>;
+  /** What installing a firmware folder would do (read-only; writing it to a card is not offered). */
+  planFirmware(cardId: string, folder: string, hardware: "mariko" | "erista"): Promise<FirmwarePlanSummary>;
+
+  /** The waiting list (work queued from the command line or elsewhere). */
+  listQueue(): Promise<QueueEntry[]>;
+  /** Runs the whole list and applies it; running again after a stop retries only what is left. */
+  runQueue(onProgress?: ProgressListener): Promise<QueueOutcome>;
+  clearQueue(): Promise<number>;
 
   listUndo(cardId: string): Promise<UndoEntry[]>;
   undo(cardId: string, undoId: string, onProgress?: ProgressListener): Promise<RunResult>;

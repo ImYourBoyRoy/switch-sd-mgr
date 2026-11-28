@@ -50,11 +50,17 @@ export interface ConfirmDialogProps {
   cancelLabel?: string;
   /** Destructive: the confirm button needs the exact name typed first and is never the default focus. */
   requireText?: string;
+  /** What to ask the person to type (default: the name of the game). */
+  typeLabel?: string;
+  /** The confirm button is a danger button (never primary, never the default focus) without typing anything. */
+  danger?: boolean;
+  /** More to read before deciding, for example the list of games. */
+  children?: ReactNode;
   onConfirm: () => void;
   onCancel: () => void;
 }
 
-export function ConfirmDialog({ title, body, confirmLabel, cancelLabel, requireText, onConfirm, onCancel }: ConfirmDialogProps) {
+export function ConfirmDialog({ title, body, confirmLabel, cancelLabel, requireText, typeLabel, danger, children, onConfirm, onCancel }: ConfirmDialogProps) {
   const ref = useRef<HTMLDivElement>(null);
   const safeRef = useRef<HTMLButtonElement>(null);
   const [typed, setTyped] = useState("");
@@ -66,9 +72,10 @@ export function ConfirmDialog({ title, body, confirmLabel, cancelLabel, requireT
       <div className="kit-dialog" role="alertdialog" aria-modal="true" aria-labelledby={titleId} ref={ref}>
         <h2 id={titleId}>{title}</h2>
         <p>{body}</p>
+        {children}
         {requireText !== undefined ? (
           <label>
-            {t("remove.type")}
+            {typeLabel ?? t("remove.type")}
             <input value={typed} onChange={(e) => setTyped(e.target.value)} placeholder={requireText} autoComplete="off" spellCheck={false} />
           </label>
         ) : null}
@@ -76,7 +83,7 @@ export function ConfirmDialog({ title, body, confirmLabel, cancelLabel, requireT
           <button type="button" className="btn-primary" ref={safeRef} onClick={onCancel}>
             {cancelLabel ?? t("remove.keep")}
           </button>
-          <button type="button" className={requireText !== undefined ? "btn-danger" : "btn-secondary"} disabled={!ready} onClick={onConfirm}>
+          <button type="button" className={requireText !== undefined || danger ? "btn-danger" : "btn-secondary"} disabled={!ready} onClick={onConfirm}>
             {confirmLabel}
           </button>
         </div>

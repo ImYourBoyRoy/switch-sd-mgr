@@ -1,15 +1,16 @@
 // ./src/views/games/MyGamesView.tsx
 /** My Games: pictures or a list of everything on the selected card, with search, filters, favourites and a detail panel. */
 import { useMemo, useState } from "react";
-import { Plus } from "lucide-react";
+import { CheckSquare, Plus } from "lucide-react";
 import { t } from "../../i18n";
 import type { StringKey } from "../../i18n";
 import { formatBytes } from "../../api/format";
 import { useGamesApi } from "../../api/gamesApi";
-import type { Game, GamePart } from "../../api/types";
+import type { Game, GamePart, RemoveItem } from "../../api/types";
 import { PageHeader } from "../../components/ui";
 import { Badge, Drawer, EmptyState, ErrorPanel, FilterChips, GameArt, GameGrid, SearchBox, Skeleton, SortSelect, StorageChip, ViewToggle } from "../../components/kit";
 import { ActionFlow } from "./ActionFlow";
+import { RemoveFlow } from "./RemoveFlow";
 import type { ActionRequest } from "./ActionFlow";
 import { useCardData, useGames, usePersistentSet } from "./GamesContext";
 import { filterCounts, filterGames, sortGames } from "./gameFilters";
@@ -23,7 +24,7 @@ function partLabel(part: GamePart): string {
   return t("drawer.game");
 }
 
-function GameDrawer({ game, writable, onClose, onAction }: { game: Game; writable: boolean; onClose: () => void; onAction: (request: ActionRequest) => void }) {
+function GameDrawer({ game, writable, onClose, onAction, onRemove }: { game: Game; writable: boolean; onClose: () => void; onAction: (request: ActionRequest) => void; onRemove: (parts: RemoveItem["parts"]) => void }) {
   const extras = game.parts.filter((p) => p.kind === "extra");
   const hasUpdate = game.parts.some((p) => p.kind === "update");
   const onCard = game.storage === "card" || game.storage === "both";
@@ -71,16 +72,16 @@ function GameDrawer({ game, writable, onClose, onAction }: { game: Game; writabl
               {onCard ? t("drawer.action.moveToConsole") : t("drawer.action.moveToCard")}
             </button>
             {extras.length > 0 ? (
-              <button type="button" className="btn-secondary" onClick={() => onAction({ kind: "remove", game, parts: "extras" })}>
+              <button type="button" className="btn-secondary" onClick={() => onRemove("extras")}>
                 {t("drawer.action.removeExtras")}
               </button>
             ) : null}
             {hasUpdate ? (
-              <button type="button" className="btn-secondary" onClick={() => onAction({ kind: "remove", game, parts: "update" })}>
+              <button type="button" className="btn-secondary" onClick={() => onRemove("update")}>
                 {t("drawer.action.removeUpdate")}
               </button>
             ) : null}
-            <button type="button" className="btn-danger" onClick={() => onAction({ kind: "remove", game, parts: "everything" })}>
+            <button type="button" className="btn-danger" onClick={() => onRemove("everything")}>
               {t("drawer.action.removeAll")}
             </button>
           </div>
@@ -103,10 +104,26 @@ export function MyGamesView({ openAdd }: { openAdd: () => void }) {
   const [favourites, toggleFavourite] = usePersistentSet("ssm.favourites");
   const [open, setOpen] = useState<Game | null>(null);
   const [action, setAction] = useState<ActionRequest | null>(null);
+  const [removing, setRemoving] = useState<RemoveItem[] | null>(null);
+  const [selecting, setSelecting] = useState(false);
+  const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
 
   const games = useMemo(() => data ?? [], [data]);
   const counts = useMemo(() => filterCounts(games, favourites), [games, favourites]);
   const shown = useMemo(() => sortGames(filterGames(games, query, filters, favourites), sort, favourites), [games, query, filters, favourites, sort]);
+  const toggleSelect = (game: Game) =>
+    setSelected((current) => {
+      const next = new Set(current);
+      if (next.has(game.id)) next.delete(game.id);
+      else next.add(game.id);
+      return next;
+    });
+  const stopSelecting = () => {
+    setSelecting(false);
+    setSelected(new Set());
+  };
+  const allShownSelected = shown.length > 0 && shown.every((g) => selected.has(g.id));
+  const writable = card?.writable ?? false;
   const toggleFilter = (id: FilterId) =>
     setFilters((current) => {
       const next = new Set(current);
@@ -121,9 +138,16 @@ export function MyGamesView({ openAdd }: { openAdd: () => void }) {
         title={t("games.title")}
         subtitle={t("games.subtitle")}
         actions={
-          <button type="button" className="btn-primary" onClick={openAdd} disabled={!card?.writable}>
-            <Plus size={18} aria-hidden="true" /> {t("nav.add")}
-          </button>
+          <>
+            {games.length > 0 ? (
+              <button type="button" className="btn-secondary" aria-pressed={selecting} onClick={() => (selecting ? stopSelecting() : setSelecting(true))} disabled={!writable}>
+                <CheckSquare size={18} aria-hidden="true" /> {t("select.toggle")}
+              </button>
+            ) : null}
+            <button type="button" className="btn-primary" onClick={openAdd} disabled={!writable}>
+              <Plus size={18} aria-hidden="true" /> {t("nav.add")}
+            </button>
+          </>
         }
       />
       {error ? <ErrorPanel error={error} onRetry={reload} /> : null}
@@ -137,18 +161,47 @@ export function MyGamesView({ openAdd }: { openAdd: () => void }) {
             <ViewToggle mode={mode} onChange={setMode} />
           </div>
           <FilterChips<FilterId> label={t("games.filter.label")} active={filters} onToggle={toggleFilter} options={FILTER_IDS.filter((id) => counts[id] > 0 || filters.has(id)).map((id) => ({ id, label: t(`games.filter.${id}` as StringKey), count: counts[id] }))} />
+          {selecting ? (
+            <div className="select-bar elevated-card" role="group" aria-label={t("select.bar")}>
+              <label className="switch-row">
+                <input type="checkbox" checked={allShownSelected} onChange={() => setSelected(allShownSelected ? new Set() : new Set(shown.map((g) => g.id)))} /> {t("select.all")}
+              </label>
+              <span aria-live="polite">{t("select.count", { count: selected.size })}</span>
+              <button
+                type="button"
+                className="btn-danger"
+                disabled={selected.size === 0}
+                onClick={() => setRemoving([...selected].map((gameId) => ({ gameId, parts: "everything" as const })))}
+              >
+                {t("select.remove")}
+              </button>
+              <button type="button" className="btn-ghost" onClick={stopSelecting}>
+                {t("common.cancel")}
+              </button>
+            </div>
+          ) : null}
           <p className="subtitle" aria-live="polite">
             {t("games.count", { count: shown.length })}
           </p>
           {shown.length === 0 ? (
             <EmptyState title={t("games.noMatch.title")} body={t("games.noMatch.body")} action={<button type="button" className="btn-secondary" onClick={() => { setQuery(""); setFilters(new Set()); }}>{t("games.noMatch.action")}</button>} />
           ) : (
-            <GameGrid games={shown} mode={mode} favourites={favourites} onOpen={setOpen} onToggleFavourite={(g) => toggleFavourite(g.id)} />
+            <GameGrid games={shown} mode={mode} favourites={favourites} onOpen={setOpen} onToggleFavourite={(g) => toggleFavourite(g.id)} selecting={selecting} selectedIds={selected} onToggleSelect={toggleSelect} />
           )}
         </>
       ) : null}
-      {open && !action ? <GameDrawer game={open} writable={card?.writable ?? false} onClose={() => setOpen(null)} onAction={setAction} /> : null}
-      {action ? <ActionFlow request={action} onClose={() => { setAction(null); setOpen(null); }} /> : null}
+      {open && !action && !removing ? <GameDrawer game={open} writable={writable} onClose={() => setOpen(null)} onAction={setAction} onRemove={(parts) => setRemoving([{ gameId: open.id, parts }])} /> : null}
+      {action ? <ActionFlow key={`${action.kind}-${action.kind === "move" ? action.to : ""}`} request={action} onClose={() => { setAction(null); setOpen(null); }} onFollowUp={setAction} /> : null}
+      {removing ? (
+        <RemoveFlow
+          items={removing}
+          onClose={() => {
+            setRemoving(null);
+            setOpen(null);
+            stopSelecting();
+          }}
+        />
+      ) : null}
     </div>
   );
 }

@@ -11,6 +11,7 @@ export type ActiveTab =
   | "makeroom"
   | "cardhealth"
   | "backups"
+  | "queue"
   | "dashboard"
   | "updates"
   | "sources"

@@ -1,5 +1,9 @@
 // ./src/views/games/BackupsView.tsx
-/** Backups and undo: every change made through the app, with a Put it back button. */
+/**
+ * Backups and undo: the changes that can still be put back (an install, an update, a tidy-up). A finished move
+ * or removal has no undo: going back from a move is moving the game back (that is what the message says, with a
+ * button to My Games), and a removal is final.
+ */
 import { useState } from "react";
 import { History } from "lucide-react";
 import { t } from "../../i18n";
@@ -10,7 +14,12 @@ import { PageHeader } from "../../components/ui";
 import { ConfirmDialog, EmptyState, ErrorPanel, JobProgress, Skeleton, useToast } from "../../components/kit";
 import { useCardData, useGames, useJob } from "./GamesContext";
 
-export function BackupsView() {
+function UndoStatusText({ entry }: { entry: UndoEntry }) {
+  if (entry.status === "blocked") return <span className="drawer-note">{t("backups.blocked")}</span>;
+  return <span className="drawer-note">{t("backups.undone")}</span>;
+}
+
+export function BackupsView({ openGames }: { openGames: () => void }) {
   const api = useGamesApi();
   const { card } = useGames();
   const toast = useToast();
@@ -29,13 +38,26 @@ export function BackupsView() {
     }
   };
 
+  const writable = card?.writable ?? false;
   return (
     <div className="view backups-view">
       <PageHeader title={t("backups.title")} subtitle={t("backups.subtitle")} />
       {error ? <ErrorPanel error={error} onRetry={reload} /> : null}
       {loading && !data ? <Skeleton height={160} /> : null}
       {job.state === "running" ? <JobProgress title={t("backups.undo")} progress={job.progress} /> : null}
-      {job.state === "error" && job.error ? <ErrorPanel error={job.error} onRetry={job.reset} /> : null}
+      {job.state === "error" && job.error ? (
+        <ErrorPanel
+          error={job.error}
+          onRetry={job.reset}
+          onAction={(kind) => {
+            // "To go back, move the game back": My Games is where the move button lives.
+            if (kind === "move_back") {
+              job.reset();
+              openGames();
+            }
+          }}
+        />
+      ) : null}
       {data && data.length === 0 ? <EmptyState icon={<History size={30} />} title={t("backups.empty.title")} body={t("backups.empty.body")} /> : null}
       {data && data.length > 0 ? (
         <ul className="finding-list">
@@ -45,20 +67,22 @@ export function BackupsView() {
               <span className="finding-text">
                 {u.description}
                 <small>
-                  {relativeTime(u.createdAt)} · {t("backups.size", { size: formatBytes(u.sizeBytes) })}
+                  {relativeTime(u.createdAt)}
+                  {u.sizeBytes > 0 ? ` · ${t("backups.size", { size: formatBytes(u.sizeBytes) })}` : ""}
                 </small>
               </span>
               {u.canUndo ? (
-                <button type="button" className="btn-secondary" onClick={() => setPending(u)} disabled={!card?.writable || job.state === "running"}>
+                <button type="button" className="btn-secondary" onClick={() => setPending(u)} disabled={!writable || job.state === "running"}>
                   {t("backups.undo")}
                 </button>
               ) : (
-                <span className="drawer-note">{t("backups.undone")}</span>
+                <UndoStatusText entry={u} />
               )}
             </li>
           ))}
         </ul>
       ) : null}
+
       {pending ? <ConfirmDialog title={t("backups.confirm.title")} body={t("backups.confirm.body", { what: pending.description })} confirmLabel={t("backups.undo")} cancelLabel={t("common.cancel")} onConfirm={() => void putBack()} onCancel={() => setPending(null)} /> : null}
     </div>
   );

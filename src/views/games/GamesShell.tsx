@@ -1,6 +1,6 @@
 // ./src/views/games/GamesShell.tsx
 /** Wires the game-management screens into the app: nav model, card header, onboarding and the routed views. */
-import { Gamepad2, HeartPulse, History, PlusCircle, RefreshCw, Sparkles, Usb } from "lucide-react";
+import { Gamepad2, HeartPulse, History, ListChecks, PlusCircle, RefreshCw, Sparkles, Usb } from "lucide-react";
 import type { ComponentType } from "react";
 import { t } from "../../i18n";
 import type { StringKey } from "../../i18n";
@@ -13,9 +13,10 @@ import { CardSwitcher } from "./CardSwitcher";
 import { useGames } from "./GamesContext";
 import { MakeRoomView } from "./MakeRoomView";
 import { MyGamesView } from "./MyGamesView";
+import { QueueView } from "./QueueView";
 import { UpdateGamesView } from "./UpdateGamesView";
 
-export const GAME_TABS = ["mygames", "addgames", "updategames", "makeroom", "cardhealth", "backups"] as const;
+export const GAME_TABS = ["mygames", "addgames", "updategames", "makeroom", "cardhealth", "backups", "queue"] as const;
 export type GameTab = (typeof GAME_TABS)[number];
 
 export function isGameTab(tab: ActiveTab): tab is GameTab {
@@ -36,6 +37,7 @@ export const GAME_NAV: NavEntry[] = [
   { id: "makeroom", label: "nav.room", icon: Sparkles },
   { id: "cardhealth", label: "nav.health", icon: HeartPulse },
   { id: "backups", label: "nav.backups", icon: History },
+  { id: "queue", label: "nav.queue", icon: ListChecks },
 ];
 
 function Onboarding({ onRefresh }: { onRefresh: () => void }) {
@@ -84,7 +86,8 @@ export function GamesRoutes({ tab, setTab }: { tab: GameTab; setTab: (tab: Activ
       {tab === "updategames" ? <UpdateGamesView key={key} /> : null}
       {tab === "makeroom" ? <MakeRoomView key={key} /> : null}
       {tab === "cardhealth" ? <CardHealthView key={key} /> : null}
-      {tab === "backups" ? <BackupsView key={key} /> : null}
+      {tab === "backups" ? <BackupsView key={key} openGames={() => setTab("mygames")} /> : null}
+      {tab === "queue" ? <QueueView key={key} /> : null}
     </>
   );
 }

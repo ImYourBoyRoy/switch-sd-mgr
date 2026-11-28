@@ -1,0 +1,732 @@
+// @vitest-environment jsdom
+// ./src/api/realApi.test.ts
+/** The real adapter against a scripted Tauri `invoke`: command names, camelCase arguments, confirm tokens, order of steps. */
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { t } from "../i18n";
+import type { StringKey } from "../i18n";
+import { RUST_ERROR_CODES, mapRustError } from "./errors";
+import { UiErrorException } from "./gamesApi";
+
+type Handler = (args: Record<string, unknown>) => unknown;
+const calls: Array<{ command: string; args: Record<string, unknown> }> = [];
+let handlers: Record<string, Handler> = {};
+let progressHandler: ((event: { payload: unknown }) => void) | null = null;
+
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: async (command: string, args: Record<string, unknown> = {}) => {
+    calls.push({ command, args });
+    const handler = handlers[command];
+    if (!handler) throw { code: "internal", message: `no handler for ${command}`, hint: null };
+    const result = handler(args);
+    if (result instanceof Error) throw result;
+    if (typeof result === "object" && result !== null && "__reject" in result) throw (result as { __reject: unknown }).__reject;
+    return result;
+  },
+}));
+vi.mock("@tauri-apps/api/event", () => ({
+  listen: async (_name: string, cb: (event: { payload: unknown }) => void) => {
+    progressHandler = cb;
+    return () => {
+      progressHandler = null;
+    };
+  },
+}));
+
+import { createRealApi } from "./realApi";
+
+const reject = (code: string, message: string, hint: string | null = null) => ({ __reject: { code, message, hint } });
+const names = () => calls.map((c) => c.command);
+const callOf = (command: string) => calls.find((c) => c.command === command);
+
+const APP = "0100aaaa00000000";
+const PATCH = "0100aaaa00000800";
+const installed = {
+  label: "SWITCHTEST",
+  firmware: "23.5.0",
+  inventory: {
+    apps: [
+      {
+        application_id: APP,
+        records: [
+          { title_id: APP, version: 0, kind: "application", storage: "built-in user", in_content_db: true, contents: [{ size: 1000 }], ticket: null },
+          { title_id: PATCH, version: 65536 * 2, kind: "patch", storage: "built-in user", in_content_db: true, contents: [{ size: 200 }], ticket: { slot: 1 } },
+        ],
+      },
+    ],
+  },
+  meta: { [APP]: { name: "Treasure Tides", publisher: "Blue Door", display_version: "1.0.2", icon_path: "/cache/icons/a.jpg", sizes: { total: 1200 } } },
+};
+
+const helperOk = { platform_supported: true, helper_installed: true, passwordless: true, setup_command: "sudo bash setup.sh" };
+const cards = [
+  { device: "/dev/sda", size_bytes: 6e10, total_bytes: 5.9e10, free_bytes: 4e10, model: "Card", role: "test_card", partitions: [{ label: "SWITCHTEST", mounted_at: ["/media/x"], emummc_partition: false }] },
+  { device: "/dev/sdb", size_bytes: 5e11, total_bytes: null, free_bytes: null, model: "Main", role: "main_card", partitions: [{ label: "SWITCH SD", mounted_at: [], emummc_partition: false }] },
+];
+
+function baseHandlers(): Record<string, Handler> {
+  return {
+    cmd_games_cards: () => cards,
+    cmd_games_installed: () => installed,
+    cmd_games_icon: () => "data:image/jpeg;base64,AAAA",
+    cmd_games_helper_status: () => helperOk,
+    cmd_keys_status: () => ({ found: true, path: "/ws/keys/prod.keys", readable: true }),
+    cmd_games_undo_files: () => [],
+    cmd_games_library_config: () => ({ version: 1, sources: [{ label: "Server", path: "/srv", priority: 1, enabled: true, include: [], exclude: [] }] }),
+  };
+}
+
+beforeEach(() => {
+  calls.length = 0;
+  handlers = baseHandlers();
+  window.localStorage.clear();
+});
+afterEach(() => {
+  progressHandler = null;
+});
+
+describe("error mapping", () => {
+  it("maps every Rust error code to a kind that has all three parts", () => {
+    for (const code of RUST_ERROR_CODES) {
+      const { kind } = mapRustError({ code, message: "something happened", hint: null });
+      for (const part of ["what", "safe", "next"]) {
+        const key = `error.${kind}.${part}` as StringKey;
+        expect(t(key), `${code} -> ${kind} ${part}`).not.toBe(key);
+      }
+    }
+  });
+
+  it("picks the specific kind from the code and the words", () => {
+    expect(mapRustError({ code: "confirmation_required", message: "x" }).kind).toBe("card_changed");
+    expect(mapRustError({ code: "not_found", message: "prod.keys was not found" }).kind).toBe("keys_missing");
+    expect(mapRustError({ code: "not_found", message: "the library index is empty: scan the library first" }).kind).toBe("not_found");
+    expect(mapRustError({ code: "refused", message: "the card changed since the delta was made" }).kind).toBe("card_changed");
+    expect(mapRustError({ code: "refused", message: "not enough free space" }).kind).toBe("no_space");
+    expect(mapRustError({ code: "refused", message: "something else" }).kind).toBe("refused");
+    expect(mapRustError({ code: "io", message: "Input/output error (os error 5)" }).kind).toBe("card_removed");
+    expect(mapRustError({ code: "io", message: "permission denied" }).kind).toBe("io");
+    expect(mapRustError({ code: "path_not_allowed", message: "x" }).kind).toBe("path_not_allowed");
+    expect(mapRustError({ code: "invalid_argument", message: "x" }).kind).toBe("invalid");
+    expect(mapRustError({ code: "helper_missing", message: "x", hint: "sudo bash setup.sh" })).toMatchObject({ kind: "helper_missing", hint: "sudo bash setup.sh" });
+  });
+});
+
+describe("cards, games and icons", () => {
+  it("lists cards by label with the engine's free space (null when unmounted) and never makes the main card writable", async () => {
+    const list = await createRealApi().listCards();
+    expect(list[0].sizeBytes).toBe(5.9e10);
+    expect(list.map((c) => [c.id, c.writable, c.freeBytes])).toEqual([
+      ["card:SWITCHTEST", true, 4e10],
+      ["card:SWITCH SD", false, null],
+    ]);
+  });
+
+  it("lists games with names, sizes from the engine and icons from cmd_games_icon", async () => {
+    const games = await createRealApi().listGames("card:SWITCHTEST");
+    expect(callOf("cmd_games_installed")?.args).toEqual({ target: { image: "card:SWITCHTEST" } });
+    expect(callOf("cmd_games_icon")?.args).toEqual({ path: "/cache/icons/a.jpg" });
+    expect(games[0]).toMatchObject({ id: APP, name: "Treasure Tides", sizeBytes: 1200, iconUrl: "data:image/jpeg;base64,AAAA" });
+    expect(games[0].parts.map((p) => [p.kind, p.displayVersion])).toEqual([["base", undefined], ["update", "2"]]);
+  });
+
+  it("asks for each icon only once and shows the game without it when the icon is missing", async () => {
+    const api = createRealApi();
+    await api.listGames("card:SWITCHTEST");
+    await api.listGames("card:SWITCHTEST");
+    expect(names().filter((n) => n === "cmd_games_icon")).toHaveLength(1);
+    handlers.cmd_games_icon = () => reject("not_found", "no icon");
+    const other = await createRealApi().listGames("card:SWITCHTEST");
+    expect(other[0].iconUrl).toBeUndefined();
+  });
+
+  it("turns engine errors into friendly UiErrorExceptions", async () => {
+    handlers.cmd_games_installed = () => reject("io", "No such device or address");
+    await expect(createRealApi().listGames("card:SWITCHTEST")).rejects.toMatchObject({ error: { kind: "card_removed" } });
+  });
+});
+
+describe("library scan", () => {
+  const scanned = {
+    sources: [{ label: "Server", path: "/srv", enabled: true, readable: true, files_found: 7 }],
+  };
+  const libPlan = {
+    plan: {
+      actions: [
+        { kind: "install", application_id: "0100bbbb00000000", bytes: 5000, selected: true, package: { path: "/srv/new.nsp", source: "Server", display_hint: "New Game", size_bytes: 5000 }, storage: "sd", verdict: { installable: true } },
+        { kind: "update", application_id: APP, to_version: 65536 * 3, bytes: 300, selected: true, package: { path: "/srv/upd.nsp", source: "Server", display_hint: "Update", size_bytes: 300 }, storage: "nand", verdict: { installable: true } },
+        { kind: "add_dlc", application_id: APP, bytes: 50, selected: true, package: { path: "/srv/dlc.nsp", source: "Server", display_hint: "Pack", size_bytes: 50 }, storage: "nand", verdict: { installable: false } },
+      ],
+      blocked: [{ application_id: "0100cccc00000000", package: { path: "/srv/bad.nsp", display_hint: "Broken", source: "Server" } }],
+    },
+  };
+
+  it("finds the keys itself, scans, plans and reports plain found games", async () => {
+    handlers.cmd_games_library_scan = () => scanned;
+    handlers.cmd_games_library_plan = () => libPlan;
+    const api = createRealApi();
+    const seen: string[] = [];
+    const found = await api.scanLibrary("card:SWITCHTEST", (p) => seen.push(p.message));
+    expect(callOf("cmd_games_library_scan")?.args).toEqual({ keys: "/ws/keys/prod.keys", request: { rescan: false } });
+    expect(callOf("cmd_games_library_plan")?.args).toMatchObject({ target: { image: "card:SWITCHTEST" }, request: { include_dlc: true, include_installs: true } });
+    expect(found.map((f) => [f.name, f.state])).toEqual([
+      ["New Game", "new"],
+      ["Treasure Tides", "update"],
+      ["Treasure Tides", "problem"],
+      ["Broken", "problem"],
+    ]);
+    // The update shows up on the game in My Games afterwards.
+    const games = await api.listGames("card:SWITCHTEST");
+    expect(games[0].update).toMatchObject({ sizeBytes: 300 });
+    expect((await api.librarySources())[0]).toMatchObject({ id: "Server", files: 7, reachable: true });
+  });
+
+  it("forwards progress events with done and total", async () => {
+    handlers.cmd_games_library_scan = () => {
+      progressHandler?.({ payload: { operation: "library_scan", stage: "scan", message: "Reading", done: 2, total: 9 } });
+      return scanned;
+    };
+    handlers.cmd_games_library_plan = () => libPlan;
+    const events: Array<{ done?: number; total?: number }> = [];
+    await createRealApi().scanLibrary("card:SWITCHTEST", (p) => events.push(p));
+    expect(events).toContainEqual(expect.objectContaining({ message: "Reading", done: 2, total: 9 }));
+  });
+
+  it("says the keys are missing before it scans anything", async () => {
+    handlers.cmd_keys_status = () => ({ found: false, path: null });
+    await expect(createRealApi().scanLibrary("card:SWITCHTEST")).rejects.toMatchObject({ error: { kind: "keys_missing" } });
+    expect(names()).not.toContain("cmd_games_library_scan");
+  });
+
+  it("reads and saves the library sources, keeping what the engine already stores", async () => {
+    handlers.cmd_games_library_config = () => ({ version: 1, sources: [{ label: "Server", path: "/srv", priority: 1, enabled: true, include: ["*.nsp"], exclude: [] }] });
+    handlers.cmd_games_library_set_config = () => null;
+    const api = createRealApi();
+    const list = await api.librarySources();
+    expect(list[0]).toMatchObject({ id: "Server", files: 0, reachable: true });
+    await api.saveLibrarySources([{ ...list[0], enabled: false }]);
+    expect(callOf("cmd_games_library_set_config")?.args).toEqual({ config: { version: 1, sources: [{ include: ["*.nsp"], exclude: [], label: "Server", path: "/srv", priority: 1, enabled: false }] } });
+  });
+});
+
+describe("add, remove: plan, build, apply, check", () => {
+  const installView = (hash: string) => ({
+    packages: [{ package: "/srv/new.nsp", shape: "nsp", plan: { titles: [{ title_id: "0100bbbb00000000", version: 0, kind: "application", action: "add" }], refusals: [], warnings: [], bytes_to_copy: 5000 }, }],
+    installable: true,
+    bytes_to_copy: 5000,
+    plan_hash: hash,
+  });
+
+  async function scanned(api: ReturnType<typeof createRealApi>) {
+    handlers.cmd_games_library_scan = () => ({ sources: [] });
+    handlers.cmd_games_library_plan = () => ({
+      plan: { actions: [{ kind: "install", application_id: "0100bbbb00000000", bytes: 5000, selected: true, package: { path: "/srv/new.nsp", source: "Server", display_hint: "New Game", size_bytes: 5000 }, storage: "sd", verdict: { installable: true } }], blocked: [] },
+    });
+    return api.scanLibrary("card:SWITCHTEST");
+  }
+
+  it("builds with the plan hash, applies with the delta id, checks afterwards and keeps an undo", async () => {
+    const api = createRealApi();
+    const [game] = await scanned(api);
+    handlers.cmd_games_install_plan = () => installView("hash-1");
+    handlers.cmd_games_install_build = () => ({ plan_hash: "hash-1", delta: { path: "/d/a.delta", ranges: 3, bytes: 100, delta_id: "delta-1" }, report: {}, note: null });
+    handlers.cmd_games_delta_apply = () => ({ applied: true, undo_file: "/d/undo-1", output: "" });
+    handlers.cmd_games_delta_verify = () => ({ identity_matches: true, ready_to_apply: false, already_applied: true });
+    const plan = await api.planAdd("card:SWITCHTEST", { foundIds: [game.id], storage: "card" });
+    expect(plan.items[0]).toMatchObject({ gameName: "New Game", sizeBytes: 5000 });
+    expect(callOf("cmd_games_install_plan")?.args).toEqual({ target: { image: "card:SWITCHTEST" }, packages: ["/srv/new.nsp"], options: { to_sd: true } });
+    expect(plan.needsHelper).toBe(false);
+
+    const messages: string[] = [];
+    const result = await api.runPlan("card:SWITCHTEST", plan.id, (p) => messages.push(p.message));
+    expect(callOf("cmd_games_install_build")?.args).toMatchObject({ confirm: "hash-1", output: {}, options: { to_sd: true } });
+    expect(callOf("cmd_games_delta_apply")?.args).toEqual({ path: "/d/a.delta", confirm: "delta-1" });
+    expect(callOf("cmd_games_delta_verify")?.args).toEqual({ path: "/d/a.delta", image: "card:SWITCHTEST" });
+    expect(names().indexOf("cmd_games_install_build")).toBeLessThan(names().indexOf("cmd_games_delta_apply"));
+    expect(messages).toEqual(expect.arrayContaining([t("run.step.build"), t("run.step.apply")]));
+    expect(result).toMatchObject({ undoId: "/d/undo-1", summary: t("run.done") });
+  });
+
+  it("will not build anything when the permission helper is missing, and shows the setup command", async () => {
+    const api = createRealApi();
+    const [game] = await scanned(api);
+    handlers.cmd_games_install_plan = () => installView("hash-2");
+    const plan = await api.planAdd("card:SWITCHTEST", { foundIds: [game.id], storage: "card" });
+    handlers.cmd_games_helper_status = () => ({ platform_supported: true, helper_installed: false, passwordless: null, setup_command: "sudo bash setup.sh" });
+    await expect(api.runPlan("card:SWITCHTEST", plan.id)).rejects.toMatchObject({ error: { kind: "helper_missing", hint: "sudo bash setup.sh" } });
+    expect(names()).not.toContain("cmd_games_install_build");
+    expect((await api.helperStatus()).installed).toBe(false);
+  });
+
+  it("blocks the plan on a computer that cannot write to a card", async () => {
+    const api = createRealApi();
+    const [game] = await scanned(api);
+    handlers.cmd_games_install_plan = () => installView("hash-3");
+    handlers.cmd_games_helper_status = () => ({ platform_supported: false, helper_installed: false, passwordless: null, setup_command: "" });
+    const plan = await api.planAdd("card:SWITCHTEST", { foundIds: [game.id], storage: "card" });
+    expect(plan.refusals.map((r) => r.code)).toContain("no_direct_write");
+  });
+
+  it("maps the engine's refusals and warnings into plan words", async () => {
+    const api = createRealApi();
+    const [game] = await scanned(api);
+    const view = installView("hash-4");
+    view.packages[0].plan.refusals = [{ code: "personalized_ticket", message: "ticket is personalized" }] as never;
+    view.packages[0].plan.warnings = ["the base game is not installed", "needs firmware 20.0.0"] as never;
+    handlers.cmd_games_install_plan = () => view;
+    const plan = await api.planAdd("card:SWITCHTEST", { foundIds: [game.id], storage: "card" });
+    expect(plan.refusals).toEqual([expect.objectContaining({ code: "personal_ticket", gameName: "New Game" })]);
+    expect(plan.warnings.map((w) => w.code)).toEqual(["no_base_game", "needs_newer_system"]);
+  });
+
+  it("refuses to run a plan it does not know, as a changed card", async () => {
+    await expect(createRealApi().runPlan("card:SWITCHTEST", "nope")).rejects.toMatchObject({ error: { kind: "card_changed" } });
+  });
+
+  it("stops when cancelled and can ask the engine to cancel", async () => {
+    const api = createRealApi();
+    handlers.cmd_games_cancel = () => null;
+    await api.cancel();
+    expect(names()).toContain("cmd_games_cancel");
+    expect(mapRustError({ code: "cancelled", message: "stopped" }).kind).toBe("cancelled");
+  });
+});
+
+describe("move", () => {
+  const movePlan = (hash: string, to: string, refusals: Array<[string, string]> = []) => ({
+    plan: { application_id: APP, to, records: [{ title_id: APP, kind: "application", from: "console storage", bytes: 1000 }], steps: [{ kind: "copy_content", description: "copy", lab_verified: true }], refusals, warnings: ["could not check the free space"], bytes_to_copy: 1000, lab_verified: true },
+    plan_hash: hash,
+  });
+
+  it("plans a move to the memory card with the four plain steps and the engine's token", async () => {
+    handlers.cmd_games_move_plan = () => movePlan("mh-1", "sd");
+    const api = createRealApi();
+    await api.listGames("card:SWITCHTEST");
+    const plan = await api.planMove("card:SWITCHTEST", APP, "card");
+    expect(callOf("cmd_games_move_plan")?.args).toEqual({ target: { image: "card:SWITCHTEST" }, titleId: APP, to: "sd" });
+    expect(plan).toMatchObject({ kind: "move", id: "mh-1" });
+    expect(plan.steps).toHaveLength(4);
+    expect(plan.steps?.[1]).toBe(t("move.step.permission"));
+    expect(plan.warnings[0].code).toBe("space_unchecked");
+    expect(plan.items[0].what).toBe(t("drawer.action.moveToCard"));
+  });
+
+  it("shows an engine refusal in plain words", async () => {
+    handlers.cmd_games_move_plan = () => movePlan("mh-2", "nand", [["already_there", "all parts are already there"]]);
+    const api = createRealApi();
+    await api.listGames("card:SWITCHTEST");
+    const plan = await api.planMove("card:SWITCHTEST", APP, "console");
+    expect(plan.refusals).toEqual([expect.objectContaining({ code: "already_there" })]);
+  });
+
+  it("copies, applies the delta once, then finishes; there is no Undo, going back is moving back", async () => {
+    handlers.cmd_games_move_plan = (args) => movePlan(args.to === "sd" ? "mh-3" : "mh-back", String(args.to));
+    handlers.cmd_games_move_build = () => ({ plan_hash: "mh-3", delta: { path: "/d/move.delta", ranges: 2, bytes: 10, delta_id: "move-delta" }, report: {}, note: "files were copied" });
+    handlers.cmd_games_delta_apply = () => ({ applied: true, undo_file: "/d/undo-move", output: "" });
+    handlers.cmd_games_delta_verify = () => ({ identity_matches: true, ready_to_apply: false, already_applied: true });
+    handlers.cmd_games_move_finish = () => ({ application: APP, pending: [], report: null, already_complete: true });
+    const api = createRealApi();
+    await api.listGames("card:SWITCHTEST");
+    const plan = await api.planMove("card:SWITCHTEST", APP, "card");
+    const messages: string[] = [];
+    const result = await api.runPlan("card:SWITCHTEST", plan.id, (p) => messages.push(p.message));
+    const order = names().filter((n) => ["cmd_games_move_build", "cmd_games_delta_apply", "cmd_games_move_finish"].includes(n));
+    expect(order).toEqual(["cmd_games_move_build", "cmd_games_delta_apply", "cmd_games_move_finish"]);
+    expect(callOf("cmd_games_move_build")?.args).toMatchObject({ titleId: APP, to: "sd", confirm: "mh-3", output: {} });
+    expect(callOf("cmd_games_delta_apply")?.args).toEqual({ path: "/d/move.delta", confirm: "move-delta" });
+    expect(callOf("cmd_games_move_finish")?.args).toMatchObject({ titleId: APP, to: "sd", confirm: APP });
+    expect(messages).toEqual(expect.arrayContaining([t("move.step.copy.card"), t("move.step.permission"), t("move.step.tidy"), t("move.step.check")]));
+    expect(result.undoId).toBeUndefined();
+
+    // The raw undo file is the card writer's safety net: it is never listed as something to put back.
+    handlers.cmd_games_undo_files = () => [{ path: "/d/undo-move", exists: true, delta_id: "u1", info: { description: "x", created: 5, label: "SWITCHTEST", bytes: 10 } }];
+    expect(await api.listUndo("card:SWITCHTEST")).toEqual([]);
+    expect(names()).not.toContain("cmd_games_move_journal");
+
+    // Move back: the same commands with the other storage.
+    calls.length = 0;
+    const back = await api.planMove("card:SWITCHTEST", APP, "console");
+    handlers.cmd_games_move_build = () => ({ plan_hash: "mh-back", delta: null, report: {}, note: null });
+    await api.runPlan("card:SWITCHTEST", back.id);
+    expect(callOf("cmd_games_move_plan")?.args).toMatchObject({ titleId: APP, to: "nand" });
+    expect(callOf("cmd_games_move_build")?.args).toMatchObject({ titleId: APP, to: "nand", confirm: "mh-back" });
+    expect(callOf("cmd_games_move_finish")?.args).toMatchObject({ titleId: APP, to: "nand", confirm: APP });
+  });
+
+  it("shows the card's free space after a move", async () => {
+    handlers.cmd_games_move_plan = () => movePlan("mh-6", "sd");
+    const api = createRealApi();
+    await api.listGames("card:SWITCHTEST");
+    expect((await api.planMove("card:SWITCHTEST", APP, "card")).freeAfterBytes).toBe(4e10 - 1000);
+  });
+
+  it("will not start a move when the permission step is not set up (nothing is copied)", async () => {
+    handlers.cmd_games_move_plan = () => movePlan("mh-4", "sd");
+    const api = createRealApi();
+    await api.listGames("card:SWITCHTEST");
+    const plan = await api.planMove("card:SWITCHTEST", APP, "card");
+    handlers.cmd_games_helper_status = () => ({ platform_supported: true, helper_installed: true, passwordless: false, setup_command: "sudo bash setup.sh" });
+    await expect(api.runPlan("card:SWITCHTEST", plan.id)).rejects.toMatchObject({ error: { kind: "helper_missing" } });
+    expect(names()).not.toContain("cmd_games_move_build");
+  });
+
+  it("explains a stale move as a changed card", async () => {
+    handlers.cmd_games_move_plan = () => movePlan("mh-5", "sd");
+    handlers.cmd_games_move_build = () => reject("confirmation_required", "the confirmation does not match the current plan", "plan again");
+    const api = createRealApi();
+    await api.listGames("card:SWITCHTEST");
+    const plan = await api.planMove("card:SWITCHTEST", APP, "card");
+    await expect(api.runPlan("card:SWITCHTEST", plan.id)).rejects.toMatchObject({ error: { kind: "card_changed" } });
+    expect(names()).not.toContain("cmd_games_delta_apply");
+  });
+});
+
+describe("undo list", () => {
+  it("lists the engine's undo files for this card, checks each against the card and puts one back", async () => {
+    handlers.cmd_games_undo_files = () => [
+      { path: "/d/undo-a", exists: true, delta_id: "ua", info: { description: "d", created: 300, label: "SWITCHTEST", bytes: 50 } },
+      { path: "/d/undo-b", exists: true, delta_id: "ub", info: { description: "d", created: 200, label: "SWITCHTEST", bytes: 60 } },
+      { path: "/d/undo-c", exists: true, delta_id: "uc", info: { description: "d", created: 100, label: "OTHER", bytes: 70 } },
+    ];
+    handlers.cmd_games_delta_verify = (args) => (args.path === "/d/undo-a" ? { identity_matches: true, ready_to_apply: true, already_applied: false } : { identity_matches: false, ready_to_apply: false, already_applied: false });
+    handlers.cmd_games_delta_info = () => ({ delta_id: "ua" });
+    handlers.cmd_games_undo = () => ({ applied: true, undo_file: "/d/undo-redo", output: "" });
+    const api = createRealApi();
+    const list = await api.listUndo("card:SWITCHTEST");
+    expect(list.map((e) => [e.id, e.status])).toEqual([["/d/undo-a", "ready"], ["/d/undo-b", "blocked"]]);
+    await api.undo("card:SWITCHTEST", "/d/undo-a");
+    expect(callOf("cmd_games_undo")?.args).toEqual({ undoFile: "/d/undo-a", confirm: "ua" });
+    // The undo's own undo file is bookkeeping and never shows up as a change.
+    handlers.cmd_games_undo_files = () => [{ path: "/d/undo-redo", exists: true, delta_id: "ur", info: { description: "d", created: 400, label: "SWITCHTEST", bytes: 50 } }];
+    expect(await api.listUndo("card:SWITCHTEST")).toEqual([]);
+  });
+});
+
+describe("removing games (bulk, final, optional copy first)", () => {
+  const bulkView = (extra: Record<string, unknown> = {}) => ({
+    items: [
+      { title_id: APP, cascade: true, plan: { refusals: [], warnings: [] }, game: { name: "Treasure Tides", storage: "sd card", on_sd: true, sizes: { total: 1200 }, frees_bytes: 1200 }, covered_by: null },
+      { title_id: "0100bbbb00000000", cascade: true, plan: { refusals: [], warnings: [] }, game: { name: "Stencil Art", storage: "built-in user", on_sd: false, sizes: { total: 800 }, frees_bytes: 800 }, covered_by: null },
+    ],
+    executable: true,
+    refusals: [],
+    export: { planned: false, dir: null, needed_bytes: 0, free_bytes: null, over_by_bytes: 0 },
+    totals: { games: 2, records: 3, frees_bytes: 2000, sd_card_titles: 1 },
+    plan_hash: "bulk-1",
+    ...extra,
+  });
+  const withGames = async () => {
+    handlers.cmd_games_installed = () => ({
+      ...installed,
+      inventory: { apps: [installed.inventory.apps[0], { application_id: "0100bbbb00000000", records: [{ title_id: "0100bbbb00000000", version: 0, kind: "application", storage: "built-in user", contents: [{ size: 800 }] }] }] },
+      meta: { ...installed.meta, "0100bbbb00000000": { name: "Stencil Art" } },
+    });
+    const api = createRealApi();
+    await api.listGames("card:SWITCHTEST");
+    return api;
+  };
+  const runnable = () => {
+    handlers.cmd_games_uninstall_bulk_build = () => ({ plan_hash: "bulk-1", delta: { path: "/d/rm.delta", ranges: 1, bytes: 1, delta_id: "rm-delta" }, report: { items: [], exports: [], sd_cleanup: { pending: true, titles: [APP], files: 3 } }, note: null });
+    handlers.cmd_games_delta_apply = () => ({ applied: true, undo_file: "/d/undo-rm", output: "" });
+    handlers.cmd_games_delta_verify = () => ({ identity_matches: true, ready_to_apply: false, already_applied: true });
+    handlers.cmd_games_uninstall_finish = () => ({ application: APP, titles: [], already_complete: false, report: { files_deleted: 3 } });
+  };
+
+  it("plans many games at once: one plan hash, every game by name, what it frees", async () => {
+    handlers.cmd_games_uninstall_bulk_plan = () => bulkView();
+    const api = await withGames();
+    const plan = await api.planRemoveMany("card:SWITCHTEST", [{ gameId: APP, parts: "everything" }, { gameId: "0100bbbb00000000", parts: "everything" }], { exportFirst: false });
+    expect(callOf("cmd_games_uninstall_bulk_plan")?.args).toEqual({ target: { image: "card:SWITCHTEST" }, items: [{ title_id: APP, cascade: true }, { title_id: "0100bbbb00000000", cascade: true }], options: { keep_tickets: true } });
+    expect(plan).toMatchObject({ kind: "remove", id: "bulk-1", bytesFreed: 2000 });
+    expect(plan.removal?.games.map((g) => [g.name, g.sizeBytes, g.freesBytes])).toEqual([["Treasure Tides", 1200, 1200], ["Stencil Art", 800, 800]]);
+    expect(plan.removal?.export).toBeUndefined();
+  });
+
+  it("removes with ONE delta, then the card's half, then reads the card back; no undo is kept", async () => {
+    handlers.cmd_games_uninstall_bulk_plan = () => bulkView();
+    runnable();
+    const api = await withGames();
+    const plan = await api.planRemoveMany("card:SWITCHTEST", [{ gameId: APP, parts: "everything" }, { gameId: "0100bbbb00000000", parts: "everything" }], { exportFirst: false });
+    const messages: string[] = [];
+    const result = await api.runPlan("card:SWITCHTEST", plan.id, (p) => messages.push(p.message));
+    const order = names().filter((n) => ["cmd_games_uninstall_bulk_build", "cmd_games_delta_apply", "cmd_games_delta_verify", "cmd_games_uninstall_finish"].includes(n));
+    expect(order).toEqual(["cmd_games_uninstall_bulk_build", "cmd_games_delta_apply", "cmd_games_delta_verify", "cmd_games_uninstall_finish"]);
+    expect(names().filter((n) => n === "cmd_games_uninstall_bulk_build" || n === "cmd_games_delta_apply")).toHaveLength(2);
+    expect(callOf("cmd_games_uninstall_bulk_build")?.args).toMatchObject({ confirm: "bulk-1", output: {}, items: [{ title_id: APP, cascade: true }, { title_id: "0100bbbb00000000", cascade: true }] });
+    expect(callOf("cmd_games_delta_apply")?.args).toEqual({ path: "/d/rm.delta", confirm: "rm-delta" });
+    // Once for the whole bulk, with a title id as the confirmation.
+    expect(calls.filter((c) => c.command === "cmd_games_uninstall_finish")).toHaveLength(1);
+    expect(callOf("cmd_games_uninstall_finish")?.args).toEqual({ target: { image: "card:SWITCHTEST" }, titleId: APP, confirm: APP });
+    expect(messages).toEqual(expect.arrayContaining([t("remove.step.build"), t("remove.step.finish")]));
+    expect(result).toMatchObject({ removed: ["Treasure Tides", "Stencil Art"], summary: t("run.done") });
+    expect(result.undoId).toBeUndefined();
+    // The delta's undo file would restore records without files: never offered.
+    handlers.cmd_games_undo_files = () => [{ path: "/d/undo-rm", exists: true, delta_id: "u", info: { description: "x", created: 5, label: "SWITCHTEST", bytes: 10 } }];
+    expect(await api.listUndo("card:SWITCHTEST")).toEqual([]);
+  });
+
+  it("skips the card's half when nothing is on the card", async () => {
+    handlers.cmd_games_uninstall_bulk_plan = () => bulkView();
+    runnable();
+    handlers.cmd_games_uninstall_bulk_build = () => ({ plan_hash: "bulk-1", delta: { path: "/d/rm.delta", ranges: 1, bytes: 1, delta_id: "rm-delta" }, report: { items: [], exports: [], sd_cleanup: null }, note: null });
+    const api = await withGames();
+    const plan = await api.planRemoveMany("card:SWITCHTEST", [{ gameId: "0100bbbb00000000", parts: "everything" }], { exportFirst: false });
+    await api.runPlan("card:SWITCHTEST", plan.id);
+    expect(names()).not.toContain("cmd_games_uninstall_finish");
+  });
+
+  it("removes only an update or only extra content, one record each, without the cascade", async () => {
+    handlers.cmd_games_uninstall_bulk_plan = () => bulkView();
+    const api = await withGames();
+    await api.planRemoveMany("card:SWITCHTEST", [{ gameId: APP, parts: "update" }], { exportFirst: false });
+    expect(callOf("cmd_games_uninstall_bulk_plan")?.args).toMatchObject({ items: [{ title_id: PATCH, cascade: false }] });
+  });
+
+  it("saves a copy first: export options go to the engine, the folder check is shown, and the copies are reported", async () => {
+    handlers.cmd_games_uninstall_bulk_plan = () => bulkView({ export: { planned: true, dir: "/backup", jobs: [], needed_bytes: 2000, free_bytes: 5000, over_by_bytes: 0 } });
+    runnable();
+    handlers.cmd_games_uninstall_bulk_build = () => ({ plan_hash: "bulk-1", delta: { path: "/d/rm.delta", ranges: 1, bytes: 1, delta_id: "rm-delta" }, report: { items: [], exports: [{ application_id: APP, name: "Treasure Tides", path: "/backup/Treasure Tides [0100aaaa00000000]", files: [], bytes: 1200 }], sd_cleanup: null }, note: null });
+    const api = await withGames();
+    const plan = await api.planRemoveMany("card:SWITCHTEST", [{ gameId: APP, parts: "everything" }], { exportFirst: true, exportDir: "/backup" });
+    expect(callOf("cmd_games_uninstall_bulk_plan")?.args).toMatchObject({ options: { keep_tickets: true, export_first: true, export_dir: "/backup" } });
+    expect(plan.removal?.export).toEqual({ planned: true, dir: "/backup", neededBytes: 2000, freeBytes: 5000, overByBytes: 0, fits: true });
+    const result = await api.runPlan("card:SWITCHTEST", plan.id);
+    expect(callOf("cmd_games_uninstall_bulk_build")?.args).toMatchObject({ options: { export_first: true, export_dir: "/backup" } });
+    expect(result.copies).toEqual(["/backup/Treasure Tides [0100aaaa00000000]"]);
+  });
+
+  it("blocks when the copies do not fit the folder, and says what is wrong in plain words per title", async () => {
+    handlers.cmd_games_uninstall_bulk_plan = () =>
+      bulkView({
+        executable: false,
+        refusals: [{ title_id: "", code: "no_space", message: "the exports need 2000 bytes" }, { title_id: APP, code: "sd_storage", message: "the SD side is not available" }, { title_id: "0100bbbb00000000", code: "not_installed", message: "is not installed" }],
+        export: { planned: true, dir: "/backup", jobs: [], needed_bytes: 2000, free_bytes: 500, over_by_bytes: 1500 },
+      });
+    const api = await withGames();
+    const plan = await api.planRemoveMany("card:SWITCHTEST", [{ gameId: APP, parts: "everything" }, { gameId: "0100bbbb00000000", parts: "everything" }], { exportFirst: true, exportDir: "/backup" });
+    expect(plan.removal?.export).toMatchObject({ overByBytes: 1500, fits: false });
+    expect(plan.refusals.map((r) => [r.code, r.gameName])).toEqual([["export_no_space", undefined], ["sd_unavailable", "Treasure Tides"], ["not_installed", "Stencil Art"]]);
+  });
+
+  it("maps an engine failure of the export to a plain message and removes nothing", async () => {
+    handlers.cmd_games_uninstall_bulk_plan = () => bulkView();
+    runnable();
+    handlers.cmd_games_uninstall_bulk_build = () => reject("refused", "The export of X did not work (disk full), so nothing was removed from the card.");
+    const api = await withGames();
+    const plan = await api.planRemoveMany("card:SWITCHTEST", [{ gameId: APP, parts: "everything" }], { exportFirst: false });
+    await expect(api.runPlan("card:SWITCHTEST", plan.id)).rejects.toMatchObject({ error: { kind: "export_failed" } });
+    expect(names()).not.toContain("cmd_games_delta_apply");
+  });
+
+  it("explains the refusal of a raw undo of a finished move or removal in plain words", () => {
+    expect(mapRustError({ code: "refused", message: "This undo file belongs to a move that was already finished: move the game back instead", hint: "move_plan" }).kind).toBe("move_back");
+    expect(mapRustError({ code: "refused", message: "This undo file belongs to a removal that was already finished" }).kind).toBe("removal_final");
+  });
+});
+
+describe("space check before installing", () => {
+  const view = (over: number) => ({
+    packages: [
+      { package: "/srv/a.nsp", shape: "nsp", size_bytes: 3000, needed_bytes: 3000, plan: { titles: [{ title_id: "1", version: 0, kind: "application", action: "add" }], refusals: [], warnings: [], bytes_to_copy: 3000 } },
+      { package: "/srv/b.nsp", shape: "nsp", size_bytes: 1000, needed_bytes: 1000, plan: { titles: [{ title_id: "2", version: 0, kind: "application", action: "add" }], refusals: [], warnings: [], bytes_to_copy: 1000 } },
+    ],
+    installable: over === 0,
+    bytes_to_copy: 4000,
+    space: { nand: { needed_bytes: 0, free_bytes: 9000, over_by_bytes: 0, fits: true }, sd: { needed_bytes: 4000, free_bytes: 4000 - over, over_by_bytes: over, fits: over === 0 } },
+    refusals: over > 0 ? [{ code: "no_space", message: "does not fit" }] : [],
+    deselect_to_fit: over > 0 ? ["/srv/a.nsp"] : [],
+    plan_hash: "inst-1",
+  });
+  const scan = async (api: ReturnType<typeof createRealApi>) => {
+    handlers.cmd_games_library_scan = () => ({ sources: [] });
+    handlers.cmd_games_library_plan = () => ({
+      plan: {
+        actions: [
+          { kind: "install", application_id: "1", bytes: 3000, selected: true, package: { path: "/srv/a.nsp", source: "S", display_hint: "Big Game", size_bytes: 3000 }, storage: "sd", verdict: { installable: true } },
+          { kind: "install", application_id: "2", bytes: 1000, selected: true, package: { path: "/srv/b.nsp", source: "S", display_hint: "Small Game", size_bytes: 1000 }, storage: "sd", verdict: { installable: true } },
+        ],
+        blocked: [{ kind: "install", application_id: "3", bytes: 9000, package: { path: "/srv/c.nsp", display_hint: "Huge Game", source: "S" }, verdict: { no_space: true } }],
+        space: { nand: { needed_bytes: 0, free_bytes: 1, over_by_bytes: 0, fits: true }, sd: { needed_bytes: 13000, free_bytes: 4000, over_by_bytes: 9000, fits: false } },
+      },
+    });
+    return api.scanLibrary("card:SWITCHTEST");
+  };
+
+  it("marks a package that does not fit as 'does not fit', not as damaged", async () => {
+    const found = await scan(createRealApi());
+    expect(found.find((f) => f.name === "Huge Game")).toMatchObject({ state: "problem", problem: "no_space", sizeBytes: 9000 });
+  });
+
+  it("checks the space of the chosen storage and suggests what to deselect (as ids the screen can untick)", async () => {
+    const api = createRealApi();
+    const found = await scan(api);
+    handlers.cmd_games_install_plan = () => view(500);
+    const check = await api.checkSpace("card:SWITCHTEST", { foundIds: found.filter((f) => f.state === "new").map((f) => f.id), storage: "card" });
+    expect(callOf("cmd_games_install_plan")?.args).toMatchObject({ packages: ["/srv/a.nsp", "/srv/b.nsp"], options: { to_sd: true } });
+    expect(check).toMatchObject({ storage: "card", neededBytes: 4000, freeBytes: 3500, overByBytes: 500, fits: false });
+    expect(check.suggestions).toEqual([{ id: found[0].id, name: "Big Game", sizeBytes: 3000 }]);
+  });
+
+  it("puts the space check and the engine's refusal on the plan, which blocks the Add button", async () => {
+    const api = createRealApi();
+    const found = await scan(api);
+    handlers.cmd_games_install_plan = () => view(500);
+    const plan = await api.planAdd("card:SWITCHTEST", { foundIds: [found[0].id, found[1].id], storage: "card" });
+    expect(plan.space).toMatchObject({ fits: false, overByBytes: 500 });
+    expect(plan.refusals.map((r) => r.code)).toContain("no_space");
+    handlers.cmd_games_install_plan = () => view(0);
+    const fine = await api.planAdd("card:SWITCHTEST", { foundIds: [found[0].id, found[1].id], storage: "card" });
+    expect(fine.space).toMatchObject({ fits: true, neededBytes: 4000 });
+    expect(fine.freeAfterBytes).toBe(0);
+  });
+
+  it("shows no bar and blocks nothing when the free space is unknown", async () => {
+    const api = createRealApi();
+    const found = await scan(api);
+    const unknown = view(0);
+    unknown.space.sd = { needed_bytes: 4000, free_bytes: null as never, over_by_bytes: 0, fits: false };
+    handlers.cmd_games_install_plan = () => unknown;
+    const check = await api.checkSpace("card:SWITCHTEST", { foundIds: [found[0].id], storage: "card" });
+    expect(check).toMatchObject({ freeBytes: null, fits: true, overByBytes: 0 });
+  });
+});
+
+describe("safe fixes", () => {
+  const fixView = { safe_fixes: { archive_bits: ["a/b"], empty_hash_folders: ["c", "d"] }, findings: [], archive_bits: 1, empty_folders: 2, fixable: true, plan_hash: "fx-1" };
+
+  it("plans, builds with the plan hash and applies the delta; there is no finish step", async () => {
+    handlers.cmd_games_fix_plan = () => fixView;
+    handlers.cmd_games_fix_build = () => ({ plan_hash: "fx-1", delta: { path: "/d/fix.delta", ranges: 1, bytes: 1, delta_id: "fix-delta" }, report: { archive_bits_set: 1, empty_folders_removed: 2 }, note: null });
+    handlers.cmd_games_delta_apply = () => ({ applied: true, undo_file: "/d/undo-fix", output: "", notes: [] });
+    handlers.cmd_games_delta_verify = () => ({ identity_matches: true, ready_to_apply: false, already_applied: true });
+    const api = createRealApi();
+    const plan = await api.planFix("card:SWITCHTEST");
+    expect(callOf("cmd_games_fix_plan")?.args).toEqual({ target: { image: "card:SWITCHTEST" } });
+    expect(plan).toMatchObject({ kind: "fix", id: "fx-1", changesCard: true });
+    expect(plan.items.map((i) => i.gameName)).toEqual([t("fix.item.archive_bits"), t("fix.item.empty_folders")]);
+    const result = await api.runPlan("card:SWITCHTEST", plan.id);
+    expect(callOf("cmd_games_fix_build")?.args).toEqual({ target: { image: "card:SWITCHTEST" }, output: {}, confirm: "fx-1" });
+    expect(callOf("cmd_games_delta_apply")?.args).toEqual({ path: "/d/fix.delta", confirm: "fix-delta" });
+    expect(names().filter((n) => n.includes("finish"))).toEqual([]);
+    expect(result.undoId).toBe("/d/undo-fix");
+    // Undo of a fix is the plain undo file.
+    handlers.cmd_games_delta_info = () => ({ delta_id: "uf" });
+    handlers.cmd_games_undo = () => ({ applied: true, undo_file: "/d/redo", output: "", notes: [] });
+    await api.undo("card:SWITCHTEST", "/d/undo-fix");
+    expect(callOf("cmd_games_undo")?.args).toEqual({ undoFile: "/d/undo-fix", confirm: "uf" });
+  });
+
+  it("has nothing to run when the card is already tidy", async () => {
+    handlers.cmd_games_fix_plan = () => ({ ...fixView, safe_fixes: { archive_bits: [], empty_hash_folders: [] }, archive_bits: 0, empty_folders: 0, fixable: false });
+    const api = createRealApi();
+    const plan = await api.planFix("card:SWITCHTEST");
+    expect(plan.items).toEqual([]);
+    expect(plan.changesCard).toBe(false);
+    await expect(api.runPlan("card:SWITCHTEST", plan.id)).rejects.toMatchObject({ error: { kind: "card_changed" } });
+  });
+});
+
+describe("waiting list", () => {
+  const view = {
+    path: "/q.json",
+    queue: {
+      items: [
+        { id: 1, operation: { kind: "install", package: "/srv/New Game.nsp" }, target: { image: "card:SWITCHTEST" }, state: { state: "pending" }, attempts: 0, note: null },
+        { id: 2, operation: { kind: "move", title_id: APP, to: "sd" }, target: { image: "card:SWITCHTEST" }, state: { state: "finishing", delta: "/d", delta_id: "x" }, attempts: 1, note: "needs attention: tidy failed" },
+        { id: 3, operation: { kind: "uninstall", title_id: APP }, target: { image: "card:SWITCHTEST" }, state: { state: "done" }, attempts: 1, note: null },
+      ],
+    },
+    state_text: { 1: "waiting", 2: "needs attention: tidy failed", 3: "done" },
+  };
+
+  it("shows each job in plain words, with the tidy-up state of a move", async () => {
+    handlers.cmd_queue_list = () => view;
+    const api = createRealApi();
+    await api.listGames("card:SWITCHTEST");
+    const items = await api.listQueue();
+    expect(items.map((i) => [i.what, i.state])).toEqual([
+      [t("queue.what.install", { name: "New Game" }), "waiting"],
+      [t("queue.what.move.card", { name: "Treasure Tides" }), "attention"],
+      [t("queue.what.uninstall", { name: "Treasure Tides" }), "done"],
+    ]);
+    expect(items[1].note).toBe("needs attention: tidy failed");
+  });
+
+  it("runs the list with the person's yes and reports what still needs a look", async () => {
+    handlers.cmd_queue_list = () => view;
+    handlers.cmd_queue_run = () => ({ dry_run: false, batches: [], waiting_for_apply: [], failed: [], cancelled: false, finished: false });
+    handlers.cmd_queue_clear = () => 1;
+    const api = createRealApi();
+    const outcome = await api.runQueue();
+    expect(callOf("cmd_queue_run")?.args).toEqual({ dryRun: false, apply: true, confirmed: true });
+    expect(outcome).toEqual({ summary: t("queue.done.attention", { count: 1 }), attention: 1 });
+    expect(await api.clearQueue()).toBe(1);
+    expect(callOf("cmd_queue_clear")?.args).toEqual({ all: false });
+  });
+
+  it("will not run without the permission step", async () => {
+    handlers.cmd_games_helper_status = () => ({ platform_supported: true, helper_installed: false, passwordless: null, setup_command: "sudo bash setup.sh" });
+    await expect(createRealApi().runQueue()).rejects.toMatchObject({ error: { kind: "helper_missing" } });
+    expect(names()).not.toContain("cmd_queue_run");
+  });
+});
+
+describe("card health, space and firmware", () => {
+  const health = {
+    overall: "needs_attention",
+    headline: "A few things to look at",
+    findings: [
+      { code: "files_verified", severity: "good", title: "All good", what_happened: "Files read fine.", still_safe: "Nothing changed.", what_to_do: "Nothing.", details: [], bytes: null, safe_fix: false },
+      { code: "leftover_files", severity: "advice", title: "Leftovers", what_happened: "3 files unused.", still_safe: "Games fine.", what_to_do: "Tidy.", details: ["a", "b", "c"], bytes: 900, safe_fix: true },
+    ],
+    storage: [{ storage: "memory card", total_bytes: 60000, free_bytes: 40000, games_bytes: 1200 }],
+    space_map: [{ application_id: APP, storage: "console storage", total_bytes: 1200, last_played: 1234 }],
+    safe_fixes: { archive_bits: ["x"], empty_hash_folders: [] },
+    suggestions: [{ kind: "leftover_files", bytes_freed: 900, application_id: null, title_ids: [] }, { kind: "never_played", bytes_freed: 1200, application_id: APP, title_ids: [APP] }],
+    not_checked: ["Hashes were not read."],
+  };
+
+  it("keeps the engine's three sentences and never offers a fix the engine cannot apply", async () => {
+    handlers.cmd_games_card_health = () => health;
+    const report = await createRealApi().cardHealth("card:SWITCHTEST");
+    expect(callOf("cmd_games_card_health")?.args).toEqual({ target: { image: "card:SWITCHTEST" } });
+    expect(report.overall).toBe("attention");
+    expect(report.findings[1]).toMatchObject({ severity: "advice", whatHappened: "3 files unused.", stillSafe: "Games fine.", whatToDo: "Tidy.", safeFix: true, fixId: "safe-fixes" });
+    expect(report.findings[0].fixId).toBeUndefined();
+    expect(report.notChecked).toEqual(["Hashes were not read."]);
+  });
+
+  it("builds Make room from one health report and learns the free space for the card list", async () => {
+    handlers.cmd_games_card_health = () => health;
+    const api = createRealApi();
+    await api.listGames("card:SWITCHTEST");
+    const space = await api.spaceReport("card:SWITCHTEST");
+    expect(space).toMatchObject({ totalBytes: 60000, freeBytes: 40000 });
+    expect(space.slices[0]).toMatchObject({ gameId: APP, name: "Treasure Tides", storage: "console", lastPlayed: 1234 });
+    expect(space.leftovers[0]).toMatchObject({ kind: "unused_content", sizeBytes: 900, count: 3 });
+    expect(space.advice.map((a) => [a.kind, a.fixId])).toEqual([["big_unplayed", undefined], ["leftovers", undefined], ["folders", "safe-fixes"]]);
+    await api.cardHealth("card:SWITCHTEST");
+    expect(names().filter((n) => n === "cmd_games_card_health")).toHaveLength(2);
+    expect((await api.listCards())[0]).toMatchObject({ freeBytes: 4e10, health: "attention" });
+  });
+
+  it("reads the system software and summarises a firmware plan", async () => {
+    handlers.cmd_games_firmware_status = () => ({ installed: "23.5.0" });
+    handlers.cmd_games_firmware_plan = () => ({ nca_to_add: 12, bytes_to_add: 480, nca_to_remove: 3, database_fits_one_block: true, damaged_package_files: ["a.nca"], content_referenced_but_missing: [] });
+    const api = createRealApi();
+    expect(await api.firmwareStatus("card:SWITCHTEST")).toEqual({ installed: "23.5.0" });
+    const plan = await api.planFirmware("card:SWITCHTEST", "/fw", "mariko");
+    expect(callOf("cmd_games_firmware_plan")?.args).toEqual({ target: { image: "card:SWITCHTEST" }, firmwareDir: "/fw", hardware: "mariko" });
+    expect(plan).toMatchObject({ filesToAdd: 12, bytesToAdd: 480, filesToRemove: 3 });
+    expect(plan.problems).toEqual([t("firmware.problem.damaged", { count: 1 })]);
+  });
+});
+
+describe("misc", () => {
+  it("reports the helper in plain fields", async () => {
+    expect(await createRealApi().helperStatus()).toEqual({ platformSupported: true, installed: true, setupCommand: "sudo bash setup.sh" });
+  });
+
+  it("throws UiErrorException instances", async () => {
+    handlers.cmd_games_cards = () => reject("busy", "another operation is running");
+    await expect(createRealApi().listCards()).rejects.toBeInstanceOf(UiErrorException);
+  });
+});

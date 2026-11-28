@@ -32,7 +32,8 @@ export function UpdateGamesView() {
   const { card } = useGames();
   const toast = useToast();
   const job = useJob();
-  const { data, loading, error, reload } = useCardData((id) => api.planUpdates(id));
+  const [excluded, setExcluded] = useState<string[]>([]);
+  const { data, loading, error, reload } = useCardData((id) => api.planUpdates(id, excluded));
   const [policy, setPolicy] = useState<Policy>(loadPolicy);
   const [undoId, setUndoId] = useState<string | null>(null);
   const plan: Plan | undefined = data?.plan;
@@ -52,7 +53,6 @@ export function UpdateGamesView() {
     const outcome = await job.run((onProgress) => api.runPlan(card.id, plan.id, onProgress));
     if (outcome) {
       setUndoId(outcome.undoId ?? null);
-      toast.push({ tone: "good", text: t("update.done") });
     }
   };
 
@@ -64,6 +64,23 @@ export function UpdateGamesView() {
       toast.push({ tone: "good", text: t("backups.done") });
     }
   };
+
+  const leftOutNote =
+    excluded.length > 0 ? (
+      <p className="drawer-note">
+        {t("update.leftOut", { count: excluded.length })}{" "}
+        <button
+          type="button"
+          className="btn-ghost"
+          onClick={() => {
+            setExcluded([]);
+            reload();
+          }}
+        >
+          {t("update.putBack")}
+        </button>
+      </p>
+    ) : null;
 
   return (
     <div className="view update-view">
@@ -90,10 +107,22 @@ export function UpdateGamesView() {
         plan && plan.items.length > 0 ? (
           <div className="elevated-card add-body">
             <p className="subtitle">{t("update.found", { count: plan.items.length })}</p>
-            <PlanReview plan={plan} confirmLabel={t("update.run")} onConfirm={() => void run()} />
+            <PlanReview
+              plan={plan}
+              confirmLabel={t("update.run")}
+              onConfirm={() => void run()}
+              onDeselect={(ids) => {
+                setExcluded((current) => [...current, ...ids]);
+                reload();
+              }}
+            />
+            {leftOutNote}
           </div>
         ) : (
-          <EmptyState title={t("update.none.title")} body={t("update.none.body")} />
+          <>
+            <EmptyState title={t("update.none.title")} body={t("update.none.body")} />
+            {leftOutNote}
+          </>
         )
       ) : null}
       <section className="elevated-card add-body">

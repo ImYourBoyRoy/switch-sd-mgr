@@ -7,7 +7,7 @@ import { t } from "../../i18n";
 export function SearchBox({ value, onChange, placeholder }: { value: string; onChange: (value: string) => void; placeholder?: string }) {
   const id = useId();
   return (
-    <div className="search-box" role="search">
+    <div className="kit-search" role="search">
       <label htmlFor={id} className="sr-only">
         {t("common.search")}
       </label>

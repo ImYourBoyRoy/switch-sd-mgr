@@ -1,76 +1,90 @@
 // ./src/api/realApi.ts
 /**
- * Engine adapter that calls the Tauri commands of the Rust layer (src-tauri/src/commands/games.rs,
- * built on core::api). It only translates: Rust shapes in, UI shapes out; Rust errors in, `UiError` out.
+ * Engine adapter over the Tauri commands in src-tauri/src/commands/games.rs (docs/API_SURFACE.md). It
+ * composes the granular Rust steps (plan, build a delta, apply it, finish) into the UI's plan/run model,
+ * translates shapes with realMap.ts and errors with errors.ts. Used inside the Tauri app; the mock engine
+ * (mockApi.ts) is used in the browser and in tests (see shouldUseMock in gamesApi.ts).
  *
- * Commands this adapter expects (names and payloads; adjust here when games.rs differs, nothing else changes):
- *   cmd_games_list_cards()                                   -> RustCard[]            (core::cards::Card)
- *   cmd_games_installed({ card })                            -> RustInstalled         (core::api::InstalledView + titleinfo fields)
- *   cmd_games_detail({ card, game })                         -> RustDetail            (core::api::TitleDetail)
- *   cmd_games_library_sources() / cmd_games_save_library_sources({ sources })
- *   cmd_games_library_scan({ card })                         -> RustFound[]           (core::library actions)
- *   cmd_games_plan({ card, kind, args })                     -> RustPlan              (core::api::*PlanView with a plan id)
- *   cmd_games_run({ card, plan })                            -> { undo_id?, summary }  (build delta + helper apply + verify)
- *   cmd_games_cancel()
- *   cmd_games_space({ card }) / cmd_games_health({ card }) / cmd_games_fix({ card, fix })
- *   cmd_games_undo_list({ card }) / cmd_games_undo({ card, undo })
- *   cmd_games_helper_status()                                -> core::api::HelperStatus
- * Progress arrives as the Tauri event `games-progress` with core::api::ProgressEvent payloads.
- * Rust errors arrive as core::api::ApiError { code, message, hint }.
+ * Mapping (UI call -> Rust):
+ *   listCards            -> cmd_games_cards (polled every 5 s for plug/unplug)
+ *   listGames            -> cmd_games_installed { target } + cmd_games_icon { path } for each picture
+ *   getGame              -> cmd_games_title_detail { target, titleId }
+ *   librarySources/save  -> cmd_games_library_config / cmd_games_library_set_config
+ *   scanLibrary          -> cmd_keys_status, cmd_games_library_scan { keys, request }, cmd_games_library_plan
+ *   planAdd/planUpdates  -> cmd_games_install_plan { target, packages, options }
+ *   planRemove           -> cmd_games_uninstall_plan { target, titleId, options }
+ *   planMove             -> cmd_games_move_plan { target, titleId, to }
+ *   runPlan (add, remove)-> cmd_games_*_build (confirm = plan_hash) -> cmd_games_delta_apply (confirm = delta_id)
+ *                           -> cmd_games_delta_verify (the "checked afterwards" step)
+ *   runPlan (move)       -> cmd_games_move_build -> cmd_games_delta_apply -> cmd_games_move_finish
+ *   planFix / runPlan    -> cmd_games_fix_plan -> cmd_games_fix_build (confirm = plan_hash) -> cmd_games_delta_apply (no finish step)
+ *   spaceReport/cardHealth -> cmd_games_card_health (one cached report serves both screens)
+ *   firmwareStatus/Plan  -> cmd_games_firmware_status / cmd_games_firmware_plan
+ *   listUndo/undo        -> cmd_games_undo_files, cmd_games_delta_verify, cmd_games_undo (installs and fixes only: a finished move or
+ *                           removal has no undo; going back from a move is moving the game back)
+ *   planRemoveMany/runPlan -> cmd_games_uninstall_bulk_plan -> cmd_games_uninstall_bulk_build (confirm = plan_hash, ONE delta,
+ *                           optional NSP copies first) -> cmd_games_delta_apply -> cmd_games_uninstall_finish (confirm = a title id)
+ *   checkSpace           -> cmd_games_install_plan { space, deselect_to_fit }
+ *   listQueue/runQueue   -> cmd_queue_list / cmd_queue_run { apply, confirmed } / cmd_queue_clear
+ *   helperStatus, cancel -> cmd_games_helper_status, cmd_games_cancel
+ * Progress arrives on the event `games://progress`.
+ *
+ * Not provided by Rust: per-game play statistics other than the health space map; adding to the queue from this app.
  */
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { t } from "../i18n";
+import type { StringKey } from "../i18n";
+import { mapRustError } from "./errors";
 import type { AddSelection, GamesApi, ProgressListener } from "./gamesApi";
 import { UiErrorException } from "./gamesApi";
+import {
+  mapSpace,
+  mapApp,
+  mapCard,
+  mapFirmwarePlan,
+  mapBulkUninstall,
+  mapFixPlan,
+  mapHealth,
+  mapInstallPlan,
+  mapInstalled,
+  mapMovePlan,
+  mapQueue,
+  mapSpaceReport,
+  releaseNumber,
+  targetOf,
+  undoEntryOf,
+} from "./realMap";
+import type { RustApp, RustBulkUninstallView, RustCard, RustFirmwarePlan, RustFixPlanView, RustHealth, RustInstallPlanView, RustInstalled, RustMeta, RustMovePlanView, RustQueueView, RustUndoFile } from "./realMap";
 import type {
   CardInfo,
-  CardRole,
-  ErrorKind,
   FoundGame,
   Game,
   GameDetail,
-  GamePart,
-  HealthFinding,
+  HealthReport,
+  HelperStatus,
   JobProgress,
   LibrarySource,
   Plan,
+  PlanRefusal,
+  QueueEntry,
+  SpaceCheck,
+  QueueOutcome,
   RunResult,
   SpaceReport,
   StorageKind,
-  UiError,
   UndoEntry,
+  UpdateOffer,
 } from "./types";
 
-interface RustApiError {
-  code?: string;
-  message?: string;
-  hint?: string | null;
-}
+export { mapRustError } from "./errors";
+export { mapCard, mapInstalled, mapWarning } from "./realMap";
 
-export function mapRustError(raw: unknown): UiError {
-  const error = (typeof raw === "object" && raw !== null ? raw : { message: String(raw) }) as RustApiError;
-  const message = error.message ?? String(raw);
-  const lower = message.toLowerCase();
-  const detail = error.hint ? `${message} (${error.hint})` : message;
-  const table: Record<string, ErrorKind> = {
-    busy: "busy",
-    cancelled: "cancelled",
-    helper_missing: "helper_missing",
-    unsupported: "unsupported",
-  };
-  let kind: ErrorKind = table[error.code ?? ""] ?? "unknown";
-  if (kind === "unknown") {
-    if (error.code === "refused" || lower.includes("main card")) kind = lower.includes("space") ? "no_space" : "protected";
-    else if (lower.includes("no such device") || lower.includes("not found") || lower.includes("input/output error")) kind = "card_removed";
-    else if (lower.includes("not enough") || lower.includes("no space")) kind = "no_space";
-    else if (lower.includes("damaged") || lower.includes("truncated")) kind = "damaged";
-    else if (lower.includes("firmware") && lower.includes("needs")) kind = "needs_newer_system";
-    else if (lower.includes("personalized")) kind = "personal_ticket";
-  }
-  return { kind, detail };
-}
+const PROGRESS_EVENT = "games://progress";
+const HEALTH_TTL_MS = 30_000;
+const JOURNAL_KEY = "ssm.undoJournal";
 
-async function call<T>(command: string, args?: Record<string, unknown>): Promise<T> {
+export async function call<T>(command: string, args?: Record<string, unknown>): Promise<T> {
   try {
     return await invoke<T>(command, args);
   } catch (raw) {
@@ -78,119 +92,698 @@ async function call<T>(command: string, args?: Record<string, unknown>): Promise
   }
 }
 
-async function withProgress<T>(onProgress: ProgressListener | undefined, run: () => Promise<T>): Promise<T> {
-  if (!onProgress) return run();
-  const stop = await listen<{ stage: string; message: string; done?: number | null; total?: number | null }>("games-progress", (event) => {
-    onProgress({ stage: event.payload.stage, message: event.payload.message, done: event.payload.done ?? undefined, total: event.payload.total ?? undefined } satisfies JobProgress);
+const fail = (kind: UiErrorException["error"]["kind"], detail?: string, hint?: string): never => {
+  throw new UiErrorException({ kind, detail, hint });
+};
+
+interface ProgressPayload {
+  stage: string;
+  message: string;
+  done?: number | null;
+  total?: number | null;
+}
+
+type Step = (index: number, total: number, message: string) => void;
+
+/**
+ * Runs `run` while forwarding the engine's progress sentences. `step` announces the adapter's own stage
+ * (the person sees "Step 2 of 4" style progress); engine messages that arrive meanwhile keep the stage's bar.
+ */
+async function withProgress<T>(onProgress: ProgressListener | undefined, run: (step: Step) => Promise<T>): Promise<T> {
+  let current = { done: 0, total: 0 };
+  const emit = (stage: string, message: string, done?: number, total?: number) => onProgress?.({ stage, message, done, total } satisfies JobProgress);
+  const step: Step = (index, total, message) => {
+    current = { done: index, total };
+    emit(`step-${index}`, message, index, total);
+  };
+  if (!onProgress) return run(step);
+  const stop = await listen<ProgressPayload>(PROGRESS_EVENT, (event) => {
+    const p = event.payload;
+    if (p.done != null && p.total != null && current.total === 0) emit(p.stage, p.message, p.done, p.total);
+    else emit(p.stage, p.message, current.done, current.total || undefined);
   });
   try {
-    return await run();
+    return await run(step);
   } finally {
     stop();
   }
 }
 
-interface RustCard {
-  device: string;
-  size_bytes: number;
-  model?: string | null;
-  role: string;
-  free_bytes?: number;
-  partitions?: Array<{ label?: string | null }>;
-  firmware?: string;
+// ---- the person's undo journal (names the engine does not know; kept on this computer) ----------
+
+interface JournalEntry {
+  id: string;
+  cardId: string;
+  at: number;
+  description: string;
+  sizeBytes: number;
+  /** Engine undo files in the order the deltas were applied (undone in reverse). */
+  undoFiles?: string[];
+  done?: boolean;
+  /** Bookkeeping files (the undo of an undo): never listed. */
+  hidden?: boolean;
 }
 
-export function mapCard(card: RustCard): CardInfo {
-  const roles: Record<string, CardRole> = { main_card: "memory_card", test_card: "test_card", rcm_loader: "rcm_loader", switch_card: "memory_card" };
-  const role = roles[card.role] ?? "other";
-  const label = card.partitions?.find((p) => p.label)?.label ?? card.model ?? card.device;
-  const isMain = card.role === "main_card";
-  return {
-    id: card.device,
-    label,
-    role,
-    sizeBytes: card.size_bytes,
-    freeBytes: card.free_bytes ?? 0,
-    health: "unknown",
-    writable: !isMain && role !== "rcm_loader" && role !== "other",
-    reason: isMain ? "main" : role === "rcm_loader" ? "rcm" : undefined,
-    firmware: card.firmware,
+function readJournal(): JournalEntry[] {
+  try {
+    const parsed = JSON.parse(window.localStorage.getItem(JOURNAL_KEY) ?? "[]") as JournalEntry[];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeJournal(entries: JournalEntry[]) {
+  try {
+    window.localStorage.setItem(JOURNAL_KEY, JSON.stringify(entries.slice(0, 100)));
+  } catch {
+    /* not remembered: the engine's own undo files are still listed */
+  }
+}
+
+// ---- registered plans ---------------------------------------------------------------------------
+
+type Registered =
+  | { kind: "install"; planKind: "add" | "update"; groups: Array<{ hash: string; packages: string[]; toSd: boolean }>; description: string; bytes: number }
+  | { kind: "uninstall"; hash: string; items: Array<{ title_id: string; cascade: boolean }>; options: Record<string, unknown>; names: string[]; description: string; bytes: number }
+  | { kind: "move"; hash: string; titleId: string; to: "nand" | "sd"; name: string; bytes: number }
+  | { kind: "fix"; hash: string; description: string };
+
+interface FoundEntry {
+  packages: string[];
+  name: string;
+  iconUrl?: string;
+  applicationId: string;
+  state: FoundGame["state"];
+  /** Where the engine would put it ("sd" or "nand"). */
+  storage: "sd" | "nand";
+}
+
+interface HelperRaw {
+  platform_supported?: boolean;
+  helper_installed?: boolean;
+  passwordless?: boolean | null;
+  setup_command?: string | null;
+}
+
+const toNand = (to: StorageKind): "nand" | "sd" => (to === "card" ? "sd" : "nand");
+
+export function createRealApi(): GamesApi & { setKeysPath: (path: string) => void } {
+  const registry = new Map<string, Registered>();
+  const found = new Map<string, FoundEntry>();
+  const offers = new Map<string, Map<string, UpdateOffer>>();
+  const extraCounts = new Map<string, Map<string, number>>();
+  const gamesCache = new Map<string, Game[]>();
+  const gamesInflight = new Map<string, Promise<Game[]>>();
+  const iconCache = new Map<string, Promise<string | undefined>>();
+  const healthCache = new Map<string, { at: number; report: Promise<RustHealth> }>();
+  const cardHealthState = new Map<string, CardInfo["health"]>();
+  let lastScan: Array<{ label: string; readable: boolean; files_found: number }> = [];
+  let keysPath = "";
+  let heavy: Promise<unknown> = Promise.resolve();
+
+  /** Scans, health reports and builds hold the engine's one-operation lock: run them one after another. */
+  const serial = <T,>(work: () => Promise<T>): Promise<T> => {
+    const next = heavy.then(work, work);
+    heavy = next.catch(() => undefined);
+    return next;
   };
-}
 
-interface RustPart {
-  title_id: string;
-  version: number;
-  kind: string;
-  storage: string;
-  contents?: Array<{ size: number }>;
-}
-interface RustApp {
-  application_id: string;
-  records: RustPart[];
-}
-interface RustInstalled {
-  inventory: { apps: RustApp[] };
-  meta?: Record<string, { name?: string | null; publisher?: string | null; display_version?: string | null; icon_path?: string | null }>;
-}
+  const ensureKeys = async (): Promise<string> => {
+    if (keysPath) return keysPath;
+    const status = await call<{ found: boolean; path?: string | null; readable?: boolean }>("cmd_keys_status");
+    if (!status.found || !status.path || status.readable === false) fail("keys_missing", "prod.keys was not found");
+    keysPath = status.path as string;
+    return keysPath;
+  };
 
-export function mapInstalled(view: RustInstalled, iconUrl: (path: string) => string = (p) => p): Game[] {
-  return view.inventory.apps.map((app) => {
-    const meta = view.meta?.[app.application_id] ?? {};
-    const parts: GamePart[] = app.records.map((r) => ({
-      titleId: r.title_id,
-      kind: r.kind === "patch" ? "update" : r.kind === "add-on" ? "extra" : "base",
-      version: r.version,
-      storage: (r.storage.includes("sd") ? "card" : "console") as StorageKind,
-      sizeBytes: (r.contents ?? []).reduce((s, c) => s + c.size, 0),
-    }));
-    const storages = new Set(parts.map((p) => p.storage));
-    return {
-      id: app.application_id,
-      name: meta.name ?? "Unnamed game",
-      publisher: meta.publisher ?? "",
-      displayVersion: meta.display_version ?? "",
-      iconUrl: meta.icon_path ? iconUrl(meta.icon_path) : undefined,
-      sizeBytes: parts.reduce((s, p) => s + p.sizeBytes, 0),
-      storage: storages.size > 1 ? "both" : (storages.values().next().value ?? "console"),
-      parts,
-      extraMissing: 0,
-      problems: [],
-    } satisfies Game;
-  });
-}
+  // The permission step ----------------------------------------------------------------------------
+  const helperRaw = () => call<HelperRaw>("cmd_games_helper_status");
+  const helperReady = (h: HelperRaw) => Boolean(h.helper_installed) && h.passwordless !== false;
+  /** Before anything is built: a build that cannot be applied would leave half a move behind. */
+  async function requireHelper() {
+    const h = await helperRaw();
+    if (h.platform_supported === false) fail("unsupported", "raw card writing needs Linux");
+    if (!helperReady(h)) fail("helper_missing", "the card-write helper is not installed", h.setup_command ?? undefined);
+  }
 
-export function createRealApi(): GamesApi {
-  return {
-    listCards: async () => (await call<RustCard[]>("cmd_games_list_cards")).map(mapCard),
-    listGames: async (card) => mapInstalled(await call<RustInstalled>("cmd_games_installed", { card })),
-    getGame: (card, game) => call<GameDetail>("cmd_games_detail", { card, game }),
-    librarySources: () => call<LibrarySource[]>("cmd_games_library_sources"),
-    saveLibrarySources: (sources) => call<LibrarySource[]>("cmd_games_save_library_sources", { sources }),
-    scanLibrary: (card, onProgress) => withProgress(onProgress, () => call<FoundGame[]>("cmd_games_library_scan", { card })),
-    planAdd: (card, selection: AddSelection) => call<Plan>("cmd_games_plan", { card, kind: "add", args: selection }),
-    planUpdates: (card) => call("cmd_games_plan", { card, kind: "update", args: {} }),
-    planRemove: (card, game, parts) => call<Plan>("cmd_games_plan", { card, kind: "remove", args: { game, parts } }),
-    planMove: (card, game, to) => call<Plan>("cmd_games_plan", { card, kind: "move", args: { game, to } }),
-    runPlan: (card, plan, onProgress) => withProgress(onProgress, () => call<RunResult>("cmd_games_run", { card, plan })),
-    cancel: () => call<void>("cmd_games_cancel"),
-    spaceReport: (card) => call<SpaceReport>("cmd_games_space", { card }),
-    cardHealth: (card) => call<HealthFinding[]>("cmd_games_health", { card }),
-    runFix: (card, fix, onProgress) => withProgress(onProgress, () => call<RunResult>("cmd_games_fix", { card, fix })),
-    listUndo: (card) => call<UndoEntry[]>("cmd_games_undo_list", { card }),
-    undo: (card, undo, onProgress) => withProgress(onProgress, () => call<RunResult>("cmd_games_undo", { card, undo })),
-    helperStatus: () => call("cmd_games_helper_status"),
-    subscribeCards(listener) {
-      let stop: (() => void) | undefined;
-      let closed = false;
-      void listen<RustCard[]>("games-cards-changed", (event) => listener(event.payload.map(mapCard))).then((fn) => {
-        if (closed) fn();
-        else stop = fn;
+  // Icons ------------------------------------------------------------------------------------------
+  const iconOf = (path: string): Promise<string | undefined> => {
+    let cached = iconCache.get(path);
+    if (!cached) {
+      cached = invoke<string>("cmd_games_icon", { path }).then(
+        (url) => url,
+        () => undefined,
+      );
+      iconCache.set(path, cached);
+    }
+    return cached;
+  };
+
+  async function loadIcons(paths: string[]): Promise<Map<string, string>> {
+    const result = new Map<string, string>();
+    const queue = [...new Set(paths)];
+    const worker = async () => {
+      for (let path = queue.pop(); path !== undefined; path = queue.pop()) {
+        const url = await iconOf(path);
+        if (url) result.set(path, url);
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(6, queue.length) }, worker));
+    return result;
+  }
+
+  // Health (one report feeds Card health and Make room) --------------------------------------------
+  function healthOf(cardId: string, force = false): Promise<RustHealth> {
+    const hit = healthCache.get(cardId);
+    if (hit && !force && Date.now() - hit.at < HEALTH_TTL_MS) return hit.report;
+    const report = serial(() => call<RustHealth>("cmd_games_card_health", { target: targetOf(cardId) }));
+    healthCache.set(cardId, { at: Date.now(), report });
+    report.then(
+      (r) => {
+        cardHealthState.set(cardId, r.overall === "good" ? "ok" : r.overall === "problem" ? "problem" : "attention");
+      },
+      () => healthCache.delete(cardId),
+    );
+    return report;
+  }
+  const forgetCard = (cardId: string) => {
+    healthCache.delete(cardId);
+    gamesCache.delete(cardId);
+  };
+
+  // Games ------------------------------------------------------------------------------------------
+  function withOffers(cardId: string, games: Game[]): Game[] {
+    const o = offers.get(cardId);
+    const e = extraCounts.get(cardId);
+    return games.map((g) => ({ ...g, update: o?.get(g.id) ?? g.update, extraMissing: e?.get(g.id) ?? g.extraMissing }));
+  }
+
+  function loadGames(cardId: string): Promise<Game[]> {
+    const running = gamesInflight.get(cardId);
+    if (running) return running;
+    const job = (async () => {
+      const view = await call<RustInstalled>("cmd_games_installed", { target: targetOf(cardId) });
+      const icons = await loadIcons(Object.values(view.meta ?? {}).flatMap((m) => (m.icon_path ? [m.icon_path] : [])));
+      const played = new Map<string, number>();
+      try {
+        const health = await healthCache.get(cardId)?.report;
+        health?.space_map?.forEach((e) => e.last_played && played.set(e.application_id, e.last_played));
+      } catch {
+        /* no play times */
+      }
+      const games = mapInstalled(view, (p) => icons.get(p)).map((g) => ({ ...g, lastPlayed: played.get(g.id) }));
+      gamesCache.set(cardId, games);
+      return games;
+    })();
+    gamesInflight.set(cardId, job);
+    const clear = () => gamesInflight.delete(cardId);
+    job.then(clear, clear);
+    return job;
+  }
+
+  const gamesOf = async (cardId: string) => gamesCache.get(cardId) ?? loadGames(cardId);
+
+  async function cardOf(cardId: string): Promise<CardInfo | undefined> {
+    return (await api.listCards()).find((c) => c.id === cardId);
+  }
+
+  // Plans: the shared finishing touch -----------------------------------------------------------
+  async function finishPlan(plan: Plan): Promise<Plan> {
+    let needsHelper = false;
+    const refusals: PlanRefusal[] = [...plan.refusals];
+    try {
+      const h = await helperRaw();
+      if (h.platform_supported === false) refusals.push({ code: "no_direct_write" });
+      else needsHelper = !helperReady(h);
+    } catch {
+      /* unknown: the run checks again before it builds anything */
+    }
+    return { ...plan, refusals, needsHelper };
+  }
+
+  function addGameNames(selection: AddSelection) {
+    const names = new Map<string, { name: string; iconUrl?: string; id?: string }>();
+    const packages: string[] = [];
+    for (const id of selection.foundIds) {
+      const entry = found.get(id);
+      if (!entry) continue;
+      for (const p of entry.packages) {
+        if (!names.has(p)) {
+          names.set(p, { name: entry.name, iconUrl: entry.iconUrl, id });
+          packages.push(p);
+        }
+      }
+    }
+    return { names, packages };
+  }
+
+  // The runner -----------------------------------------------------------------------------------
+  interface Built {
+    delta?: { path: string; delta_id: string } | null;
+    report?: { sd_cleanup?: { pending?: boolean } | null; exports?: Array<{ path: string; name?: string }> } | null;
+  }
+  interface Finished {
+    already_complete?: boolean;
+  }
+
+  /** Applies a delta (the one-time permission step) and returns the undo file the card writer saved. */
+  async function applyDelta(delta: { path: string; delta_id: string }): Promise<{ undo?: string }> {
+    const applied = await call<{ applied: boolean; undo_file?: string | null }>("cmd_games_delta_apply", { path: delta.path, confirm: delta.delta_id });
+    return { undo: applied.undo_file ?? undefined };
+  }
+
+  /** "Show after": the card is read again and compared with what the delta promised. */
+  async function checked(cardId: string, delta: { path: string }): Promise<boolean> {
+    try {
+      const v = await call<{ already_applied: boolean }>("cmd_games_delta_verify", { path: delta.path, image: cardId });
+      return v.already_applied;
+    } catch {
+      return false;
+    }
+  }
+
+  const doneSummary = (verified: boolean) => t(verified ? "run.done" : "run.done.unchecked");
+
+  function remember(entry: JournalEntry) {
+    writeJournal([entry, ...readJournal()]);
+  }
+
+  /** Bookkeeping: the undo file of a move or a removal is the card writer's safety net, not something to offer. */
+  function hideUndoFiles(cardId: string, undoFiles: string[]) {
+    if (undoFiles.length > 0) remember({ id: `hide:${undoFiles[0]}`, cardId, at: Math.floor(Date.now() / 1000), description: "", sizeBytes: 0, undoFiles, hidden: true });
+  }
+
+  async function runInstallLike(cardId: string, planId: string, entry: Extract<Registered, { kind: "install" | "fix" }>, step: Step): Promise<RunResult> {
+    const deltas: Array<{ path: string; delta_id: string }> = [];
+    const total = 3;
+    step(0, total, t("run.step.build"));
+    if (entry.kind === "fix") {
+      const built = await call<Built>("cmd_games_fix_build", { target: targetOf(cardId), output: {}, confirm: entry.hash });
+      if (built.delta) deltas.push(built.delta);
+    } else {
+      for (const g of entry.groups) {
+        const built = await call<Built>("cmd_games_install_build", { target: targetOf(cardId), packages: g.packages, options: { to_sd: g.toSd }, output: {}, confirm: g.hash });
+        if (built.delta) deltas.push(built.delta);
+      }
+    }
+    step(1, total, t("run.step.apply"));
+    const undoFiles: string[] = [];
+    for (const d of deltas) {
+      const applied = await applyDelta(d);
+      if (applied.undo) undoFiles.push(applied.undo);
+    }
+    step(2, total, t("run.step.check"));
+    let verified = true;
+    for (const d of deltas) verified = (await checked(cardId, d)) && verified;
+    step(3, total, t("run.step.check"));
+    registry.delete(planId);
+    forgetCard(cardId);
+    let undoId: string | undefined;
+    if (undoFiles.length > 0) {
+      undoId = undoFiles[0];
+      const what = entry.kind === "fix" ? "undo.entry.fix" : entry.planKind === "update" ? "undo.entry.update" : "undo.entry.add";
+      remember({ id: undoId, cardId, at: Math.floor(Date.now() / 1000), description: t(what as StringKey, { games: entry.description }), sizeBytes: entry.kind === "fix" ? 0 : entry.bytes, undoFiles });
+    }
+    return { undoId, summary: doneSummary(verified) };
+  }
+
+  /** Removing is final: one plan, one delta for all games (optionally after saving NSP copies), then the card's half. No undo. */
+  async function runRemoval(cardId: string, planId: string, entry: Extract<Registered, { kind: "uninstall" }>, step: Step): Promise<RunResult> {
+    const target = targetOf(cardId);
+    step(0, 4, entry.options.export_first ? t("remove.step.export") : t("remove.step.build"));
+    const built = await call<Built>("cmd_games_uninstall_bulk_build", { target, items: entry.items, options: entry.options, output: {}, confirm: entry.hash });
+    step(1, 4, t("run.step.apply"));
+    let verified = true;
+    if (built.delta) {
+      const applied = await applyDelta(built.delta);
+      // The delta's undo file would put back records whose files are about to go: never offered.
+      if (applied.undo) hideUndoFiles(cardId, [applied.undo]);
+      verified = await checked(cardId, built.delta);
+    }
+    step(2, 4, t("remove.step.finish"));
+    // Games stored on the memory card keep their files until the delta is applied; the finish step deletes them (safe to repeat).
+    if (built.report?.sd_cleanup?.pending) await call("cmd_games_uninstall_finish", { target, titleId: entry.items[0].title_id, confirm: entry.items[0].title_id });
+    step(3, 4, t("run.step.check"));
+    registry.delete(planId);
+    forgetCard(cardId);
+    const copies = (built.report?.exports ?? []).map((e) => e.path);
+    return { summary: doneSummary(verified), removed: entry.names, copies: copies.length > 0 ? copies : undefined };
+  }
+
+  async function runMove(cardId: string, planId: string, entry: Extract<Registered, { kind: "move" }>, step: Step): Promise<RunResult> {
+    const target = targetOf(cardId);
+    const undoFiles: string[] = [];
+    let verified = true;
+    step(0, 4, t(entry.to === "sd" ? "move.step.copy.card" : "move.step.copy.console"));
+    const built = await call<Built>("cmd_games_move_build", { target, titleId: entry.titleId, to: entry.to, options: { fast: false }, output: {}, confirm: entry.hash });
+    if (built.delta) {
+      step(1, 4, t("move.step.permission"));
+      const applied = await applyDelta(built.delta);
+      if (applied.undo) undoFiles.push(applied.undo);
+      verified = await checked(cardId, built.delta);
+    }
+    step(2, 4, t("move.step.tidy"));
+    // Safe to repeat: when nothing is left to tidy the engine answers already_complete instead of refusing.
+    await call<Finished>("cmd_games_move_finish", { target, titleId: entry.titleId, to: entry.to, options: { fast: false }, confirm: entry.titleId });
+    step(3, 4, t("move.step.check"));
+    registry.delete(planId);
+    forgetCard(cardId);
+    // Going back is moving the game back; the raw undo file is the card writer's safety net and is not offered.
+    hideUndoFiles(cardId, undoFiles);
+    return { summary: doneSummary(verified) };
+  }
+
+  /** Undo of a change made by deltas (an install, an update, a fix): apply the undo files newest first. */
+  async function undoDeltas(cardId: string, entry: JournalEntry | undefined, undoId: string, step: Step): Promise<RunResult> {
+    const files = entry?.undoFiles ? [...entry.undoFiles].reverse() : [undoId];
+    for (const [i, path] of files.entries()) {
+      step(i, files.length, t("undo.step.restore"));
+      const info = await call<{ delta_id: string }>("cmd_games_delta_info", { path });
+      const result = await call<{ undo_file?: string | null }>("cmd_games_undo", { undoFile: path, confirm: info.delta_id });
+      // Putting back writes its own undo file; keep it out of the list.
+      if (result.undo_file) remember({ id: result.undo_file, cardId, at: Math.floor(Date.now() / 1000), description: "", sizeBytes: 0, undoFiles: [result.undo_file], hidden: true });
+    }
+    if (entry) writeJournal(readJournal().map((j) => (j.id === entry.id ? { ...j, done: true } : j)));
+    forgetCard(cardId);
+    return { summary: t("backups.done") };
+  }
+
+  // ---- the interface --------------------------------------------------------------------------
+  const api: GamesApi & { setKeysPath: (path: string) => void } = {
+    setKeysPath(path) {
+      keysPath = path;
+    },
+
+    async listCards() {
+      const cards = await call<RustCard[]>("cmd_games_cards");
+      return cards.map((c) => {
+        const base = mapCard(c);
+        return { ...base, health: cardHealthState.get(base.id) ?? "unknown" };
       });
-      return () => {
-        closed = true;
-        stop?.();
+    },
+
+    async listGames(cardId) {
+      return withOffers(cardId, await loadGames(cardId));
+    },
+
+    async getGame(cardId, gameId): Promise<GameDetail> {
+      const detail = await call<{ app: RustApp; meta?: RustMeta | null }>("cmd_games_title_detail", { target: targetOf(cardId), titleId: gameId });
+      const icon = detail.meta?.icon_path ? await iconOf(detail.meta.icon_path) : undefined;
+      const game = mapApp(detail.app, detail.meta, icon);
+      return { ...game, languages: [], ticketCount: detail.app.records.filter((r) => r.ticket != null).length };
+    },
+
+    async librarySources() {
+      const config = await call<{ sources: Array<{ label: string; path: string; priority: number; enabled: boolean }> }>("cmd_games_library_config");
+      return config.sources.map((s): LibrarySource => {
+        const seen = lastScan.find((x) => x.label === s.label);
+        return { id: s.label, label: s.label, path: s.path, priority: s.priority, enabled: s.enabled, files: seen?.files_found ?? 0, reachable: seen?.readable ?? true };
+      });
+    },
+
+    async saveLibrarySources(sources) {
+      const config = await call<{ version?: number; sources: Array<Record<string, unknown>> }>("cmd_games_library_config");
+      const old = new Map(config.sources.map((s) => [String(s.label), s]));
+      const next = { ...config, sources: sources.map((s) => ({ include: [], exclude: [], ...old.get(s.label), label: s.label, path: s.path, priority: s.priority, enabled: s.enabled })) };
+      await call<void>("cmd_games_library_set_config", { config: next });
+      return api.librarySources();
+    },
+
+    async scanLibrary(cardId, onProgress): Promise<FoundGame[]> {
+      const keys = await ensureKeys();
+      const report = await withProgress(onProgress, () => serial(() => call<{ sources?: typeof lastScan }>("cmd_games_library_scan", { keys, request: { rescan: false } })));
+      lastScan = report.sources ?? [];
+      const view = await call<{
+        plan: {
+          actions: Array<{
+            kind: string;
+            application_id: string;
+            to_version?: number | null;
+            bytes: number;
+            selected: boolean;
+            package?: { path: string; source: string; display_hint: string; size_bytes: number } | null;
+            storage?: string | null;
+            verdict?: { installable: boolean; refusals?: unknown[]; no_space?: boolean } | null;
+          }>;
+          blocked: Array<{ application_id: string; bytes?: number; package?: { path: string; display_hint: string; source: string } | null; verdict?: { no_space?: boolean } | null }>;
+        };
+      }>("cmd_games_library_plan", { target: targetOf(cardId), request: { include_dlc: true, include_installs: true } });
+      const games = new Map((await gamesOf(cardId)).map((g) => [g.id, g]));
+      found.clear();
+      const cardOffers = new Map<string, UpdateOffer>();
+      const cardExtras = new Map<string, number>();
+      const out: FoundGame[] = [];
+      for (const [index, a] of view.plan.actions.entries()) {
+        const state: FoundGame["state"] | null = a.kind === "install" ? "new" : a.kind === "update" ? "update" : a.kind === "add_dlc" ? "extra" : null;
+        if (!state || !a.package) continue;
+        const refused = a.verdict?.installable === false;
+        if (!a.selected && !refused) continue;
+        const known = games.get(a.application_id);
+        const id = `${a.application_id}:${a.kind}:${index}`;
+        const name = known?.name ?? a.package.display_hint;
+        const brings = state === "new" ? t("found.brings.game") : state === "update" ? t("found.brings.update") : t("found.brings.extra");
+        if (refused) {
+          // A package refused for lack of space is "does not fit", not damaged.
+          const noSpace = a.verdict?.no_space === true;
+          out.push({ id, name, publisher: known?.publisher ?? "", iconUrl: known?.iconUrl, sizeBytes: noSpace ? a.bytes : 0, state: "problem", brings: [], sourceLabel: a.package.source, problem: noSpace ? "no_space" : "content_missing" });
+          continue;
+        }
+        found.set(id, { packages: [a.package.path], name, iconUrl: known?.iconUrl, applicationId: a.application_id, state, storage: a.storage === "sd" ? "sd" : "nand" });
+        if (state === "update") cardOffers.set(a.application_id, { toVersion: t("update.release", { number: releaseNumber(a.to_version ?? 0) }), sizeBytes: a.bytes, sourceLabel: a.package.source });
+        if (state === "extra") cardExtras.set(a.application_id, (cardExtras.get(a.application_id) ?? 0) + 1);
+        out.push({ id, name, publisher: known?.publisher ?? "", iconUrl: known?.iconUrl, sizeBytes: a.bytes, state, brings: [brings], sourceLabel: a.package.source });
+      }
+      for (const b of view.plan.blocked) {
+        const noSpace = b.verdict?.no_space === true;
+        out.push({ id: `blocked:${b.application_id}`, name: b.package?.display_hint ?? t("games.unnamed"), publisher: "", sizeBytes: noSpace ? (b.bytes ?? 0) : 0, state: "problem", brings: [], sourceLabel: b.package?.source ?? "", problem: noSpace ? "no_space" : "content_missing" });
+      }
+      offers.set(cardId, cardOffers);
+      extraCounts.set(cardId, cardExtras);
+      return out;
+    },
+
+    async checkSpace(cardId, selection: AddSelection): Promise<SpaceCheck> {
+      const { names, packages } = addGameNames(selection);
+      const storage = selection.storage;
+      if (packages.length === 0) return { storage, neededBytes: 0, freeBytes: null, overByBytes: 0, fits: true, suggestions: [] };
+      const view = await call<RustInstallPlanView>("cmd_games_install_plan", { target: targetOf(cardId), packages, options: { to_sd: storage === "card" } });
+      return mapSpace(view, { names, freeBytes: null, storage }) ?? { storage, neededBytes: view.bytes_to_copy, freeBytes: null, overByBytes: 0, fits: true, suggestions: [] };
+    },
+
+    async planAdd(cardId, selection: AddSelection): Promise<Plan> {
+      const { names, packages } = addGameNames(selection);
+      const toSd = selection.storage === "card";
+      const view = await call<RustInstallPlanView>("cmd_games_install_plan", { target: targetOf(cardId), packages, options: { to_sd: toSd } });
+      const card = await cardOf(cardId);
+      const plan = await finishPlan(mapInstallPlan("add", view, { names, freeBytes: card?.freeBytes ?? null, storage: selection.storage }));
+      registry.set(plan.id, { kind: "install", planKind: "add", groups: [{ hash: view.plan_hash, packages, toSd }], description: plan.items.map((i) => i.gameName).join(", "), bytes: plan.bytesAdded });
+      return plan;
+    },
+
+    async planUpdates(cardId, exclude = []) {
+      const scan = await api.scanLibrary(cardId);
+      const all = scan.filter((f) => f.state === "update" || f.state === "extra");
+      const updates = all.filter((u) => !exclude.includes(u.id));
+      if (updates.length === 0) {
+        return { plan: { id: "none", kind: "update", items: [], bytesAdded: 0, bytesFreed: 0, freeAfterBytes: -1, refusals: [], warnings: [], changesCard: false, needsHelper: false, details: [] }, offers: [] };
+      }
+      // Updates and extra content go where the game already lives, so plan one group per storage.
+      const card = await cardOf(cardId);
+      const groups: Array<{ hash: string; packages: string[]; toSd: boolean }> = [];
+      const views: RustInstallPlanView[] = [];
+      const names = new Map<string, { name: string; iconUrl?: string; id?: string }>();
+      const spaces: SpaceCheck[] = [];
+      for (const toSd of [false, true]) {
+        const ids = updates.map((u) => u.id).filter((id) => (found.get(id)?.storage === "sd") === toSd);
+        if (ids.length === 0) continue;
+        const picked = addGameNames({ foundIds: ids, storage: toSd ? "card" : "console" });
+        picked.names.forEach((v, k) => names.set(k, v));
+        const view = await call<RustInstallPlanView>("cmd_games_install_plan", { target: targetOf(cardId), packages: picked.packages, options: { to_sd: toSd } });
+        views.push(view);
+        groups.push({ hash: view.plan_hash, packages: picked.packages, toSd });
+        const space = mapSpace(view, { names, freeBytes: null, storage: toSd ? "card" : "console" });
+        if (space) spaces.push(space);
+      }
+      const merged: RustInstallPlanView = {
+        packages: views.flatMap((v) => v.packages),
+        installable: views.every((v) => v.installable),
+        bytes_to_copy: views.reduce((sum, v) => sum + v.bytes_to_copy, 0),
+        plan_hash: groups.map((g) => g.hash).join("+"),
       };
+      const plan = await finishPlan(mapInstallPlan("update", merged, { names, freeBytes: card?.freeBytes ?? null }));
+      // The check shown is the storage that does not fit, else the memory card's (the one the person sees).
+      plan.space = spaces.find((x) => !x.fits) ?? spaces.find((x) => x.storage === "card") ?? spaces[0];
+      registry.set(plan.id, { kind: "install", planKind: "update", groups, description: plan.items.map((i) => i.gameName).join(", "), bytes: plan.bytesAdded });
+      return { plan, offers: all.map((u) => ({ gameId: found.get(u.id)?.applicationId ?? u.id, what: u.brings.join(", ") })) };
+    },
+
+    planRemove: (cardId, gameId, parts) => api.planRemoveMany(cardId, [{ gameId, parts }], { exportFirst: false }),
+
+    async planRemoveMany(cardId, requested, options): Promise<Plan> {
+      const games = await gamesOf(cardId);
+      const items: Array<{ title_id: string; cascade: boolean }> = [];
+      const shown: Array<{ titleId: string; name: string; iconUrl?: string; what: string; sizeBytes: number }> = [];
+      for (const r of requested) {
+        const game = games.find((g) => g.id === r.gameId);
+        if (!game) return fail("not_found", `${r.gameId} is not on this card`);
+        if (r.parts === "everything") {
+          items.push({ title_id: game.id, cascade: true });
+          shown.push({ titleId: game.id, name: game.name, iconUrl: game.iconUrl, what: t("plan.what.everything"), sizeBytes: game.sizeBytes });
+        } else {
+          const kind = r.parts === "update" ? "update" : "extra";
+          for (const p of game.parts.filter((x) => x.kind === kind)) {
+            items.push({ title_id: p.titleId, cascade: false });
+            shown.push({ titleId: p.titleId, name: game.name, iconUrl: game.iconUrl, what: r.parts === "update" ? t("plan.what.update") : t("plan.what.extra"), sizeBytes: p.sizeBytes });
+          }
+        }
+      }
+      const exporting = options.exportFirst && Boolean(options.exportDir);
+      const engineOptions = { keep_tickets: true, ...(exporting ? { export_first: true, export_dir: options.exportDir } : {}) };
+      const view = await call<RustBulkUninstallView>("cmd_games_uninstall_bulk_plan", { target: targetOf(cardId), items, options: engineOptions });
+      const plan = await finishPlan(mapBulkUninstall(view, shown));
+      // The plan hash is the confirmation of the build; the engine's own "can't be removed" notes block the button.
+      if (!view.executable && plan.refusals.length === 0) plan.refusals.push({ code: "other", detail: t("remove.blocked") });
+      registry.set(plan.id, { kind: "uninstall", hash: view.plan_hash, items, options: engineOptions, names: [...new Set(shown.map((x) => x.name))], description: plan.items.map((i) => i.gameName).join(", "), bytes: plan.bytesFreed });
+      return plan;
+    },
+
+    async planMove(cardId, gameId, to): Promise<Plan> {
+      const game = (await gamesOf(cardId)).find((g) => g.id === gameId);
+      if (!game) return fail("not_found", `${gameId} is not on this card`);
+      const dest = toNand(to);
+      const view = await call<RustMovePlanView>("cmd_games_move_plan", { target: targetOf(cardId), titleId: game.id, to: dest });
+      const card = await cardOf(cardId);
+      const plan = await finishPlan(mapMovePlan(view, game, to, card?.freeBytes ?? null));
+      registry.set(plan.id, { kind: "move", hash: view.plan_hash, titleId: game.id, to: dest, name: game.name, bytes: view.plan.bytes_to_copy });
+      return plan;
+    },
+
+    async runPlan(cardId, planId, onProgress): Promise<RunResult> {
+      const entry = registry.get(planId);
+      if (!entry) return fail("card_changed", "this plan is no longer current");
+      return withProgress(onProgress, async (step) => {
+        await requireHelper();
+        if (entry.kind === "move") return runMove(cardId, planId, entry, step);
+        if (entry.kind === "uninstall") return runRemoval(cardId, planId, entry, step);
+        return runInstallLike(cardId, planId, entry, step);
+      });
+    },
+
+    cancel: () => call<void>("cmd_games_cancel"),
+
+    async spaceReport(cardId): Promise<SpaceReport> {
+      const report = await healthOf(cardId);
+      const games = await gamesOf(cardId);
+      const card = await cardOf(cardId);
+      return mapSpaceReport(report, new Map(games.map((g) => [g.id, g.name])), { total: card?.sizeBytes ?? 0, free: card?.freeBytes ?? null });
+    },
+
+    async cardHealth(cardId): Promise<HealthReport> {
+      return mapHealth(await healthOf(cardId, true));
+    },
+
+    async planFix(cardId): Promise<Plan> {
+      const view = await call<RustFixPlanView>("cmd_games_fix_plan", { target: targetOf(cardId) });
+      const card = await cardOf(cardId);
+      const plan = await finishPlan(mapFixPlan(view, card?.freeBytes ?? null));
+      // Nothing to tidy: no plan to run (the screen says everything is tidy).
+      if (view.fixable) registry.set(plan.id, { kind: "fix", hash: view.plan_hash, description: t("fix.item.all") });
+      return plan;
+    },
+
+    async firmwareStatus(cardId) {
+      return call<{ installed: string | null }>("cmd_games_firmware_status", { target: targetOf(cardId) });
+    },
+
+    async planFirmware(cardId, folder, hardware) {
+      return mapFirmwarePlan(await call<RustFirmwarePlan>("cmd_games_firmware_plan", { target: targetOf(cardId), firmwareDir: folder, hardware }));
+    },
+
+    async listUndo(cardId): Promise<UndoEntry[]> {
+      const journal = readJournal();
+      const label = cardId.replace(/^card:/, "");
+      const entries: UndoEntry[] = [];
+      let verified = 0;
+      const statusOf = async (path: string): Promise<UndoEntry["status"]> => {
+        if (verified >= 10) return "ready";
+        verified += 1;
+        try {
+          const v = await call<{ identity_matches: boolean; ready_to_apply: boolean; already_applied: boolean }>("cmd_games_delta_verify", { path, image: cardId });
+          return v.already_applied ? "undone" : v.ready_to_apply ? "ready" : "blocked";
+        } catch {
+          return "ready";
+        }
+      };
+      // Only changes that can still be put back are listed: installs, updates and fixes. A finished move or removal has no undo.
+      for (const j of journal.filter((x) => x.cardId === cardId && !x.hidden)) {
+        const first = j.undoFiles?.[j.undoFiles.length - 1];
+        const status: UndoEntry["status"] = j.done ? "undone" : first ? await statusOf(first) : "ready";
+        entries.push({ id: j.id, createdAt: j.at, description: j.description, sizeBytes: j.sizeBytes, canUndo: status === "ready", status });
+      }
+      const known = new Set(journal.flatMap((j) => j.undoFiles ?? []));
+      const files = await call<RustUndoFile[]>("cmd_games_undo_files");
+      for (const f of files) {
+        if (!f.path || known.has(f.path) || (f.info?.label && f.info.label !== label)) continue;
+        const entry = undoEntryOf(f, await statusOf(f.path));
+        if (entry) entries.push(entry);
+      }
+      return entries.sort((a, b) => b.createdAt - a.createdAt);
+    },
+
+    async undo(cardId, undoId, onProgress): Promise<RunResult> {
+      const entry = readJournal().find((j) => j.id === undoId);
+      return withProgress(onProgress, async (step) => {
+        await requireHelper();
+        return undoDeltas(cardId, entry, undoId, step);
+      });
+    },
+
+    async listQueue(): Promise<QueueEntry[]> {
+      const view = await call<RustQueueView>("cmd_queue_list");
+      const names = new Map<string, string>();
+      for (const games of gamesCache.values()) for (const g of games) names.set(g.id, g.name);
+      return mapQueue(view, (id) => names.get(id.toLowerCase()));
+    },
+
+    async runQueue(onProgress): Promise<QueueOutcome> {
+      return withProgress(onProgress, async (step) => {
+        await requireHelper();
+        step(0, 1, t("queue.running"));
+        // The person pressed "Do these now" after reading the list: that is the yes the engine asks for.
+        await serial(() => call("cmd_queue_run", { dryRun: false, apply: true, confirmed: true }));
+        gamesCache.clear();
+        healthCache.clear();
+        const items = await api.listQueue();
+        const attention = items.filter((i) => i.state === "attention" || i.state === "stopped").length;
+        return { summary: attention === 0 ? t("queue.done") : t("queue.done.attention", { count: attention }), attention };
+      });
+    },
+
+    clearQueue: () => call<number>("cmd_queue_clear", { all: false }),
+
+    async helperStatus(): Promise<HelperStatus> {
+      const s = await helperRaw();
+      return { platformSupported: s.platform_supported ?? true, installed: helperReady(s), setupCommand: s.setup_command ?? undefined };
+    },
+
+    subscribeCards(listener) {
+      let last = "";
+      const poll = () => {
+        void api.listCards().then(
+          (cards) => {
+            const key = JSON.stringify(cards);
+            if (key !== last) {
+              last = key;
+              listener(cards);
+            }
+          },
+          () => undefined,
+        );
+      };
+      const timer = window.setInterval(poll, 5000);
+      return () => window.clearInterval(timer);
     },
   };
+  return api;
 }

@@ -1,5 +1,6 @@
 // ./src/api/format.ts
 /** Small formatting helpers shared by screens; no jargon, no hidden rounding surprises. */
+import { t } from "../i18n";
 
 const UNITS = ["B", "KB", "MB", "GB", "TB"] as const;
 
@@ -23,10 +24,10 @@ export function percent(part: number, whole: number): number {
 export function relativeTime(epochSeconds: number, now = Date.now() / 1000): string {
   const diff = Math.max(0, now - epochSeconds);
   const day = 86400;
-  if (diff < 3600) return "just now";
-  if (diff < day) return `${Math.floor(diff / 3600)} hours ago`;
-  if (diff < day * 2) return "yesterday";
-  if (diff < day * 30) return `${Math.floor(diff / day)} days ago`;
-  if (diff < day * 365) return `${Math.floor(diff / (day * 30))} months ago`;
-  return `${Math.floor(diff / (day * 365))} years ago`;
+  if (diff < 3600) return t("time.justNow");
+  if (diff < day) return t("time.hours", { count: Math.floor(diff / 3600) });
+  if (diff < day * 2) return t("time.yesterday");
+  if (diff < day * 30) return t("time.days", { count: Math.floor(diff / day) });
+  if (diff < day * 365) return t("time.months", { count: Math.floor(diff / (day * 30)) });
+  return t("time.years", { count: Math.floor(diff / (day * 365)) });
 }

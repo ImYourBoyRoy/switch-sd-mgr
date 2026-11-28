@@ -1,0 +1,138 @@
+// ./src/views/games/RemoveFlow.tsx
+/**
+ * Removing games, one or many: a plan that names every game with what it frees, an optional "save a copy of
+ * each game first (NSP)" with its own space check, a plain "You are about to delete ..., are you sure?"
+ * confirmation (a danger button, the safe button has the focus), then the removal. Removing is final: there is
+ * no Undo, which is why the copy and the confirmation exist.
+ */
+import { useCallback, useEffect, useRef, useState } from "react";
+import { FolderOpen } from "lucide-react";
+import { t } from "../../i18n";
+import { formatBytes } from "../../api/format";
+import { chooseFolder } from "../../api/folderPicker";
+import { toUiError, useGamesApi } from "../../api/gamesApi";
+import type { ExportCheck, Plan, RemoveItem, UiError } from "../../api/types";
+import { ConfirmDialog, Drawer, ErrorPanel, JobProgress, PlanReview, Skeleton, SpaceCheckBar } from "../../components/kit";
+import { useGames, useJob } from "./GamesContext";
+
+const asSpace = (e: ExportCheck) => ({ storage: "console" as const, neededBytes: e.neededBytes, freeBytes: e.freeBytes, overByBytes: e.overByBytes, fits: e.fits, suggestions: [] });
+
+/** "Pokémon Quest, Stencil Art (update)": every game by name; a part of a game says which part. */
+function nameList(plan: Plan): string {
+  return (plan.removal?.games ?? []).map((g) => (g.what === t("plan.what.everything") ? g.name : t("remove.namePart", { name: g.name, what: g.what }))).join(", ");
+}
+
+export function RemoveFlow({ items, onClose }: { items: RemoveItem[]; onClose: () => void }) {
+  const api = useGamesApi();
+  const { card } = useGames();
+  const job = useJob();
+  const [exportFirst, setExportFirst] = useState(false);
+  const [exportDir, setExportDir] = useState<string | undefined>(undefined);
+  const [plan, setPlan] = useState<Plan | null>(null);
+  const [planError, setPlanError] = useState<UiError | null>(null);
+  const [confirming, setConfirming] = useState(false);
+  const run = useRef(0);
+
+  const makePlan = useCallback(() => {
+    if (!card) return;
+    const mine = (run.current += 1);
+    setPlanError(null);
+    // Never leave an old plan on screen while a new one is made: it would not match the copy option.
+    setPlan(null);
+    api.planRemoveMany(card.id, items, { exportFirst, exportDir }).then(
+      (p) => mine === run.current && setPlan(p),
+      (raw) => mine === run.current && setPlanError(toUiError(raw)),
+    );
+  }, [api, card, items, exportFirst, exportDir]);
+
+  // The plan is made again whenever the copy option or its folder changes, so the space check is always current.
+  useEffect(() => {
+    makePlan();
+  }, [makePlan]);
+
+  const pickFolder = async () => {
+    const dir = await chooseFolder();
+    if (dir) setExportDir(dir);
+  };
+
+  const start = async () => {
+    if (!card || !plan) return;
+    setConfirming(false);
+    await job.run((onProgress) => api.runPlan(card.id, plan.id, onProgress));
+  };
+
+  const retry = () => {
+    const stale = job.error?.kind === "card_changed";
+    job.reset();
+    if (stale) {
+      setPlan(null);
+      makePlan();
+    } else void start();
+  };
+
+  const names = plan ? nameList(plan) : "";
+  const needsFolder = exportFirst && !exportDir;
+  const title = items.length === 1 ? t("remove.flow.one") : t("remove.flow.many", { count: items.length });
+  const idle = job.state === "idle";
+  return (
+    <Drawer label={title} onClose={onClose}>
+      <h2>{title}</h2>
+      {planError ? <ErrorPanel error={planError} onRetry={makePlan} /> : null}
+      {!plan && !planError ? <Skeleton height={140} /> : null}
+      {idle ? (
+        <section className="export-box elevated-card" aria-labelledby="export-title">
+          <h3 id="export-title">{t("remove.export.title")}</h3>
+          <label className="switch-row">
+            <input type="checkbox" checked={exportFirst} onChange={(e) => setExportFirst(e.target.checked)} /> {t("remove.export.label")}
+          </label>
+          {exportFirst ? (
+            <>
+              <div className="wizard-footer">
+                <button type="button" className="btn-secondary" onClick={() => void pickFolder()}>
+                  <FolderOpen size={16} aria-hidden="true" /> {t("remove.export.choose")}
+                </button>
+                <span className="drawer-note">{exportDir ?? t("remove.export.none")}</span>
+              </div>
+              {plan?.removal?.export ? <SpaceCheckBar check={asSpace(plan.removal.export)} variant="export" /> : null}
+            </>
+          ) : (
+            <p className="drawer-note">{t("remove.export.hint")}</p>
+          )}
+        </section>
+      ) : null}
+      {plan && idle ? <PlanReview plan={plan} confirmLabel={t("remove.review")} confirmTone="danger" confirmDisabled={needsFolder} onConfirm={() => setConfirming(true)} onBack={onClose} /> : null}
+      {job.state === "running" ? <JobProgress title={title} progress={job.progress} onCancel={job.cancel} /> : null}
+      {job.state === "error" && job.error ? <ErrorPanel error={job.error} onRetry={retry} /> : null}
+      {job.state === "done" ? (
+        <>
+          <h3>{t("remove.done", { names: (job.result?.removed ?? []).join(", ") })}</h3>
+          <p>{job.result?.summary}</p>
+          {job.result?.copies && job.result.copies.length > 0 ? (
+            <div>
+              <p>{t("remove.done.copies")}</p>
+              <ul className="remove-list">
+                {job.result.copies.map((c) => (
+                  <li key={c}>{c}</li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
+          <p className="drawer-note">{t("remove.done.final")}</p>
+          <button type="button" className="btn-primary" onClick={onClose}>
+            {t("common.done")}
+          </button>
+        </>
+      ) : null}
+      {confirming && plan ? (
+        <ConfirmDialog title={t("remove.confirm.title")} body={t("remove.confirm.body", { names })} confirmLabel={t("remove.delete")} cancelLabel={t("remove.keep")} danger onConfirm={() => void start()} onCancel={() => setConfirming(false)}>
+          <ul className="remove-list">
+            {(plan.removal?.games ?? []).map((g, i) => (
+              <li key={`${g.name}-${i}`}>{t("remove.confirm.line", { name: g.name, what: g.what, size: formatBytes(g.sizeBytes), frees: formatBytes(g.freesBytes) })}</li>
+            ))}
+          </ul>
+          {plan.removal?.export?.planned ? <p>{t("remove.confirm.copy", { dir: plan.removal.export.dir ?? "" })}</p> : <p>{t("remove.confirm.nocopy")}</p>}
+        </ConfirmDialog>
+      ) : null}
+    </Drawer>
+  );
+}

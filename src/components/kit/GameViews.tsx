@@ -34,6 +34,14 @@ interface ItemProps {
   favourite: boolean;
   onOpen: (game: Game) => void;
   onToggleFavourite: (game: Game) => void;
+  /** Multi-select mode: a checkbox per game, and a click picks instead of opening. */
+  selecting?: boolean;
+  selected?: boolean;
+  onToggleSelect?: (game: Game) => void;
+}
+
+function SelectBox({ game, selected, onToggleSelect }: Pick<ItemProps, "game" | "selected" | "onToggleSelect">) {
+  return <input type="checkbox" className="select-box" checked={Boolean(selected)} onChange={() => onToggleSelect?.(game)} aria-label={t("select.one", { name: game.name })} />;
 }
 
 function FavButton({ game, favourite, onToggleFavourite }: Pick<ItemProps, "game" | "favourite" | "onToggleFavourite">) {
@@ -44,10 +52,11 @@ function FavButton({ game, favourite, onToggleFavourite }: Pick<ItemProps, "game
   );
 }
 
-export function GameCard({ game, favourite, onOpen, onToggleFavourite }: ItemProps) {
+export function GameCard({ game, favourite, onOpen, onToggleFavourite, selecting, selected, onToggleSelect }: ItemProps) {
   return (
-    <div className="game-card" role="listitem">
-      <button type="button" className="game-card-open" aria-label={t("games.open", { name: game.name })} onClick={() => onOpen(game)}>
+    <div className="game-card" role="listitem" data-selected={selected ? "true" : undefined}>
+      {selecting ? <SelectBox game={game} selected={selected} onToggleSelect={onToggleSelect} /> : null}
+      <button type="button" className="game-card-open" aria-label={t("games.open", { name: game.name })} onClick={() => (selecting ? onToggleSelect?.(game) : onOpen(game))}>
         <GameArt url={game.iconUrl} name={game.name} />
         <span className="game-card-name">{game.name}</span>
         <span className="game-card-meta">
@@ -64,12 +73,13 @@ export function GameCard({ game, favourite, onOpen, onToggleFavourite }: ItemPro
   );
 }
 
-export function GameRow({ game, favourite, onOpen, onToggleFavourite }: ItemProps) {
+export function GameRow({ game, favourite, onOpen, onToggleFavourite, selecting, selected, onToggleSelect }: ItemProps) {
   return (
-    <div className="game-row-wrap" role="listitem">
-      <div className="game-row">
+    <div className="game-row-wrap" role="listitem" data-selected={selected ? "true" : undefined}>
+      {selecting ? <SelectBox game={game} selected={selected} onToggleSelect={onToggleSelect} /> : null}
+      <div className="game-row" data-selecting={selecting ? "true" : undefined}>
         <GameArt url={game.iconUrl} name={game.name} size="sm" />
-        <button type="button" className="game-row-open" aria-label={t("games.open", { name: game.name })} onClick={() => onOpen(game)}>
+        <button type="button" className="game-row-open" aria-label={t("games.open", { name: game.name })} onClick={() => (selecting ? onToggleSelect?.(game) : onOpen(game))}>
           <span className="game-row-name">{game.name}</span>
           <span className="game-row-sub">{game.lastPlayed ? t("games.lastPlayed", { when: relativeTime(game.lastPlayed) }) : t("games.neverPlayed")}</span>
         </button>
@@ -95,6 +105,9 @@ export interface GameGridProps {
   favourites: ReadonlySet<string>;
   onOpen: (game: Game) => void;
   onToggleFavourite: (game: Game) => void;
+  selecting?: boolean;
+  selectedIds?: ReadonlySet<string>;
+  onToggleSelect?: (game: Game) => void;
 }
 
 /** Pure windowing math, exported for tests. */
@@ -105,7 +118,7 @@ export function windowRange(count: number, perRow: number, rowHeight: number, sc
   return { rows, first, last, start: first * perRow, end: Math.min(count, last * perRow), offset: first * rowHeight, total: rows * rowHeight };
 }
 
-export function GameGrid({ games, mode, favourites, onOpen, onToggleFavourite }: GameGridProps) {
+export function GameGrid({ games, mode, favourites, onOpen, onToggleFavourite, selecting, selectedIds, onToggleSelect }: GameGridProps) {
   const ref = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ width: 1000, height: 640 });
   const [scrollTop, setScrollTop] = useState(0);
@@ -131,9 +144,9 @@ export function GameGrid({ games, mode, favourites, onOpen, onToggleFavourite }:
         <div role="list" aria-label={t("games.listLabel")} className={mode === "grid" ? "game-grid" : "game-list"} style={{ position: "absolute", top: range.offset, left: 0, right: 0, gridTemplateColumns: mode === "grid" ? `repeat(${perRow}, minmax(0, 1fr))` : undefined }}>
           {slice.map((game) =>
             mode === "grid" ? (
-              <GameCard key={game.id} game={game} favourite={favourites.has(game.id)} onOpen={onOpen} onToggleFavourite={onToggleFavourite} />
+              <GameCard key={game.id} game={game} favourite={favourites.has(game.id)} onOpen={onOpen} onToggleFavourite={onToggleFavourite} selecting={selecting} selected={selectedIds?.has(game.id)} onToggleSelect={onToggleSelect} />
             ) : (
-              <GameRow key={game.id} game={game} favourite={favourites.has(game.id)} onOpen={onOpen} onToggleFavourite={onToggleFavourite} />
+              <GameRow key={game.id} game={game} favourite={favourites.has(game.id)} onOpen={onOpen} onToggleFavourite={onToggleFavourite} selecting={selecting} selected={selectedIds?.has(game.id)} onToggleSelect={onToggleSelect} />
             ),
           )}
         </div>
