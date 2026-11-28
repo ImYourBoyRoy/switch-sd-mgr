@@ -45,6 +45,8 @@ scratch/      git-ignored: spikes, extracted saves, test fixtures, per-task work
 
 ## Installing to a card without copying the image (overlay and delta)
 
+> Status 2026-11-27: the steps below use the legacy script, which is still what the desktop app, the MCP server and the queue call (through the sudo helper) and what every real-card lab so far used. The Rust `switch-sd-mgr delta-apply` / `delta-undo` commands run the same gates and are the intended replacement, but have not yet been the writer in a real-card lab. A move or the removal of a game stored on the memory card has a second, card-side step after the apply (`move_finish`, `uninstall_finish`); see `docs/API_SURFACE.md`.
+
 An install changes only a few hundred MiB of a 31 GB emuMMC, so the toolkit never copies the image and never
 writes a card itself. The Rust side reads the card **read-only** through a copy-on-write overlay and exports the
 changed 4 KiB pages as a **delta file**; `apply-delta.sh` is the one user-run, sudo step that writes them.

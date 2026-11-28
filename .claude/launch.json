@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "gui-dev",
+      "runtimeExecutable": "npx",
+      "runtimeArgs": ["vite", "--port", "1420", "--strictPort"],
+      "port": 1420
+    }
+  ]
+}

@@ -3,6 +3,13 @@
 `core/library.rs`, CLI `library-scan` and `library-plan`. Read-only apart from the index and the optional
 configuration file.
 
+The same engine has two more faces (`core/api.rs`): the Tauri commands `cmd_games_library_config`, `cmd_games_library_set_config`,
+`cmd_games_library_scan` and `cmd_games_library_plan` (the Add games and Update my games screens; arguments and results in
+`docs/API_SURFACE.md`) and the MCP tools `library_scan` and `library_plan`. The API's plan also reports `space` per storage and marks
+an action that does not fit as `no_space` (it appears in `blocked` and can be shown as "does not fit"). The queue the plan
+produces is installed with `install_plan` / `install_build` (several packages, one delta) or put on the persistent queue
+(`core/queue.rs`).
+
 ## Rule: names never decide anything
 
 What a package is (base game, update or DLC, which application it belongs to, which version) comes only from
@@ -11,12 +18,15 @@ its content meta (cnmt) via `core/nspfile.rs`. The file name is kept as `display
 version tags in names. The application id of a patch or add-on is the meta's related id; only when a meta has
 none is it derived from the title id's layout (`application_id_from_meta: false`).
 
-## Sources (`<workspace>/configs/library.json`)
+## Sources (`library.json`)
+
+The command line reads `<workspace>/configs/library.json` and writes `library-index.json` beside it. The GUI and the MCP server use the
+user config folder (`switch-sd-mgr/library.json` under `XDG_CONFIG_HOME` or `~/.config`; `APPDATA` on Windows) and cache folder for the index.
 
 ```json
 { "version": 1,
   "sources": [
-    { "label": "r510-games", "path": "/home/me/Shares/Games/Switch", "priority": 5,
+    { "label": "games-share", "path": "/home/me/Shares/Games/Switch", "priority": 5,
       "enabled": true, "include": ["*.nsp", "*.xci"], "exclude": ["*/Demos/*"] } ] }
 ```
 
@@ -76,7 +86,7 @@ The queue is ordered: per application the base, then the update, then the DLC; c
 package merge into one step, and `installs_whole_package` flags a step whose package holds more titles than the
 step wants (the installer installs everything in a package).
 
-## Real result (TESTSD emuMMC, 51 applications, library 56 applications)
+## Real result (TESTSD emuMMC, 51 applications, library 56 applications; measured early on 2026-11-27, numbers are a snapshot)
 
 15 installs listed (none selected), 2 updates (Skyrim on the SD side v65536 -> v393216, Stardew Valley v262144
 -> v917504), 4 DLC to add (exactly the four Pokemon Quest DLC that are not installed; Expedition Pack is
@@ -88,8 +98,11 @@ packages.
 
 - An update or DLC for a game whose base is recorded on the SD side of a *different* card (the clone's other
   49 apps) is planned for the SD root given with `--sd`, which does not hold that game's content.
-- NAND free space is not measured (warning); SD free space comes from the mounted root.
-- Compressed sources (NSZ/XCZ) are reported and judged but blocked until the installer streams them.
+- NAND free space is measured by the API and MCP plan (read from the card's USER partition) but not by the command line
+  `library-plan` (a warning there); SD free space comes from the mounted root.
+- Compressed sources (NSZ/XCZ): the installer and `install-plan` accept them, but the library planner's policy flag
+  `compressed_supported` is still off in both `library-plan` and the API, so a compressed package is listed and then blocked in
+  the plan. Turning the flag on is an open item.
 - Version comparison of DLC and updates is numeric on the meta version; there is no online catalogue of the
   newest release (the planner only knows what the sources and the console's records show).
 - Entries of a source that is offline stay in the index (it keeps planning from them).

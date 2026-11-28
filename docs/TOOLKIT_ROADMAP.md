@@ -13,10 +13,10 @@ same engine. Status key: **done** (in the tree and tested), **partial**, **plann
 5. **Secrets stay local.** `prod.keys`, `title.keys`, tokens and `.env` are never uploaded, zipped into shareable output or logged. Backups containing them are created owner-only.
 6. **Trust downloads.** HTTPS to approved hosts, size limits, SHA-256 where the release provides one, no silent fallbacks to unverified mirrors.
 7. **Say what is not known.** Output states its limits (for example "version not readable from the card") instead of guessing.
-8. **Fake disks for tests.** Nothing is tested on a real card. `scripts/make-fake-sd.mjs` and injected volume probes cover every card feature.
+8. **Fake disks for tests, a labelled test card for proof.** Automated tests never touch a real card: `scripts/make-fake-sd.mjs`, injected volume probes, in-memory worlds and replays of console captures cover every card feature. Behaviour on a real console is proven only on a dedicated test card, addressed by label, in a hardware lab (see `.claude/skills/card-lab/SKILL.md`); the main card is never written.
 
 9. **Tools live in the project.** Every helper is a CLI command or sits in `tools/` (see `tools/README.md` for the catalog and the conventions: address cards by label, USB-only, refuse the main card, verify after every write); throwaway work goes in `scratch/`. A bug found while using a tool becomes a fix plus a guard test.
-10. **The toolkit never writes a card.** Installs run on a read-only copy-on-write overlay (`core/overlay.rs`; the base is opened read-only, so no bug can modify a card) and produce a delta file. Only `tools/card/apply-delta.sh` writes, user-run with sudo, after checking the card's identity and that every range still holds the exact old bytes, with an undo file written first and a read-back hash after.
+10. **Only one step writes a card.** Installs, removals, moves and fixes run on a read-only copy-on-write overlay (`core/overlay.rs`; the base is opened read-only, so no bug can modify a card) and produce a delta file. The apply step writes it, after checking the card's identity and that every range still holds the exact old bytes, with an undo file written first and a read-back hash after. Today there are two implementations of that step: the Rust `delta-apply` / `delta-undo` commands (every gate ported, asks the operating system for permission) and the legacy `tools/card/apply-delta.sh` behind the passwordless sudo helper, which is what the GUI, the MCP server and the queue call (Linux only) and what every real-card lab used so far. Two operations also change the mounted card's own files directly, a move and the removal of a game stored on the memory card; their card-side half runs in a finish step after the delta is applied (`core/finishjournal.rs`).
 
 ## Capability map
 
@@ -34,11 +34,16 @@ same engine. Status key: **done** (in the tree and tested), **partial**, **plann
 | Updates | Overlay safety: `preflight` warns about overlays Ultrahand flags for Atmosphere 1.10+, `plan` lists `overlay_warnings` before a release installs, `update` warns afterwards; the manifest records `source_repo` so `check` reports a changed source at an equal version | done |
 | Catalog | `catalog-audit`: ok / aging / stale / dead rating of every source and alternate, uncovered sources, fork suggestions | done (CLI) |
 | Cards | `--image card:LABEL` for every nand/firmware command; `nand-snapshot` / `nand-snapshot-diff` | done (CLI) |
-| Cards | Install via overlay and delta: `install --delta-out`, `delta-info`, `delta-verify`, `tools/card/apply-delta.sh` with undo | done on image files and read-only runs against a real card; never applied to a card yet |
+| Cards | Install via overlay and delta: `install --delta-out`, `delta-info`, `delta-verify`, apply with undo (`delta-apply`, or the legacy helper script) | done; proven on the real test card on 2026-11-27 through the legacy helper (installs, moves, removals); the Rust `delta-apply` has not yet been the writer in a real-card lab |
 | Games | `installed-titles`: applications, updates, DLC, content and tickets read from an emuMMC and cross-checked (ns records, content DB, version lists, ES) | done (CLI, NAND storage; SD-stored titles need the SD seed) |
 | Games | `nsp-inspect` / `package-survey`: NSP, NSZ, XCI, XCZ headers, tickets and meta NCAs; surveyed 530 packages | done (CLI) |
-| Games | `install-plan` and `uninstall-plan`: refusal rules and removal planning (read-only); dry run over 530 library packages | done (CLI) |
-| Games | Offline NSP/XCI install and uninstall into an emuMMC | planned: record layouts decoded; needs uninstall lab, ns `/index` and application-view cache handling, write path, XCI/NSZ support |
+| Games | `install-plan` and `uninstall-plan`: refusal rules and removal planning (read-only); dry run over 530 library packages | done (CLI, API, MCP, GUI) |
+| Games | Offline NSP/NSZ/XCI/XCZ install and uninstall into an emuMMC (NAND storage and the memory card), `install`, `uninstall` | done; installs by this tool start and move on the real console (proven 2026-11-27); uninstall steps for a DLC, an update, a base-only game on console storage and on the card and the cascade are lab-confirmed, add-ons or updates on the card and ticket removal are not |
+| Games | Move a game between console storage and the memory card: `move-plan`, `move`, `move-repair` (`core/mover.rs`), the finish step `move_finish` | done; proven on the real console and card (Quest, Big Pharma, Stencil Art, interrupted move repaired); GUI "Move back" is the undo; `move-repair` takes plain choice names (`keep-on-console`, `finish-move-to-card`, `keep-on-card`, `finish-move-to-console`; the old `forward` / `back` still work) and has CLI, Tauri command and MCP faces but no screen yet |
+| Games | Removal with protection: optional NSP export first (verified), a confirmation naming every game, bulk removal in one delta, the memory-card finish step `uninstall_finish` | done in the API, GUI and MCP; proven on the real card (ASTRONEER export-first, Stencil Art finish); the command line `uninstall` is image-only |
+| Games | Persistent resumable queue (`core/queue.rs`; `queue-add/list/run/clear`); installs, removals and moves | done (CLI and GUI; the GUI cannot add jobs) |
+| Games | Package library and update planner (`library-scan`, `library-plan`, docs/LIBRARY.md); card health, space map and advisor (`card-health`); title metadata (`title-info`); NSP export (`nsp-export`) | done |
+| Games | Install space check (needed, free, over by, deselect to fit) | done (API, GUI) |
 | Updates | Compare an existing card with releases by hash (`plan`), including RCM loader slots | done |
 | Updates | Adopt an existing card: write a manifest from what `plan` found, so later updates track versions | planned |
 | Updates | Version pinning and rollback to a known-good set (important for older firmware) | planned |
@@ -53,14 +58,15 @@ same engine. Status key: **done** (in the tree and tested), **partial**, **plann
 | emuMMC | Create, move, convert, resize | planned (guided through Hekate; the toolkit validates before and after) |
 | Firmware | Read the installed firmware version from a NAND dump or emuMMC (read-only, decrypts SYSTEM with the console's own keys): `nand-info` | done (CLI; GUI planned) |
 | Firmware | Catalog, SHA-256-verified download to `SD/firmware`, comparison with the installed version, quoted Atmosphere notes: `firmware list/check/download` | done (CLI; GUI still uses its own catalog) |
-| Firmware | Offline install into an emuMMC from the PC (instead of Daybreak) | done: all five stages proven on real hardware (see below) (see below) |
+| Firmware | Offline install into an emuMMC from the PC (instead of Daybreak) | done on an image file: all five stages proven on real hardware (see below); not offered for a card in the GUI, API or MCP (the app can plan it and read the installed version); on the delta writer: planned |
 | Firmware | CLI parity and a pre-flight for the update path (emuMMC first, fuse awareness, Daybreak option for the card's filesystem) | planned |
 | Remote | SSH transfer (needs an SSH server on the console) | done |
 | Remote | FTP/SFTP transport for the common `sys-ftpd`/ftpd setups | planned |
 | Remote | Switch-side companion (sysmodule or overlay) exposing status and file operations over network/USB | exploratory |
 | Automation | CLI with stable `--json` and exit codes | done |
-| Automation | MCP server (`switch-sd-mgr mcp`) over the shared `core/api.rs` layer: read-only cards, installed titles, plans, package and delta inspection; with `--allow-write` plan-confirmed delta builds, helper-based apply and NSP export; path allow-list | done (CLI/stdio) |
-| GUI | Tauri commands `cmd_games_*` over the same API (`commands/games.rs`): installed titles, install and uninstall plan/build/apply, deltas, export, SD listing, progress events, cancel | done (backend); game manager view pending |
+| Automation | MCP server (`switch-sd-mgr mcp`) over the shared `core/api.rs` layer: 21 read-only tools (cards, installed titles, plans, library, card health, package and delta inspection) and, with `--allow-write`, 10 plan-confirmed tools (install, uninstall, bulk uninstall and its finish, fix, move, half-move repair and the move finish, helper-based apply, NSP export); path allow-list. Exact list in docs/API_SURFACE.md | done (CLI/stdio); no queue tool |
+| Automation | Scheduled update and extra-content runs from several sources with pins, dry run first | planned (the library planner and queue exist; nothing runs on a schedule) |
+| GUI | Tauri commands `cmd_games_*`, `cmd_queue_*`, `cmd_keys_status` over the same API (`commands/games.rs`) and the game manager screens on them (My Games, Add games, Update my games, Make room, Card health, Backups and undo, Waiting list; docs/UX.md) | done; the in-memory mock is only for browser development and tests; Windows and macOS builds compile but card writing is Linux only |
 
 ## Facts to establish for any real update
 
@@ -112,7 +118,7 @@ Still not verified: the record layout beyond the content ids, which saves are ac
 
 ## Platform verification (card layer)
 
-The card layer (`src/platform/`, `core/deltaapply.rs`, `core/cardapply.rs`) is Rust only. Verification status:
+The card layer (`src-tauri/src/platform/`, `core/deltaapply.rs`, `core/cardapply.rs`) is Rust only; the GUI, MCP and queue do not use it yet (see rule 10). Verification status:
 
 | Platform | Enumeration | Raw read | Guarded write | Elevation | Status |
 | --- | --- | --- | --- | --- | --- |
@@ -132,4 +138,4 @@ How to verify on a Mac or a Windows PC (read-only first):
 To cross-compile check from Linux without a SDK: the platform sources compile in a tiny crate with a stub of
 the two traits they need (see how `scratch/platform-check` is built in the card-layer report) with
 `cargo check --target x86_64-pc-windows-gnu --target aarch64-apple-darwin`; install the targets for the pinned
-toolchain first (`rustup target add --toolchain 1.98.1 ...`).
+toolchain first (`rustup target add --toolchain 1.100.0 ...`).

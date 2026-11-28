@@ -6,6 +6,13 @@ section "MCP server") and the command line. A GUI view never reads a card, parse
 safe: it calls a command, shows the result, and passes a confirmation token back. Everything below was written
 from the code; where a type is described as "see X" the Rust struct is the exact reference.
 
+**Scope.** This document covers the game manager: every `cmd_games_*` and `cmd_queue_*` command and `cmd_keys_status`
+(all registered in `generate_handler!` in `src-tauri/src/lib.rs`), and every MCP tool. The older workspace commands of the
+homebrew updater (`cmd_check_updates`, `cmd_run_update`, configs, sources, SSH, utilities, firmware download and so on) are
+not repeated here. The command line has the `games` group (one command per MCP tool, see "Command line") and the older
+flat research commands (`README.md` command table); what exists only there is listed under "Limits". The parity matrix
+shows every capability on all three faces.
+
 ## Conventions
 
 **Calling.** `invoke('cmd_games_install_plan', { target, packages, options })`. Tauri turns the Rust argument
@@ -13,7 +20,7 @@ names into camelCase: `title_id` is `titleId`, `out_dir` `outDir`, `firmware_dir
 `undoFile`, `undo_out` `undoOut`, `dry_run` `dryRun`. Fields **inside** the objects (`TargetSpec`, plans,
 reports) are snake_case exactly as listed.
 
-**Errors.** Every `cmd_games_*` / `cmd_queue_*` command rejects with an object, never a string:
+**Errors.** Every `cmd_games_*` / `cmd_queue_*` command rejects with an object, never a string (`cmd_keys_status` is the one exception: it cannot fail in practice and its error type is a plain string):
 
 ```json
 { "code": "refused", "message": "…", "hint": "…" | null }
@@ -24,6 +31,9 @@ changed), `busy` (another heavy operation is running; try later), `cancelled`, `
 writing on a non-Linux platform), `helper_missing` (`hint` holds the one-time setup command),
 `confirmation_required` (the token is missing or stale: plan again), `path_not_allowed`, `internal`.
 Show `message` (and `hint`) to the person; branch on `code`.
+`api::ApiError::plain()` gives the three parts every message to a person has (what happened, what is still safe, what to do);
+the command line and the MCP tool errors carry them as `still_safe` and `what_to_do`. In the Tauri object `still_safe` appears
+only when an operation has a more specific sentence than the default for the `code` (the update errors do).
 
 **Progress.** Long commands emit the Tauri event `games://progress` with
 `{ operation, stage, message, done: number|null, total: number|null }` (`done`/`total` are set by the library
@@ -49,7 +59,9 @@ The main card (label `SWITCH SD`) is refused by every write.
 2. *Build* needs `confirm = plan_hash` (it re-plans against the card as it is now and refuses if the plan
    changed), and writes a **delta file** (never a block device). Result: `delta: { path, ranges, bytes, delta_id }`.
 3. *Apply* needs `confirm = delta_id`, checks the card still matches, and writes the card through the
-   root-owned passwordless helper (Linux). It returns `{ applied, undo_file, output }`.
+   root-owned passwordless helper (Linux only: `/usr/local/sbin/switch-sd-mgr-apply-delta`, which wraps the legacy
+   `tools/card/apply-delta.sh`; the Rust `delta-apply` command line tool is a separate path that these commands do not
+   call yet). It returns `{ applied, undo_file, output }`.
 
 The undo file the apply step saves is the card writer's low-level safety net (`cmd_games_undo`), not a
 product feature: **removing a game has no undo** (protection is "export first", a confirmation naming the
@@ -91,7 +103,7 @@ at files that are gone, so `cmd_games_undo` / `cmd_games_delta_apply` refuse tha
 | `cmd_games_library_config` | none | `{ version, sources: [{ label, path, priority, enabled, include[], exclude[] }] }` (empty list when never configured) |
 | `cmd_games_library_set_config` | `config` (same shape) | `null`; validated before it is saved |
 | `cmd_games_library_scan` | `keys` (path), `request: { rescan?: bool, limit?: number }` | `ScanReport`: `{ sources: [{ label, path, enabled, readable, files_found, skipped_folders, error }], packages, inspected, reused, failed, removed, cancelled, elapsed_ms }`. Progress events carry `done`/`total`. What a package holds is read from its content meta, never from its file name. (`keys` is the one place a path is passed: use `cmd_keys_status().path`.) |
-| `cmd_games_library_plan` | `target, request: { only[], exclude[], pin{appId: version}, include_dlc, include_installs, no_updates, storage: "nand"\|"sd"\|"auto" }` | `{ plan_hash, plan: { actions[], queue[], blocked[], totals, space, warnings[] } }`. `space = { nand: B, sd: B }` (same `B = { needed_bytes, free_bytes, over_by_bytes, fits }` as the install plan): `needed_bytes` is everything the policy wants on that storage (the queue plus what was blocked for lack of space), so `over_by_bytes` is how far over the free space the whole wish list is; `free_bytes` is the card's real free space (also for `storage: "auto"`, which puts a game on the card when it fits there). An action is `{ kind: "install"\|"update"\|"add_dlc"\|"orphan_in_library"\|"installed_not_in_library"\|"outdated_but_no_source", application_id, title_id, from_version, to_version, reason, package: { path, source, size_bytes, compressed, display_hint }, storage: "nand"\|"sd", bytes, verdict: { installable, refusals[], warnings[], bytes_to_copy, needed_bytes, free_bytes, over_by_bytes, no_space }, selected }`. `no_space` marks an action refused for lack of space (it is in `blocked[]` with its size in `bytes`: the GUI can show it as "does not fit" and suggest what to deselect). `queue[]` steps `{ order, application_id, package, storage, title_ids[], bytes, installs_whole_package }` are what to install, in order. Needs a scanned library (`not_found` otherwise). |
+| `cmd_games_library_plan` | `target, request: { only[], exclude[], pin{appId: version}, include_dlc, include_installs, no_updates, storage: "nand"\|"sd"\|"auto" }` | `{ plan_hash, firmware: "23.5.0"\|null, installed_applications, library_applications, plan: { actions[], queue[], blocked[], totals, space, warnings[] } }`. `space = { nand: B, sd: B }` (same `B = { needed_bytes, free_bytes, over_by_bytes, fits }` as the install plan): `needed_bytes` is everything the policy wants on that storage (the queue plus what was blocked for lack of space), so `over_by_bytes` is how far over the free space the whole wish list is; `free_bytes` is the card's real free space (also for `storage: "auto"`, which puts a game on the card when it fits there). An action is `{ kind: "install"\|"update"\|"add_dlc"\|"orphan_in_library"\|"installed_not_in_library"\|"outdated_but_no_source", application_id, title_id, from_version, to_version, reason, package: { path, source, size_bytes, compressed, display_hint }, storage: "nand"\|"sd", bytes, verdict: { installable, refusals[], warnings[], bytes_to_copy, needed_bytes, free_bytes, over_by_bytes, no_space }, selected }`. `no_space` marks an action refused for lack of space (it is in `blocked[]` with its size in `bytes`: the GUI can show it as "does not fit" and suggest what to deselect). `queue[]` steps `{ order, application_id, package, storage, title_ids[], bytes, installs_whole_package }` are what to install, in order. Compressed packages (NSZ, XCZ) are planned like plain ones (the installer streams them); the command line `library-plan` uses the same code, so it measures both storages' free space too. Needs a scanned library (`not_found` otherwise). |
 
 ### Add, update, remove, move
 
@@ -107,6 +119,8 @@ at files that are gone, so `cmd_games_undo` / `cmd_games_delta_apply` refuse tha
 | `cmd_games_move_plan` | `target, title_id, to: "nand"\|"sd"` | `{ plan: { application_id, to, records[], steps[], refusals[[code, message]], warnings[], bytes_to_copy, lab_verified }, plan_hash }`. Needs the card mounted (`sd_root`). |
 | `cmd_games_move_build` | `target, title_id, to, options: { fast? }, output, confirm` | `BuildResult`: copies the game's files to the other storage (writes the card's files on the mounted card) and puts the console-side changes in a delta. **Undoing a move is moving the game back**: call plan/build/apply/finish again with the other `to`. |
 | `cmd_games_move_finish` | `target, title_id, to, options, confirm` (= the title id) | `{ application, pending[], report, already_complete?, journal_warning? }`: after the move's delta was applied, removes what is left on the old storage (writes the card's files only). **Safe to repeat**: when nothing is left to do (always the case for a move to `sd`, whose cleanup is inside the delta) it succeeds with `report: null, already_complete: true` instead of refusing. |
+| `cmd_games_move_repair_plan` | `target, title_id` | Read-only. For a game whose move was left half done (`card_health` finding `half_moved_game`): `{ application_id, evidence[], recorded_on: "console storage"\|"memory card", choices: [{ choice, ends_on, to: "nand"\|"sd", summary, repair, plan_hash }], note }`. `choice` is named by where the game ends up: `keep-on-console` or `finish-move-to-card` when the console's records point at the console storage, `keep-on-card` or `finish-move-to-console` when they point at the card. The card cannot tell which way the move was heading, so both are offered and each has its own `plan_hash`. `refused` when the game is not half moved or some file exists on neither storage; needs the mounted card (`sd_root`). |
+| `cmd_games_move_repair_build` | `target, title_id, choice, options: { fast? }, output, confirm` (= that choice's `plan_hash`) | `BuildResult`, same shape as `cmd_games_move_build` (the game's files go to the chosen storage on the mounted card, the console-side changes into a delta). Then `cmd_games_delta_apply`, then `cmd_games_move_finish` with the choice's `to`. The old words `forward` / `back` are still accepted for `choice`. |
 | `cmd_games_export_nsp` | `target, title_id, out_dir, options: { records?, combine?, allow_hash_mismatch? }` | `[{ path, bytes, hash_mismatches[] }]`; `out_dir` must not exist. |
 
 ### Remove: protection and bulk
@@ -198,7 +212,7 @@ to apply" unless the caller asks to apply.
 
 | Command | Arguments | Result |
 | --- | --- | --- |
-| `cmd_games_card_health` | `target, verify?: number` | `HealthReport`: `{ overall, headline, findings: [{ code, severity: "good"\|"info"\|"advice"\|"warning"\|"problem", title, what_happened, still_safe, what_to_do, details[], bytes, safe_fix }], storage[], space_map[], suggestions[], safe_fixes, repairs[], not_checked[] }`. Read-only; the three plain-language fields are meant to be shown as written. |
+| `cmd_games_card_health` | `target, verify?: number` | `HealthReport`: `{ overall, headline, findings: [{ code, severity: "good"\|"info"\|"advice"\|"warning"\|"problem", title, what_happened, still_safe, what_to_do, details[], bytes, safe_fix }], storage[], space_map[], suggestions[], safe_fixes, repairs[], not_checked[] }`. Read-only; the three plain-language fields are meant to be shown as written. `repairs[]` holds the plans for a game whose move was left half done (finding `half_moved_game`); apply one with `cmd_games_move_repair_plan` / `cmd_games_move_repair_build` (below), the MCP tools of the same names or the command line `move-repair --choice`. The health check cannot tell which way a stopped move was heading, so it never picks: the person chooses. No screen offers the choice yet. |
 | `cmd_games_fix_plan` | `target` | `{ safe_fixes: { archive_bits[], empty_hash_folders[] }, findings[], archive_bits, empty_folders, fixable, plan_hash }`. Read-only. Only the SAFE clean-ups of the health check, on the console storage: a missing archive marker on a content folder, and empty hash folders. `findings` are the health findings that have `safe_fix: true`; `fixable: false` means nothing to do (building is then `refused`). The memory card is not read, so the plan does not depend on whether it is mounted. |
 | `cmd_games_fix_build` | `target, output, confirm` (= `plan_hash`) | `BuildResult` with `report = { archive_bits_set, empty_folders_removed }`. Writes a **delta file only** (never the card; the main card is refused). Then `cmd_games_delta_apply(delta)`; the undo file it saves puts the card back (`cmd_games_undo`). There is no finish step: a safe fix has nothing on the mounted card to tidy up. |
 | `cmd_games_firmware_status` | `target` | `{ installed: "23.5.0"\|null }` |
@@ -208,13 +222,124 @@ to apply" unless the caller asks to apply.
 
 Read-only (always): `cards`, `helper_status`, `keys_status`, `installed_titles` (`metadata: false` skips names
 and icons), `title_detail`, `install_plan`, `uninstall_plan`, `uninstall_bulk_plan`, `move_plan`,
-`library_scan`, `library_plan`, `package_inspect`, `delta_info`, `delta_verify`, `sd_ls`, `card_health`,
-`fix_plan`, `firmware_status`, `firmware_plan`, `undo_files`. With `--allow-write`: `install_build`,
-`uninstall_build`, `uninstall_bulk_build`, `uninstall_finish`, `fix_build`, `move_build`, `move_finish`,
-`apply_delta` (also used to undo), `export_nsp`. Every write tool needs `confirm` (the plan hash, the
-delta id or the title id, as in the commands above); paths (`export_dir` too) must be inside
-`--allow-root` folders. Arguments are snake_case (`title_id`, `delta_out`, `export_first`); the bulk tools
-take `items: [{ title_id, cascade }]`. Results are `{ content: [text], structuredContent: <the JSON above>, isError }`.
+`move_repair_plan`, `library_config`, `library_scan`, `library_plan` (takes `pin`), `package_inspect`, `delta_info`,
+`delta_verify`, `sd_ls`, `card_health`, `fix_plan`, `firmware_status`, `firmware_plan`, `undo_files`, `queue_list`,
+`app_update_check`. With `--allow-write`: `install_build`, `uninstall_build`, `uninstall_bulk_build`, `uninstall_finish`,
+`fix_build`, `move_build`, `move_repair_build`, `move_finish`, `apply_delta` (also used to undo), `export_nsp`, and the
+tools that change only the app's own files: `library_set_config`, `queue_add_install`, `queue_add_uninstall`,
+`queue_add_move`, `queue_clear`, `queue_run` (with `apply` it writes the card and needs `confirmed: true`), plus
+`app_update_apply` (replaces the program file, see "Updating the program"). Every tool that changes something starts its
+description with `WRITES`, is hidden without `--allow-write`, and (except the app-file ones above) needs `confirm`
+(the plan hash, the delta id, the title id or the version, as in the commands above); paths (`export_dir` too) must
+be inside `--allow-root` folders. Arguments are snake_case (`title_id`, `delta_out`, `export_first`); the bulk tools take
+`items: [{ title_id, cascade }]`; arguments with a fixed set of values (`to`, `storage`, `hardware`, `choice`) are
+enums in the schema and anything else is refused. Results are `{ content: [text], structuredContent: <the JSON above>, isError }`.
+A tool error is a result with `isError: true` and `structuredContent.error = { code, message, hint, still_safe,
+what_to_do }` (the three plain parts); only an unknown tool, an unknown method or a malformed message is a protocol error.
+The `cards` tool wraps the list as `{ cards: [...] }`; everything else returns the JSON of the matching Tauri command.
+
+## Command line (`games`, `self-update`)
+
+`switch-sd-manager games <command>` has one command per MCP tool, **generated from the tool list**
+(`core/mcp.rs`, `gamescli.rs`): the command is the tool name with dashes (`uninstall-bulk-plan`), every flag is the
+argument name with dashes (`--export-first`, `--export-dir`, `--sd-root`), required flags are required, and the JSON on
+standard output is the tool's `structuredContent`. Because it is generated, a tool cannot exist in MCP and not on the
+command line. Details a script needs:
+
+* Every command that takes a card has `--image card:LABEL|FILE` (required), `--keys`, `--base-offset`, `--sd-root`.
+  Bulk removal takes `--title ID` (repeat) and `--no-cascade`, or `--items '<json>'`.
+* The result is JSON on standard output; progress and a one-line summary go to standard error. With the global `--json`
+  the summary is dropped and errors are JSON too: `{ "error": { code, message, hint, still_safe, what_to_do } }` on
+  standard output. Without it an error is three lines on standard error: What happened, What is still safe, What to do.
+* Exit codes: **0** done; **1** a problem was found or it could not be done (an error, or a plan that is not
+  executable / not installable, `card-health` with `overall = "problem"`, a `delta-verify` that does not fit, a library
+  scan with failures: the JSON is still printed); **2** wrong arguments (usage error, unknown value, missing flag).
+* The path rules of the MCP server do not apply (the person typing owns the files); every safety gate of `core::api`
+  does: the main card is refused by every write, builds need `--confirm` from the plan, applying needs the delta id.
+* `switch-sd-manager games --help` lists the commands, `games <command> --help` gives the description, an example and
+  the exit codes.
+
+`switch-sd-manager self-update [--check] [--yes]` is described under "Updating the program". The older flat commands
+(`install`, `uninstall`, `move`, `move-repair`, `card-health`, `library-plan`, `nsp-export`, ...) remain the research and
+rehearsal toolbox with their own output; `move-repair --choice <name>` takes the same four plain names (and still the hidden
+`--direction forward|back`).
+
+## Parity matrix
+
+Every capability exists as an MCP tool, a `games` command and a Tauri command, with the same JSON (a test,
+`every_capability_exists_on_all_three_faces`, fails when one is missing; another walks the tool list and the command
+tree). `games <command>` is the tool name with dashes.
+
+| Capability (MCP tool = `games` command) | Tauri command | Writes |
+| --- | --- | --- |
+| `cards`, `helper_status`, `keys_status` | `cmd_games_cards`, `cmd_games_helper_status`, `cmd_keys_status` | no |
+| `installed_titles`, `title_detail`, `package_inspect`, `sd_ls` | `cmd_games_installed`, `cmd_games_title_detail`, `cmd_games_package_inspect`, `cmd_games_sd_ls` | no |
+| `library_config`, `library_scan`, `library_plan` | `cmd_games_library_config`, `cmd_games_library_scan`, `cmd_games_library_plan` | no (scan writes the index cache) |
+| `library_set_config` | `cmd_games_library_set_config` | the library settings file |
+| `install_plan` / `install_build` | `cmd_games_install_plan` / `cmd_games_install_build` | build: delta (and SD files) |
+| `uninstall_plan`, `uninstall_bulk_plan` / `uninstall_build`, `uninstall_bulk_build` / `uninstall_finish` | `cmd_games_uninstall_plan`, `cmd_games_uninstall_bulk_plan` / `cmd_games_uninstall_build`, `cmd_games_uninstall_bulk_build` / `cmd_games_uninstall_finish` | build: delta (+ exports); finish: card files |
+| `move_plan` / `move_build` / `move_finish` | `cmd_games_move_plan` / `cmd_games_move_build` / `cmd_games_move_finish` | build: delta + card files; finish: card files |
+| `move_repair_plan` / `move_repair_build` (then `move_finish`) | `cmd_games_move_repair_plan` / `cmd_games_move_repair_build` | build: delta + card files |
+| `card_health`, `fix_plan` / `fix_build` | `cmd_games_card_health`, `cmd_games_fix_plan` / `cmd_games_fix_build` | build: delta |
+| `firmware_status`, `firmware_plan` | `cmd_games_firmware_status`, `cmd_games_firmware_plan` | no |
+| `delta_info`, `delta_verify`, `undo_files` | `cmd_games_delta_info`, `cmd_games_delta_verify`, `cmd_games_undo_files` | no |
+| `apply_delta` (also undoes) | `cmd_games_delta_apply`, `cmd_games_undo` | the card (helper) |
+| `export_nsp` | `cmd_games_export_nsp` | NSP files in a new folder |
+| `queue_list` | `cmd_queue_list` | no |
+| `queue_add_install`, `queue_add_uninstall`, `queue_add_move`, `queue_clear`, `queue_run` | `cmd_queue_add_install`, `cmd_queue_add_uninstall`, `cmd_queue_add_move`, `cmd_queue_clear`, `cmd_queue_run` | queue file; `queue_run --apply` the card |
+| `app_update_check` / `app_update_apply` | `cmd_app_update_check` / `cmd_app_update_apply` | apply: the program file |
+
+Only one face has: `cmd_games_icon` (artwork as a data URL for a screen), `cmd_games_operation` and `cmd_games_cancel`
+(stopping a running call: an MCP client cancels the request, the command line is stopped with Ctrl-C), and the older flat
+command line research tools (`repair-content-folders`, `nand-*`, `save-*`, `lab-*`, the Rust `delta-apply` / `delta-undo`
+card writer and so on).
+
+## Updating the program
+
+The program updates itself from the GitHub releases of `ImYourBoyRoy/switch-sd-mgr` (`core/selfupdate.rs`, one
+implementation for all three faces). **A check only reads release information; nothing is downloaded or installed
+without an explicit install step, and the app never runs what it downloaded.** Release assets and their names
+(`selfupdate::assets`, produced by `.github/workflows/release.yml`):
+
+| Asset | Content |
+| --- | --- |
+| `Switch-SD-Manager_Windows_Portable.zip`, `Switch-SD-Manager_macOS_Portable.tar.gz`, `Switch-SD-Manager_Linux_Portable.tar.gz` | the portable bundles (program file `Switch_SD_Manager[.exe]` plus the seed folders) |
+| `<archive>.sha256` | `<sha256>  <archive name>` |
+| `SHA256SUMS` | the same lines for every archive and the SBOM |
+| `Switch-SD-Manager.sbom.cdx.json` | CycloneDX SBOM |
+
+The release also carries a build-provenance attestation (`gh attestation verify <file> --repo ImYourBoyRoy/switch-sd-mgr`).
+Install steps: look up the latest release over the app's approved-host HTTPS code, compare versions (semver), pick the
+archive for this system, read `SHA256SUMS` and the asset's `.sha256` (they, and GitHub's own digest, must agree; a release
+without them is refused before anything is downloaded), download, check the SHA-256, unpack **only** the program file
+next to the old one, park the old program as `<name>.old-*` (put back if the swap fails; removed at the next start) and
+rename the new one into place. Configs, the SD folder and every user file are never touched. A package-managed install
+(a package marker at `<prefix>/share/switch-sd-mgr/install-source`, a system folder, a macOS app bundle, a Windows
+Program Files install) or a folder that cannot be written is refused with what to do instead. After an update the new
+version runs when the program is started again (`restart_required: true`).
+
+| Face | Check (read-only) | Install |
+| --- | --- | --- |
+| Tauri | `cmd_app_update_check()` -> `UpdateInfo` | `cmd_app_update_apply({ confirm })` -> `UpdateResult`; progress event `app://update-progress` |
+| MCP | `app_update_check` | `app_update_apply { confirm }` (write tool) |
+| Command line | `self-update --check [--json]` | `self-update [--yes]` |
+| Start-up | the app checks once a few seconds after start when `update_check` is on and emits `app://update-available` with `UpdateInfo` when `newer` | never automatic |
+
+`UpdateInfo`: `{ current, latest, newer, notes: string|null, published_at, asset: string|null, asset_url, has_checksums,
+install: { kind: "portable"|"package"|"read_only"|"unsupported_platform", can_update_itself, reason, what_to_do,
+executable }, releases_url }`. `UpdateResult`: `{ updated, from, to, asset, sha256, replaced, previous_kept_as,
+restart_required, verify_hint }`; `updated: false` means the program was already the newest. `confirm` must be the
+`latest` version the person was shown (`confirmation_required` otherwise or when a newer release appeared meanwhile).
+Errors use the usual `{ code, message, hint }`: offline is `io` ("Could not look for a new version ... Nothing was
+changed"), a checksum mismatch or a missing checksum is `refused`, a package-managed install is `refused` with the
+package manager hint.
+
+**The setting.** `update_check` (boolean, default **true**) is the one setting for "check for updates automatically at
+start". It is part of `cmd_get_ui_settings` / `cmd_set_ui_settings` (`UiSettings.update_check`,
+`UiSettingsUpdate.update_check`) in the portable settings file. It only controls the automatic check at start; an
+explicit check or install always works. There is no telemetry: the check is one request for the public release list.
+The game-update screen's old "check for updates automatically" switch (`update.policy.auto`, kept in the browser's
+local storage) is not read by anything: the front end should show `update_check` there and migrate the old value once.
 
 ## Limits
 
@@ -222,10 +347,18 @@ take `items: [{ title_id, cascade }]`. Results are `{ content: [text], structure
 * A move writes the memory card's files directly while building; a delta applies the console side. Run
   `move_finish` after the delta was applied (the queue does it for a queued move). Moving back is the undo.
 * The same holds for removing a game stored on the memory card: its files are deleted by
-  `uninstall_finish`, after the delta was applied. Only changes built by the app (GUI, MCP, queue) are in the
-  finish journal; one made with the command line is not, so its undo file is not recognised as unsafe once
-  finished (the command line refuses to remove an SD game together with `--delta-out` for that reason).
+  `uninstall_finish`, after the delta was applied. Only changes built by the app (GUI, MCP, queue, `games`) are in the
+  finish journal; one made with the older flat `uninstall` command is not, so its undo file is not recognised as unsafe once
+  finished (the flat command refuses to remove an SD game together with `--delta-out` for that reason).
 * Export first needs free space in the export folder (the plan says how much) and refuses to overwrite.
 * Firmware install is not offered for a card.
-* Library scans read headers only; `library_plan` needs a scan first.
+* Library scans read headers only; `library_plan` needs a scan first. Compressed packages (NSZ, XCZ) are planned like
+  plain ones.
 * Cancelling stops at stage boundaries, not in the middle of one file copy.
+* Only on the older flat command line: `repair-content-folders`, the Rust `delta-apply` / `delta-undo` card writer, and all
+  read-only research commands.
+* Status of the claims above: install, move, `move-repair` (proven with the former `forward` / `back` words), export-first
+  removal and the memory-card removal finish were proven on a real console with a test card (2026-11-27); the Windows and macOS
+  card layers are compiled but never run; `apply_delta` / `undo` on a real card have only ever run through the legacy helper.
+  The `games` commands, the work queue tools and the self-update are new and covered by tests, not yet by a hardware lab or a
+  real release.

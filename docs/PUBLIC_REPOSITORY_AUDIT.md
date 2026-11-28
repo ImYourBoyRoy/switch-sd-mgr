@@ -1,5 +1,25 @@
 # Repository completeness review — 2026-11-25
 
+> **Note, 2026-11-27: this is a snapshot.** The findings below describe the repository on 2026-11-25 and are kept unchanged.
+> What changed since, so nobody reads them as current:
+>
+> - Publication: not re-assessed in this note; the section below describes the 2026-11-25 state only.
+> - Dependencies and toolchain: everything was updated on 2026-11-27 and gated on the build server (Rust 1.100.0, Node 26,
+>   the Tauri 2.12 family, zip 9, the RustCrypto trio, zstd 0.14 and more; see `UPDATE_AUDIT.md`). The Cargo audit counts
+>   quoted below (29 vulnerability findings) pre-date that update and have **not** been re-measured here; zip was moved to the 9.x major the note below
+>   called out (whether any advisory remains was not re-checked). The npm and Cargo audits must be re-run before any release claim.
+>   Dependabot now watches cargo and npm as well as GitHub Actions.
+> - Public inputs: the catalog now holds 48 sources (the 44 counted below were the 2026-11-25 numbers).
+> - Validation: the Rust format, clippy (warnings as errors), full Rust test and front end gates now run together as
+>   `make ci` on the build server (`Makefile`, AGENTS.md); the coverage thresholds and the cross-platform and release-binary
+>   checks listed as outstanding were not re-measured in this note.
+> - Policy tests: `src-tauri/tests/repo_policy.rs` forbids Python and unlisted shell scripts and requires every tracked
+>   source file to have a row in `docs/ARCHITECTURE.md`.
+> - Private material: `keys/` is git-ignored; console keys are located by `core/keyfile.rs` and never printed or committed.
+> - Scope: the project has grown a game manager (offline install, move, removal, library, queue, MCP server and desktop
+>   screens); none of that was part of this review.
+
+
 ## Publication status
 
 The user cancelled GitHub publication and requested a private USB development

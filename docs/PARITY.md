@@ -1,10 +1,17 @@
 # Feature parity and gaps: console content management
 
 Scope: installing, listing, moving and removing games, updates and DLC on a modded Switch, compared with Sphaira and the
-other tools people use. "Today" means this repository on 2026-11-27: the CLI and core library are strong, the GUI has no
-game, firmware-install or SD-management screens, and there is no MCP server (README and `docs/TOOLKIT_ROADMAP.md` call
-it "planned, read-only tools only"). Everything about other projects is sourced in section 5; claims I could not confirm
+other tools people use. Everything about other projects is sourced in section 5; claims I could not confirm
 are marked **(unverified)**.
+
+**Update, 2026-11-27 (later the same day).** The table and sections below were written in the morning, when the GUI had no
+game screens and there was no MCP server. Since then: the game manager screens exist and run on the real Tauri commands (My
+Games with names, icons, search, sort and filter; Add games; Update my games; Make room; Card health; Waiting list), the MCP
+server exists (21 read-only and 10 write tools), compressed packages install, there is a persistent queue, move is built and
+proven on the real console, uninstall has export-first and bulk selection, and the install planner has a space check. The "This
+project today" and "Gap" cells below were updated to match; the older wording of a row is kept where it still explains the
+gap. "Hardware-proven" is used only where a console lab confirmed it; everything else is implemented and replay-tested. Open
+items are in `Todos.md`.
 
 Priority: **P0** must have for a premium release, **P1** should have, **P2** nice to have.
 
@@ -12,44 +19,46 @@ Priority: **P0** must have for a premium release, **P1** should have, **P2** nic
 
 | Feature | Sphaira / others | This project today | Gap | Note |
 | --- | --- | --- | --- | --- |
-| Install from local files (SD, PC folder) | Sphaira: SD, gamecard, FTP, USB, MTP, HTTP ([S1][S2][S3]); DBI, Awoo, Tinfoil: SD/USB/network ([S5][S6]) | CLI `install` reads NSP and XCI from any mounted path; proven on a real card (Quest on NAND, Big Pharma on SD) | GUI missing: **P0** | Works from the PC, so no console menus. |
+| Install from local files (SD, PC folder) | Sphaira: SD, gamecard, FTP, USB, MTP, HTTP ([S1][S2][S3]); DBI, Awoo, Tinfoil: SD/USB/network ([S5][S6]) | `install` reads NSP, NSZ, XCI and XCZ from any mounted path; games installed this way start and move on the real console (Quest base + update + DLC, Big Pharma, ASTRONEER base + update); GUI: Add games wizard | none for local files | Works from the PC, so no console menus. |
 | Install from network shares | DBI/Tinfoil/Awoo: HTTP index or shop; Ownfoil serves a library as a shop ([S5][S6][S9]) | Mounted shares (SMB/NFS) work as plain paths; no URL source | HTTP(S) directory index source: **P1** | Shares already covered; direct HTTP is for servers without a mount. |
 | Install over USB / MTP / FTP | Sphaira: Tinfoil USB protocol, FTP, MTP incl. folders ([S1][S2]); DBI: MTP, USB, HTTP ([S5]) | Not applicable (we write the card from the PC) | none | Deliberate: no console in the loop. Do not build. |
 | NSP and XCI | all | NSP and XCI plain install | GUI: **P0** | Meta type comes from the cnmt, never the file name. |
-| NSZ / XCZ (compressed) | Sphaira, DBI, Awoo: install directly ([S1][S5][S6]); nsz is the reference tool ([S8]) | Streaming NCZ reader and `package-verify` proven on a real NSZ and XCZ; the planner refuses compressed packages | Wire `NczReader` into the install copy: **P0** | Needs decoded sizes for space and the content database. |
-| Install to NAND and SD | Sphaira/DBI/Tinfoil: both (a fork note mentions a NAND option) ([S5][S7]) | Both, hardware-proven | GUI: **P0** | SD path writes the SD seed-encrypted files from the PC. |
-| Move between NAND and SD | Console: Data Management > Move ([S10]); DBI/Sphaira: **(unverified)** | Not built | **P0** | Copy content to the other storage, rewrite the record's storage id, delete the source; all steps are existing pieces. |
-| Uninstall a title, update or DLC | Sphaira: per-meta delete then rebuilds the record (source read earlier in this session); DBI: delete, orphan cleanup **(unverified)** | `uninstall`: DLC, update, whole game, cascade; NAND and SD base confirmed on console, replayed against four lab captures | GUI: **P0**; SD add-on/update removal still unconfirmed: **P1** | Tickets are kept by default, like the console. |
+| NSZ / XCZ (compressed) | Sphaira, DBI, Awoo: install directly ([S1][S5][S6]); nsz is the reference tool ([S8]) | Streaming NCZ reader, `package-verify` proven on a real NSZ and XCZ; the installer streams NSZ/XCZ/XCI into NAND and SD (byte-identical content proven on a repacked real NSP) | none | Decoded sizes feed the space check and the content database. |
+| Install to NAND and SD | Sphaira/DBI/Tinfoil: both (a fork note mentions a NAND option) ([S5][S7]) | Both, hardware-proven | none | SD path writes the SD seed-encrypted files from the PC. |
+| Move between NAND and SD | Console: Data Management > Move ([S10]); DBI/Sphaira: **(unverified)** | `move` and `move-plan` (`core/mover.rs`), `move-repair`, GUI "Move to the memory card / console storage" and "Move back"; proven on the real console and card, including a deliberately half-done move repaired | none for the move; `move-repair` has Tauri command, MCP and CLI faces (plain choice names) but no screen yet (**P1**) | Copies content to the other storage, rewrites the record's storage id, deletes the source after a verified copy. |
+| Uninstall a title, update or DLC | Sphaira: per-meta delete then rebuilds the record (source read earlier in this session); DBI: delete, orphan cleanup **(unverified)** | `uninstall`: DLC, update, whole game, cascade; NAND and SD base confirmed on console, replayed against four lab captures; GUI single and bulk removal with an optional verified NSP export first and a confirmation naming each game (no undo, by decision); the memory-card finish step proven on the real card | SD add-on/update removal and ticket removal still unconfirmed: **P1**; the command line `uninstall` is image-only | Tickets are kept by default, like the console. |
 | Orphan and stale content cleanup | DBI: "cleanup orphaned files" **(unverified)**; console: none | `installed-titles` reports records missing from the content database and content meta nobody references; `sd-ls` lists SD NCAs; no cleanup action | Cleanup tool: **P1** | See premium ideas: content without records, records without content, empty hash folders, placeholders. |
 | Ticket management | DBI: browse and delete tickets **(unverified)**; Goldleaf and Tinfoil: ticket tools **(unverified)** ([S7]) | Tickets listed by `installed-titles` (slot, key type); install normalizes and reuses slots; removal only via `uninstall --keep-tickets false` (unverified on console) | List, import, remove UI: **P1** | Keep default "never remove tickets". |
-| Title list with icons, names, publisher, display version, size, storage | Sphaira games menu loads control data in a thread ([S3]); Ryujinx list shows version, id, size ([S11]) | Ids, kind, version, storage, content ids and sizes, ticket slot; no names, icons or publisher | **P0** | Control NCA RomFS holds `control.nacp` and the icon; `extract_romfs` already reads RomFS. |
-| Update and DLC detection against available packages | Sphaira: update and DLC checker in the game content menu ([S3]); Switch-Library-Manager: missing updates and DLC from titledb ([S4]); Ownfoil: sections for new, DLC, updates ([S9]) | `install-plan` compares one package with the card; no library scan, no "what is missing" view | Library index and diff: **P0** | Use cnmt data from the packages, with an optional online version source as a second opinion. |
-| Install many files as a queue | Sphaira/DBI: multi-select, whole folders over MTP ([S2][S5]) | `install --package` repeated, one run; no persistent queue, resume or per-item status | **P0** | One heavy job at a time; resumable after a crash. |
-| Verify / integrity check | Awoo fork: NCA header signature check before install ([S6]); nsz and NSCB verify hashes ([S8]) | Package hash check against content ids; export re-hashes every NCA; `sd-ls --verify`; no "verify all installed" | Verify-installed command and UI: **P1** | Byte-exact is our strength; expose it. |
-| Export to NSP, XCI, NSZ | Sphaira: export from the games menu (source read earlier); NSCB converts ([S8]) | `nsp-export` NAND and SD, byte-identical to originals | XCI and NSZ output: **P2** | NSP export is enough for most. |
+| Title list with icons, names, publisher, display version, size, storage | Sphaira games menu loads control data in a thread ([S3]); Ryujinx list shows version, id, size ([S11]) | Names, publishers, display versions, icons and size breakdown from the Control NCA (`title-info`, My Games grid and list) | none | Languages and region: see the multi-language row. |
+| Update and DLC detection against available packages | Sphaira: update and DLC checker in the game content menu ([S3]); Switch-Library-Manager: missing updates and DLC from titledb ([S4]); Ownfoil: sections for new, DLC, updates ([S9]) | Library index and plan (`library-scan`, `library-plan`, Update my games): updates, missing DLC and installs from several sources by cnmt data, with a space check | Online version source as a second opinion: **P2** | See `docs/LIBRARY.md`. |
+| Install many files as a queue | Sphaira/DBI: multi-select, whole folders over MTP ([S2][S5]) | Persistent resumable queue (`core/queue.rs`, Waiting list screen): one heavy job at a time, crash-tested at every checkpoint; installs, removals and moves | Adding jobs from the GUI: **P1** | The GUI can run and clear the list; jobs are added from the command line. |
+| Verify / integrity check | Awoo fork: NCA header signature check before install ([S6]); nsz and NSCB verify hashes ([S8]) | Package hash check against content ids; export re-hashes every NCA; `sd-ls --verify`; `card-health --verify N`; no "verify all installed" screen | Verify-installed command and UI: **P1** | Byte-exact is our strength; expose it. |
+| Export to NSP, XCI, NSZ | Sphaira: export from the games menu (source read earlier); NSCB converts ([S8]) | `nsp-export` NAND and SD (also used by export-first removal): every NCA byte-identical to the original, ticket/certificate container normalised, so the whole NSP is not byte-identical | XCI and NSZ output: **P2** | NSP export is enough for most. |
 | Game-card dump / install from card | Sphaira: gamecard install menu ([S1]) | none | **P2** | Needs the console; out of scope for a PC tool. |
 | Save data backup and restore | DBI: browse and delete saves ([S5]); Sphaira data management menu 1.0.7 ([S1]) | CLI `backup` covers SD config and save folders; no emuMMC save extract/restore | Separate feature area: **P2** | We can already read and write saves (`save-*`); do not mix with install work. |
-| Firmware management | Not offered by these tools | `firmware list/check/download` and offline `firmware-install` into an emuMMC image, hardware-proven | GUI wiring of the offline update: **P0** | Our unique feature. |
+| Firmware management | Not offered by these tools | `firmware list/check/download` and offline `firmware-install` into an emuMMC image, hardware-proven; the GUI shows the installed version and a read-only plan, writing to a card is not offered | Firmware install through the delta writer and a GUI flow: **P0** | Our unique feature. |
 | Controller-less operation from a computer | Ownfoil/NS-USBloader need the console running a client ([S6][S9]) | Everything runs on the PC against the card | none | Our advantage. |
-| Batch actions, search, sort, filter | Sphaira sort and filter (homebrew tab) ([S1]); Ryujinx/Switch-Library-Manager lists ([S4][S11]) | none for games | **P0** (needed by the title list) | |
-| Multi-language titles, region | Sphaira/Ryujinx show localized names | none (NACP not read) | **P1** | NACP carries all languages. |
-| Favourites, tags | none of the installers; library managers have ignore lists ([S4]) | none | **P2** | Ignore/pin lists matter for auto-update (below). |
-| Duplicate detection | Switch-Library-Manager: duplicates and old updates ([S4]) | Planner reuses already-registered content; no scan | **P1** | Same NCA in NAND and SD, two versions of a patch, duplicate packages in the library. |
-| Free-space management, "what can I delete" | Console shows usage only ([S10]) | SD free-space check in the planner only | **P0** (SD) | See premium ideas. |
+| Batch actions, search, sort, filter | Sphaira sort and filter (homebrew tab) ([S1]); Ryujinx/Switch-Library-Manager lists ([S4][S11]) | My Games search, sort, filter chips, favourites and bulk selection | none | |
+| Multi-language titles, region | Sphaira/Ryujinx show localized names | `title-info` reads the NACP and lists the supported languages; the screens show one name (American English first) | Language choice in the GUI: **P1** | NACP carries all languages. |
+| Favourites, tags | none of the installers; library managers have ignore lists ([S4]) | Favourites (kept on this computer) in My Games; no tags, no ignore list | **P2** | Ignore/pin lists matter for auto-update (below). |
+| Duplicate detection | Switch-Library-Manager: duplicates and old updates ([S4]) | Planner reuses already-registered content; `card-health` reports copies on both storages and files stored twice; no library-wide duplicate scan | **P1** | Same NCA in NAND and SD, two versions of a patch, duplicate packages in the library. |
+| Free-space management, "what can I delete" | Console shows usage only ([S10]) | Make room (space map per game, advisor ranked safe / low / careful, leftovers), install space check with deselect-to-fit | Orphan cleanup actions and "verify all": **P1** | See premium ideas. |
 | Safety: dry runs, undo, deltas, rehearsal images | Not found in any of the tools above | `install-plan`/`uninstall-plan`, refusal rules, copy-on-write delta, undo files, label addressing, rehearsal images, replay tests against console captures | none | Our advantage. |
-| MCP server | none | none | **P1** | Read-only tools first; writes behind explicit plan approval. |
+| MCP server | none | `switch-sd-mgr mcp`: 21 read-only tools and, with `--allow-write`, 10 plan-confirmed write tools (`core/mcp.rs`, docs/API_SURFACE.md) | none; no queue tool | Writes need the plan hash or delta id as `confirm`. |
 
 ## 2. Where this project is already better
 
 - **No console needed.** Install, uninstall, firmware update and inspection all happen on the PC; no menu navigation, no USB host mode.
 - **Byte-exact verification.** Every NCA is checked against its content id on install and export; exports match original NSPs byte for byte; the uninstall replays match four console captures.
 - **Plans first.** `install-plan` and `uninstall-plan` show what will be added, kept, refused (personalized tickets, damaged, compressed, no space, downgrade) before anything is written.
-- **Undo.** Card writes go through a delta with the old bytes saved; `apply-delta` refuses if the card changed.
+- **Safe writes.** Card writes go through a delta with the old bytes saved; the apply step refuses if the card changed. A removal has no user-facing undo by decision (export first, a confirmation naming each game, bulk selection); a move is undone by moving back.
 - **Classification from the package.** Base, update and DLC come from the cnmt meta type and rights ids, not from file names ([S9] shows the file-name-dependent approach Tinfoil shops take).
 - **SD management from the PC.** SD content is decrypted, listed, verified and written with the console's own SD seed; no installer app does this offline.
-- **Multi-source library** (planned, section 3): nobody else combines several shares with cnmt-level matching against what the card actually holds.
+- **Multi-source library** (built, section 3): nobody else combines several shares with cnmt-level matching against what the card actually holds.
 
 ## 3. Premium additions, ranked
+
+Status (2026-11-27): 1 (game manager with metadata), 2 (library index and diff), 5 (queue with resume) and 7 (MCP server, with other tool names than sketched: `library_plan`, no `verify` tool) are built. 3 is partly built: space map, advisor, leftovers, health findings with safe fixes (archive bits, empty folders) and move exist; orphan cleanup actions, duplicate scan across the library and a FAT repair action do not. 4 (automatic runs) has its building blocks (pins, per-title exclusion, dry run, space check) but nothing runs on a schedule. 6 is partly built (NSP copies are made by export-first removal; no stand-alone export screen and no verify-all). 8 (ticket tools, ignore lists) is not started.
 
 1. **Game manager with real metadata (P0).** Read the control NCA for name, publisher, display version, languages and icon (cached); show NAND/SD badge, per-title size including update and DLC, ticket state and warnings. Grid and list, search, sort, filter by storage, kind, missing update, missing DLC.
 2. **Library index plus diff (P0).** Scan one or many sources (local folders, mounted shares), cache cnmt facts (not just names), group base/update/DLC by application id, then answer: what is installable, what is outdated, what DLC is missing, what is duplicated. This is Switch-Library-Manager's idea ([S4]) but matched against the card, not a folder.
@@ -72,7 +81,9 @@ Priority: **P0** must have for a premium release, **P1** should have, **P2** nic
 
 ## 4. Platform issue: writing the card
 
-Today raw writing is Linux only: `tools/card/apply-delta.sh` needs a block device, `sudo` (or the helper installed by `install-sudo-helpers.sh`) and Linux `lsblk`/sysfs. The CI builds Windows and macOS too, so a GUI that wants to apply installs needs an answer there.
+**Status (2026-11-27):** option C below was implemented as the `delta-apply` / `delta-undo` commands (Rust, `core/deltaapply.rs`, `core/cardapply.rs`, `platform/`) with the platform code for Linux, Windows and macOS; the Windows and macOS parts are compiled only. The GUI, MCP server and queue still apply through the Linux sudo helper (`tools/card/apply-delta.sh`), so card writing from the apps is Linux only. The original problem statement follows.
+
+Raw writing began Linux only: `tools/card/apply-delta.sh` needs a block device, `sudo` (or the helper installed by `install-sudo-helpers.sh`) and Linux `lsblk`/sysfs. The CI builds Windows and macOS too, so a GUI that wants to apply installs needs an answer there.
 
 | Option | Pros | Cons |
 | --- | --- | --- |

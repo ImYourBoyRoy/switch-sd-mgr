@@ -42,7 +42,8 @@ deleting the old one.
 new NCAs and loses the replaced ones; the database, BCPKG2 and BOOT0/BOOT1 package1 change; about 35 other
 system saves are rewritten by Horizon at first boot and are not part of the install.
 
-**NSP install** (not yet implemented; semantics read from the open-source installers Awoo and Goldleaf,
+**NSP install** (implemented since: see 'Offline install and uninstall write path' below; this is the original reading of the
+installers, kept as the reference for the call sequence; semantics read from the open-source installers Awoo and Goldleaf,
 both GPL-3.0, so only the call sequence is recorded here and no code is copied). An NSP is a PFS0 holding
 `<rights id>.tik`, `.cert`, the NCAs, a `.cnmt.nca` and a `.cnmt.xml`. An installer makes these calls, and
 each one is a database write that an offline install must reproduce:
@@ -251,7 +252,14 @@ byte, not the ticket field at 0x145 (they disagree in about a third of real tick
 order in a package is not significant; the stored NCA is the package NCA byte for byte (USER partition), so
 installing is a verbatim copy plus the records.
 
-**Limits:** SD-stored titles are refused (their NCAs carry the SD-seed encryption layer and their content
+**Whole-file identity:** the proof above is per file inside the package. An exported NSP has the same verified content (every
+NCA checked against its content id on the way out and again when the export-first removal reads the package back) but is
+**not byte-identical to the library file** in general: the ticket and certificate container is normalised (the ES copy of a
+ticket, the certificate order, absent `.cnmt.xml`), so two NSPs of the same game differ in those parts. Exporting the same
+installed game twice gives byte-identical NSPs (shown in 'Proofs run' below).
+
+**Limits:** SD-stored titles are exported with `--sd ROOT` through the NAX0 reader (see 'Installing to the SD card'); on a card whose
+root is not given they are refused (their NCAs carry the SD-seed encryption layer and their content
 database is encrypted; see `core/sdstorage.rs`); personalized tickets, unknown signature types and
 unknown certificate issuers are refused; a title without an ES ticket is exported without `.tik`/`.cert`.
 
@@ -527,7 +535,7 @@ review), and `ranges` (`offset`, `length`, `data_offset` relative to the data re
 An **undo** file has the same layout: the same ranges, the old bytes as data and old/new hashes swapped, so applying
 it restores the card (apply refuses unless the card holds the delta's new bytes).
 
-Apply rules (`tools/card/apply-delta.py`): block device only; size, disk signature and first sector must match the
+Apply rules (implemented twice, with the same gates: the Rust `core/deltaapply.rs` / `core/cardapply.rs` behind `delta-apply`, and the legacy `tools/card/apply-delta.py` behind the sudo helper that the GUI, MCP and queue call; every real-card apply so far used the legacy one): block device only; size, disk signature and first sector must match the
 target; every range inside both the delta window and the emuMMC partition passed by the wrapper; ALL old hashes
 verified before the first byte is written (a card that changed, or half-applied, is refused untouched); the undo file
 is written and re-read first; only the listed ranges are written; read back and hashed after. Findings from proving it:
@@ -586,7 +594,9 @@ compared with its AFTER state:
 - **Uninstall of SD titles:** the NAND records are removed first (`installer::apply_uninstall`), then the SD
   database entries and the NAX0 folders no other title uses (empty hash folders go too). On a scratch card the SD
   tree returned to its original file list exactly; the database file stays as an empty IMKV (12 bytes) where the
-  card had none. Not confirmed by a console uninstall lab.
+  card had none. A base-only SD game is lab-confirmed on a console (lab 3); the memory-card half now runs as the finish step
+  `uninstall_finish` after the delta is applied (see 'Finish journal'), proven on the real card (Stencil Art: one database
+  entry, four files, safe to run twice, console checked afterwards). Add-ons and updates stored on the SD card are not confirmed.
 - **Export (`nsp-export --sd ROOT`)** streams SD-stored titles through the NAX0 reader and hash-checks each NCA
   against its content id: Big Pharma from the real card and from a scratch install, and an SD-stored DLC from the
   main card (read-only), are byte-identical to the library originals (NCAs, ticket, certificate chain; only
@@ -850,10 +860,19 @@ to the original storage whatever is missing there from the other copy, points th
 complete, deletes the duplicates only after an identical copy is confirmed, and restores the header field and menu flags;
 ROLL FORWARD copies what is missing to the destination, adds the content list entries, flips the records, deletes the
 source and clears the header field / sets the flag word 0xf. A plan exists only when every file exists on at least one
-storage. Plans only: nothing is applied automatically and no step of either direction is lab-verified except the
-roll-forward of a base-only card -> console move.
+storage. These were plans only when written; they are applied by `move-repair` ('Move apply' below), which finished a half-moved
+Big Pharma on the real card (2026-11-27). Names: the lab used `forward` (towards the storage the move was heading for) and `back` (towards where it
+came from); `card-health` cannot tell which way a stopped move was heading, so those words were confusing. The choices are now
+named by the outcome (`keep-on-console`, `finish-move-to-card`, `keep-on-card`, `finish-move-to-console`; the old words are
+still accepted), see 'Move apply' below.
 
-### Move model (`move-plan`) and the open question
+### Move model (`move-plan`) and the open question (resolved: see the subsections after it and 'Move apply')
+
+> **Resolved (2026-11-27).** The open question below was answered by the later labs. H1 was right: the cause
+> was two stored-data differences of OUR installer (missing patch extended data in the content database, and FAT folder
+> entries the console does not write), not the move itself, so H2 (moves of such games fail for any installer) is out. After the two fixes a game installed by this tool (Quest base + update +
+> DLC) moves in both directions like a native install, `move` and `move-repair` are implemented and proven, and `move-plan` no
+> longer refuses other kinds of move (`lab_verified` is true). The text is kept as the record of how the cause was found.
 
 Per record: copy content to the destination; add the destination content list entry; flip the storage id in the ns
 record; delete the source content; remove the source content list entry. Per application: clear the header field at 0x10
@@ -935,8 +954,9 @@ fail anywhere: before a source file is deleted a verified copy exists on the des
 is complete on at least one storage. Tests cut the power at every mutation of a three-record game in both directions
 (including inside a copy, which leaves a half-size file) and check that nothing is lost, that running the move again
 reaches the state of an uninterrupted move, and that running it towards the original storage puts everything back.
-`move-repair --direction forward|back` is that same engine started from a state `card-health` classed as half moved
-(`forward` towards the storage the move was heading for, `back` towards where it came from); the console's own
+`move-repair` (`--choice`, formerly `--direction forward|back`) is that same engine started from a state `card-health` classed as half moved
+(`forward` towards the storage the move was heading for, `back` towards where it came from; the plain names say where the game ends
+up: for a record on the console with copies on the card `forward` is `keep-on-console` and `back` is `finish-move-to-card`); the console's own
 interrupted moves (flag word 0xc, records flipped but the source not deleted, empty `.nca` folders) are finished the
 same way: when only the source cleanup was missing and the menu flag still reads 0xc, finishing marks it `0xf`.
 

@@ -7,25 +7,29 @@
 ## 1. Information architecture
 
 ```
-Left navigation                              What the person wants
+Sidebar (top to bottom)                      What the person wants
+  Card selector (one compact dropdown)       "Which card am I looking at?"  (space left, health in words, Look only)
   My Games              (default)            "What is on my card?"
   Add games                                  "Put games on my card"
-  Update my games                            "Make everything current"
+  Update my games      (count)               "Make everything current"
   Make room                                  "I am running out of space"
   Card health                                "Is my card OK?"
   Backups and undo                           "Put it back" (installs, updates, tidy-ups)
   Waiting list                               "Run the jobs I lined up"
+  ---
   System software       (existing Firmware)  "Update the console's system"
   Homebrew and tools    (collapsible group)  existing Dashboard, Updates, Sources, Config, Apps, App Store,
-                                              SSH, Utilities, Settings, Logs: unchanged, still reachable
-  Help
-Top of every game screen: the card strip (which card am I looking at?)
+                                              SSH, Utilities, Logs: unchanged, still reachable
+  ---  (pinned to the bottom)
+  Settings                                   appearance (light / dark / match my computer), the app's own updates, folders
+  Help                                       how it works, and the support link
 ```
 
-- The card strip shows every connected card as one chip: role (Memory card, Test card, RCM loader), its name,
-  free space, a health dot and, for cards we never change, a "Look only" tag. The main card is always look-only.
+- The card selector shows the chosen card's role and name, a thin space bar, "41.2 GB free of 62.5 GB", its health in words ("Healthy") and,
+  for cards we never change, "Look only". The main card is always look-only. Every connected card is one option in the dropdown.
 - Only one card is selected at a time; the choice is remembered. Screens reload when the card changes.
 - Anything that would change a card is disabled, not hidden, on a look-only card, with a plain reason on hover.
+- On a narrow window (800 px and below) the sidebar becomes a top bar with a **Menu** button; the card selector and the navigation open under it.
 
 ## 2. Principles in practice
 
@@ -50,18 +54,25 @@ Top of every game screen: the card strip (which card am I looking at?)
 4. One primary button: **Look again**. When a card appears the screen becomes My Games by itself.
 
 ### 3.2 My Games
-1. Header "My Games" - "Everything on this card, at a glance." Primary: **Add games** (disabled on a look-only card).
-2. Search box ("Search your games"), sort ("Sort by: Name / Biggest first / Played recently"), view toggle (Pictures / List).
-3. Filter chips with live counts: On the console, On the card, Has an update, Has extra content, Needs attention, Favourites.
-   Chips with zero matches are hidden unless active.
-4. A picture card shows artwork, name, size and version, where it lives and badges (Update ready, Extra content,
-   Needs attention). A star toggles **favourite** (kept on this computer).
-5. Opening a game shows the detail panel: artwork, maker, version, **What is on the card** (the game, update, extra
-   packs with sizes) and **What would you like to do?**: Get the update, Move to the memory card / console storage,
-   Remove extra content, Remove the update, Remove this game. Footer: "Moving keeps your saved progress." / "Nothing is
+1. Header "My Games" - "Everything on this card, at a glance." Right side: **Select games** (secondary) and the one primary **Add games**
+   (both disabled on a look-only card).
+2. One quiet toolbar: search ("Search your games"), **Filter** (a menu of checkboxes with live counts: On the console, On the card, Has an
+   update, Has extra content, Needs attention, Favourites; zero-count options are hidden unless on; the button shows how many are on and the
+   menu has **Clear filters**), sort ("Sort by: Name / Biggest first / Played recently") and the **List / Pictures** toggle (remembered; the
+   list is the default). Under it one caption line: "12 games" or "3 of 12 games" when filtered.
+3. **List** (default): a column heading row, then one row per game: small icon, name with "maker, played 3 months ago" under it, version,
+   where it lives (console / card, icon and words), size (right aligned, tabular digits) and status. Status is a small mark and words, at most
+   two per row, most important first: Needs attention, Update ready, Extra content. A star toggles **favourite** (kept on this computer). The
+   whole row opens the game. On a narrower list the version and then the place move into the name line; nothing is dropped.
+4. **Pictures**: art first, the name under it (two lines at most), "4.52 GB, On the card" under that. At most two small marks sit on the art
+   (the same three statuses; the line above the grid says what each symbol means). The star shows on hover and focus, and always once chosen.
+   A game without a picture gets a neutral tile with one simple glyph, never initials.
+5. Opening a game shows the detail panel: artwork, maker, version, where it lives, the one primary **Get the update** when there is one, **What is
+   on the card** (the game, update, extra packs with sizes) and **What would you like to do?**: Move to the memory card / console storage,
+   Remove extra content, Remove the update, Remove this game (red). Footer: "Moving keeps your saved progress." / "Nothing is
    deleted until you say so. Removing a game can't be undone, so we ask first and can save a copy."
-   **Select games** (header) turns on checkboxes on every card or row, with **Select all**, a live count ("3 selected") and a danger
-   **Remove** button: the bulk path (section 3.7).
+   **Select games** (header) turns on a checkbox on every row or picture and shows a bar with **Select all**, a live count ("3 selected"), a danger
+   **Remove** and **Cancel**; the search and filters stay available: the bulk path (section 3.7).
 6. Empty states: "No games here yet" (button Add games); "Nothing matches" (button Clear filters).
 
 ### 3.3 Add games (wizard)
@@ -91,10 +102,10 @@ Steps: **Where from -> Choose -> Check -> Add -> Done**.
    it fit", **Put them back**) and plans again.
 3. Result: "All updated. Your card is safe and checked." plus Undo. If nothing: "Everything is up to date".
 4. **How should updates work?** switches (remembered on this computer): "Also add missing extra content", "Ask me before anything
-   bigger than 2 GB", "Check for updates automatically" with the note "We still show you what changed afterwards."
+   bigger than 2 GB". ("Check for updates automatically" is about the app itself, not the games: it lives in Settings, **Updates**, section 3.12.)
 
 ### 3.5 Make room
-1. **Where your space goes**: a segmented bar (one colour per game, "Other things", "Free") with a legend; "Colours show each game's share of the card."
+1. **Where your space goes**: a segmented bar (one quiet series colour per game from the tokens, "Other things", "Free") with a legend; "Colours show each game's share of the card."
 2. **Ideas to free up space**: plain sentences ("These big games have not been played in a while. Removing them frees 14.9 GB.") with the games
    listed and a **Remove** button each (opens the remove flow, section 3.7), and "There are leftovers nobody uses. Tidying them frees 900 MB." with **Tidy up**.
 3. **Leftovers**: "Files nothing uses", "Empty folders", "Files stored twice", "Broken entries", each with a count.
@@ -133,21 +144,57 @@ A finding without a fix explains the next step ("Removing the game and adding it
 **Tidy up** for folders) opens the usual review ("This tidies your card. Your games stay as they are."), runs the engine's safe clean-ups
 (folder markers, empty folders) and ends with Undo. Nothing here is hidden or unsupported.
 
+**Half-done move.** A game whose move was left half done is reported as a problem ("A game move was left half done"). The card cannot tell which way
+the move was heading, so nothing is chosen for the person. The finding has a **Choose what to do** button (one per game, named, when there are
+several) that opens the repair screen (`RepairFlow`, a side panel like every flow). The games are the engine's own list (`repairs[]` of the card health report), not parsed from words:
+1. "{Game} is stored in two places because a move was stopped part way. We can't tell which way it was going, so you choose where it should end
+   up. Your saved progress is not touched." Then **Where should it end up?** with two radio choices and nothing pre-selected. Each is named by
+   where the game ends up and says what it does in the engine's own sentence (`summary`, shown as written; the app's sentence below is only the fallback). The engine's `evidence`
+   sits under **What we found** and its `note` above the choices:
+   - the console's records say "console storage": **Keep it on the console** ("{Game} stays on the console. The extra copy is removed, but only after
+     the copy that stays has been checked.") or **Finish moving it to the memory card** ("The missing files are copied to the memory card and the move
+     is finished. The old copy is removed, but only after the new one has been checked.");
+   - the records say "memory card": **Keep it on the card** or **Finish moving it to the console** (same sentences).
+   Footer bar: **Cancel** / the one primary **Continue** (disabled until a choice is made).
+2. The usual review (PlanReview, "Step by step": copy, one-time permission, tidy, check), primary **Do it**, **Back** returns to the choice.
+3. Progress (one sentence per step), then "{Game} is in one place again." and **Done**; the finding disappears when the card is checked again.
+Engine: `cmd_games_move_repair_plan` (read-only; both choices, each with its own `plan_hash`) -> `cmd_games_move_repair_build` (confirm = that choice's
+hash, `choice` = its name) -> `cmd_games_delta_apply` -> `cmd_games_move_finish` (with where the game ends up). The adapter and the screen are covered
+by scripted-engine tests. Status: the engine's move repair was proven on a real console with a test card using the former `forward` / `back` words (see `docs/FORMATS.md`); this screen and the plain choice names have not been run on hardware yet.
+
 ### 3.9 Backups and undo
 The changes that can still be put back (an install, an update, a tidy-up), newest first ("what", "3 days ago", "4.5 GB changed") with **Put it back**.
 A confirm dialog says "This undoes: ... Games added after it stay safe." Finished entries show "Already put back"; one the card has moved on from says so.
 Empty: "Nothing to undo". A finished move or removal is not listed: the engine refuses its raw undo file. If such a file is applied anyway
 the message says **"To go back, move the game back."** with a button **Open My Games**; for a removal: "That removal is final, so it can't be undone."
 
-### 3.11 Waiting list
+### 3.10 Waiting list
 Jobs lined up from other tools (command line, assistant) with a plain state tag: Waiting, Working on it, Ready to write, **Almost done: finishing up
 on the memory card** (a move or a removal whose console side is done; only the memory card's half is left), Done, Needs a look, Stopped. One primary button
 ("Do these now", "Try again" when something stopped) runs the whole list with the person's yes; running again continues where it stopped and
 retries only the memory card's half of a finishing job. **Clear finished** removes done items. The engine's own words sit under Details.
 
-### 3.10 One-time permission (helper)
+### 3.11 One-time permission (helper)
 Shown only when needed, inside the PlanReview: "Your computer will ask for permission once, to write to the card." If the platform cannot
 write cards directly, the error panel (unsupported) offers to prepare the change and finish it on another computer.
+
+### 3.12 Settings
+One narrow column of sections separated by hairlines: **Appearance** (a three-way choice: Match my computer (the default), Light, Dark; the choice is kept on
+this computer, light and dark are also saved with the workspace; "Show the welcome guide again"), **Updates**, **Boot Bin output**, **Safety**, **Folders**,
+**Files to skip** and **Advanced** (the two red buttons ask first: wiping the targets, and resetting the records, which names what it does).
+**Updates** is about the app itself (engine: `docs/API_SURFACE.md`, "Updating the program"): "You have version 7.0.0."; **Check for updates** (the only thing that
+looks: one request for the public release list, nothing downloaded); then "You are up to date." / "Version 7.1.0 is ready." with "What's new" (the release notes) and
+the one primary **Install the update**, which sends the version the person was shown as the confirmation. The result is "Updated from 7.0.0 to 7.1.0. Restart the app
+to use the new version." (`restart_required`), with "How to check it yourself" under Details (`verify_hint`); `updated: false` says "Nothing to update: you already have
+the newest version." Where the app cannot replace itself (`install.kind` is `package`, `read_only` or `unsupported_platform`, or the release has no checksums) there is
+no Install button: the engine's `reason` and `what_to_do` are shown in plain words in a note. Failures use three-part messages: offline ("We could not look for a new
+version."), a checksum mismatch or a package-manager install ("We did not install the update."), a newer release appearing between check and install ("A newer version
+came out while you were looking.").
+The switch **Check for updates automatically** is the engine's one `update_check` setting (`cmd_get_ui_settings` / `cmd_set_ui_settings`, default on; it only controls the
+single check a few seconds after start). The old browser-stored switch (`update.policy.auto`) is migrated into it once and then forgotten; it is gone from the game Update
+screen. When the start-up check finds a newer version (`app://update-available`) the only sign is a quiet "Update available" tag on **Settings** in the sidebar: no popup,
+no interruption, never an install without a click. During an install the `app://update-progress` event drives the status line. The commands are `cmd_app_update_check` and
+`cmd_app_update_apply { confirm }`; a build without them answers "This copy cannot check for updates." Support (the tip link) lives in **Help**, not in the sidebar.
 
 ## 4. Glossary of friendly terms (use these, not the technical ones)
 
@@ -191,6 +238,10 @@ when we can help). The raw error text appears only under **Technical details** a
 | 18 | move_back | That change was finished by moving files on the card. | Nothing was changed. | To go back, move the game back. (**Open My Games**) |
 | 19 | removal_final | That removal is final, so it can't be undone. | Nothing was changed. | Add the game again from your library or from the copy you saved. |
 | 20 | export_failed | We could not save a copy of the games first. | Nothing was removed from the card. | Pick a folder with enough room, then try again. |
+| 21 | update_offline (the app's own update, `io`) | We could not look for a new version. | Nothing was changed. The version you have still works. | Check your internet connection, then try again. |
+| 22 | update_refused (`refused`: checksum mismatch, no checksums, package manager) | We did not install the update. | Nothing was changed. The version you have still works. | Try again later, or download the new version yourself; Details say why. |
+| 23 | update_stale (`confirmation_required`) | A newer version came out while you were looking. | Nothing was changed. | Check again, then install the newest version. |
+| 24 | update_failed (anything else) | We could not update the app. | Nothing was changed. The version you have still works. | Try again. If it keeps happening, open Details and share it. |
 | - | unknown | Something went wrong. | Your games were not changed. | Try again. If it keeps happening, open Details and share it. |
 
 Plan refusals and warnings use the same voice (`plan.refusal.*`, `plan.warning.*`), for example "tied to another console, so it can't be added",
@@ -199,10 +250,10 @@ Plan refusals and warnings use the same voice (`plan.refusal.*`, `plan.warning.*
 ## 6. Accessibility and localization rules
 
 - Every interactive control is a native button/input/select with a visible label or an `aria-label`; no clickable `div`s (eslint `jsx-a11y` is release-blocking).
-- Dialogs and drawers trap focus, close on Escape, restore focus to the opener; the destructive dialog focuses the safe button.
+- Dialogs and drawers trap focus, close on Escape, restore focus to the opener; the destructive dialog focuses the safe button. Every dialog is one of three components (`ConfirmDialog`, `Drawer`, `Modal`), so the rules cannot drift; the older tool screens use `Modal`.
 - Status that changes ("12 games", progress, toasts) is announced with `aria-live`; the progress bar exposes `aria-valuenow`.
 - Colour is never the only signal: state tags, icons and text accompany every colour (health dot has a label, findings have icons).
-- Target size at least 44 px for primary controls; contrast follows the existing tokens in both themes; focus ring is always visible.
+- Target size at least 44 px (2.75 rem) for primary controls and footer bars, 40 px for the rest; sizes are in `rem`, so the text size setting scales them. Contrast: section 8.2. The focus ring is always visible (two rings, so it shows on every surface).
 - `prefers-reduced-motion` turns animations and transitions off (tokens set durations to 0).
 - All user-facing text comes from `src/locales/<lang>.json` through `t()`; plurals use `_one` keys; no string concatenation of translated
   fragments (use placeholders). A test asserts every error kind has all three parts. New languages are added by adding a catalog; layout never assumes English length.
@@ -235,11 +286,99 @@ reference: `docs/API_SURFACE.md`.
 | waiting list | `cmd_queue_list`, `cmd_queue_run { apply: true, confirmed: true }`, `cmd_queue_clear` | `finishing` items (moves and removals) are shown as "finishing up on the memory card"; running again retries only that step |
 | card health / make room | `cmd_games_card_health { target }` | one cached report (30 s) serves both screens; the three sentences of a finding are shown as written |
 | system software | `cmd_games_firmware_status`, `cmd_games_firmware_plan` | read-only; writing firmware to a card is not offered |
+| plan move repair | `cmd_games_move_repair_plan { target, titleId }` | read-only; the two choices of a half-done move, each its own review (see 3.8) |
+| run move repair | `cmd_games_move_repair_build { target, titleId, choice, options, output, confirm }`, `cmd_games_delta_apply`, `cmd_games_move_finish` (with where the game ends up) | same four steps as a move |
+| the app's own update | `cmd_app_update_check()` -> `UpdateInfo`, `cmd_app_update_apply({ confirm: <latest> })` -> `UpdateResult`; events `app://update-available`, `app://update-progress` | Settings, Updates (3.12); `unavailable` when a build lacks the commands; `update_check` in the UI settings says whether to check at start |
 | permission status | `cmd_games_helper_status` | |
 | stop | `cmd_games_cancel` | |
 
-**Not provided by Rust:** play statistics other than the health space map, and adding jobs to the waiting list from this app (it is filled by other tools).
+**Not provided to the screens:** play statistics other than the health space map; adding jobs to the waiting list from this app (`cmd_queue_add_install`, `cmd_queue_add_uninstall` and `cmd_queue_add_move` exist but no screen calls them: the list is filled from the command line); a repair for a game whose move was left half done (the engine offers it, no screen calls it: see 3.8); writing system software to a card. The single-title commands (`cmd_games_uninstall_plan` / `_build`, `cmd_games_export_nsp`, `cmd_games_package_inspect`, `cmd_games_sd_ls`, `cmd_games_delta_info`) are part of the API for agents and are not called by the screens (a single removal is a bulk removal of one).
 
 Progress event: `games://progress` with `{ operation, stage, message, done, total }`. Messages must be plain sentences, not log lines.
 Errors: `{ code, message, hint }` with `code` in `invalid_argument, not_found, refused, busy, cancelled, io, unsupported, helper_missing,
 confirmation_required, path_not_allowed, internal`; `mapRustError` turns them into the friendly kinds in section 5.
+
+## 8. Visual design system (the rules the CSS follows)
+
+The app should look designed by a person for one job: looking after a game library. Calm, content first, closer to a good file manager or media
+library than to a dashboard template. Everything below is enforced where it can be: `npm run styles:check` fails on a colour written anywhere but
+`src/styles/tokens.css`, on a `var(--x)` that is not defined, and on a stylesheet over 500 lines.
+
+### 8.1 What changed and why (the review that started this)
+The first version looked "AI built": nested rounded cards inside rounded cards (even the page title sat in a boxed panel), a navy gradient with a blue
+glow, glassy see-through surfaces, pill-shaped chips, a boxed logo and theme toggle, an icon on every nav item, one size and weight for everything,
+gradient tiles with big initials and a "buy me a cocoa" card in the sidebar. Rule of thumb now: if removing a border, a fill or an icon loses no
+information, it was decoration, and it goes.
+
+### 8.2 Tokens (`src/styles/tokens.css`)
+- **Two designed palettes**, light and dark, not inversions. Warm grey surfaces (`--bg`, `--sidebar`, `--surface`, `--sunken`, `--tint`), hairline
+  `--border`, a stronger `--control-border` for the edge of a control, `--text`, `--muted`. One accent (`--accent`, a blue) for the primary action, the
+  selected row and focus; nothing else is blue. Status colours only for real status: `--good`, `--warn`, `--danger` (each with a `-tint`).
+  The theme is always one of the two (`data-theme` on `<html>`), chosen by the person or by the operating system (`src/theme.ts`, applied before the first paint).
+- **Contrast (WCAG AA, checked for both themes with a script when the values were chosen):** text on every surface at least 6.2:1 in light and 5.7:1 in dark
+  (muted text: 6.2 / 5.7); accent on every surface at least 5.6:1; text on the filled accent 6.8 / 7.7; good, warn and danger text on their tints at least 5.4:1;
+  control borders (`--control-border`) 4.0:1 or more against both the page and a raised surface (the rule is 3:1 for non-text UI); the focus ring (`--accent`
+  over a 2 px gap) at least 6.3:1. Hairlines (`--border`) are decoration only; nothing relies on them to be found.
+- **Type scale** (system UI font stack, `rem` only): caption 0.8125 (13 px: metadata, column labels, hints), body 0.9375 (15 px), lead 1.0625 (dialog titles,
+  the plan sentence), section 1.125 (18 px, weight 600), page title 1.5 (24 px, weight 600). Weights 400 / 500 / 600 with intent: 600 only for headings and the current
+  item, 500 for labels and names. Sizes, versions and counts use tabular digits and are right aligned in columns.
+- **Space scale** (4 px base): 4, 8, 12, 16, 24, 32, 48 (`--space-1` to `--space-7`). Page padding 24 / 32; a section gap 24; a list row 12 vertical.
+- **Shape:** radius 4 (tags), 6 (controls, art), 8 (dialogs, panels). No pills except a counter or a true toggle. No gradients, no glow, no blur, no
+  see-through surfaces. One shadow (`--elev`) for things that float (dialogs, the side panel, menus, toasts) and for nothing else.
+- **Size:** control height 2.5 rem, footer and header buttons 2.75 rem, list row 3.5 rem, sidebar 15.5 rem, reading width 46 rem for single-column flows.
+- **Motion:** 120 to 200 ms, opacity and position only (fade in, the side panel sliding 16 px); all of it is zero when the person asks for reduced motion.
+
+### 8.3 Component rules
+- **Page:** a title (24 px text, not a panel), one muted line, the primary action on the right. Filters are one quiet toolbar. Sections are a heading, whitespace and a
+  hairline above; a card exists only where the content is a card (a picture tile, a dialog).
+- **Buttons:** rectangles. Exactly one filled primary per screen section (the next step); secondary is outlined; ghost is text; danger is red and only for removing, and is never
+  the default focus (the confirmation focuses "Keep it"). A danger button is solid only in a footer bar or dialog where removing is the one thing the bar is for.
+  A button in a row of results is secondary. Disabled buttons are grey with muted text and say why on hover where it matters.
+- **Lists over cards:** repeated things (games, sources, updates, findings, undo entries) are rows with a hairline between them. Columns: name first, numbers right aligned.
+- **Status:** a small mark and words (never colour alone), at most two per row or tile, with a legend where the words are not written (the picture grid).
+- **Sidebar:** text rows, a rule on the left and a tint for the current one, a count where a number helps (waiting updates), no icons on rows, the card selector on top,
+  Settings and Help pinned to the bottom, the logo small.
+- **Flows:** a stepper (numbered, the current step underlined), one column, a footer bar that stays at the bottom of the window or panel with Back on the left and the one
+  primary on the right. The space bar, the plan review and the confirmations carry safety, so they stay and are styled quietly.
+- **Feedback:** errors are a three-part block with a left rule (what happened, what is still safe, what to do), calm kinds (cancelled, busy, protected) in grey; the undo bar is a
+  green left rule; toasts float bottom right and never hold the only copy of an important message.
+- **Space map:** eight quiet series colours (`--series-1..8`), 2 px gaps between segments, the legend carries names and sizes; "other" is grey and free space is empty.
+- **Art:** the game's own icon on a neutral tile; with no icon, a neutral tile with one simple glyph. The name is always written next to the art, so art is decorative to a screen reader.
+
+### 8.4 Layout and long lists
+- My Games fills the window and scrolls only its list; the header and toolbar stay put. The list and the grid are hand-windowed (only what is on screen is drawn: a test
+  keeps 1500 games under 60 nodes); every height is measured in `rem` so the windowing still fits when the text is larger.
+- List columns collapse by the list's own width (container query), not the window's: version moves into the name line first, then the place; nothing is dropped.
+- Narrow windows (800 px and below): the sidebar becomes a top bar with a **Menu** button; wizard steps show the current step only; findings stack.
+- Text scaled to 200% (the root font size) keeps every row and button readable: sizes are `rem`, the sidebar grows with the text.
+
+### 8.5 What not to do
+- No new colour, radius, shadow or duration outside `tokens.css`; no `style={{ ... }}` for decoration (layout helpers only).
+- No card inside a card, no panel around a heading, no gradient or glow, no frosted glass, no big initials as art, no badge soup (a row shows its two most important marks).
+- No icon on every row, no filter chip rows, no `role="button"` on a `div`, no clickable `article`: native controls only.
+- No second primary on a screen; no red button that is not about removing; no danger button as the default focus.
+- No hard-coded user-facing text in a screen (every string is in `src/locales/en.json`); no layout that assumes English length.
+- No change of behaviour for the sake of looks: plans, confirmations, the space check and the undo bar stay exactly where the contract puts them.
+
+### 8.6 Quality pass: what was found and fixed
+Checked on the screens in mock mode (`npm run dev`, `?mock=1`; the older tool screens get demo data from `src/api/devTauriShim.ts`) in light and dark, at 1280x800, 900x600 and 600 wide, with the root text size at 200%, and with the keyboard (tab order, focus ring, Escape, Enter). The reduced-motion rule (`tokens.css`) was reviewed in the code and not toggled in the preview; screen-reader output was checked through the accessibility tree and the tests (names, roles, live regions), not with a real screen reader.
+- The six older tool dialogs and two confirmations in Apps were plain `div`s: no dialog role, no focus trap, no Escape, focus not returned. They now use `Modal`.
+- Apps: each card was a `role="checkbox"` article containing a button (nested interactive, unusable with a screen reader); now a real checkbox with a name.
+- Sources: a `label` wrapping a `role="button"` div and four buttons; delete and bulk delete acted at once with no question. Now a proper list row, a named checkbox,
+  named icon buttons, and a confirmation that names what goes.
+- Settings: "Reset manifest" acted at once; it now asks first and says what it does and does not touch.
+- Hard-coded hex and `rgba()` colours in six tool screens (white text on a light theme, a black canvas, green and red status backgrounds) became tokens; inline radii of 12 to 28 px became 6.
+- Several rows with a primary button each (Updates, App Store, utilities, Dashboard card selection) now have one primary per screen; the active card choice is `aria-pressed`.
+- The list never fit at 900 px (a horizontal scrollbar hid the status column); columns now collapse by container width.
+- A sticky footer bar stopped short of the window edge because the page padding was in the way; it now reaches the edge.
+- Row and tile heights were fixed in px, so large text overlapped rows; they are `rem` now and the windowing reads the real root size.
+- The "Skip to the main content" link came after the whole sidebar in the tab order; it is now the first stop.
+- The theme was dark only and saved to the workspace; it now follows the computer unless the person chooses.
+- A native `<select>` replaced the three big card chips; it is one tab stop with a label, and says "Look only" in words.
+
+### 8.7 What remains
+- The older tool screens (Dashboard, Updates, Sources, Config, Apps, App Store, SSH, Utilities, Firmware, Logs) share the visual language but still carry hard-coded English text and
+  some inline layout styles (`display:flex` and spacing, no colours); moving them to `t()` and to classes is the next clean-up.
+- Right-to-left layouts are not designed yet.
+- The dark and light palettes were judged in the browser preview and by contrast numbers, not on every real display; check them on the console-side screens (gloss, low brightness).
+- The picture grid has not been scrolled with a real 1000-game library on a slow machine; the windowing is unit tested and uses the same code as the list.

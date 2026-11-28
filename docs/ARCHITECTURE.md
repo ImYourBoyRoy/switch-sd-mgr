@@ -1,0 +1,450 @@
+# Architecture and file map
+
+> Kid friendly, mother approved. Rust only. Safe by default. See [PRODUCT_DESIGN.md](PRODUCT_DESIGN.md) for the contract
+> and [API_SURFACE.md](API_SURFACE.md) for the exact commands. This file says where everything lives.
+> **Every tracked source file must appear in the index below** (the repository policy test enforces it): add a row when
+> you add a file, remove it when you delete one.
+
+## Shape of the program
+
+```
+React/Tauri GUI (src/) ─┐
+CLI (src-tauri/src/main.rs) ─┼─> core::api (typed requests/results, progress, cancellation, one operation lock)
+MCP server (core/mcp.rs) ─┘        │
+                                   ├─ planners: installplan, uninstallplan, moveplan, library, queue, cardhealth
+                                   ├─ engines: installer, titleops, mover, savefs, nand, ncmdb, sdstorage, ncz, nspfile, nspwrite
+                                   ├─ card writer: overlay (copy-on-write), deltaapply, cardapply, platform::{devices, rawio, elevate}
+                                   └─ journals: finishjournal (SD cleanup after the delta), queue
+```
+
+One engine, three faces: the GUI (Tauri commands in `commands/`), the CLI (`main.rs`) and the MCP server are thin adapters
+over `core::api`. A write is always plan, build, apply, finish, verify: the plan is read-only, the build produces a delta or
+staged files, the apply is the only step that writes a card's console-side data, the finish step does the
+memory-card-side work after the console-side delta is in place, and verify reads back. Two card writers exist today: the Rust
+`delta-apply` / `delta-undo` commands (`core/deltaapply.rs`, `core/cardapply.rs`, `platform/`, which ask the operating system
+for permission) and, on Linux, the legacy `tools/card/apply-delta.sh` behind a passwordless sudo helper, which is what the GUI,
+the MCP server and the queue call (`core/api.rs`, `apply_delta`) and what every real-card lab so far used. No Python and no
+shell tools are required to use any feature once the legacy helper is retired; the remaining shell tools in `tools/card/` are
+scheduled for removal (`tests/repo_policy.rs`).
+
+## Where state lives
+
+- Console keys: `keys/prod.keys` (git-ignored), located by `core/keyfile.rs`; values are never returned or logged.
+- Library sources and index: the command line uses `<workspace>/configs/library.json` and `library-index.json`; the GUI and the MCP
+  server (`core/api.rs`) use `library.json` in the user config folder and `library-index.json` in the user cache folder under
+  `switch-sd-mgr/` (`XDG_CONFIG_HOME` / `XDG_CACHE_HOME`, else `~/.config` / `~/.cache`; `APPDATA` / `LOCALAPPDATA` on Windows); the work queue: `~/.switch-sd-mgr/queue.json`;
+  delta files, undo files and the finish journal (`finish-journal.json`): `~/switch-sd-backups/`.
+- Lab captures and scratch: `scratch/` (git-ignored).
+
+## File index
+
+### `(root)`
+
+| File | What it does |
+| --- | --- |
+| `AGENTS.md` | Agent guide: the contract, hard rules, safety, how to build and test. |
+| `Build.bat` | Windows double-click build script that runs the full build. |
+| `CLAUDE.md` | Claude Code notes; imports AGENTS.md. |
+| `eslint.config.js` | ESLint flat configuration for the front end and scripts. |
+| `Makefile` | Developer checks (fmt, clippy, tests, front end, CLI build), run locally or on the build server. |
+| `package.json` | Front-end package manifest and npm scripts. |
+| `rust-toolchain.toml` | Pins the Rust toolchain used locally, in CI and on the build server. |
+| `vite.config.ts` | Vite build configuration. |
+| `vitest.config.ts` | Vitest configuration. |
+
+### `.claude`
+
+| File | What it does |
+| --- | --- |
+| `.claude/launch.json` | Preview launch configuration for the GUI (gui-dev). |
+
+### `.claude/skills/card-lab`
+
+| File | What it does |
+| --- | --- |
+| `.claude/skills/card-lab/SKILL.md` | Project skill: how to run a hardware lab on the SWITCHTEST card safely. |
+
+### `.github`
+
+| File | What it does |
+| --- | --- |
+| `.github/dependabot.yml` | Dependabot rules for GitHub Actions, cargo and npm. |
+
+### `.github/workflows`
+
+| File | What it does |
+| --- | --- |
+| `.github/workflows/ci.yml` | Opt into Node.js 24 for all actions before the forced June 16 2026 deadline |
+| `.github/workflows/README.md` | Notes on the CI and release workflows. |
+| `.github/workflows/release.yml` | Build all platform artifacts through the same portable workspace assembler used locally. |
+
+### `docs`
+
+| File | What it does |
+| --- | --- |
+| `docs/API_SURFACE.md` | API surface for the GUI (and agents) |
+| `docs/ARCHITECTURE.md` | This file: the shape of the program and an index of every tracked source file. |
+| `docs/FORMATS.md` | Formats learned from real hardware |
+| `docs/LIBRARY.md` | Package library and update planner |
+| `docs/PARITY.md` | Feature parity and gaps: console content management |
+| `docs/PRODUCT_DESIGN.md` | Product design: the Switch SD Manager |
+| `docs/PUBLIC_REPOSITORY_AUDIT.md` | Repository completeness review — 2026-11-25 |
+| `docs/TOOLKIT_ROADMAP.md` | Toolkit roadmap: maintaining a modded Switch end to end |
+| `docs/UPDATE_AUDIT.md` | Update audit, 2026-11-27 (standard tier) |
+| `docs/UX.md` | UX: how the app talks and behaves |
+
+### `scripts`
+
+| File | What it does |
+| --- | --- |
+| `scripts/build.ps1` | PowerShell helper: build. |
+| `scripts/build.sh` | Shell build helper. |
+| `scripts/Check-Env.ps1` | PowerShell helper: Check-Env. |
+| `scripts/check-release-metadata.mjs` | Checks that versions agree across package, Cargo and Tauri config before a release. |
+| `scripts/check-styles.mjs` | Style check: design tokens only, no stray colours (npm run styles:check). |
+| `scripts/Clear-Cache.ps1` | PowerShell helper: Clear-Cache. |
+| `scripts/make-fake-sd.mjs` | Builds a fake SD card folder for tests. |
+| `scripts/package-portable.mjs` | Assembles the portable workspace bundle for each platform. |
+| `scripts/public-configs.mjs` | Copies only the reviewed public JSON configs into release packages. |
+| `scripts/publish.ps1` | PowerShell helper: publish. |
+| `scripts/Run-Tests.ps1` | PowerShell helper: Run-Tests. |
+| `scripts/set-version.ps1` | PowerShell helper: set-version. |
+| `scripts/Sync-Dependencies.ps1` | PowerShell helper: Sync-Dependencies. |
+| `scripts/verify-portable.mjs` | Verifies an assembled portable bundle. |
+
+### `scripts/tests`
+
+| File | What it does |
+| --- | --- |
+| `scripts/tests/card-tools.test.mjs` | Tests for the legacy shell card tools (removed together with them). |
+| `scripts/tests/portable.test.mjs` | Tests for portable packaging. |
+
+### `src`
+
+| File | What it does |
+| --- | --- |
+| `src/app-types.ts` | Shared React view contracts and portable workspace data shapes. |
+| `src/App.css` | Style entry point: imports the stylesheets in order. |
+| `src/App.tsx` | Application shell: navigation, theme and the routes of every view. |
+| `src/main.tsx` | Front-end entry point. |
+| `src/theme.test.ts` | Tests for the theme choice (system by default). |
+| `src/theme.ts` | The colour theme: system, light or dark, resolved onto `data-theme` before the first paint. |
+| `src/source-utils.ts` | Helpers for source definitions. |
+| `src/vite-env.d.ts` | Vite type declarations. |
+
+### `src-tauri`
+
+| File | What it does |
+| --- | --- |
+| `src-tauri/build.rs` | Tauri build script. |
+| `src-tauri/Cargo.toml` | Rust crate manifest and dependencies. |
+| `src-tauri/tauri.conf.json` | Tauri application and bundle configuration. |
+
+### `src-tauri/src`
+
+| File | What it does |
+| --- | --- |
+| `src-tauri/src/gamescli.rs` | The command line face of the game manager: `games <tool>` generated from the MCP tool list (same names, arguments and JSON), exit codes, the three-part error, and `self-update`. |
+| `src-tauri/src/lib.rs` | Tauri application state, update orchestration, and shared command services. |
+| `src-tauri/src/main.rs` | Command-line and desktop entry point for Switch SD Manager. |
+
+### `src-tauri/src/commands`
+
+| File | What it does |
+| --- | --- |
+| `src-tauri/src/commands/app_update.rs` | Tauri commands `cmd_app_update_check` and `cmd_app_update_apply`: update this program from its GitHub releases (thin wrappers over `core/selfupdate.rs`). |
+| `src-tauri/src/commands/blacklist.rs` | Tauri commands for blacklist. |
+| `src-tauri/src/commands/configs.rs` | Tauri commands for configs. |
+| `src-tauri/src/commands/firmware.rs` | Tauri commands for firmware. |
+| `src-tauri/src/commands/games.rs` | Tauri commands of the game manager: installed titles, install, uninstall, move and card health |
+| `src-tauri/src/commands/homebrew.rs` | Tauri commands for homebrew. |
+| `src-tauri/src/commands/keys.rs` | Reports whether the console keys file is set up, without ever returning a key. |
+| `src-tauri/src/commands/mod.rs` | Domain-specific command aggregators for Switch SD environment manager. |
+| `src-tauri/src/commands/paths.rs` | Tauri commands for paths. |
+| `src-tauri/src/commands/sources.rs` | Tauri commands for sources. |
+| `src-tauri/src/commands/ssh.rs` | Tauri commands for ssh. |
+| `src-tauri/src/commands/sysmodules.rs` | Tauri command boundary for sysmodule operations. |
+| `src-tauri/src/commands/ui.rs` | Tauri commands for ui. |
+| `src-tauri/src/commands/updates.rs` | Tauri commands for updates. |
+| `src-tauri/src/commands/utilities.rs` | Tauri commands for utilities. |
+| `src-tauri/src/commands/workspace.rs` | Tauri commands for workspace. |
+
+### `src-tauri/src/core`
+
+| File | What it does |
+| --- | --- |
+| `src-tauri/src/core/api.rs` | One service layer over the console-content features: cards, installed titles, install and |
+| `src-tauri/src/core/archive.rs` | Safe archive extraction, single-file installation, and surgical wipe helpers. |
+| `src-tauri/src/core/backup.rs` | Transactional core SD backup/restore with bounded, traversal-safe ZIP handling. |
+| `src-tauri/src/core/bootimages.rs` | Boot image packages (BCPKG2 partitions) implied by a firmware package. |
+| `src-tauri/src/core/cardapply.rs` | Applying a delta to a real card: the high-level flow behind `delta-apply`, `delta-undo` and the |
+| `src-tauri/src/core/cardcompare.rs` | Read-only comparison of a release archive (or single file) against what is already on a card. |
+| `src-tauri/src/core/cardhealth.rs` | Read-only card health check, space map and "what can I free" advisor. |
+| `src-tauri/src/core/cards.rs` | Read-only listing of the USB cards attached to the computer, by label and role. |
+| `src-tauri/src/core/catalogaudit.rs` | Read-only health audit of the update catalog. |
+| `src-tauri/src/core/cleaninstall.rs` | Clean-install helpers: purge exactly the files a package owns before its new version lands, |
+| `src-tauri/src/core/config.rs` | Workspace configuration, path resolution, and managed configuration-file helpers. |
+| `src-tauri/src/core/contents.rs` | Inventory, compatibility audit and reversible quarantine of `atmosphere/contents`. |
+| `src-tauri/src/core/deltaapply.rs` | Applies a delta file (built by `install --delta-out`) to a card, or undoes it. Rust port of |
+| `src-tauri/src/core/fatraw.rs` | Raw FAT32 directory access for the one thing the FAT library cannot do: set the archive bit. |
+| `src-tauri/src/core/finishjournal.rs` | The finish journal: remembers the changes whose second half runs AFTER the delta was applied. |
+| `src-tauri/src/core/firmware.rs` | Firmware catalog and comparison helpers shared by the CLI and GUI backends. |
+| `src-tauri/src/core/fwinstall.rs` | Offline firmware install into an emuMMC image: planning and application. |
+| `src-tauri/src/core/hosts.rs` | Atmosphere hosts-file coverage check shared by the Security Shield and SD preflight. |
+| `src-tauri/src/core/ini_parser.rs` | Minimal Switch INI parser and writer used by managed CFW configuration files. |
+| `src-tauri/src/core/inimerge.rs` | Merges a user's settings into the INI a new release ships. Operational Notes: the new file is |
+| `src-tauri/src/core/install.rs` | Shared commit boundary for staged installs, config defaults, and manifests. |
+| `src-tauri/src/core/installer.rs` | Offline install and uninstall of games in the NAND USER partition of an emuMMC image file. |
+| `src-tauri/src/core/installplan.rs` | Read-only install planning: what an offline install of a package into an emuMMC would write, |
+| `src-tauri/src/core/keyfile.rs` | Finds the console keys file (`prod.keys`) and reports what it holds, without ever exposing a key. |
+| `src-tauri/src/core/lab.rs` | Hardware-lab tooling in Rust: a read-only "light snapshot" of a test card (`lab-capture`) and a |
+| `src-tauri/src/core/library.rs` | Multi-source package library: an on-disk index of every game package below one or more folders |
+| `src-tauri/src/core/manifest.rs` | Persistent package manifest with durable writes and rollback-friendly updates. |
+| `src-tauri/src/core/mcp.rs` | A Model Context Protocol server (stdio transport) over the console-content API. |
+| `src-tauri/src/core/mod.rs` | Core services for safe workspace management, downloads, transport, and diagnostics. |
+| `src-tauri/src/core/moveplan.rs` | Read-only plan of a move between console storage and the memory card. |
+| `src-tauri/src/core/mover.rs` | Moves an installed application between the console storage (NAND USER) and the memory card, the |
+| `src-tauri/src/core/nand.rs` | Read-only Horizon NAND reader that reports the installed system firmware version. |
+| `src-tauri/src/core/ncmdb.rs` | Content meta database (`/save/8000000000000120`) records, generated from a firmware package. |
+| `src-tauri/src/core/ncz.rs` | Streaming reader for NCZ files (the compressed NCAs inside NSZ and XCZ packages) and content-id |
+| `src-tauri/src/core/nro_scanner.rs` | Nintendo Switch NRO metadata and icon scanner for local homebrew discovery. |
+| `src-tauri/src/core/nspfile.rs` | Read-only inspector for Switch packages: NSP (PFS0), XCI (HFS0 partitions) and their |
+| `src-tauri/src/core/nspwrite.rs` | Creates NSP packages from the titles installed in an emuMMC (read-only on the card). |
+| `src-tauri/src/core/overlay.rs` | Copy-on-write overlay over a device or image, and the DELTA file it exports. |
+| `src-tauri/src/core/ovlcheck.rs` | Read-only check of Switch overlays (`.ovl`) and homebrew (`.nro`) for Atmosphere 1.10+ support. |
+| `src-tauri/src/core/payload.rs` | Payload output and mirror-path handling for SD and Boot Bin destinations. |
+| `src-tauri/src/core/preflight.rs` | Read-only Switch SD card preflight: tells a blank card from a working CFW card and reports |
+| `src-tauri/src/core/queue.rs` | A persistent, resumable work queue for installing, updating and removing games. |
+| `src-tauri/src/core/savefs.rs` | Switch save container (`DISF`) reader and committer, for system saves such as the content |
+| `src-tauri/src/core/sdbackup.rs` | Verified folder backup of a Switch SD card. Operational Notes: the card is only read. The |
+| `src-tauri/src/core/sdinstall.rs` | Install to and uninstall from the SD card side of an emuMMC (storage id 5). |
+| `src-tauri/src/core/selfupdate.rs` | Self-update from GitHub releases for all three faces: latest-release check (injected source), version compare, platform asset choice (`assets`, the one place the names live), SHA-256 checks against `SHA256SUMS` and the asset's `.sha256`, staged replacement with the old program parked for rollback, package-managed and read-only installs refused. |
+| `src-tauri/src/core/sdstorage.rs` | The SD-card side of an installed title: the console-specific NAX0 encryption of the files under |
+| `src-tauri/src/core/ssh_tests.rs` | Offline SSH boundary tests; run `cargo test --lib core::ssh`. |
+| `src-tauri/src/core/ssh.rs` | SSH/SFTP transport used by controllers and update orchestration. |
+| `src-tauri/src/core/storage.rs` | Cross-platform removable-storage discovery and safe OS integration helpers. |
+| `src-tauri/src/core/sysmodules.rs` | Sysmodule installation and toggle helpers. |
+| `src-tauri/src/core/titleinfo.rs` | Names, publishers, display versions and icons of installed titles and packages (read-only). |
+| `src-tauri/src/core/titleops.rs` | Record-level edits for installing and removing games, as pure functions over file contents. |
+| `src-tauri/src/core/titles.rs` | Read-only inventory of the games installed in an emuMMC (or any NAND image). |
+| `src-tauri/src/core/transaction.rs` | Durable, reversible file replacement for CFW installs and custom overrides. |
+| `src-tauri/src/core/uninstallplan.rs` | Read-only uninstall planning: what removing a game, an update or DLC from an emuMMC touches. |
+| `src-tauri/src/core/utils.rs` | Shared retry, atomic-write, path-containment, and safe-delete primitives. |
+
+### `src-tauri/src/core/downloader`
+
+| File | What it does |
+| --- | --- |
+| `src-tauri/src/core/downloader/mod.rs` | Core downloading, github scraping, and local file stream extract mechanisms. |
+| `src-tauri/src/core/downloader/models.rs` | Data models representing Switch SD packages, update sources, release assets, and metadata. |
+
+### `src-tauri/src/core/mover`
+
+| File | What it does |
+| --- | --- |
+| `src-tauri/src/core/mover/tests.rs` | Tests of the move engine against an in-memory world: every step is cut at every possible |
+
+### `src-tauri/src/core/savefs`
+
+| File | What it does |
+| --- | --- |
+| `src-tauri/src/core/savefs/edit.rs` | Save container editor: in-place writes, any-length replacement, file and directory creation and |
+
+### `src-tauri/src/core/transaction`
+
+| File | What it does |
+| --- | --- |
+| `src-tauri/src/core/transaction/journal.rs` | Durable install recovery metadata. Used internally by FileTransaction. |
+
+### `src-tauri/src/platform`
+
+| File | What it does |
+| --- | --- |
+| `src-tauri/src/platform/elevate.rs` | Asking the operating system for administrator rights for the one card-write step. |
+| `src-tauri/src/platform/linux.rs` | Linux disk enumeration without `lsblk`: topology from sysfs, labels / filesystem / partition type |
+| `src-tauri/src/platform/macos.rs` | macOS disk enumeration through `diskutil ... -plist` (a system tool, always present), with a small |
+| `src-tauri/src/platform/mod.rs` | The one platform boundary of the project: finding cards and writing to them, on Linux, Windows and |
+| `src-tauri/src/platform/rawio.rs` | Opening devices: read-only access for hashing and identity checks, and the single guarded write. |
+| `src-tauri/src/platform/windows.rs` | Windows disk enumeration, raw access and elevation through the Win32 APIs. |
+
+### `src-tauri/tests`
+
+| File | What it does |
+| --- | --- |
+| `src-tauri/tests/repo_policy.rs` | Repository policy guard (runs in `cargo test --all-targets`, so in CI and in scripts/Run-Tests.ps1). |
+
+### `src/api`
+
+| File | What it does |
+| --- | --- |
+| `src/api/api.test.ts` | Tests for the front-end API layer and adapter selection. |
+| `src/api/errors.ts` | The error codes of docs/API_SURFACE.md, in one list so a test can prove every one is mapped. |
+| `src/api/folderPicker.ts` | Asks the user for a folder: the native dialog inside the app, a fixed demo folder in the browser/mock. |
+| `src/api/devTauriShim.ts` | Development only (`?mock=1` on the dev server): demo answers for the older tool screens' Tauri commands. |
+| `src/api/format.ts` | Small formatting helpers shared by screens; no jargon, no hidden rounding surprises. |
+| `src/api/gamesApi.ts` | The typed Games API contract the screens call, with the provider and hooks (real or mock). |
+| `src/api/mockApi.ts` | In-memory engine used by tests, `?mock=1` and browser development. Behaves like the real one: plans, refusals, undo. |
+| `src/api/mockData.ts` | Deterministic, realistic demo data for the mock engine: 40 games, cards, sources, health findings. |
+| `src/api/realApi.test.ts` | The real adapter against a scripted Tauri `invoke`: command names, camelCase arguments, confirm tokens, order of steps. |
+| `src/api/realApi.ts` | Real adapter: maps every Games API call to Tauri commands, in the plan, build, apply, finish order. |
+| `src/api/realMap.ts` | Pure mapping of engine results to the GUI view models in plain words. |
+| `src/api/types.ts` | Shared view-model types of the Games GUI. |
+
+### `src/components`
+
+| File | What it does |
+| --- | --- |
+| `src/components/RawConfigDiffModal.tsx` | Modal: raw config diff. |
+| `src/components/RawSourcesModal.tsx` | Modal: edit raw sources JSON. |
+| `src/components/SourceEditorModal.tsx` | Modal: edit one release source. |
+| `src/components/StarterSourcesModal.tsx` | Modal: pick starter sources. |
+| `src/components/StructuredConfigPreviewModal.tsx` | Modal: structured config preview. |
+| `src/components/ui.tsx` | Shared page chrome: PageHeader, theme choice control, empty state and small helpers. |
+| `src/components/WalkthroughModal.tsx` | Modal: first-run walkthrough. |
+
+### `src/components/kit`
+
+| File | What it does |
+| --- | --- |
+| `src/components/kit/basics.tsx` | Small building blocks: Badge, StorageChip, GameArt, Skeleton, EmptyState, Term (glossary tooltip). |
+| `src/components/kit/Dialogs.tsx` | Accessible modal pieces: focus trap hook, ConfirmDialog (typed-name for destructive actions), the side Drawer and Modal (the older tool dialogs). |
+| `src/components/kit/Feedback.tsx` | Toasts, the three-part ErrorPanel (what happened / what is still safe / what to do) and the UndoBar. |
+| `src/components/kit/GameViews.tsx` | The list rows (default) and picture tiles of My Games, status marks with their legend, and the hand-windowed GameGrid (renders only what is on screen, so 1000+ games stay smooth). |
+| `src/components/kit/index.ts` | The kit: friendly, accessible building blocks for every game-management screen. |
+| `src/components/kit/JobProgress.tsx` | Calm progress for long jobs: a sentence, a real bar, reassurance, and a safe Stop button. |
+| `src/components/kit/kit.test.tsx` | Tests for the shared component kit. |
+| `src/components/kit/PlanReview.tsx` | The "say before" screen: one plain sentence, what changes, space, good-to-know notes, then one primary button. |
+| `src/components/kit/Search.tsx` | SearchBox, FilterMenu, SortSelect and ViewToggle: the one quiet toolbar above any list of games. |
+| `src/components/kit/SpaceBar.tsx` | Segmented space map: one segment per game (series colours from the tokens), "other" and free space, with a plain legend. |
+| `src/components/kit/SpaceCheck.tsx` | Space bar: needed, free and over by, with deselect suggestions. |
+| `src/components/kit/Wizard.tsx` | Stepper header for guided flows. The body and the footer buttons are owned by the flow itself. |
+
+### `src/hooks`
+
+| File | What it does |
+| --- | --- |
+| `src/hooks/useConfigs.ts` | Hook: config files. |
+| `src/hooks/useSources.ts` | Hook: release sources. |
+| `src/hooks/useSsh.ts` | Hook: remote (SSH) transfers. |
+| `src/hooks/useUiSettings.ts` | Hook: UI settings. |
+| `src/hooks/useUpdates.lifecycle.test.ts` | Tests for the update lifecycle. |
+| `src/hooks/useUpdates.test-support.ts` | Test support for the update hook. |
+| `src/hooks/useUpdates.ts` | Hook: check, plan and apply homebrew updates. |
+| `src/hooks/useWorkspace.ts` | Hook: workspace paths. |
+
+### `src/i18n`
+
+| File | What it does |
+| --- | --- |
+| `src/i18n/index.ts` | String lookup (t) with plurals; every user-facing text goes through it. |
+
+### `src/locales`
+
+| File | What it does |
+| --- | --- |
+| `src/locales/en.json` | English strings for the whole app. |
+
+### `src/styles`
+
+| File | What it does |
+| --- | --- |
+| `src/styles/base.css` | Reset, document type scale and native form controls. |
+| `src/styles/controls.css` | Buttons, tags, toggles, segmented control, search, disclosure, empty and loading states, forms, progress bar. |
+| `src/styles/dialogs.css` | Dialogs, the side panel, toasts, three-part errors and the undo bar: the only things that float. |
+| `src/styles/flows.css` | Flows: footer bar, stepper, plan review, job progress, space check and space map. |
+| `src/styles/library-panels.css` | My Games continued: filter menu, bulk bar, detail panel and the narrow-list rules. |
+| `src/styles/library.css` | My Games: art tile, list rows, picture tiles, status marks. |
+| `src/styles/screens.css` | The game screens: Add lists, card health findings, choices, onboarding. |
+| `src/styles/shell.css` | The frame: sidebar, card selector, navigation, main column, page header, toolbar, narrow-window rules. |
+| `src/styles/tokens.css` | Design tokens: the only place a colour, size, radius, shadow or duration is written (light and dark palettes, type and space scales). |
+| `src/styles/tools-lists.css` | Tool screens: Sources, Apps, App Store, utilities and Settings folder rows. |
+| `src/styles/tools-more.css` | Tool screens: Config, remote files, toggle switch. |
+| `src/styles/tools-system.css` | Tool screens: Logs, utilities panels, the older modals, firmware compatibility banners. |
+| `src/styles/tools.css` | Tool screens: Dashboard and Updates. |
+| `src/styles/utilities.css` | Small layout and text helpers used by the older tool screens. |
+
+### `src/utils`
+
+| File | What it does |
+| --- | --- |
+| `src/utils/diff.test.ts` | Tests for the diff helper. |
+| `src/utils/diff.ts` | Text diff helper. |
+| `src/utils/updates.test.ts` | Tests for update helpers. |
+| `src/utils/updates.ts` | Status, not the legacy has_update flag, authorizes automatic installation. |
+
+### `src/views`
+
+| File | What it does |
+| --- | --- |
+| `src/views/AppsView.tsx` | View: homebrew apps. |
+| `src/views/CatalogView.tsx` | Catalog browser for package sources and available CFW components. |
+| `src/views/ConfigView.tsx` | View: configuration files. |
+| `src/views/DashboardView.tsx` | View: dashboard. |
+| `src/views/FirmwareView.tsx` | View: firmware download and install. |
+| `src/views/HelpView.tsx` | View: help. |
+| `src/views/LogsView.tsx` | View: logs. |
+| `src/views/RemoteView.tsx` | View: remote transfers. |
+| `src/views/SettingsUpdates.test.tsx` | Tests for the Updates section of Settings (inert until the engine has the update commands). |
+| `src/views/SettingsView.tsx` | View: settings (appearance, the app's own updates, Boot Bin output, safety, folders, advanced). |
+| `src/views/SourcesView.tsx` | View: release sources. |
+| `src/views/UpdatesView.tsx` | View: updates. |
+| `src/views/UtilitiesView.tsx` | View: utilities. |
+
+### `src/views/games`
+
+| File | What it does |
+| --- | --- |
+| `src/views/games/ActionFlow.tsx` | Runs a plan with progress, cancel, result and undo; the shared flow of the game screens. |
+| `src/views/games/AddGamesView.tsx` | Add games wizard: where from, choose, check, add, done. Plain words, one primary button per step. |
+| `src/views/games/BackupsView.tsx` | Backups and undo: undo files that are still valid. |
+| `src/views/games/CardHealthView.tsx` | Card health: findings in three parts, fixes and system software version. |
+| `src/views/games/CardSwitcher.tsx` | The compact card selector at the top of the sidebar and one line about the chosen card. The main card is always look-only. |
+| `src/views/games/flows.test.tsx` | End-to-end flows against the mock engine: the screens a person actually uses. |
+| `src/views/games/gameFilters.test.ts` | Tests for game search, sort and filter. |
+| `src/views/games/gameFilters.ts` | Pure search, filter and sort for the My Games screen (kept separate so it is unit tested). |
+| `src/views/games/GamesContext.tsx` | Shared state for the game screens: connected cards, the selected card, a job runner and local favourites. |
+| `src/views/games/GamesShell.tsx` | Wires the game-management screens into the app: nav model, onboarding and the routed views. |
+| `src/views/games/MakeRoomView.tsx` | Make room: the space map, friendly ideas, leftovers and one-click tidy. |
+| `src/views/games/MyGamesView.tsx` | My Games: a list (default) or pictures of everything on the selected card, with search, a filter menu, favourites and a detail panel. |
+| `src/views/games/QueueView.tsx` | Waiting list: queued installs, removals and moves with plain states and retry. |
+| `src/views/games/RepairFlow.tsx` | A game whose move was left half done: the plain two-choice screen, then the usual review, progress and checks. |
+| `src/views/games/RemoveFlow.tsx` | Remove games: multi-select, confirmation by name, optional NSP copy first. |
+| `src/views/games/UpdateGamesView.tsx` | Update my games: what is newer in the library, one button, and the saved update policy. |
+
+### `src/views/utilities`
+
+| File | What it does |
+| --- | --- |
+| `src/views/utilities/preflight.test.ts` | Tests for SD preflight helpers. |
+| `src/views/utilities/preflight.ts` | SD preflight helpers. |
+| `src/views/utilities/types.ts` | Types for the utilities views. |
+| `src/views/utilities/useUtilities.ts` | Hook: utilities. |
+| `src/views/utilities/UtilitiesDashboard.tsx` | Utilities dashboard. |
+| `src/views/utilities/UtilitiesPanel.tsx` | Utilities panel. |
+
+### `tools`
+
+| File | What it does |
+| --- | --- |
+| `tools/README.md` | Where the developer tools live and which are scheduled for removal. |
+
+### `tools/card`
+
+| File | What it does |
+| --- | --- |
+| `tools/card/99-switch-sd-mgr-read.rules` | udev rule giving the invoking user read access to attached cards (legacy setup). |
+| `tools/card/apply-delta.py` | DEPRECATED: replaced by `switch-sd-mgr delta-apply` / `delta-undo` (Rust, same gates, all platforms). Kept until the Rust path has been used on a real card on each platform. |
+| `tools/card/apply-delta.sh` | DEPRECATED: replaced by `switch-sd-mgr delta-apply` / `delta-undo` (Rust, same gates, all platforms). Kept until the Rust path has been used on a real card on each platform. |
+| `tools/card/copy-image-verified.sh` | Makes a working copy of an image (sparse where possible) and proves the copy identical to the source. |
+| `tools/card/hash-device.py` | DEPRECATED: replaced by `switch-sd-mgr device-hash` (Rust, same gates, all platforms). Kept until the Rust path has been used on a real card on each platform. |
+| `tools/card/install-sudo-helpers.sh` | One-time setup so the toolkit can run the four root-needed card scripts without a password prompt. |
+| `tools/card/patch-card-boot-regions.sh` | Copies only the BOOT0/BOOT1 regions (image bytes 16 MiB..24 MiB) of an emuMMC image onto the emuMMC |
+| `tools/card/prepare-testsd.sh` | Prepares a spare microSD as a Switch test card: a FAT32 partition for the Atmosphere/Hekate files and, |
+| `tools/card/repair-sd-fat.sh` | Repairs the FAT32 file system of a Switch SD card partition (cross-linked clusters, dirty bit). |
+| `tools/card/verify-image-on-card.sh` | Read-only: compares an emuMMC image with the emuMMC partition (partition 2) of a card, byte for byte |
+
+### `tools/card/lib`
+
+| File | What it does |
+| --- | --- |
+| `tools/card/lib/cards.sh` | shellcheck shell=bash |
