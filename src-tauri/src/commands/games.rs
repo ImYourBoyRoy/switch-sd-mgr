@@ -73,7 +73,7 @@ pub async fn cmd_games_cards() -> ApiResult<Vec<crate::core::cards::Card>> {
     blocking(|| api::list_cards(api::MAIN_CARD_LABEL)).await
 }
 
-/// `{ platform_supported, helper_installed, passwordless, helper_path, setup_command }`.
+/// How a card write is authorised here: `{ platform_supported, method, ready, helper_installed, helper_up_to_date, udev_rule_installed, passwordless, helper_path, setup_command, note }`.
 #[tauri::command]
 pub async fn cmd_games_helper_status() -> ApiResult<api::HelperStatus> {
     blocking(|| Ok(api::helper_status())).await
@@ -237,9 +237,9 @@ pub async fn cmd_games_delta_verify(
     .await
 }
 
-/// Writes the delta to the card through the passwordless helper (Linux only). `confirm` is the
+/// Writes the delta to the card with the Rust writer (the passwordless helper on Linux, else the OS prompt). `confirm` is the
 /// delta's `delta_id`. Returns `{ applied, undo_file, output }`; errors with code `helper_missing`
-/// carry the one-time setup command in `hint`, `unsupported` on other platforms.
+/// carry the one-time setup command in `hint`.
 #[tauri::command]
 pub async fn cmd_games_delta_apply(
     app: tauri::AppHandle,

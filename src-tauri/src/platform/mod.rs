@@ -20,6 +20,7 @@ use std::fmt;
 use std::io;
 
 pub mod elevate;
+pub mod helper;
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub mod linux;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
@@ -338,7 +339,7 @@ pub struct CardTarget {
     pub window: (u64, u64),
 }
 
-/// The pure card gates, in the order of the tools they replace (`tools/card/apply-delta.sh`):
+/// The pure card gates (the order the removed shell tool used, kept for continuity):
 /// the delta must name a label other than the main card's; the card must be attached over USB; it must
 /// carry a partition with exactly that label and no partition with the main card's label; it must have
 /// exactly one emuMMC (type 0xe0) partition; that partition must not be mounted. The identity checks
@@ -358,7 +359,7 @@ pub fn select_card_target(
         }
         Some(label) => label,
     };
-    if want == main_label {
+    if want.trim().eq_ignore_ascii_case(main_label.trim()) {
         return Err(GateError::new(
             GateCode::DeltaTargetsMainCard,
             "the delta targets the main card's label",
@@ -392,7 +393,11 @@ pub fn select_card_target(
             ),
         ));
     }
-    if disk.has_label(main_label) {
+    if disk.partitions.iter().any(|p| {
+        p.label
+            .as_deref()
+            .is_some_and(|l| l.trim().eq_ignore_ascii_case(main_label.trim()))
+    }) {
         return Err(GateError::new(
             GateCode::HoldsMainCard,
             format!("{} holds a partition labelled {main_label}", disk.path),
@@ -516,6 +521,23 @@ mod tests {
     }
 
     #[test]
+    fn the_main_card_label_is_matched_whatever_its_letter_case_or_padding() {
+        // A FAT label is case-insensitive in practice: `switch sd` is the main card too.
+        let by_disk = select(
+            &[disk(true, &["SWITCHTEST", "switch sd"])],
+            Some("SWITCHTEST"),
+        );
+        assert_eq!(by_disk.unwrap_err().code, GateCode::HoldsMainCard);
+        let by_delta = select_card_target(
+            &[disk(true, &["Switch Sd"])],
+            CardSelector::Label("Switch Sd"),
+            Some("Switch Sd"),
+            MAIN_CARD_LABEL,
+        );
+        assert_eq!(by_delta.unwrap_err().code, GateCode::DeltaTargetsMainCard);
+    }
+
+    #[test]
     fn a_delta_that_names_no_label_or_the_main_label_is_refused() {
         assert_eq!(
             select(&[disk(true, &["SWITCHTEST"])], None)
@@ -618,9 +640,10 @@ mod tests {
         source.split("#[cfg(test)]").next().unwrap_or(source)
     }
 
-    const CARD_SOURCES: [(&str, &str); 7] = [
+    const CARD_SOURCES: [(&str, &str); 8] = [
         ("platform/mod.rs", include_str!("mod.rs")),
         ("platform/elevate.rs", include_str!("elevate.rs")),
+        ("platform/helper.rs", include_str!("helper.rs")),
         ("platform/rawio.rs", include_str!("rawio.rs")),
         ("platform/linux.rs", include_str!("linux.rs")),
         ("platform/macos.rs", include_str!("macos.rs")),

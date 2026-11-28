@@ -221,7 +221,7 @@ pub fn all_tools() -> Vec<Tool> {
         Tool {
             name: "helper_status",
             title: "Card-write helper status",
-            description: "Reports whether this platform can write cards and whether the root-owned, passwordless helper is installed (and the one-time setup command if not).",
+            description: "Reports how a card write is authorised on this computer: the root-owned passwordless helper (Linux, installed once with `sudo switch-sd-mgr helper-install`) or the operating system's own prompt, and whether the helper is installed, up to date and working. Read-only.",
             schema: schema(&[], &[], false),
             write: false,
         },
@@ -650,7 +650,7 @@ pub fn all_tools() -> Vec<Tool> {
         Tool {
             name: "apply_delta",
             title: "Apply a delta to a card",
-            description: "WRITES THE CARD through the root-owned passwordless helper (Linux only, never the main card). Needs `confirm` equal to the delta's delta_id from delta_info, and the card must still match the delta. An undo file is saved first.",
+            description: "WRITES THE CARD with the Rust delta-apply engine (never the main card), elevated through the passwordless helper (Linux, after `sudo switch-sd-mgr helper-install`) or the operating system's own prompt. Needs `confirm` equal to the delta's delta_id from delta_info, and the card must still match the delta. An undo file is saved and checked first, and everything is read back afterwards.",
             schema: schema(
                 &[
                     ("path", s("Delta file inside an allowed folder.")),
@@ -723,7 +723,7 @@ pub fn all_tools() -> Vec<Tool> {
         Tool {
             name: "queue_add_uninstall",
             title: "Add a removal to the work queue (writes the queue file)",
-            description: "WRITES only the queue file: adds removing a game, update or add-on to the queue and returns the new item id. Nothing is removed until queue_run. For export-first and many games at once use uninstall_bulk_build instead.",
+            description: "WRITES only the queue file: adds removing a game, update or add-on to the queue and returns the new item id. Nothing is removed until queue_run. To save a copy first (export first) or to remove many games at once use uninstall_bulk_build instead.",
             schema: schema(
                 &[
                     ("title_id", s("16 hex digits of the title to remove.")),
@@ -770,7 +770,7 @@ pub fn all_tools() -> Vec<Tool> {
         Tool {
             name: "queue_run",
             title: "Run the work queue (writes delta files; applying writes the card)",
-            description: "WRITES: prepares every waiting step (delta files, card files on the mounted card) and stops at ready to apply; safe to call again after any stop. `dry_run` plans only. With `apply` the prepared deltas are written to the CARD through the helper (Linux only, never the main card) and `confirmed` must be true because the person agreed.",
+            description: "WRITES: prepares every waiting step (delta files, card files on the mounted card) and stops at ready to apply; safe to call again after any stop. `dry_run` plans only. With `apply` the prepared deltas are written to the CARD with the same writer as `apply_delta` (never the main card) and `confirmed` must be true because the person agreed.",
             schema: schema(
                 &[
                     ("dry_run", b("Plan only; write nothing.")),
@@ -788,14 +788,14 @@ pub fn all_tools() -> Vec<Tool> {
         Tool {
             name: "app_update_check",
             title: "Check for a newer version of this program",
-            description: "Read-only. Looks up the newest release on GitHub (release information only, nothing is downloaded or installed) and returns `{ current, latest, newer, notes, asset, install }`, where `install` says whether this copy can update itself (a portable install can; a package-managed or read-only one is told what to do instead).",
+            description: "Read-only. Looks up the newest release on GitHub (release information only, nothing is downloaded or installed) and returns `{ current, latest, newer, notes, asset, install }`, where `install` says whether this copy can update itself (a portable install can; one installed by a package manager or in a read-only folder is told what to do instead).",
             schema: schema(&[], &[], false),
             write: false,
         },
         Tool {
             name: "app_update_apply",
             title: "Install the newer version of this program (replaces the program file)",
-            description: "WRITES the program file: downloads the newest release for this computer, checks it against the release's checksums, and replaces the program with the old one parked as a way back. Needs `confirm` equal to the `latest` version app_update_check showed. Never runs the downloaded program; restart it yourself afterwards. Refused for package-managed or read-only installs.",
+            description: "WRITES the program file: downloads the newest release for this computer, checks it against the release's checksums, and replaces the program with the old one parked as a way back. Needs `confirm` equal to the `latest` version app_update_check showed. Never runs the downloaded program; restart it yourself afterwards. Refused for a copy installed by a package manager or in a read-only folder.",
             schema: schema(
                 &[(
                     "confirm",
@@ -1327,11 +1327,16 @@ impl McpServer {
             "helper_status" => {
                 let status = api::helper_status();
                 let text = format!(
-                    "platform supported: {}, helper installed: {}, passwordless: {:?}. Setup: {}",
-                    status.platform_supported,
+                    "{} (authorised by {:?}; helper installed: {}, passwordless: {:?}){}",
+                    status.note,
+                    status.method,
                     status.helper_installed,
                     status.passwordless,
-                    status.setup_command
+                    if status.setup_command.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" Setup: {}", status.setup_command)
+                    }
                 );
                 Ok(ToolOutput {
                     text,

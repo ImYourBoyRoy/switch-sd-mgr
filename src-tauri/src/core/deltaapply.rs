@@ -1,6 +1,6 @@
 // ./src-tauri/src/core/deltaapply.rs
-//! Applies a delta file (built by `install --delta-out`) to a card, or undoes it. Rust port of
-//! `tools/card/apply-delta.py`, with the same gates and one more.
+//! Applies a delta file (built by `install --delta-out`) to a card, or undoes it. This is the only
+//! writer: it replaced the shell and Python tools the first hardware labs used.
 //! Operational Notes: this is the only code in the project that changes a card from an install, so it
 //! is strict. Every gate runs BEFORE the first byte is written: the device must be a block device
 //! (a regular file only for tests), its size, disk signature and first sector must match the delta's
@@ -668,7 +668,7 @@ pub fn apply_delta_to_file(
 }
 
 // ---------------------------------------------------------------------------------------------
-// Hashing a device range (replaces tools/card/hash-device.py)
+// Hashing a device range (the `device-hash` command)
 
 /// SHA-256 of `length` bytes (or to the end) from `start` of a file or device, failing loudly on a
 /// short read or an empty read (the hash of empty input is easy to mistake for a real mismatch).

@@ -4,10 +4,8 @@
 //! Policy (docs/PRODUCT_DESIGN.md section 3): the shipped product is Rust (plus the TypeScript front end).
 //! * No Python anywhere in the repository (`.py`, notebooks, or a `python` shebang).
 //! * Shell, batch and PowerShell scripts exist only for building and packaging (`scripts/`, `Build.bat`,
-//!   `.github/`). Everything operational lives in the Rust binary.
-//! * `PENDING_REMOVAL` lists, by exact file name, the card tools that are still in use until the Rust
-//!   `delta-apply` has been exercised on a real card. The list can only shrink: when it is empty the policy is
-//!   complete, and the test that checks it fails if a listed file no longer exists.
+//!   `.github/`). Everything operational lives in the Rust binary: card access, the passwordless helper,
+//!   the labs, the image tools. There is no exception list.
 //!
 //! The walk skips build output and local scratch (`node_modules`, `target`, `scratch`, `.git`, `dist`).
 use std::path::{Path, PathBuf};
@@ -24,22 +22,6 @@ const SKIPPED_DIRS: [&str; 7] = [
 
 /// Permanent script locations (build and packaging only). A trailing `/` allows everything below it.
 const BUILD_SCRIPTS: [&str; 3] = ["scripts/", "Build.bat", ".github/"];
-
-/// Pending removal after the first real-card use of delta-apply: these Python and shell card tools are
-/// still used by hand until the Rust path (`delta-apply`, `delta-undo`, `device-hash`, ...) has written a
-/// real card. Exact file names only. When a file is deleted, delete its entry here in the same change.
-const PENDING_REMOVAL: [&str; 10] = [
-    "tools/card/apply-delta.py",
-    "tools/card/hash-device.py",
-    "tools/card/apply-delta.sh",
-    "tools/card/copy-image-verified.sh",
-    "tools/card/install-sudo-helpers.sh",
-    "tools/card/lib/cards.sh",
-    "tools/card/patch-card-boot-regions.sh",
-    "tools/card/prepare-testsd.sh",
-    "tools/card/repair-sd-fat.sh",
-    "tools/card/verify-image-on-card.sh",
-];
 
 fn repo_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -119,10 +101,6 @@ fn is_build_script(rel: &str) -> bool {
     })
 }
 
-fn is_pending(rel: &str) -> bool {
-    PENDING_REMOVAL.contains(&rel)
-}
-
 /// First line of a text file, for shebang checks (binary or unreadable files yield "").
 fn first_line(rel: &str) -> String {
     let Ok(bytes) = std::fs::read(repo_root().join(rel)) else {
@@ -139,10 +117,7 @@ fn first_line(rel: &str) -> String {
 #[test]
 fn no_python_anywhere_in_the_repository() {
     let files = all_files();
-    let python: Vec<&String> = files
-        .iter()
-        .filter(|f| is_python(f) && !is_pending(f))
-        .collect();
+    let python: Vec<&String> = files.iter().filter(|f| is_python(f)).collect();
     assert!(
         python.is_empty(),
         "Python is not allowed in this repository (docs/PRODUCT_DESIGN.md section 3). Port each file to Rust \
@@ -152,7 +127,6 @@ fn no_python_anywhere_in_the_repository() {
     // A script without a Python extension can still be Python.
     let shebang: Vec<&String> = files
         .iter()
-        .filter(|f| !is_pending(f))
         .filter(|f| !f.contains('.') || is_script(f))
         .filter(|f| first_line(f).starts_with("#!") && first_line(f).contains("python"))
         .collect();
@@ -166,7 +140,7 @@ fn no_python_anywhere_in_the_repository() {
 fn scripts_exist_only_for_building_and_packaging() {
     let stray: Vec<String> = all_files()
         .into_iter()
-        .filter(|f| is_script(f) && !is_build_script(f) && !is_pending(f))
+        .filter(|f| is_script(f) && !is_build_script(f))
         .collect();
     assert!(
         stray.is_empty(),
@@ -177,21 +151,9 @@ fn scripts_exist_only_for_building_and_packaging() {
 }
 
 #[test]
-fn the_pending_removal_list_only_shrinks() {
-    // Every entry must still exist (a stale entry would silently allow a future file of that name) and must
-    // be an exact file name, never a folder.
+fn the_build_script_locations_still_exist() {
+    // A stale entry would silently allow a future script in a place that is no longer a build folder.
     let root = repo_root();
-    for entry in PENDING_REMOVAL {
-        assert!(
-            !entry.ends_with('/'),
-            "{entry}: PENDING_REMOVAL takes exact file names"
-        );
-        assert!(
-            root.join(entry).is_file(),
-            "{entry} no longer exists: remove it from PENDING_REMOVAL in src-tauri/tests/repo_policy.rs \
-             (when the list is empty the no-Python, no-shipped-scripts policy is complete)"
-        );
-    }
     for entry in BUILD_SCRIPTS {
         assert!(
             root.join(entry.trim_end_matches('/')).exists(),
@@ -201,18 +163,53 @@ fn the_pending_removal_list_only_shrinks() {
 }
 
 #[test]
-fn the_pending_card_tools_are_all_listed() {
-    // A new file in tools/card/ is a violation, not a new pending entry: only files that existed when the
-    // Rust port started may wait there.
-    let unlisted: Vec<String> = all_files()
+fn the_removed_card_tools_stay_removed() {
+    // The shell and Python card tools were ported to the Rust binary (see tools/README.md for where each
+    // went). Nothing may come back under tools/, whatever its extension.
+    let back: Vec<String> = all_files()
         .into_iter()
-        .filter(|f| {
-            f.starts_with("tools/card/") && (is_python(f) || is_script(f)) && !is_pending(f)
-        })
+        .filter(|f| f.starts_with("tools/") && f != "tools/README.md")
         .collect();
     assert!(
-        unlisted.is_empty(),
-        "new scripts under tools/card/ are not allowed; implement the feature in the Rust binary instead: {unlisted:?}"
+        back.is_empty(),
+        "tools/ holds only its README now: implement the feature as a command of the Rust binary instead: {back:?}"
+    );
+}
+
+#[test]
+fn code_help_and_docs_never_point_at_the_removed_tools() {
+    // The legacy helper and its scripts are gone: anything that still names them would send a person to
+    // a file that does not exist. tools/README.md alone lists them, as the map to their replacements.
+    let root = repo_root();
+    let needles = [
+        "tools/card",
+        "install-sudo-helpers",
+        "switch-sd-mgr-apply-delta",
+        "/usr/local/sbin",
+    ];
+    let mut hits = Vec::new();
+    for f in all_files() {
+        let scanned = f.starts_with("src-tauri/src/")
+            || f.starts_with("src/")
+            || f.starts_with(".claude/")
+            || f.starts_with("scripts/")
+            || (f.starts_with("docs/") && f != "docs/UPDATE_AUDIT.md")
+            || ["README.md", "AGENTS.md", "CLAUDE.md"].contains(&f.as_str());
+        if !scanned {
+            continue;
+        }
+        let Ok(text) = std::fs::read_to_string(root.join(&f)) else {
+            continue;
+        };
+        for needle in needles {
+            if text.contains(needle) {
+                hits.push(format!("{f}: `{needle}`"));
+            }
+        }
+    }
+    assert!(
+        hits.is_empty(),
+        "these still point at the removed card tools or the legacy helper (use `delta-apply` and `helper-install`): {hits:?}"
     );
 }
 
@@ -238,8 +235,6 @@ fn the_guard_recognises_what_it_forbids() {
     assert!(is_build_script("Build.bat"));
     assert!(!is_build_script("tools/lab/capture.sh"));
     assert!(!is_build_script("Build.bat.old"));
-    assert!(is_pending("tools/card/apply-delta.py"));
-    assert!(!is_pending("tools/card/new-tool.sh"));
 }
 
 /// Where the architecture index applies: source, tests, scripts, tools, docs, CI and agent configuration.

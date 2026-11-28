@@ -9,9 +9,7 @@
 //! with hostile labels. Method selection is a pure function of a snapshot of the environment.
 use serde::Serialize;
 use std::io;
-#[cfg(unix)]
-use std::path::Path;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// The operating system families this module knows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -295,8 +293,22 @@ pub fn run_method(method: Method, inv: &Invocation) -> io::Result<Outcome> {
     }
 }
 
+/// The invocation to run for `method`: the passwordless sudo route runs the root-owned copy of the
+/// program (the only file the sudo rule names), every other route runs the program that is running.
+pub fn invocation_for(method: Method, inv: &Invocation, helper: Option<&Path>) -> Invocation {
+    match (method, helper) {
+        (Method::SudoNonInteractive, Some(copy)) => Invocation::new(copy, inv.args.clone()),
+        _ => inv.clone(),
+    }
+}
+
 /// Tries each method in order until one runs; returns the method used and the exit code.
-pub fn run_elevated(inv: &Invocation, forced: Option<&str>) -> io::Result<(Method, i32)> {
+/// `helper` is the root-owned copy installed by `helper-install`, when there is one.
+pub fn run_elevated(
+    inv: &Invocation,
+    forced: Option<&str>,
+    helper: Option<&Path>,
+) -> io::Result<(Method, i32)> {
     let env = detect_env();
     let methods = choose_methods(Os::current(), &env, forced);
     if methods.is_empty() {
@@ -308,7 +320,7 @@ pub fn run_elevated(inv: &Invocation, forced: Option<&str>) -> io::Result<(Metho
     }
     let mut last = String::new();
     for method in methods {
-        match run_method(method, inv)? {
+        match run_method(method, &invocation_for(method, inv, helper))? {
             Outcome::Ran(code) => return Ok((method, code)),
             Outcome::Declined => {
                 return Err(io::Error::new(
@@ -507,6 +519,28 @@ mod tests {
             "\"C:\\Program Files\\x\\\\\""
         );
         assert_eq!(windows_quote_arg("back\\slash"), "back\\slash");
+    }
+
+    #[test]
+    fn only_the_passwordless_sudo_route_runs_the_root_owned_copy() {
+        let mine = Invocation::new("/home/kid/switch-sd-mgr", vec!["elevated-apply".into()]);
+        let copy = Path::new("/usr/local/lib/switch-sd-mgr/switch-sd-mgr");
+        let sudo = invocation_for(Method::SudoNonInteractive, &mine, Some(copy));
+        assert_eq!(sudo.exe, copy);
+        assert_eq!(sudo.args, mine.args);
+        // Polkit and the other routes authenticate the person themselves and run what is running.
+        for method in [
+            Method::Pkexec,
+            Method::SudoTerminal,
+            Method::AlreadyPrivileged,
+        ] {
+            assert_eq!(invocation_for(method, &mine, Some(copy)), mine);
+        }
+        // With no installed copy nothing changes.
+        assert_eq!(
+            invocation_for(Method::SudoNonInteractive, &mine, None),
+            mine
+        );
     }
 
     #[test]

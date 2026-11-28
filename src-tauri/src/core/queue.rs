@@ -1200,7 +1200,7 @@ mod real {
                 "You stopped this before it finished. Nothing was changed.".into()
             }
             ErrorCode::HelperMissing => {
-                "The card helper is not set up yet, so the change cannot be written to the card."
+                "Writing to the card needs your permission and it was not given. Nothing on your card was changed. Set up the card helper once (the setup command is in the details), or accept the administrator prompt when it appears."
                     .into()
             }
             _ => format!("{what} did not work. Nothing on your card was changed."),

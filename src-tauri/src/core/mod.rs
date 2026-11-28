@@ -20,6 +20,7 @@ pub mod finishjournal;
 pub mod firmware;
 pub mod fwinstall;
 pub mod hosts;
+pub mod imagetools;
 pub mod ini_parser;
 pub mod inimerge;
 pub mod install;

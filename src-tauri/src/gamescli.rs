@@ -1,5 +1,5 @@
 // ./src-tauri/src/gamescli.rs
-//! The command line face of the game manager: `switch-sd-manager games <tool> ...` and `self-update`.
+//! The command line face of the game manager: `switch-sd-mgr games <tool> ...` and `self-update`.
 //! Operational Notes: the `games` commands are GENERATED from the MCP tool list (`core::mcp::all_tools`),
 //! so every capability exists on the command line with the same name, the same arguments and the same JSON
 //! as the MCP server, and (through `core::api`) as the desktop app's `cmd_games_*` commands; a tool cannot
@@ -48,7 +48,7 @@ fn long_about(tool: &Tool) -> String {
         .flatten()
         .filter_map(Value::as_str)
         .collect();
-    let mut example = format!("switch-sd-manager games {}", kebab(tool.name));
+    let mut example = format!("switch-sd-mgr games {}", kebab(tool.name));
     for key in &required {
         let kind = props.and_then(|p| p.get(*key)).map(|d| d["type"].clone());
         match kind.as_ref().and_then(Value::as_str) {
@@ -59,11 +59,14 @@ fn long_about(tool: &Tool) -> String {
             _ => example.push_str(&format!(" --{} {}", kebab(key), example_value(key))),
         }
     }
+    let has_confirm = props.is_some_and(|p| p.contains_key("confirm"));
     format!(
         "{}\n\nChanges something: {}.\n\nExample:\n  {example}\n\nThe JSON result goes to standard output (the same JSON as the MCP tool `{}` and the app's command), progress and a one-line summary to standard error. Exit codes: 0 done, 1 a problem was found or it could not be done, 2 wrong arguments.",
         tool.description,
-        if tool.write {
-            "yes (it says what in the description; most steps need --confirm from the plan)"
+        if tool.write && has_confirm {
+            "yes (it says what in the description; the step needs --confirm from the plan or the previous step)"
+        } else if tool.write {
+            "yes (it says what in the description)"
         } else {
             "no, read-only"
         },
@@ -74,7 +77,7 @@ fn long_about(tool: &Tool) -> String {
 /// The `games` command with one subcommand per tool.
 pub fn command() -> Command {
     let mut games = Command::new("games")
-        .bin_name("switch-sd-manager games")
+        .bin_name("switch-sd-mgr games")
         .about("Manage the games on a Switch memory card: plan, build, apply, finish (same as the MCP tools)")
         .long_about(
             "Manage the games on a Switch emuMMC and its memory card. Every command here has the same name, arguments and JSON as the MCP server's tool and the app's command. Changes always go plan, build, apply, finish: a plan is read-only and returns a plan_hash, a build needs that hash as --confirm and writes a delta file (never the card), applying the delta needs its delta_id as --confirm, and the finish steps tidy the memory card afterwards. Cards are named card:LABEL (for example card:SWITCHTEST); the main card (SWITCH SD) is refused by every write.",
@@ -274,7 +277,7 @@ pub fn problem_in(tool: &str, data: &Value) -> bool {
     }
 }
 
-/// Runs `switch-sd-manager games ...`. `args` are the words after `games`. Returns the exit code.
+/// Runs `switch-sd-mgr games ...`. `args` are the words after `games`. Returns the exit code.
 pub fn run(args: &[String], json_mode: bool) -> i32 {
     let command = command();
     let matches = match command
@@ -323,7 +326,7 @@ pub fn run(args: &[String], json_mode: bool) -> i32 {
     }
 }
 
-/// `switch-sd-manager self-update [--check] [--yes]`. `--check` only looks (read-only); without it the
+/// `switch-sd-mgr self-update [--check] [--yes]`. `--check` only looks (read-only); without it the
 /// newer version is shown, confirmed (`--yes` or a typed yes) and installed. Never starts what it
 /// downloaded and never installs without the confirmation.
 pub fn self_update(check_only: bool, yes: bool, json_mode: bool) -> i32 {
@@ -349,7 +352,7 @@ pub fn self_update(check_only: bool, yes: bool, json_mode: bool) -> i32 {
                 println!("\n{notes}\n");
             }
             if info.install.can_update_itself {
-                println!("Install it with: switch-sd-manager self-update");
+                println!("Install it with: switch-sd-mgr self-update");
             } else {
                 println!(
                     "This copy cannot update itself: {}. {}",

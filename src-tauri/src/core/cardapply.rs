@@ -8,7 +8,11 @@
 //! and a confirmation flag, never a password. The ELEVATED side trusts none of it: it enumerates the
 //! disks again, re-runs every gate, opens the emuMMC partition exclusively, applies the delta with the
 //! checks of `core::deltaapply`, and reports through a result file that only the invoking user can have
-//! created. When the process already has administrator rights the same function runs in place.
+//! created. When the process already has administrator rights the same function runs in place. On
+//! Linux, once `helper-install` has put a root-owned copy of this program in place, the passwordless
+//! sudo route runs THAT copy (`platform::helper`); without it the operating system prompt is used.
+//! The elevated side forbids the built-in main card label whatever the caller passes as `--main-label`
+//! and exits with codes that never collide with sudo's own (see `EXIT_REFUSED`).
 use super::deltaapply::{
     ApplyOptions, ApplyProgress, ApplyReport, DeviceReader, DeviceWriter, apply_delta, load_delta,
 };
@@ -110,12 +114,23 @@ fn find_target(
     let disks = (deps.disks)().map_err(|e| {
         GateError::new(GateCode::Io, format!("cannot list the attached disks: {e}"))
     })?;
-    platform::select_card_target(
-        &disks,
-        req.card.selector(),
-        manifest.target.label.as_deref(),
-        &req.main_label,
-    )
+    // The built-in main card label is always forbidden, whatever the caller says: the caller of the
+    // elevated entry point is not trusted to name the card that must never be written. A label the caller
+    // adds (a main card with another name) is forbidden as well.
+    let mut mains = vec![MAIN_CARD_LABEL];
+    if !req.main_label.trim().eq_ignore_ascii_case(MAIN_CARD_LABEL) {
+        mains.push(&req.main_label);
+    }
+    let mut chosen = None;
+    for main in mains {
+        chosen = Some(platform::select_card_target(
+            &disks,
+            req.card.selector(),
+            manifest.target.label.as_deref(),
+            main,
+        )?);
+    }
+    chosen.ok_or_else(|| GateError::new(GateCode::NoSuchCard, "no card was selected"))
 }
 
 /// Read-only pre-flight: load the delta, find the card, run the pure gates. Returns the plan to confirm.
@@ -188,10 +203,15 @@ pub fn write_result(
         },
     };
     let json = serde_json::to_vec(&result).map_err(io::Error::other)?;
+    // Open WITHOUT truncating: the checks below decide whether this file may be touched at all, and a
+    // file that fails them must keep its contents (the path comes from an unprivileged caller).
     let mut options = std::fs::OpenOptions::new();
-    options.write(true).truncate(true);
+    options.write(true);
     #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::custom_flags(&mut options, libc::O_NOFOLLOW);
+    std::os::unix::fs::OpenOptionsExt::custom_flags(
+        &mut options,
+        libc::O_NOFOLLOW | libc::O_NONBLOCK,
+    );
     let mut file = options.open(path)?;
     #[cfg(unix)]
     {
@@ -206,6 +226,7 @@ pub fn write_result(
             ));
         }
     }
+    file.set_len(0)?;
     io::Write::write_all(&mut file, &json)?;
     file.sync_all()
 }
@@ -254,25 +275,33 @@ pub fn apply_in_place(req: &ApplyRequest, deps: &Deps<'_>) -> Result<ApplyReport
     apply_privileged(req, deps, None, None)
 }
 
+/// Exit codes of the hidden `elevated-apply` command. They avoid 1, which `sudo` itself uses when it
+/// needs a password or does not allow the command, so the caller can tell "sudo said no" (try the next
+/// way of asking) from "the elevated step ran and refused" (stop: asking again cannot help).
+pub const EXIT_OK: i32 = 0;
+pub const EXIT_REFUSED: i32 = 10;
+pub const EXIT_NO_RESULT: i32 = 11;
+
 /// The hidden `elevated-apply` command body: everything it needs is in `req`; it reports through
-/// `result_file` and returns the exit code.
+/// `result_file` and returns the exit code. It trusts nothing in `req`: `apply_privileged` re-runs every
+/// gate from the disks as they are now.
 pub fn elevated_main(req: &ApplyRequest, result_file: Option<&Path>) -> i32 {
     let outcome = apply_privileged(req, &real_deps(), None, None);
     let code = match &outcome {
         Ok(report) => {
             println!("{}", serde_json::to_string(report).unwrap_or_default());
-            0
+            EXIT_OK
         }
         Err(error) => {
             eprintln!("REFUSED: {}", error.message);
-            1
+            EXIT_REFUSED
         }
     };
     if let Some(path) = result_file
         && let Err(e) = write_result(path, req.invoker_uid, &outcome)
     {
         eprintln!("could not write the result file: {e}");
-        return 2;
+        return EXIT_NO_RESULT;
     }
     code
 }
@@ -362,9 +391,22 @@ pub fn delta_apply(
         .map_err(|e| GateError::new(GateCode::Io, format!("cannot create the result file: {e}")))?;
     let inv = elevated_invocation(req, &result_file)
         .map_err(|e| GateError::new(GateCode::Io, e.to_string()))?;
-    let ran = platform::elevate::run_elevated(&inv, forced_method);
+    let helper = platform::helper::installed_copy();
+    let ran = platform::elevate::run_elevated(&inv, forced_method, helper.as_deref());
     let outcome = match ran {
-        Ok((_method, _code)) => read_result(&result_file),
+        Ok((_method, code)) => read_result(&result_file).map_err(|e| {
+            if code != 0 && e.code == GateCode::Io {
+                GateError::new(
+                    GateCode::Io,
+                    format!(
+                        "the administrator step ended with code {code} and left no result ({})",
+                        e.message
+                    ),
+                )
+            } else {
+                e
+            }
+        }),
         Err(e) => Err(GateError::new(GateCode::NeedsAdministrator, e.to_string())),
     };
     let _ = std::fs::remove_file(&result_file);
@@ -770,6 +812,90 @@ mod tests {
         assert_eq!(report.window, [EMUMMC_START, EMUMMC_START + EMUMMC_LEN]);
         assert_eq!(std::fs::read(&s.image).unwrap(), base);
         assert!(!s.dir.join("u").exists());
+    }
+
+    #[test]
+    fn the_caller_cannot_weaken_the_main_card_gate_by_naming_another_main_label() {
+        let (s, base, _) = scenario("weaken", Some("SWITCHTEST"));
+        let mut both = disks("SWITCHTEST", true, false, base.len() as u64);
+        both[0].partitions.push(PartInfo {
+            path: "/dev/fake3".into(),
+            index: 3,
+            label: Some("SWITCH SD".into()),
+            fstype: Some("vfat".into()),
+            start_bytes: 0,
+            size_bytes: 4096,
+            mbr_type: Some(0x0c),
+            mounted_at: vec![],
+        });
+        let list = both.clone();
+        let disks_fn = move || Ok(list.clone());
+        let reader = |_: &CardTarget| -> io::Result<Box<dyn DeviceReader>> {
+            Err(io::Error::other("must not be reached"))
+        };
+        let writer = |_: &CardTarget| -> io::Result<Box<dyn DeviceWriter>> {
+            Err(io::Error::other("must not be reached"))
+        };
+        let deps = Deps {
+            disks: &disks_fn,
+            open_reader: &reader,
+            open_writer: &writer,
+            recheck: &|_| Ok(()),
+        };
+        // The caller says the main card is called "SOMETHING ELSE": the built-in label still applies.
+        let mut req = request(
+            &s.dir.join("x.delta"),
+            "SWITCHTEST",
+            Some(s.dir.join("u")),
+            false,
+        );
+        req.main_label = "SOMETHING ELSE".into();
+        let e = apply_privileged(&req, &deps, None, None).unwrap_err();
+        assert_eq!(e.code, GateCode::HoldsMainCard);
+        // And a label the caller adds is forbidden too.
+        let mut other = both;
+        other[0].partitions[2].label = Some("MY MAIN".into());
+        let list = other.clone();
+        let disks_fn = move || Ok(list.clone());
+        let deps = Deps {
+            disks: &disks_fn,
+            open_reader: &reader,
+            open_writer: &writer,
+            recheck: &|_| Ok(()),
+        };
+        req.main_label = "my main".into();
+        let e = apply_privileged(&req, &deps, None, None).unwrap_err();
+        assert_eq!(e.code, GateCode::HoldsMainCard);
+    }
+
+    #[test]
+    fn the_elevated_exit_codes_never_collide_with_the_one_sudo_uses_for_a_refusal() {
+        assert_eq!(EXIT_OK, 0);
+        assert_ne!(EXIT_REFUSED, 1);
+        assert_ne!(EXIT_NO_RESULT, 1);
+        assert_ne!(EXIT_REFUSED, EXIT_NO_RESULT);
+        for reserved in [126, 127] {
+            assert_ne!(EXIT_REFUSED, reserved);
+            assert_ne!(EXIT_NO_RESULT, reserved);
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_result_path_that_is_a_link_leaves_the_file_behind_it_untouched() {
+        let dir = std::env::temp_dir().join(format!("ssm-result-link-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let precious = dir.join("precious");
+        std::fs::write(&precious, "do not lose me").unwrap();
+        std::os::unix::fs::symlink(&precious, dir.join("link")).unwrap();
+        let failure: Result<ApplyReport> = Err(GateError::new(GateCode::Mounted, "mounted"));
+        assert!(write_result(&dir.join("link"), None, &failure).is_err());
+        assert_eq!(
+            std::fs::read_to_string(&precious).unwrap(),
+            "do not lose me"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

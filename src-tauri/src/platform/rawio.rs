@@ -163,8 +163,8 @@ pub fn open_partition_writer(
 }
 
 /// Direct-I/O consistency check of a device region (Linux): reads the same region several times
-/// bypassing the page cache and reports whether every pass gives the same digest. Replaces
-/// `hash-device.py --consistency`.
+/// bypassing the page cache and reports whether every pass gives the same digest. This is what
+/// `device-hash --consistency` runs.
 #[cfg(target_os = "linux")]
 pub fn consistency_digests(
     path: &std::path::Path,

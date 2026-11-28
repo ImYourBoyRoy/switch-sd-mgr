@@ -5,8 +5,9 @@
 //! does. The overlay solves both: reads come from the base (a card or an image, opened READ-ONLY),
 //! every write lands in 4 KiB pages of a private spill file, and the touched pages are exported as a
 //! delta: a list of byte ranges with the SHA-256 of the old bytes and of the new bytes, plus the new
-//! bytes. `tools/card/apply-delta.sh` (sudo, user-run) applies a delta to the card only when the card
-//! still holds exactly the old bytes, writes an undo file first and verifies by read-back. The base
+//! bytes. `delta-apply` (`core::deltaapply`, elevated through the passwordless helper or the OS prompt)
+//! applies a delta to the card only when the card still holds exactly the old bytes, writes an undo
+//! file first and verifies by read-back. The base
 //! is never opened for writing here, so no bug in this module can modify a card.
 //!
 //! Memory: only an index (page number to spill slot, 16 bytes per touched page) lives in memory; page
@@ -1012,31 +1013,10 @@ mod tests {
         assert!(image[12 * 4096..13 * 4096].iter().all(|b| *b == 0));
     }
 
-    fn python() -> Option<PathBuf> {
-        std::process::Command::new("python3")
-            .arg("--version")
-            .output()
-            .ok()
-            .filter(|o| o.status.success())?;
-        let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tools/card/apply-delta.py");
-        script.exists().then_some(script)
-    }
-
-    fn run_apply(script: &Path, args: &[&str]) -> std::process::Output {
-        std::process::Command::new("python3")
-            .arg("-I")
-            .arg(script)
-            .args(args)
-            .output()
-            .unwrap()
-    }
-
     #[test]
-    fn the_apply_tool_and_the_undo_file_agree_with_the_rust_side() {
-        let Some(script) = python() else {
-            return;
-        };
-        let d = dir("python");
+    fn the_rust_apply_and_the_undo_file_round_trip_an_exported_delta() {
+        use crate::core::deltaapply::apply_delta_to_file;
+        let d = dir("apply");
         let base = d.join("base.img");
         let mut model = base_image(&base, 64 * PAGE as usize);
         let original = model.clone();
@@ -1050,36 +1030,14 @@ mod tests {
         let delta = d.join("x.delta");
         dev.export_delta(&delta, meta(&base)).unwrap();
         let (manifest, _) = read_manifest(&delta).unwrap();
-        let size = std::fs::metadata(&base).unwrap().len();
-        let window = format!("0:{size}");
         let target = d.join("target.img");
         std::fs::copy(&base, &target).unwrap();
         let undo = d.join("undo.delta");
-        let args = |delta: &Path, undo: &Path| {
-            vec![
-                "apply".to_string(),
-                delta.display().to_string(),
-                "--device".into(),
-                target.display().to_string(),
-                "--window".into(),
-                window.clone(),
-                "--undo-out".into(),
-                undo.display().to_string(),
-                "--allow-regular-file".into(),
-            ]
-        };
-        let a = args(&delta, &undo);
-        let refs: Vec<&str> = a.iter().map(String::as_str).collect();
-        let out = run_apply(&script, &refs);
-        assert!(
-            out.status.success(),
-            "{}",
-            String::from_utf8_lossy(&out.stderr)
-        );
+        apply_delta_to_file(&delta, &target, Some(&undo), false).unwrap();
         assert_eq!(
             std::fs::read(&target).unwrap(),
             model,
-            "python applied the same bytes"
+            "the writer applied the same bytes the overlay modelled"
         );
         assert!(
             check_delta(&manifest, &mut File::open(&target).unwrap())
@@ -1089,36 +1047,20 @@ mod tests {
         // The undo file is a delta in the same format and restores the original byte for byte.
         let (undo_manifest, _) = read_manifest(&undo).unwrap();
         assert_eq!(undo_manifest.kind, "undo");
-        let back = args(&undo, &d.join("undo2.delta"));
-        let refs: Vec<&str> = back.iter().map(String::as_str).collect();
-        let out = run_apply(&script, &refs);
-        assert!(
-            out.status.success(),
-            "{}",
-            String::from_utf8_lossy(&out.stderr)
-        );
+        apply_delta_to_file(&undo, &target, Some(&d.join("undo2.delta")), false).unwrap();
         assert_eq!(std::fs::read(&target).unwrap(), original);
         // A second apply of the install delta after a change is refused and writes nothing.
         let mut changed = original.clone();
         changed[7 * PAGE as usize + 100] ^= 1;
         std::fs::write(&target, &changed).unwrap();
-        let a = args(&delta, &d.join("undo3.delta"));
-        let refs: Vec<&str> = a.iter().map(String::as_str).collect();
-        let out = run_apply(&script, &refs);
-        assert!(!out.status.success());
+        let refused =
+            apply_delta_to_file(&delta, &target, Some(&d.join("undo3.delta")), false).unwrap_err();
+        assert_eq!(refused.code, crate::platform::GateCode::CardChanged);
         assert_eq!(std::fs::read(&target).unwrap(), changed);
         assert!(
             !d.join("undo3.delta").exists(),
             "no undo file for a refused apply"
         );
-        // A window that does not contain the ranges is refused too.
-        std::fs::write(&target, &original).unwrap();
-        let mut narrow = args(&delta, &d.join("undo4.delta"));
-        let i = narrow.iter().position(|a| a == "--window").unwrap();
-        narrow[i + 1] = format!("0:{}", 8 * PAGE);
-        let refs: Vec<&str> = narrow.iter().map(String::as_str).collect();
-        assert!(!run_apply(&script, &refs).status.success());
-        assert_eq!(std::fs::read(&target).unwrap(), original);
     }
 
     #[test]

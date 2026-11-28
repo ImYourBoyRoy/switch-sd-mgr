@@ -4,6 +4,7 @@ version = "7.0.0"
 description = "Switch SD Manager"
 authors = ["Roy Dawson IV"]
 edition = "2024"
+rust-version = "1.100"
 
 [lib]
 name = "switch_sd_mgr_lib"

@@ -5,15 +5,18 @@
 //! (`core/mcp.rs`) and tests all call this module; the CLI in `main.rs` keeps its own printing
 //! wrappers over the same core. Every mutating operation is split in three: PLAN (read-only, returns
 //! a `plan_hash`), BUILD (needs that hash as `confirm`; writes a delta file, an image copy or the SD
-//! files, never a block device) and APPLY (the only card write: delegates to the root-owned helper
-//! through `sudo -n`, needs the delta's id as `confirm`, Linux only). Operations are serialized by a
+//! files, never a block device) and APPLY (the only card write: the Rust `delta-apply` engine in
+//! `core::cardapply`, run elevated through the one-time passwordless helper (`helper-install`, Linux) or
+//! the operating system prompt; needs the delta's id as `confirm`). Operations are serialized by a
 //! global lock, report progress through `Progress`, check cancellation between stages and return
 //! `ApiError` values with stable codes. Nothing here types, reads or stores a password.
+use super::deltaapply::{ApplyReport, ApplyStatus};
 use super::{
-    cardhealth, cards, finishjournal, fwinstall, installer as inst, installplan, keyfile, library,
-    moveplan, mover, nand, nspfile, nspwrite, overlay as ov, sdinstall as sdi, sdstorage as sdx,
-    titleinfo, titles, uninstallplan as up,
+    cardapply, cardhealth, cards, finishjournal, fwinstall, installer as inst, installplan,
+    keyfile, library, moveplan, mover, nand, nspfile, nspwrite, overlay as ov, sdinstall as sdi,
+    sdstorage as sdx, titleinfo, titles, uninstallplan as up,
 };
+use crate::platform::{self, GateError};
 use anyhow::{Context, anyhow};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -23,8 +26,9 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 pub const MAIN_CARD_LABEL: &str = "SWITCH SD";
-pub const HELPER_PATH: &str = "/usr/local/sbin/switch-sd-mgr-apply-delta";
-pub const HELPER_SETUP_COMMAND: &str = "sudo bash tools/card/install-sudo-helpers.sh";
+/// The command that installs the passwordless card-write helper (Linux, once). `helper_status`
+/// gives the exact form for the program a person is running.
+pub const HELPER_SETUP_COMMAND: &str = crate::platform::helper::SETUP_COMMAND;
 /// Default byte offset of the GPP inside a regular emuMMC partition image file.
 pub const IMAGE_FILE_BASE_OFFSET: u64 = 25_165_824;
 
@@ -97,6 +101,134 @@ pub struct PlainError {
     pub what_happened: String,
     pub still_safe: String,
     pub what_to_do: String,
+}
+
+/// The three-part plain message for an error that only has text (the older command-line commands report
+/// plain `String` errors). The kind is recognised from the words of the message, so each kind gets its
+/// own "what is still safe" and "what to do" instead of one text for everything.
+pub fn plain_from_message(message: &str) -> PlainError {
+    let m = message.to_ascii_lowercase();
+    let has = |words: &[&str]| words.iter().any(|w| m.contains(w));
+    let (safe, todo) = if has(&[
+        "could not find a workspace",
+        "workspace is not a directory",
+        "unable to resolve workspace",
+    ]) {
+        (
+            "Nothing was changed.",
+            "Run the command from the program's own folder, or pass --workspace PATH (the folder that contains configs/).",
+        )
+    } else if has(&["prod.keys", "--keys", "keys file"])
+        && has(&[
+            "not found",
+            "no such file",
+            "missing",
+            "cannot read",
+            "unable to read",
+            "could not read",
+        ])
+    {
+        (
+            "Nothing was changed. Your keys were not printed or sent anywhere.",
+            "Pass --keys with the path of your console's prod.keys, or put the file in ~/.switch/ (it never leaves your computer).",
+        )
+    } else if has(&[
+        "add --yes",
+        "re-run with --yes",
+        "needs --yes",
+        "--apply needs",
+        "--unverified-ok",
+    ]) {
+        (
+            "Nothing was changed: this was only a plan.",
+            "Look at the plan, then run the same command again with --yes (and --apply where it says so) to go ahead.",
+        )
+    } else if has(&["refus", "main card"]) {
+        (
+            "Nothing was changed, and the main card is never written.",
+            "Read the reason, change the request (a test card, an image copy, a newer package) and try again.",
+        )
+    } else if has(&["mounted", "resource busy", "is busy", "in use by"]) {
+        (
+            "Nothing was changed.",
+            "Eject or unmount the card (all its drives) and close any program using the file, then try again.",
+        )
+    } else if has(&[
+        "no space left",
+        "not enough free space",
+        "not enough space",
+        "disk full",
+    ]) {
+        (
+            "Nothing was left half written: a step that ran out of room is undone or can be run again.",
+            "Free some space (or pick a bigger drive) and run the command again.",
+        )
+    } else if has(&[
+        "permission denied",
+        "access is denied",
+        "read-only file system",
+        "operation not permitted",
+        "not permitted",
+    ]) {
+        (
+            "Nothing was changed.",
+            "Check that you may read or write there (a locked card reader, a folder owned by another user). Reading a card without rights needs `sudo switch-sd-mgr helper-install` once.",
+        )
+    } else if has(&[
+        "network",
+        "dns",
+        "timed out",
+        "timeout",
+        "connection",
+        "tls",
+        "rate limit",
+        "error sending request",
+        "offline",
+    ]) {
+        (
+            "Nothing was installed or changed: a download that stops is thrown away.",
+            "Check the internet connection and try again (for GitHub's rate limit, set GITHUB_TOKEN).",
+        )
+    } else if has(&[
+        "no such file",
+        "not found",
+        "does not exist",
+        "cannot find",
+        "is not a directory",
+        "no attached disk",
+        "not an attached disk",
+    ]) {
+        (
+            "Nothing was changed.",
+            "Check the name or path. A card is named card:LABEL and must be plugged in; `switch-sd-mgr cards` lists what is attached.",
+        )
+    } else if has(&[
+        "damaged",
+        "corrupt",
+        "mismatch",
+        "does not match",
+        "checksum",
+    ]) {
+        (
+            "Nothing was changed; the damaged item was not used.",
+            "Get a fresh copy of the file (or build the change again) and try again.",
+        )
+    } else if has(&["give at least", "no source ids", "requires", "missing"]) {
+        (
+            "Nothing was changed.",
+            "Run the command with --help to see the exact arguments.",
+        )
+    } else {
+        (
+            "The step that failed changed nothing; steps that finished before it are as they were.",
+            "Read the message above, fix what it names and run the command again (--help shows the flags).",
+        )
+    };
+    PlainError {
+        what_happened: message.to_string(),
+        still_safe: safe.to_string(),
+        what_to_do: todo.to_string(),
+    }
 }
 
 impl ApiError {
@@ -2480,55 +2612,169 @@ pub fn delta_verify(path: &Path, spec: &TargetSpec) -> ApiResult<DeltaVerifyView
     })
 }
 
-#[derive(Debug, Serialize)]
-pub struct HelperStatus {
-    pub platform_supported: bool,
-    pub helper_installed: bool,
-    /// Whether `sudo -n` may run the helper without a password (None when it could not be tested).
-    pub passwordless: Option<bool>,
-    pub helper_path: &'static str,
-    pub setup_command: &'static str,
+/// How the card write will be authorised on this computer, in one word.
+#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum WriteMethod {
+    /// Linux with the one-time helper installed: sudo runs the root-owned copy without a password.
+    PasswordlessHelper,
+    /// The operating system's own prompt (polkit, the macOS administrator dialog, Windows UAC).
+    OsPrompt,
+    /// No way to ask for rights here: run the command from an administrator shell.
+    None,
 }
 
-pub fn helper_status() -> HelperStatus {
-    let platform = cfg!(target_os = "linux");
-    let installed = platform && Path::new(HELPER_PATH).exists();
-    let passwordless = if installed {
-        std::process::Command::new("sudo")
-            .args(["-n", "-l", HELPER_PATH])
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status()
-            .ok()
-            .map(|s| s.success())
-    } else {
-        None
+#[derive(Debug, Serialize)]
+pub struct HelperStatus {
+    /// This computer can write a card with the Rust writer (Linux, Windows or macOS).
+    pub platform_supported: bool,
+    /// How the write is authorised right now.
+    pub method: WriteMethod,
+    /// The card write needs no further setup: the helper works without a password, or the operating
+    /// system's prompt is available. A front end that blocks on a missing helper should use this.
+    pub ready: bool,
+    /// The root-owned passwordless helper is installed (Linux only; Windows and macOS have none).
+    pub helper_installed: bool,
+    /// The installed copy is byte-identical to this program (None: not installed or not checked).
+    pub helper_up_to_date: Option<bool>,
+    /// The read-only card reader access rule is installed (Linux).
+    pub udev_rule_installed: bool,
+    /// Whether `sudo -n` may run the helper without a password (None when it could not be tested).
+    pub passwordless: Option<bool>,
+    pub helper_path: String,
+    /// The one command that sets the helper up (empty where there is nothing to set up).
+    pub setup_command: String,
+    /// A sentence for a person.
+    pub note: String,
+}
+
+/// The command to give a person: `sudo switch-sd-mgr helper-install` when the program is reachable on
+/// the PATH under that name, otherwise the full quoted path of the program they are running.
+pub fn setup_command_for(exe: Option<&Path>, path_env: Option<&std::ffi::OsStr>) -> String {
+    let short = platform::helper::SETUP_COMMAND.to_string();
+    let Some(exe) = exe else {
+        return short;
     };
-    HelperStatus {
-        platform_supported: platform,
-        helper_installed: installed,
-        passwordless,
-        helper_path: HELPER_PATH,
-        setup_command: HELPER_SETUP_COMMAND,
+    let on_path = path_env
+        .is_some_and(|paths| std::env::split_paths(paths).any(|d| d.join("switch-sd-mgr") == exe));
+    if on_path {
+        short
+    } else {
+        format!(
+            "sudo {} helper-install",
+            platform::elevate::shell_quote(&exe.display().to_string())
+        )
     }
 }
 
-/// Runs the card-write helper. A trait so tests never run sudo.
-pub trait HelperRunner {
-    fn run(&self, args: &[String]) -> std::io::Result<std::process::Output>;
+pub fn helper_status() -> HelperStatus {
+    use platform::elevate::{Method, Os, choose_methods, detect_env};
+    let os = platform::elevate::Os::current();
+    let supported = cfg!(any(target_os = "linux", windows, target_os = "macos"));
+    let linux = os == Os::Linux;
+    let paths = platform::helper::Paths::system();
+    let exe = platform::helper::running_program().ok();
+    let state = if linux {
+        Some(platform::helper::state(
+            &paths,
+            exe.as_deref(),
+            &platform::helper::RealSystem,
+        ))
+    } else {
+        None
+    };
+    let installed = state.as_ref().is_some_and(|s| s.installed);
+    let passwordless = state.as_ref().and_then(|s| s.passwordless);
+    let os_prompt = choose_methods(os, &detect_env(), None).iter().any(|m| {
+        matches!(
+            m,
+            Method::Pkexec | Method::MacAdminPrompt | Method::WindowsUac
+        )
+    });
+    let helper_works = installed && passwordless != Some(false);
+    let method = if helper_works {
+        WriteMethod::PasswordlessHelper
+    } else if os_prompt {
+        WriteMethod::OsPrompt
+    } else {
+        WriteMethod::None
+    };
+    let exe_for_command = std::env::current_exe().ok();
+    let setup_command = if linux {
+        setup_command_for(
+            exe_for_command.as_deref(),
+            std::env::var_os("PATH").as_deref(),
+        )
+    } else {
+        String::new()
+    };
+    let note = match (method, linux, installed) {
+        (WriteMethod::PasswordlessHelper, _, _)
+            if state.as_ref().and_then(|s| s.up_to_date) == Some(false) =>
+        {
+            "The card helper works, but it is an older copy of this program. Run the setup command again to update it."
+                .to_string()
+        }
+        (WriteMethod::PasswordlessHelper, _, _) => {
+            "The card helper is installed: changes are written without a password prompt.".to_string()
+        }
+        (WriteMethod::OsPrompt, true, _) => {
+            "No card helper is installed: this computer will show its own administrator prompt for each write. Run the setup command once to skip the prompt."
+                .to_string()
+        }
+        (WriteMethod::OsPrompt, false, _) => {
+            "This computer shows its own administrator prompt for each card write; nothing needs to be set up."
+                .to_string()
+        }
+        (WriteMethod::None, true, _) => {
+            "There is no way to ask for administrator rights here. Run the setup command once from a terminal."
+                .to_string()
+        }
+        (WriteMethod::None, false, _) => {
+            "There is no way to ask for administrator rights here; run the command from an administrator shell."
+                .to_string()
+        }
+    };
+    HelperStatus {
+        platform_supported: supported,
+        method,
+        ready: supported && method != WriteMethod::None,
+        helper_installed: installed,
+        helper_up_to_date: state.as_ref().and_then(|s| s.up_to_date),
+        udev_rule_installed: state.as_ref().is_some_and(|s| s.udev_rule_installed),
+        passwordless,
+        helper_path: if linux {
+            paths.binary().display().to_string()
+        } else {
+            String::new()
+        },
+        setup_command,
+        note,
+    }
 }
 
-pub struct SudoHelper;
+/// The card write. A trait so tests never touch a card or ask for rights.
+pub trait CardWriter {
+    fn write(&self, request: &cardapply::ApplyRequest) -> Result<ApplyReport, GateError>;
+}
 
-impl HelperRunner for SudoHelper {
-    fn run(&self, args: &[String]) -> std::io::Result<std::process::Output> {
-        std::process::Command::new("sudo")
-            .arg("-n")
-            .arg(HELPER_PATH)
-            .args(args)
-            .stdin(std::process::Stdio::null())
-            .output()
+/// The real writer: this program's own `delta-apply` engine, elevated through the passwordless helper
+/// when it is installed and through the operating system's prompt otherwise. The api-level `confirm`
+/// token already is the person's confirmation, so no second question is asked here.
+pub struct SystemWriter;
+
+impl CardWriter for SystemWriter {
+    fn write(&self, request: &cardapply::ApplyRequest) -> Result<ApplyReport, GateError> {
+        if let Some(parent) = request.undo_out.as_deref().and_then(Path::parent) {
+            std::fs::create_dir_all(parent).map_err(|e| {
+                GateError::new(
+                    platform::GateCode::UndoPath,
+                    format!("cannot create the undo folder {}: {e}", parent.display()),
+                )
+            })?;
+        }
+        let forced = std::env::var("SWITCH_SD_MGR_ELEVATE").ok();
+        cardapply::delta_apply(request, &mut |_| true, forced.as_deref())
     }
 }
 
@@ -2539,13 +2785,117 @@ pub struct ApplyResult {
     pub output: String,
 }
 
+/// A refused or failed card write as the three-part plain error: what happened, what is still safe
+/// and what to do, specific to the gate that stopped it.
+pub fn gate_error(error: GateError, undo_file: Option<&Path>) -> ApiError {
+    use platform::GateCode as G;
+    let setup = helper_status().setup_command;
+    let (code, hint, safe): (ErrorCode, String, Option<String>) = match error.code {
+        G::NeedsAdministrator => (
+            ErrorCode::HelperMissing,
+            if setup.is_empty() {
+                "approve the administrator prompt when it appears, or run the command from an administrator shell"
+                    .to_string()
+            } else {
+                format!(
+                    "run once: {setup}  (then changes are written without a prompt), or approve the administrator prompt when it appears"
+                )
+            },
+            Some("Nothing was written to the card.".to_string()),
+        ),
+        G::Cancelled => (ErrorCode::Cancelled, "run it again when you are ready".to_string(), None),
+        G::DeltaHasNoLabel | G::DeltaTargetsMainCard | G::HoldsMainCard => (
+            ErrorCode::Refused,
+            "this app never writes the main card: use the test card the change was built for".to_string(),
+            None,
+        ),
+        G::NoSuchCard | G::LabelNotOnDisk => (
+            ErrorCode::NotFound,
+            "plug in the same card the change was built for (by its card reader, not an internal slot) and try again"
+                .to_string(),
+            None,
+        ),
+        G::NotUsb => (
+            ErrorCode::Refused,
+            "plug the card in with a USB card reader and try again".to_string(),
+            None,
+        ),
+        G::Mounted => (
+            ErrorCode::Refused,
+            "eject or unmount the card (all its drives), then try again".to_string(),
+            None,
+        ),
+        G::NoEmummcPartition => (
+            ErrorCode::Refused,
+            "a card with an emuMMC partition is needed: this card has none (or more than one)".to_string(),
+            None,
+        ),
+        G::SizeMismatch | G::SignatureMismatch | G::FirstSectorMismatch | G::PartitionTableMismatch => (
+            ErrorCode::Refused,
+            "this is not the same card (or it was repartitioned) since the change was built: build the change again for this card"
+                .to_string(),
+            None,
+        ),
+        G::CardChanged | G::PartialApply => (
+            ErrorCode::Refused,
+            "the card was used or changed since the change was built: build it again".to_string(),
+            None,
+        ),
+        G::DeltaDamaged | G::OutsideWindow => (
+            ErrorCode::Refused,
+            "the change file is damaged: build it again".to_string(),
+            None,
+        ),
+        G::UndoPath => (
+            ErrorCode::Refused,
+            "choose a new undo file name (an existing one is never overwritten)".to_string(),
+            None,
+        ),
+        G::VerifyFailed => (
+            ErrorCode::Io,
+            match undo_file {
+                Some(undo) => format!(
+                    "put the card back with the undo file: switch-sd-mgr delta-undo \"{}\"",
+                    undo.display()
+                ),
+                None => "put the card back with the undo file the writer saved first".to_string(),
+            },
+            Some(
+                "An undo file was saved before the first byte was written, so the card can be put back exactly."
+                    .to_string(),
+            ),
+        ),
+        G::NotBlockDevice => (
+            ErrorCode::Refused,
+            "the chosen target is not a card (a block device): pick the card by its label".to_string(),
+            None,
+        ),
+        G::Io => (
+            ErrorCode::Io,
+            "check the card and the reader (unplug and plug in again), then try again; the card health check shows where things stand"
+                .to_string(),
+            None,
+        ),
+    };
+    let mut api = ApiError::new(code, error.message).hint(hint);
+    if let Some(safe) = safe {
+        api = api.safe(safe);
+    }
+    api
+}
+
 pub fn apply_delta(
     path: &Path,
     confirm: &str,
     undo_out: Option<&Path>,
     progress: &dyn Progress,
 ) -> ApiResult<ApplyResult> {
-    apply_delta_with(path, confirm, undo_out, progress, &SudoHelper, true)
+    apply_delta_with(path, confirm, undo_out, progress, &SystemWriter, true)
+}
+
+fn looks_like_permission_problem(message: &str) -> bool {
+    let m = message.to_ascii_lowercase();
+    m.contains("permission denied") || m.contains("access is denied") || m.contains("not permitted")
 }
 
 /// `check_card` is false only in tests, which have no card to read.
@@ -2554,15 +2904,15 @@ pub fn apply_delta_with(
     confirm: &str,
     undo_out: Option<&Path>,
     progress: &dyn Progress,
-    runner: &dyn HelperRunner,
+    writer: &dyn CardWriter,
     check_card: bool,
 ) -> ApiResult<ApplyResult> {
-    if !cfg!(target_os = "linux") {
+    if !cfg!(any(target_os = "linux", windows, target_os = "macos")) {
         return Err(ApiError::new(
             ErrorCode::Unsupported,
-            "writing a card is supported on Linux only",
+            "writing a card is supported on Linux, Windows and macOS only",
         )
-        .hint("the delta file is complete: apply it with the Rust `delta-apply` on a computer that supports card writing"));
+        .hint("the delta file is complete: apply it on a computer that supports card writing"));
     }
     let _guard = OperationGuard::acquire("apply_delta")?;
     let info = delta_info(path)?;
@@ -2570,7 +2920,7 @@ pub fn apply_delta_with(
     let label = info.label.clone().ok_or_else(|| {
         ApiError::refused("the delta does not name a card label (it was built for an image file)")
     })?;
-    if label.eq_ignore_ascii_case(MAIN_CARD_LABEL) {
+    if label.trim().eq_ignore_ascii_case(MAIN_CARD_LABEL) {
         return Err(ApiError::refused("the delta targets the main card's label"));
     }
     // An undo file of a change whose finish step already ran (a finished move, or a finished removal
@@ -2583,100 +2933,68 @@ pub fn apply_delta_with(
             "verify",
             "checking that the card still matches the delta",
         )?;
-        let verify = delta_verify(
+        // A read-only look. Where the card cannot be read without rights (no udev read rule, Windows),
+        // the elevated step makes the same check itself, so a permission problem here is not an error.
+        match delta_verify(
             path,
             &TargetSpec {
                 image: format!("card:{label}"),
                 ..Default::default()
             },
-        )?;
-        if verify.already_applied {
-            return Ok(ApplyResult {
-                applied: false,
-                undo_file: None,
-                output: "the card already holds this delta's new bytes".into(),
-            });
-        }
-        if !verify.ready_to_apply {
-            return Err(ApiError::refused(
-                "the card no longer matches the delta (it was used or changed since the delta was built): build it again",
-            ));
+        ) {
+            Ok(verify) => {
+                if verify.already_applied {
+                    return Ok(ApplyResult {
+                        applied: false,
+                        undo_file: None,
+                        output: "the card already holds this delta's new bytes".into(),
+                    });
+                }
+                if !verify.ready_to_apply {
+                    return Err(ApiError::refused(
+                        "the card no longer matches the delta (it was used or changed since the delta was built): build it again",
+                    ));
+                }
+            }
+            Err(error) if looks_like_permission_problem(&error.message) => {}
+            Err(error) => return Err(error),
         }
     }
-    if !Path::new(HELPER_PATH).exists() && check_card {
-        return Err(ApiError::new(
-            ErrorCode::HelperMissing,
-            "the card-write helper is not installed",
-        )
-        .hint(format!("run once: {HELPER_SETUP_COMMAND}")));
-    }
+    let undo = match undo_out {
+        Some(undo) => undo.to_path_buf(),
+        None => cardapply::default_undo_path(path).ok_or_else(|| {
+            ApiError::invalid(
+                "there is no home folder to save the undo file in: pass an undo file path",
+            )
+        })?,
+    };
     stage(
         progress,
         "apply_delta",
         "write",
         "writing the delta to the card",
     )?;
-    let mut args = vec![
-        label.clone(),
-        path.display().to_string(),
-        "--yes".to_string(),
-    ];
-    if let Some(undo) = undo_out {
-        args.push("--undo-out".into());
-        args.push(undo.display().to_string());
-    }
-    let output = runner.run(&args).map_err(|e| {
-        ApiError::new(
-            ErrorCode::HelperMissing,
-            format!("could not run the helper: {e}"),
-        )
-        .hint(format!("run once: {HELPER_SETUP_COMMAND}"))
-    })?;
-    let text = format!(
-        "{}{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-    if !output.status.success() {
-        let lower = text.to_lowercase();
-        let error =
-            if lower.contains("password is required") || lower.contains("a terminal is required") {
-                ApiError::new(
-                    ErrorCode::HelperMissing,
-                    "sudo asked for a password: the passwordless helper is not set up",
-                )
-                .hint(format!("run once: {HELPER_SETUP_COMMAND}"))
-            } else {
-                ApiError::new(
-                    ErrorCode::Io,
-                    format!("the helper refused or failed: {}", tail(&text, 600)),
-                )
-            };
-        return Err(error);
-    }
-    let undo_file = text
-        .lines()
-        .find_map(|l| l.strip_prefix("Undo file: "))
-        .map(|s| s.trim().to_string());
-    let verified = text.contains("VERIFIED");
-    Ok(ApplyResult {
-        applied: verified,
-        undo_file,
-        output: tail(&text, 1200),
-    })
-}
-
-fn tail(text: &str, max: usize) -> String {
-    let t = text.trim();
-    if t.len() <= max {
-        t.to_string()
-    } else {
-        let mut start = t.len() - max;
-        while !t.is_char_boundary(start) {
-            start += 1;
+    let request = cardapply::request(path, &label, Some(undo.clone()), false);
+    let report = writer
+        .write(&request)
+        .map_err(|e| gate_error(e, Some(&undo)))?;
+    let output = match report.status {
+        ApplyStatus::Applied => format!(
+            "VERIFIED: {} range(s), {} bytes written and read back.\nUndo file: {}",
+            report.ranges,
+            report.bytes,
+            report.undo_file.as_deref().unwrap_or("-")
+        ),
+        ApplyStatus::AlreadyApplied => {
+            "Already applied: every range holds the new bytes. Nothing to do.".to_string()
         }
-        t[start..].to_string()
-    }
+        ApplyStatus::DryRun => "Dry run: nothing was written.".to_string(),
+    };
+    Ok(ApplyResult {
+        applied: report.status == ApplyStatus::Applied && report.verified,
+        undo_file: report.undo_file.clone(),
+        output,
+    })
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -4206,23 +4524,46 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// A card writer that records what it was asked and answers with a canned result.
     struct Fake {
-        calls: Mutex<Vec<Vec<String>>>,
-        stdout: String,
-        code: i32,
+        calls: Mutex<Vec<cardapply::ApplyRequest>>,
+        answer: Result<ApplyReport, GateError>,
     }
-    impl HelperRunner for Fake {
-        fn run(&self, args: &[String]) -> std::io::Result<std::process::Output> {
-            self.calls.lock().unwrap().push(args.to_vec());
-            #[cfg(unix)]
-            let status = std::os::unix::process::ExitStatusExt::from_raw(self.code << 8);
-            #[cfg(not(unix))]
-            let status = std::process::ExitStatus::default();
-            Ok(std::process::Output {
-                status,
-                stdout: self.stdout.clone().into_bytes(),
-                stderr: Vec::new(),
-            })
+
+    fn report(status: ApplyStatus, undo: Option<&str>) -> ApplyReport {
+        ApplyReport {
+            status,
+            ranges: 3,
+            bytes: 12_288,
+            holding_old: 3,
+            holding_new: 0,
+            undo_file: undo.map(str::to_string),
+            verified: true,
+            window: [0, 1],
+            description: "test".into(),
+            kind: "install".into(),
+        }
+    }
+
+    impl Fake {
+        fn ok() -> Self {
+            Self {
+                calls: Mutex::new(Vec::new()),
+                answer: Ok(report(ApplyStatus::Applied, Some("/tmp/u"))),
+            }
+        }
+        fn failing(code: platform::GateCode, message: &str) -> Self {
+            Self {
+                calls: Mutex::new(Vec::new()),
+                answer: Err(GateError::new(code, message)),
+            }
+        }
+    }
+
+    impl CardWriter for Fake {
+        fn write(&self, request: &cardapply::ApplyRequest) -> Result<ApplyReport, GateError> {
+            self.calls.lock().unwrap().push(request.clone());
+            self.answer.clone()
         }
     }
 
@@ -4252,14 +4593,9 @@ mod tests {
     }
 
     #[test]
-    #[cfg(target_os = "linux")]
     fn applying_needs_the_right_confirmation_a_label_and_never_the_main_card() {
         let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
-        let fake = Fake {
-            calls: Mutex::new(Vec::new()),
-            stdout: "VERIFIED\nUndo file: /tmp/u\n".into(),
-            code: 0,
-        };
+        let fake = Fake::ok();
         let labelled = tiny_delta(Some("SWITCHTEST"));
         let id = delta_id(&labelled).unwrap();
         let wrong =
@@ -4267,19 +4603,32 @@ mod tests {
         assert_eq!(wrong.code, ErrorCode::ConfirmationRequired);
         assert!(
             fake.calls.lock().unwrap().is_empty(),
-            "the helper must not run without the confirmation"
+            "the writer must not run without the confirmation"
         );
-        let ok = apply_delta_with(&labelled, &id, None, &NoProgress, &fake, false).unwrap();
+        let undo = std::env::temp_dir().join(format!("ssm-api-undo-{}", std::process::id()));
+        let ok = apply_delta_with(&labelled, &id, Some(&undo), &NoProgress, &fake, false).unwrap();
         assert!(ok.applied);
         assert_eq!(ok.undo_file.as_deref(), Some("/tmp/u"));
+        assert!(ok.output.contains("VERIFIED"));
         let call = fake.calls.lock().unwrap()[0].clone();
-        assert_eq!(call[0], "SWITCHTEST");
-        assert!(call.contains(&"--yes".to_string()));
+        assert_eq!(call.card.0, "SWITCHTEST");
+        assert!(!call.dry_run, "an apply is never a dry run");
+        assert_eq!(call.undo_out.as_deref(), Some(undo.as_path()));
+        assert_eq!(call.main_label, MAIN_CARD_LABEL);
         let main = tiny_delta(Some(MAIN_CARD_LABEL));
         let main_id = delta_id(&main).unwrap();
         let refused =
             apply_delta_with(&main, &main_id, None, &NoProgress, &fake, false).unwrap_err();
         assert_eq!(refused.code, ErrorCode::Refused);
+        let lower = tiny_delta(Some("switch sd"));
+        let lower_id = delta_id(&lower).unwrap();
+        assert_eq!(
+            apply_delta_with(&lower, &lower_id, None, &NoProgress, &fake, false)
+                .unwrap_err()
+                .code,
+            ErrorCode::Refused,
+            "the main card label is matched whatever its letter case"
+        );
         let image_delta = tiny_delta(None);
         let image_id = delta_id(&image_delta).unwrap();
         let no_label =
@@ -4288,37 +4637,210 @@ mod tests {
         assert_eq!(
             fake.calls.lock().unwrap().len(),
             1,
-            "only the valid call reached the helper"
+            "only the valid call reached the writer"
         );
     }
 
     #[test]
-    #[cfg(target_os = "linux")]
-    fn a_password_prompt_becomes_a_helper_setup_hint() {
+    fn an_apply_without_an_undo_path_gets_a_default_undo_file_name() {
         let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
-        struct NeedsPassword;
-        impl HelperRunner for NeedsPassword {
-            fn run(&self, _args: &[String]) -> std::io::Result<std::process::Output> {
-                Ok(std::process::Output {
-                    status: std::os::unix::process::ExitStatusExt::from_raw(1 << 8),
-                    stdout: Vec::new(),
-                    stderr: b"sudo: a password is required".to_vec(),
-                })
-            }
-        }
+        let fake = Fake::ok();
         let delta = tiny_delta(Some("SWITCHTEST"));
         let id = delta_id(&delta).unwrap();
-        let e =
-            apply_delta_with(&delta, &id, None, &NoProgress, &NeedsPassword, false).unwrap_err();
-        assert_eq!(e.code, ErrorCode::HelperMissing);
-        assert!(e.hint.unwrap().contains("install-sudo-helpers"));
+        apply_delta_with(&delta, &id, None, &NoProgress, &fake, false).unwrap();
+        let call = fake.calls.lock().unwrap()[0].clone();
+        let undo = call.undo_out.expect("the writer always gets an undo path");
+        let name = undo.file_name().unwrap().to_string_lossy().to_string();
+        assert!(
+            name.starts_with("undo-") && name.ends_with("t.delta"),
+            "{name}"
+        );
+        assert!(undo.to_string_lossy().contains("switch-sd-backups"));
     }
 
     #[test]
-    fn helper_status_reports_the_platform_and_the_setup_command() {
+    fn a_delta_that_is_already_on_the_card_reports_not_applied() {
+        let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let fake = Fake {
+            calls: Mutex::new(Vec::new()),
+            answer: Ok(report(ApplyStatus::AlreadyApplied, None)),
+        };
+        let delta = tiny_delta(Some("SWITCHTEST"));
+        let id = delta_id(&delta).unwrap();
+        let result = apply_delta_with(&delta, &id, None, &NoProgress, &fake, false).unwrap();
+        assert!(!result.applied);
+        assert!(result.output.contains("Already applied"));
+    }
+
+    #[test]
+    fn every_refused_write_is_a_three_part_plain_error_specific_to_its_gate() {
+        use platform::GateCode as G;
+        // Each gate says what happened, what is still safe and the one thing to do, in its own words.
+        let mut seen_hints = BTreeSet::new();
+        for (code, expect_code, hint_has) in [
+            (
+                G::NeedsAdministrator,
+                ErrorCode::HelperMissing,
+                "helper-install",
+            ),
+            (G::NotUsb, ErrorCode::Refused, "USB"),
+            (G::Mounted, ErrorCode::Refused, "unmount"),
+            (G::NoSuchCard, ErrorCode::NotFound, "plug in"),
+            (
+                G::HoldsMainCard,
+                ErrorCode::Refused,
+                "never writes the main card",
+            ),
+            (G::CardChanged, ErrorCode::Refused, "build it again"),
+            (
+                G::SignatureMismatch,
+                ErrorCode::Refused,
+                "not the same card",
+            ),
+            (G::DeltaDamaged, ErrorCode::Refused, "damaged"),
+            (G::UndoPath, ErrorCode::Refused, "undo file name"),
+            (G::VerifyFailed, ErrorCode::Io, "delta-undo"),
+            (G::Io, ErrorCode::Io, "unplug"),
+            (G::Cancelled, ErrorCode::Cancelled, "again"),
+        ] {
+            let error = gate_error(
+                GateError::new(code, "the reason"),
+                Some(Path::new("/tmp/undo-file")),
+            );
+            assert_eq!(error.code, expect_code, "{code:?}");
+            let plain = error.plain();
+            assert_eq!(plain.what_happened, "the reason");
+            assert!(
+                plain.what_to_do.contains(hint_has),
+                "{code:?}: {}",
+                plain.what_to_do
+            );
+            assert!(!plain.still_safe.is_empty());
+            seen_hints.insert(plain.what_to_do);
+        }
+        assert!(
+            seen_hints.len() >= 10,
+            "the hints are specific, not one generic text"
+        );
+        let verify = gate_error(
+            GateError::new(G::VerifyFailed, "x"),
+            Some(Path::new("/tmp/undo-file")),
+        );
+        assert!(verify.plain().what_to_do.contains("/tmp/undo-file"));
+        assert!(verify.plain().still_safe.contains("undo file was saved"));
+    }
+
+    #[test]
+    fn a_refusal_from_the_writer_reaches_the_caller_with_its_code_and_nothing_is_reported_applied()
+    {
+        let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let fake = Fake::failing(platform::GateCode::NeedsAdministrator, "no rights");
+        let delta = tiny_delta(Some("SWITCHTEST"));
+        let id = delta_id(&delta).unwrap();
+        let e = apply_delta_with(&delta, &id, None, &NoProgress, &fake, false).unwrap_err();
+        assert_eq!(e.code, ErrorCode::HelperMissing);
+        assert!(e.hint.unwrap().contains("helper-install"));
+        assert_eq!(
+            e.still_safe.as_deref(),
+            Some("Nothing was written to the card.")
+        );
+    }
+
+    #[test]
+    fn text_only_errors_get_a_specific_what_is_safe_and_what_to_do_per_kind() {
+        let cases = [
+            (
+                "Could not find a workspace; pass --workspace <PATH>",
+                "--workspace",
+            ),
+            ("prod.keys not found at keys/prod.keys", "prod.keys"),
+            ("--apply writes to the card: add --yes to confirm", "--yes"),
+            (
+                "Refusing: the card holds the main card label",
+                "main card is never written",
+            ),
+            ("the emuMMC partition is mounted", "Eject"),
+            ("No space left on device", "Free some space"),
+            ("Permission denied (os error 13)", "helper-install"),
+            ("error sending request for url", "internet"),
+            ("No such file or directory (os error 2)", "card:LABEL"),
+            ("the package does not match its checksum", "fresh copy"),
+            ("Give at least one title id to quarantine", "--help"),
+        ];
+        let mut seen = BTreeSet::new();
+        for (message, expect) in cases {
+            let plain = plain_from_message(message);
+            assert_eq!(plain.what_happened, message);
+            assert!(
+                plain.what_to_do.contains(expect) || plain.still_safe.contains(expect),
+                "{message}: {plain:?}"
+            );
+            assert!(
+                seen.insert(plain.what_to_do),
+                "{message}: its advice is not specific"
+            );
+        }
+        // Anything else still gets the honest generic text, never nothing.
+        let other = plain_from_message("something odd");
+        assert!(!other.still_safe.is_empty() && !other.what_to_do.is_empty());
+    }
+
+    #[test]
+    fn the_setup_command_uses_the_short_name_only_when_it_is_on_the_path() {
+        let exe = Path::new("/opt/ssm/switch-sd-mgr");
+        let on = std::ffi::OsString::from("/usr/bin:/opt/ssm");
+        let off = std::ffi::OsString::from("/usr/bin:/bin");
+        assert_eq!(
+            setup_command_for(Some(exe), Some(on.as_os_str())),
+            "sudo switch-sd-mgr helper-install"
+        );
+        assert_eq!(
+            setup_command_for(Some(exe), Some(off.as_os_str())),
+            "sudo '/opt/ssm/switch-sd-mgr' helper-install"
+        );
+        // A path with a quote is quoted safely.
+        let odd = Path::new("/home/it's me/switch-sd-mgr");
+        assert!(setup_command_for(Some(odd), None).contains("'/home/it'\\''s me/switch-sd-mgr'"));
+        assert_eq!(
+            setup_command_for(None, None),
+            "sudo switch-sd-mgr helper-install"
+        );
+    }
+
+    #[test]
+    fn helper_status_reports_the_platform_the_method_and_the_setup_command() {
         let status = helper_status();
-        assert_eq!(status.setup_command, HELPER_SETUP_COMMAND);
-        assert_eq!(status.platform_supported, cfg!(target_os = "linux"));
+        assert_eq!(
+            status.platform_supported,
+            cfg!(any(target_os = "linux", windows, target_os = "macos"))
+        );
+        if cfg!(target_os = "linux") {
+            assert!(status.setup_command.contains("helper-install"));
+            assert_eq!(status.helper_path, platform::helper::HELPER_BINARY);
+        } else {
+            assert!(
+                status.setup_command.is_empty(),
+                "nothing to set up where the OS asks"
+            );
+        }
+        assert_eq!(
+            status.ready,
+            status.method != WriteMethod::None && status.platform_supported
+        );
+        assert!(!status.note.is_empty());
+        // The JSON the GUI and MCP read keeps the fields they already know.
+        let json = serde_json::to_value(&status).unwrap();
+        for key in [
+            "platform_supported",
+            "helper_installed",
+            "passwordless",
+            "helper_path",
+            "setup_command",
+            "method",
+            "ready",
+        ] {
+            assert!(json.get(key).is_some(), "{key}");
+        }
     }
 
     #[test]

@@ -11,6 +11,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use switch_sd_mgr_lib as lib;
 
+mod clihelp;
 mod gamescli;
 
 #[derive(Parser)]
@@ -47,16 +48,12 @@ fn mcp_write_help() -> String {
 #[derive(Subcommand)]
 enum Commands {
     /// Checks every source (or one with --id) against its latest release and reports `update_available`, `up_to_date`, `not_installed`, `ahead_of_remote` or `error`. Needs the network; nothing is installed.
-    ///
-    /// Example: switch-sd-manager check --id atmosphere --json
     Check {
         /// Only this source id (default: every source).
         #[arg(short, long)]
         id: Option<String>,
     },
     /// Installs the updates of the given sources (`--all` for every source with a newer release) with the same safe staging, backup and rollback as the app.
-    ///
-    /// Example: switch-sd-manager update atmosphere hekate
     Update {
         /// Source ids (see `check`).
         ids: Vec<String>,
@@ -345,7 +342,7 @@ enum Commands {
         #[arg(long)]
         out: PathBuf,
     },
-    /// Read-only: lists the NCAs of an installed-content folder (for example the SD card's
+    /// Read-only: lists the NCAs of an installed content folder (for example the SD card's
     /// Nintendo/Contents/registered) with their size, program id and content type.
     NcaScan {
         /// Folder holding the hash-split subfolders, for example .../Contents/registered.
@@ -356,7 +353,7 @@ enum Commands {
         keys: PathBuf,
     },
     /// Read-only: writes a JSON map (path -> size, SHA-256) of every file in a BIS-encrypted FAT
-    /// partition, to compare before and after something changes it (see nand-mapdiff).
+    /// partition, to compare before and after something changes it (see `nand-map-diff`).
     NandFileMap {
         /// The emuMMC to work on: `card:LABEL` for an attached card (never a device letter) or an image file.
         #[arg(long)]
@@ -571,12 +568,14 @@ enum Commands {
         #[arg(long)]
         no_cascade: bool,
     },
-    /// Installs packages (NSP/XCI, plain NCAs) into the NAND USER storage of an emuMMC IMAGE FILE.
-    /// Without --apply it only plans. With --apply --yes it writes: NCAs, tickets, version lists,
-    /// application records and the content database. Refuses cards, devices, symbolic links,
-    /// read-only files and backup images; runs a consistency check before and after.
+    /// Installs packages (NSP, NSZ, XCI, XCZ) into the NAND USER storage of an emuMMC IMAGE FILE, or
+    /// (`--target sd`) onto the memory card side. Without --apply it only plans. With --apply --yes it
+    /// writes: NCAs, tickets, version lists, application records and the content database. It never
+    /// writes a card or device itself: for a card (`--image card:LABEL`) add --delta-out and the changes
+    /// go to a delta file that `delta-apply` writes. Refuses symbolic links, read-only files and backup
+    /// images; runs a consistency check before and after.
     Install {
-        /// A regular emuMMC image file (never a card or device).
+        /// An emuMMC image file, or `card:LABEL` to build a delta for an attached card (the card itself is only read).
         #[arg(long)]
         image: PathBuf,
         /// The console's prod.keys (never printed or logged).
@@ -625,9 +624,13 @@ enum Commands {
         #[arg(long)]
         sd_root: Option<PathBuf>,
     },
-    /// Removes a game, update or DLC from an emuMMC IMAGE FILE. Without --apply it only plans.
-    /// The removal steps are not yet confirmed by a console uninstall lab, so --apply needs
-    /// --unverified-ok. Same safety rules as `install`.
+    /// Removes a game, update or DLC from an emuMMC IMAGE FILE, or builds the delta that does it on a
+    /// card (`--delta-out`). Without --apply it only plans. Steps confirmed by console labs (a DLC, an
+    /// update, a base-only game on console storage or on the memory card, and the cascade as that
+    /// sequence) apply directly; the rest (add-ons or updates stored on the memory card, ticket removal)
+    /// are flagged unverified and need --unverified-ok. Removing a game stored on the memory card with
+    /// --delta-out is not offered here: use the app, the MCP server or `queue-add --uninstall`. Same
+    /// safety rules as `install`.
     Uninstall {
         /// The emuMMC to work on: `card:LABEL` for an attached card (never a device letter) or an image file.
         #[arg(long)]
@@ -837,8 +840,6 @@ enum Commands {
     /// until the next start, and nothing that was downloaded is ever run. A copy installed by a
     /// package manager, or in a folder you cannot write to, is told what to do instead. The start-up
     /// check in the app can be switched off with the `update_check` setting.
-    ///
-    /// Example: switch-sd-manager self-update --check --json
     SelfUpdate {
         /// Only look for an update; install nothing.
         #[arg(long)]
@@ -992,8 +993,6 @@ enum Commands {
     /// state. `card-health` lists the half moved games and the two choices for each; it cannot tell
     /// which way the move was heading, so you choose. Same engine and safety rules as `move`: files
     /// are only deleted after a verified copy exists on the storage that keeps the game.
-    ///
-    /// Example: switch-sd-manager move-repair --image card:SWITCHTEST --keys prod.keys --title 0100... --choice keep-on-console
     MoveRepair {
         /// The emuMMC to work on: `card:LABEL` for an attached card (never a device letter) or an image file.
         #[arg(long)]
@@ -1083,7 +1082,7 @@ enum Commands {
     /// Runs the queue once: prepares every waiting step in a safe order (base before update before
     /// extra content; extra content removed before the update before the base) and stops at "ready to
     /// apply" with the delta files. Safe to run again after any stop. `--dry-run` plans only.
-    /// `--apply --yes` also writes prepared deltas to the card through the guarded helper.
+    /// `--apply --yes` also writes prepared deltas to the card with the same writer as `delta-apply`.
     QueueRun {
         /// Queue file (default: ~/.switch-sd-mgr/queue.json).
         #[arg(long)]
@@ -1091,7 +1090,7 @@ enum Commands {
         /// Plan only; write nothing.
         #[arg(long)]
         dry_run: bool,
-        /// Also write the prepared deltas to the card through the guarded helper (needs --yes).
+        /// Also write the prepared deltas to the card with the same writer as `delta-apply` (needs --yes).
         #[arg(long)]
         apply: bool,
         /// Confirms --apply: you agreed to writing the card.
@@ -1116,7 +1115,7 @@ enum Commands {
         #[arg(long)]
         after: PathBuf,
     },
-    /// Compares two maps written by nand-filemap: added, removed and changed files.
+    /// Compares two maps written by `nand-file-map`: added, removed and changed files.
     NandMapDiff {
         /// The file map from before.
         #[arg(long)]
@@ -1136,8 +1135,10 @@ enum Commands {
     /// command that writes a card. Runs every gate first (USB disk, the delta's card label, never the
     /// main card, exactly one unmounted emuMMC partition, size, disk signature, first sector and
     /// partition table, every range still holding the old bytes, the delta's own hashes), saves an undo
-    /// file, writes, and reads everything back. Asks the operating system for administrator rights for
-    /// the write (polkit, sudo, UAC or the macOS prompt); it never asks for a password itself.
+    /// file, writes, and reads everything back. The write needs administrator rights: on Linux it runs
+    /// without a password after the one-time `helper-install`, and otherwise (and on Windows and macOS)
+    /// the operating system shows its own prompt. This program never asks for or handles a password.
+    /// Use `--dry-run` to run every gate and write nothing.
     DeltaApply {
         /// The delta file.
         delta: PathBuf,
@@ -1222,9 +1223,53 @@ enum Commands {
         /// Offset to start at.
         #[arg(long, default_value_t = 0)]
         start: u64,
-        /// Also hash the range twice and compare the answers.
+        /// Read the range this many times with direct I/O and compare the digests (Linux).
         #[arg(long)]
         consistency: Option<usize>,
+    },
+    /// One-time setup of the passwordless card write on Linux. Run it once with sudo from your own
+    /// account: it installs a root-owned copy of this program under /usr/local/lib/switch-sd-mgr, a sudo
+    /// rule that lets your account run exactly that copy's card write step without a password (the rule
+    /// is checked with visudo before it is activated, and removed again if sudo's own check fails), and
+    /// the udev rule that lets your account read USB cards without rights. The card write step re-checks
+    /// every safety rule itself. Windows and macOS need no setup: the operating system asks each time.
+    /// Run it again after updating the program to refresh the installed copy. It also replaces the sudo
+    /// rule of the removed shell helper and deletes that helper's root-owned scripts when it finds them;
+    /// a sudo or udev file of the same name that this program did not write is never overwritten.
+    HelperInstall {
+        /// The account that may write cards without a password (default: the account that ran sudo).
+        #[arg(long)]
+        user: Option<String>,
+        /// Do not install the read-only card reader access rule.
+        #[arg(long)]
+        no_udev_rule: bool,
+    },
+    /// Removes what `helper-install` put in place: the sudo rule first, then the root-owned copy and the
+    /// udev rule. Files this program did not write are left alone. Run it with sudo.
+    HelperUninstall,
+    /// Shows how a card write will be authorised on this computer: whether the passwordless helper is
+    /// installed, is up to date and works, whether the card reader access rule is installed, and the one
+    /// command to run when something is missing. Needs no rights and changes nothing.
+    HelperStatus,
+    /// Copies an emuMMC image to a NEW file (never overwriting, owner-only, zero runs left sparse) after
+    /// checking free space, then proves the copy identical by hashing both files. If a `SOURCE.sha256`
+    /// file exists its first field is the expected hash. The source is only read; a copy that cannot be
+    /// proven is deleted.
+    ImageCopy {
+        /// The image to copy.
+        source: PathBuf,
+        /// The new file to create (it must not exist).
+        copy: PathBuf,
+    },
+    /// Read-only: compares an emuMMC image with the emuMMC partition (type 0xe0) of the attached card
+    /// with this label, byte for byte (by SHA-256). Exit status 0 when identical, 1 when not.
+    ImageVerify {
+        /// The image to compare.
+        #[arg(value_name = "IMAGE")]
+        emummc_image: PathBuf,
+        /// The card, by label (for example SWITCHTEST).
+        #[arg(long)]
+        card: String,
     },
     /// Read-only: checks overlays (.ovl) and homebrew (.nro) for the LNY2 marker Ultrahand uses to
     /// decide whether an overlay is compatible with Atmosphere 1.10+. Give a file or a folder
@@ -1307,12 +1352,8 @@ enum Commands {
         path: Option<PathBuf>,
     },
     /// Lists the packages installed on the card with their versions.
-    ///
-    /// Example: switch-sd-manager list --json
     List,
     /// Mirrors the files in Custom_stuff/ onto the SD folder (your own additions); nothing is downloaded.
-    ///
-    /// Example: switch-sd-manager sync
     Sync,
 }
 
@@ -1443,13 +1484,6 @@ struct CommandSummary<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     what_to_do: Option<&'a str>,
 }
-
-/// What every error of the older commands says about safety and the next step (the message itself says
-/// what happened): the failed step changed nothing, and the fix is to read the message and run it again.
-const ERROR_STILL_SAFE: &str =
-    "The step that failed changed nothing; steps that finished before it are as they were.";
-const ERROR_WHAT_TO_DO: &str =
-    "Read the message above, fix what it names and run the command again (--help shows the flags).";
 
 fn workspace_has_seed_data(path: &Path) -> bool {
     path.join("configs").join("config.json").is_file()
@@ -2544,7 +2578,7 @@ fn print_delta_info(value: &serde_json::Value) {
         }
     }
     println!(
-        "  apply with: switch-sd-manager delta-apply <this file> (asks the operating system for administrator rights)"
+        "  apply with: switch-sd-mgr delta-apply <this file> (asks the operating system for administrator rights, or uses the card helper if you installed it)"
     );
 }
 
@@ -3213,7 +3247,7 @@ fn print_queue_report(report: &lib::core::queue::RunReport) {
     }
     for ready in &report.waiting_for_apply {
         println!(
-            "READY TO APPLY (step(s) {:?}): {}\n  apply it with: switch-sd-mgr queue-run --apply --yes   (or the card helper: sudo /usr/local/sbin/switch-sd-mgr-apply-delta <card label> {} --yes)",
+            "READY TO APPLY (step(s) {:?}): {}\n  apply it with: switch-sd-mgr queue-run --apply --yes   (or: switch-sd-mgr delta-apply {})",
             ready.item_ids, ready.delta, ready.delta
         );
     }
@@ -4133,36 +4167,501 @@ fn print_json<T: Serialize>(value: &T) {
 }
 
 fn print_summary(json: bool, status: &str, message: &str) {
-    if json {
-        let failed = status == "error";
+    if status == "error" {
+        let plain = lib::core::api::plain_from_message(message);
+        print_plain_error(json, message, &plain.still_safe, &plain.what_to_do);
+    } else if json {
         print_json(&CommandSummary {
             status,
             message,
-            still_safe: failed.then_some(ERROR_STILL_SAFE),
-            what_to_do: failed.then_some(ERROR_WHAT_TO_DO),
+            still_safe: None,
+            what_to_do: None,
         });
-    } else if status == "error" {
-        eprintln!("[ERROR] {message}");
-        eprintln!("[SAFE] {ERROR_STILL_SAFE}");
-        eprintln!("[NEXT] {ERROR_WHAT_TO_DO}");
     } else {
         println!("[{status}] {message}");
     }
 }
 
+/// Prints an error in the three parts every message to a person has: what happened, what is still safe
+/// and what to do. With `--json` the same parts go to standard output next to `status` and `message`.
+fn print_plain_error(json: bool, message: &str, still_safe: &str, what_to_do: &str) {
+    if json {
+        print_json(&CommandSummary {
+            status: "error",
+            message,
+            still_safe: Some(still_safe),
+            what_to_do: Some(what_to_do),
+        });
+    } else {
+        eprintln!("[ERROR] {message}");
+        eprintln!("[SAFE] {still_safe}");
+        eprintln!("[NEXT] {what_to_do}");
+    }
+}
+
+/// The error of a refused or failed card write, in the same three parts.
+fn print_gate_error(json: bool, error: lib::platform::GateError) {
+    let code = error.code;
+    let api_error = lib::core::api::gate_error(error, None);
+    let plain = api_error.plain();
+    if json {
+        print_json(&serde_json::json!({
+            "status": "error",
+            "code": code,
+            "message": plain.what_happened,
+            "still_safe": plain.still_safe,
+            "what_to_do": plain.what_to_do,
+        }));
+    } else {
+        eprintln!("[ERROR] {}", plain.what_happened);
+        eprintln!("[SAFE] {}", plain.still_safe);
+        eprintln!("[NEXT] {}", plain.what_to_do);
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn delta_apply_command(
+    delta: PathBuf,
+    card: Option<String>,
+    undo_out: Option<PathBuf>,
+    yes: bool,
+    dry_run: bool,
+    test_image: Option<PathBuf>,
+    main_label: &str,
+    json: bool,
+) -> i32 {
+    let is_undo = delta
+        .file_name()
+        .is_some_and(|n| n.to_string_lossy().starts_with("undo-"));
+    match run_delta_apply(
+        &delta, card, undo_out, yes, dry_run, test_image, main_label, json,
+    ) {
+        Ok((report, label)) => {
+            if json {
+                print_json(&report);
+            } else {
+                print_apply_report(&report, label.as_deref(), is_undo);
+            }
+            0
+        }
+        Err(error) => {
+            print_gate_error(json, error);
+            1
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn elevated_apply_command(
+    delta: PathBuf,
+    card: String,
+    main_label: String,
+    undo_out: Option<PathBuf>,
+    result_file: Option<PathBuf>,
+    dry_run: bool,
+    confirmed: bool,
+    invoker_uid: Option<u32>,
+) -> i32 {
+    if !dry_run && !confirmed {
+        eprintln!("REFUSED: elevated-apply is an internal step; use delta-apply");
+        return 2;
+    }
+    #[cfg(unix)]
+    let uid = lib::platform::elevate::invoker_uid(invoker_uid);
+    #[cfg(not(unix))]
+    let uid = {
+        let _ = invoker_uid;
+        None
+    };
+    let request = lib::core::cardapply::ApplyRequest {
+        delta,
+        card: lib::core::cardapply::CardArg(card),
+        undo_out,
+        dry_run,
+        main_label,
+        invoker_uid: uid,
+    };
+    lib::core::cardapply::elevated_main(&request, result_file.as_deref())
+}
+
+fn device_hash_command(
+    path: PathBuf,
+    length: Option<u64>,
+    start: u64,
+    consistency: Option<usize>,
+    json: bool,
+) -> i32 {
+    let result = (|| -> Result<(), String> {
+        if let Some(passes) = consistency {
+            #[cfg(target_os = "linux")]
+            {
+                let length = length.ok_or("--consistency needs a LENGTH")?;
+                let digests =
+                    lib::platform::rawio::consistency_digests(&path, start, length, passes)
+                        .map_err(|e| e.to_string())?;
+                let same = digests.windows(2).all(|w| w[0] == w[1]);
+                println!(
+                    "{} pass digests: {:?} {}",
+                    path.display(),
+                    digests,
+                    if same {
+                        "CONSISTENT"
+                    } else {
+                        "INCONSISTENT READS"
+                    }
+                );
+                if !same {
+                    return Err("inconsistent reads: the card or the reader returns different bytes for the same place".into());
+                }
+                return Ok(());
+            }
+            #[cfg(not(target_os = "linux"))]
+            {
+                let _ = (passes, length, start, &path);
+                return Err("--consistency (direct I/O) is only available on Linux".into());
+            }
+        }
+        let (digest, count) =
+            lib::core::deltaapply::hash_path_range(&path, start, length).map_err(|e| e.message)?;
+        if json {
+            print_json(&serde_json::json!({"sha256": digest, "bytes": count}));
+        } else {
+            println!("{digest} {count}");
+        }
+        Ok(())
+    })();
+    match result {
+        Ok(()) => 0,
+        Err(error) => {
+            let plain = lib::core::api::plain_from_message(&error);
+            print_plain_error(json, &error, &plain.still_safe, &plain.what_to_do);
+            1
+        }
+    }
+}
+
+fn helper_install_command(user: Option<String>, no_udev_rule: bool, json: bool) -> i32 {
+    use lib::platform::helper;
+    if !cfg!(target_os = "linux") {
+        let message = "Nothing to install: on this computer the operating system asks for administrator rights each time a card is written.";
+        if json {
+            print_json(&serde_json::json!({"status": "ok", "message": message}));
+        } else {
+            println!("{message}");
+        }
+        return 0;
+    }
+    let result = (|| -> Result<helper::InstallReport, String> {
+        let user = helper::invoking_user(user.as_deref())?;
+        let source = helper::running_program().map_err(|e| e.to_string())?;
+        helper::install(
+            &helper::Paths::system(),
+            &helper::RealSystem,
+            &helper::InstallOptions {
+                user,
+                source,
+                udev_rule: !no_udev_rule,
+                set_owner: true,
+            },
+        )
+    })();
+    match result {
+        Ok(report) => {
+            if json {
+                print_json(&serde_json::json!({"status": "ok", "helper": report}));
+            } else {
+                println!("Installed the card helper for {}.", report.user);
+                println!("  root-owned program: {}", report.helper_binary);
+                println!("  sudo rule:          {}", report.sudoers_file);
+                match &report.udev_rule_file {
+                    Some(file) => println!("  card reader access: {file}"),
+                    None => println!("  card reader access: not installed"),
+                }
+                if !report.legacy_removed.is_empty() {
+                    println!("  removed what the old shell helper left:");
+                    for file in &report.legacy_removed {
+                        println!("    {file}");
+                    }
+                }
+                for warning in &report.warnings {
+                    println!("  note: {warning}");
+                }
+                println!(
+                    "Changes can now be written to a test card without a password: switch-sd-mgr delta-apply FILE"
+                );
+                println!("Check it any time with: switch-sd-mgr helper-status");
+            }
+            0
+        }
+        Err(error) => {
+            let still_safe = "sudo is untouched: the new rule is only activated at the very end, after sudo's own check. Anything half installed is removed by `sudo switch-sd-mgr helper-uninstall`.";
+            let what_to_do = if error.contains("administrator rights") {
+                "Run the command shown above, from your own account, with sudo in front."
+            } else {
+                "Read the message above, fix what it names and run `sudo switch-sd-mgr helper-install` again."
+            };
+            print_plain_error(json, &error, still_safe, what_to_do);
+            1
+        }
+    }
+}
+
+fn helper_uninstall_command(json: bool) -> i32 {
+    use lib::platform::helper;
+    if !cfg!(target_os = "linux") {
+        println!("Nothing to remove: the card helper exists on Linux only.");
+        return 0;
+    }
+    match helper::uninstall(&helper::Paths::system(), &helper::RealSystem, true) {
+        Ok(report) => {
+            if json {
+                print_json(&serde_json::json!({"status": "ok", "result": report}));
+            } else if report.removed.is_empty() {
+                println!("Nothing to remove: the card helper was not installed.");
+            } else {
+                println!("Removed the card helper:");
+                for file in &report.removed {
+                    println!("  {file}");
+                }
+                for warning in &report.warnings {
+                    println!("  note: {warning}");
+                }
+                println!(
+                    "Writing a card now asks the operating system for administrator rights each time."
+                );
+            }
+            0
+        }
+        Err(error) => {
+            print_plain_error(
+                json,
+                &error,
+                "Nothing was removed that was not listed; the sudo rule goes first, so a half removal never leaves a rule pointing at a missing program.",
+                "Run `sudo switch-sd-mgr helper-uninstall` again.",
+            );
+            1
+        }
+    }
+}
+
+fn helper_status_command(json: bool) -> i32 {
+    let status = lib::core::api::helper_status();
+    if json {
+        print_json(&status);
+        return 0;
+    }
+    println!("{}", status.note);
+    println!("  card writing supported: {}", status.platform_supported);
+    println!("  authorised by:          {:?}", status.method);
+    if cfg!(target_os = "linux") {
+        println!("  helper installed:       {}", status.helper_installed);
+        if let Some(current) = status.helper_up_to_date {
+            println!("  helper up to date:      {current}");
+        }
+        if let Some(ok) = status.passwordless {
+            println!("  works without password: {ok}");
+        }
+        println!("  card reader access:     {}", status.udev_rule_installed);
+        if !status.helper_installed || status.helper_up_to_date == Some(false) {
+            println!(
+                "To set it up (or update it), run once: {}",
+                status.setup_command
+            );
+        }
+    }
+    0
+}
+
+fn image_copy_command(source: PathBuf, copy: PathBuf, json: bool) -> i32 {
+    use lib::core::imagetools;
+    let folder = match copy.parent() {
+        Some(p) if !p.as_os_str().is_empty() => p.to_path_buf(),
+        _ => PathBuf::from("."),
+    };
+    let free = imagetools::available_bytes(&folder);
+    let show = !json && std::io::IsTerminal::is_terminal(&std::io::stderr());
+    let mut last = 101;
+    let mut progress = |done: u64, total: u64| {
+        let percent = (done * 100 / total.max(1)) as i32;
+        if show && percent != last {
+            last = percent;
+            eprint!("\rcopying {percent}%");
+        }
+    };
+    let result = imagetools::copy_image_verified(&source, &copy, free, &mut progress);
+    if show {
+        eprintln!();
+    }
+    match result {
+        Ok(report) => {
+            if json {
+                print_json(&report);
+            } else {
+                println!(
+                    "COPY VERIFIED identical to the source ({} bytes, sha256 {})",
+                    report.bytes, report.sha256
+                );
+            }
+            0
+        }
+        Err(error) => {
+            print_plain_error(
+                json,
+                &error,
+                "The source was only read, and no copy was left behind.",
+                "Fix what the message names (a new file name, free space, a readable source) and run it again.",
+            );
+            1
+        }
+    }
+}
+
+fn image_verify_command(image: PathBuf, card: String, json: bool) -> i32 {
+    use lib::core::imagetools;
+    let result = lib::platform::enumerate_disks()
+        .map_err(|e| format!("cannot list the attached disks: {e}"))
+        .and_then(|disks| imagetools::emummc_of_card(&disks, &card))
+        .and_then(|(disk, start)| imagetools::compare_image_with_device(&image, &disk, start));
+    match result {
+        Ok(report) => {
+            if json {
+                print_json(&report);
+            } else if report.identical {
+                println!(
+                    "VERIFIED: the card's emuMMC partition is identical to the image ({})",
+                    report.image_sha256
+                );
+            } else {
+                println!(
+                    "MISMATCH: image {} but card {}",
+                    report.image_sha256, report.device_sha256
+                );
+            }
+            i32::from(!report.identical)
+        }
+        Err(error) => {
+            let plain = lib::core::api::plain_from_message(&error);
+            print_plain_error(json, &error, &plain.still_safe, &plain.what_to_do);
+            1
+        }
+    }
+}
+
+/// The commands that need neither the workspace nor its configuration: the card-side commands, the
+/// helper setup and the image tools. They work from any folder. Returns the exit code, or hands the
+/// command back when it is not one of them.
+#[allow(clippy::result_large_err)]
+fn run_workspace_free(command: Commands, json: bool) -> Result<i32, Commands> {
+    match command {
+        Commands::DeltaApply {
+            delta,
+            card,
+            undo_out,
+            yes,
+            dry_run,
+            test_image,
+            main_label,
+        }
+        | Commands::DeltaUndo {
+            undo: delta,
+            card,
+            undo_out,
+            yes,
+            dry_run,
+            test_image,
+            main_label,
+        } => Ok(delta_apply_command(
+            delta,
+            card,
+            undo_out,
+            yes,
+            dry_run,
+            test_image,
+            &main_label,
+            json,
+        )),
+        Commands::ElevatedApply {
+            delta,
+            card,
+            main_label,
+            undo_out,
+            result_file,
+            dry_run,
+            confirmed,
+            invoker_uid,
+        } => Ok(elevated_apply_command(
+            delta,
+            card,
+            main_label,
+            undo_out,
+            result_file,
+            dry_run,
+            confirmed,
+            invoker_uid,
+        )),
+        Commands::DeviceHash {
+            path,
+            length,
+            start,
+            consistency,
+        } => Ok(device_hash_command(path, length, start, consistency, json)),
+        Commands::HelperInstall { user, no_udev_rule } => {
+            Ok(helper_install_command(user, no_udev_rule, json))
+        }
+        Commands::HelperUninstall => Ok(helper_uninstall_command(json)),
+        Commands::HelperStatus => Ok(helper_status_command(json)),
+        Commands::ImageCopy { source, copy } => Ok(image_copy_command(source, copy, json)),
+        Commands::ImageVerify { emummc_image, card } => {
+            Ok(image_verify_command(emummc_image, card, json))
+        }
+        other => Err(other),
+    }
+}
+
+/// Whether a command reads the workspace's configuration (sources, SD and RCM folders, settings).
+/// Every other command works from any folder.
+fn needs_workspace(command: &Commands) -> bool {
+    matches!(
+        command,
+        Commands::Check { .. }
+            | Commands::Update { .. }
+            | Commands::Doctor
+            | Commands::Plan { .. }
+            | Commands::Preflight { .. }
+            | Commands::List
+            | Commands::Sync
+            | Commands::Backup { .. }
+            | Commands::Contents { .. }
+            | Commands::Firmware { .. }
+    )
+}
+
+/// The command tree with the one-line descriptions and examples of `clihelp` added.
+fn command_with_help() -> clap::Command {
+    use clap::CommandFactory;
+    clihelp::decorate(Cli::command())
+}
+
+fn parse_cli() -> Cli {
+    use clap::FromArgMatches;
+    let matches = command_with_help().get_matches();
+    Cli::from_arg_matches(&matches).unwrap_or_else(|error| error.exit())
+}
+
 #[tokio::main]
 async fn main() {
-    let mut cli = Cli::parse();
-    let Some(mut command) = cli.command.take() else {
+    let mut cli = parse_cli();
+    let Some(command) = cli.command.take() else {
         if let Err(error) = find_workspace(cli.workspace) {
-            eprintln!("[ERROR] {error}");
+            let plain = lib::core::api::plain_from_message(&error);
+            print_plain_error(false, &error, &plain.still_safe, &plain.what_to_do);
             std::process::exit(2);
         }
         lib::run();
         return;
     };
 
-    // These two need no workspace: they work from anywhere.
+    // These need no workspace: they work from anywhere.
     match &command {
         Commands::Games { args } => std::process::exit(gamescli::run(args, cli.json)),
         Commands::SelfUpdate { check, yes } => {
@@ -4170,6 +4669,10 @@ async fn main() {
         }
         _ => {}
     }
+    let mut command = match run_workspace_free(command, cli.json) {
+        Ok(code) => std::process::exit(code),
+        Err(command) => command,
+    };
 
     if let Err(error) = resolve_card_images(&mut command) {
         print_summary(cli.json, "error", &error);
@@ -4178,6 +4681,10 @@ async fn main() {
 
     let workspace = match find_workspace(cli.workspace) {
         Ok(path) => path,
+        // A command that reads no configuration works from any folder.
+        Err(_) if !needs_workspace(&command) => {
+            std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
+        }
         Err(error) => {
             print_summary(cli.json, "error", &error);
             std::process::exit(2);
@@ -6137,141 +6644,15 @@ async fn main() {
                 exit_code = 1;
             }
         },
-        Commands::DeltaApply {
-            delta,
-            card,
-            undo_out,
-            yes,
-            dry_run,
-            test_image,
-            main_label,
-        }
-        | Commands::DeltaUndo {
-            undo: delta,
-            card,
-            undo_out,
-            yes,
-            dry_run,
-            test_image,
-            main_label,
-        } => {
-            let is_undo = delta
-                .file_name()
-                .is_some_and(|n| n.to_string_lossy().starts_with("undo-"));
-            let outcome = run_delta_apply(
-                &delta,
-                card,
-                undo_out,
-                yes,
-                dry_run,
-                test_image,
-                &main_label,
-                cli.json,
-            );
-            match outcome {
-                Ok((report, label)) => {
-                    if cli.json {
-                        print_json(&report);
-                    } else {
-                        print_apply_report(&report, label.as_deref(), is_undo);
-                    }
-                }
-                Err(error) => {
-                    if cli.json {
-                        print_json(&serde_json::json!({
-                            "status": "error",
-                            "code": error.code,
-                            "message": error.message,
-                        }));
-                    } else {
-                        eprintln!("REFUSED: {}", error.message);
-                    }
-                    exit_code = 1;
-                }
-            }
-        }
-        Commands::ElevatedApply {
-            delta,
-            card,
-            main_label,
-            undo_out,
-            result_file,
-            dry_run,
-            confirmed,
-            invoker_uid,
-        } => {
-            if !dry_run && !confirmed {
-                eprintln!("REFUSED: elevated-apply is an internal step; use delta-apply");
-                exit_code = 2;
-            } else {
-                #[cfg(unix)]
-                let uid = lib::platform::elevate::invoker_uid(invoker_uid);
-                #[cfg(not(unix))]
-                let uid = {
-                    let _ = invoker_uid;
-                    None
-                };
-                let request = lib::core::cardapply::ApplyRequest {
-                    delta,
-                    card: lib::core::cardapply::CardArg(card),
-                    undo_out,
-                    dry_run,
-                    main_label,
-                    invoker_uid: uid,
-                };
-                exit_code = lib::core::cardapply::elevated_main(&request, result_file.as_deref());
-            }
-        }
-        Commands::DeviceHash {
-            path,
-            length,
-            start,
-            consistency,
-        } => {
-            let result = (|| -> Result<(), String> {
-                if let Some(passes) = consistency {
-                    #[cfg(target_os = "linux")]
-                    {
-                        let length = length.ok_or("--consistency needs a LENGTH")?;
-                        let digests =
-                            lib::platform::rawio::consistency_digests(&path, start, length, passes)
-                                .map_err(|e| e.to_string())?;
-                        let same = digests.windows(2).all(|w| w[0] == w[1]);
-                        println!(
-                            "{} pass digests: {:?} {}",
-                            path.display(),
-                            digests,
-                            if same {
-                                "CONSISTENT"
-                            } else {
-                                "INCONSISTENT READS"
-                            }
-                        );
-                        if !same {
-                            return Err("inconsistent reads".into());
-                        }
-                        return Ok(());
-                    }
-                    #[cfg(not(target_os = "linux"))]
-                    {
-                        let _ = (passes, length, start, &path);
-                        return Err("--consistency (direct I/O) is only available on Linux".into());
-                    }
-                }
-                let (digest, count) = lib::core::deltaapply::hash_path_range(&path, start, length)
-                    .map_err(|e| e.message)?;
-                if cli.json {
-                    print_json(&serde_json::json!({"sha256": digest, "bytes": count}));
-                } else {
-                    println!("{digest} {count}");
-                }
-                Ok(())
-            })();
-            if let Err(error) = result {
-                print_summary(cli.json, "error", &error);
-                exit_code = 1;
-            }
-        }
+        Commands::DeltaApply { .. }
+        | Commands::DeltaUndo { .. }
+        | Commands::ElevatedApply { .. }
+        | Commands::DeviceHash { .. }
+        | Commands::HelperInstall { .. }
+        | Commands::HelperUninstall
+        | Commands::HelperStatus
+        | Commands::ImageCopy { .. }
+        | Commands::ImageVerify { .. } => unreachable!("handled by run_workspace_free"),
         Commands::DeltaVerify { file, image } => match delta_verify(&file, &image) {
             Ok((value, ready)) => {
                 print_json(&value);
@@ -7095,7 +7476,7 @@ mod cli_help_tests {
 
     fn every_command_has_help() {
         let mut problems = Vec::new();
-        walk(&Cli::command(), "switch-sd-manager", &mut problems);
+        walk(&command_with_help(), "switch-sd-mgr", &mut problems);
         assert!(problems.is_empty(), "{}", problems.join("\n"));
         // The mcp help lists the write tools from the tool list (it cannot drift).
         let mcp = Cli::command();
@@ -7197,5 +7578,484 @@ mod cli_help_tests {
             .map(|e| e.exit_code()),
             Some(2)
         );
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Help that tells the truth: no command, flag, file or script in any help text may be missing.
+
+    /// Every command of the tree, with its path ("backup create"), skipping clap's own `help`.
+    fn all_commands(command: &clap::Command, prefix: &str, out: &mut Vec<(String, clap::Command)>) {
+        for sub in command.get_subcommands() {
+            if sub.get_name() == "help" {
+                continue;
+            }
+            let path = if prefix.is_empty() {
+                sub.get_name().to_string()
+            } else {
+                format!("{prefix} {}", sub.get_name())
+            };
+            out.push((path.clone(), sub.clone()));
+            all_commands(sub, &path, out);
+        }
+    }
+
+    fn long_flags(command: &clap::Command) -> Vec<String> {
+        let mut flags = Vec::new();
+        for arg in command.get_arguments() {
+            if let Some(long) = arg.get_long() {
+                flags.push(long.to_string());
+            }
+            for alias in arg.get_all_aliases().into_iter().flatten() {
+                flags.push(alias.to_string());
+            }
+        }
+        flags
+    }
+
+    /// Every help string of a command (not of its subcommands): description, long description, the
+    /// text after the help and the help of each argument.
+    fn help_of(command: &clap::Command) -> String {
+        let mut text = String::new();
+        for part in [
+            command.get_about(),
+            command.get_long_about(),
+            command.get_after_help(),
+            command.get_after_long_help(),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            text.push_str(&part.to_string());
+            text.push('\n');
+        }
+        for arg in command.get_arguments() {
+            for part in [arg.get_help(), arg.get_long_help()].into_iter().flatten() {
+                text.push_str(&part.to_string());
+                text.push('\n');
+            }
+        }
+        text
+    }
+
+    /// The command line of an example, with `<placeholders>` replaced by one plain word.
+    fn example_words(line: &str) -> Vec<String> {
+        let mut plain = String::new();
+        let mut depth = 0;
+        for c in line.chars() {
+            match c {
+                '<' => {
+                    depth += 1;
+                    if depth == 1 {
+                        plain.push_str("PLACEHOLDER");
+                    }
+                }
+                '>' if depth > 0 => depth -= 1,
+                _ if depth > 0 => {}
+                _ => plain.push(c),
+            }
+        }
+        plain.split_whitespace().map(str::to_string).collect()
+    }
+
+    fn repo_root() -> std::path::PathBuf {
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .unwrap()
+            .to_path_buf()
+    }
+
+    #[test]
+    fn every_command_has_a_one_line_description_and_a_long_help_with_an_example() {
+        on_big_stack(|| {
+            let mut commands = Vec::new();
+            all_commands(&command_with_help(), "", &mut commands);
+            assert!(
+                commands.len() > 80,
+                "the whole tree is walked ({})",
+                commands.len()
+            );
+            let mut problems = Vec::new();
+            for (path, command) in &commands {
+                if command.is_hide_set() {
+                    continue;
+                }
+                let about = command
+                    .get_about()
+                    .map(ToString::to_string)
+                    .unwrap_or_default();
+                if about.trim().is_empty() || about.contains('\n') || about.chars().count() > 100 {
+                    problems.push(format!("`{path}`: the one-line description is missing, multi-line or over 100 characters: {about:?}"));
+                }
+                let long = command
+                    .get_long_about()
+                    .map(ToString::to_string)
+                    .unwrap_or_default();
+                let has_example = long.contains("Example")
+                    && long.lines().any(|l| {
+                        l.starts_with("  switch-sd-mgr ") || l.starts_with("  sudo switch-sd-mgr ")
+                    });
+                if !has_example {
+                    problems.push(format!("`{path}`: the long help has no example line"));
+                }
+            }
+            // The generated `games` commands carry the same: a title and an example.
+            let games = gamescli::command();
+            let mut generated = Vec::new();
+            all_commands(&games, "games", &mut generated);
+            assert!(generated.len() > 40, "{}", generated.len());
+            for (path, command) in &generated {
+                let about = command
+                    .get_about()
+                    .map(ToString::to_string)
+                    .unwrap_or_default();
+                if about.trim().is_empty() || about.contains('\n') {
+                    problems.push(format!("`{path}`: no one-line description"));
+                }
+                let long = command
+                    .get_long_about()
+                    .map(ToString::to_string)
+                    .unwrap_or_default();
+                if !long.contains("Example:") || !long.contains("switch-sd-mgr games ") {
+                    problems.push(format!("`{path}`: the long help has no example"));
+                }
+            }
+            assert!(problems.is_empty(), "{}", problems.join("\n"));
+        });
+    }
+
+    #[test]
+    fn every_example_in_the_help_parses_with_the_real_command_tree() {
+        on_big_stack(|| {
+            let mut problems = Vec::new();
+            let tree = command_with_help();
+            for entry in clihelp::TABLE {
+                assert!(!entry.examples.is_empty(), "{} has no example", entry.path);
+                for line in entry.examples {
+                    let mut words = example_words(line);
+                    if words.first().map(String::as_str) == Some("sudo") {
+                        words.remove(0);
+                    }
+                    if words.first().map(String::as_str) != Some("switch-sd-mgr") {
+                        problems.push(format!("`{line}` does not start with the program name"));
+                        continue;
+                    }
+                    if let Err(error) = tree.clone().try_get_matches_from(&words) {
+                        // `--help` prints help and is not an error for this purpose.
+                        if error.kind() != clap::error::ErrorKind::DisplayHelp {
+                            problems.push(format!("`{line}` does not parse: {}", error.kind()));
+                        }
+                    }
+                }
+            }
+            // The generated `games` examples too.
+            let games = gamescli::command();
+            let mut generated = Vec::new();
+            all_commands(&games, "games", &mut generated);
+            for (path, command) in &generated {
+                let long = command
+                    .get_long_about()
+                    .map(ToString::to_string)
+                    .unwrap_or_default();
+                for line in long
+                    .lines()
+                    .filter(|l| l.starts_with("  switch-sd-mgr games "))
+                {
+                    let mut words = example_words(line);
+                    words.remove(0); // the program name
+                    if let Err(error) = games.clone().try_get_matches_from(&words) {
+                        problems.push(format!(
+                            "`{path}`: `{line}` does not parse: {}",
+                            error.kind()
+                        ));
+                    }
+                }
+            }
+            assert!(problems.is_empty(), "{}", problems.join("\n"));
+        });
+    }
+
+    /// Words that look like a command of this program but are ordinary names (never commands).
+    const KEBAB_NOT_COMMANDS: [&str; 4] = ["sd-mgr", "sd-manager", "sd-backups", "title-id"];
+
+    #[test]
+    fn no_help_text_names_a_command_flag_file_or_script_that_does_not_exist() {
+        on_big_stack(|| {
+            let tree = command_with_help();
+            let games = gamescli::command();
+            let mut commands = Vec::new();
+            all_commands(&tree, "", &mut commands);
+            let mut generated = Vec::new();
+            all_commands(&games, "games", &mut generated);
+            let mut names: std::collections::BTreeSet<String> = commands
+                .iter()
+                .map(|(p, _)| p.clone())
+                .chain(generated.iter().map(|(p, _)| p.clone()))
+                .collect();
+            // A subcommand is also known by its own name inside `games` help (`install-plan`).
+            for (path, _) in &generated {
+                names.insert(path.trim_start_matches("games ").to_string());
+            }
+            let first_segments: std::collections::BTreeSet<&str> = names
+                .iter()
+                .filter_map(|n| n.split(['-', ' ']).next())
+                .filter(|s| s.len() > 2)
+                .collect();
+            let globals = ["workspace", "sd", "rcm", "json", "help", "version"];
+            let mut texts: Vec<(String, String, Vec<String>)> = Vec::new();
+            for (path, command) in commands.iter().chain(generated.iter()) {
+                texts.push((path.clone(), help_of(command), long_flags(command)));
+            }
+            // The MCP server's own descriptions are help too.
+            for tool in lib::core::mcp::all_tools() {
+                let mut text = format!("{} {}\n", tool.title, tool.description);
+                if let Some(props) = tool.schema["properties"].as_object() {
+                    for def in props.values() {
+                        text.push_str(def["description"].as_str().unwrap_or(""));
+                        text.push('\n');
+                    }
+                }
+                texts.push((format!("mcp tool {}", tool.name), text, Vec::new()));
+            }
+            let every_flag: std::collections::BTreeSet<String> = commands
+                .iter()
+                .chain(generated.iter())
+                .flat_map(|(_, c)| long_flags(c))
+                .chain(globals.iter().map(|g| g.to_string()))
+                .collect();
+            let tool_flags: std::collections::BTreeSet<String> = lib::core::mcp::all_tools()
+                .iter()
+                .flat_map(|t| {
+                    t.schema["properties"]
+                        .as_object()
+                        .map(|p| p.keys().cloned().collect::<Vec<_>>())
+                        .unwrap_or_default()
+                })
+                .collect();
+            let mut problems = Vec::new();
+            for (owner, text, own_flags) in &texts {
+                for line in text.lines() {
+                    let is_example = line.starts_with("  switch-sd-mgr ")
+                        || line.starts_with("  sudo ")
+                        || line.trim_start().starts_with("switch-sd-mgr ");
+                    // Flags: on this command, a global, or on a command named in the same line or
+                    // anywhere in the same help text (a flag of the command it points to).
+                    for word in
+                        line.split(|c: char| !(c.is_ascii_alphanumeric() || c == '-' || c == '_'))
+                    {
+                        let Some(flag) = word.strip_prefix("--") else {
+                            continue;
+                        };
+                        if flag.is_empty() || !flag.starts_with(|c: char| c.is_ascii_lowercase()) {
+                            continue;
+                        }
+                        let kebab = flag.replace('_', "-");
+                        let known = own_flags.contains(&kebab)
+                            || globals.contains(&kebab.as_str())
+                            || (owner.starts_with("mcp tool")
+                                && tool_flags.contains(&flag.replace('-', "_")))
+                            || (every_flag.contains(&kebab)
+                                && mentions_a_command_with(&commands, &generated, text, &kebab));
+                        if !known {
+                            problems.push(format!(
+                                "{owner}: names the flag `--{flag}`, which does not exist there"
+                            ));
+                        }
+                    }
+                    if is_example {
+                        continue;
+                    }
+                    // Commands: a word that starts like one of ours must be one of ours.
+                    for raw in line.split_whitespace() {
+                        let token = raw.trim_matches(|c: char| {
+                            !(c.is_ascii_alphanumeric()
+                                || c == '-'
+                                || c == '_'
+                                || c == '.'
+                                || c == '/')
+                        });
+                        if token.contains(['.', '/'])
+                            || token.starts_with('-')
+                            || !token.contains('-')
+                        {
+                            continue;
+                        }
+                        if !token
+                            .chars()
+                            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+                        {
+                            continue;
+                        }
+                        let first = token.split('-').next().unwrap_or("");
+                        if first_segments.contains(first)
+                            && !names.contains(token)
+                            && !KEBAB_NOT_COMMANDS.contains(&token)
+                            && !token.starts_with("move-to")
+                        {
+                            problems.push(format!(
+                                "{owner}: names the command `{token}`, which does not exist"
+                            ));
+                        }
+                    }
+                    // Files and scripts.
+                    for raw in line.split_whitespace() {
+                        let token = raw.trim_matches(|c: char| {
+                            !(c.is_ascii_alphanumeric()
+                                || c == '-'
+                                || c == '_'
+                                || c == '.'
+                                || c == '/')
+                        });
+                        let lower = token.to_ascii_lowercase();
+                        // (written in two parts so this test does not name the removed folder itself)
+                        if lower.starts_with(&["tools/", "card"].concat())
+                            || lower.starts_with("tools/lab")
+                            || lower.starts_with("tools/research")
+                        {
+                            problems
+                                .push(format!("{owner}: points at `{token}`, which was removed"));
+                        }
+                        if [".sh", ".py", ".ps1", ".bat"]
+                            .iter()
+                            .any(|e| lower.ends_with(e))
+                        {
+                            problems.push(format!(
+                                "{owner}: names the script `{token}`; the product has no scripts"
+                            ));
+                        }
+                        for tracked in ["docs/", "src/", "src-tauri/", ".claude/", ".github/"] {
+                            if token.starts_with(tracked)
+                                && token.contains('.')
+                                && !repo_root().join(token).exists()
+                            {
+                                problems.push(format!(
+                                    "{owner}: points at `{token}`, which does not exist"
+                                ));
+                            }
+                        }
+                    }
+                }
+            }
+            problems.sort();
+            problems.dedup();
+            assert!(problems.is_empty(), "{}", problems.join("\n"));
+        });
+    }
+
+    /// Whether `text` names (in backticks or as a word) a command that has the flag `flag`.
+    fn mentions_a_command_with(
+        commands: &[(String, clap::Command)],
+        generated: &[(String, clap::Command)],
+        text: &str,
+        flag: &str,
+    ) -> bool {
+        commands
+            .iter()
+            .chain(generated.iter())
+            .any(|(path, command)| {
+                let name = path.trim_start_matches("games ");
+                let last = name.rsplit(' ').next().unwrap_or(name);
+                long_flags(command).iter().any(|f| f == flag)
+                    && text
+                        .split(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
+                        .any(|w| w == name || w == last)
+            })
+    }
+
+    #[test]
+    fn the_table_of_examples_names_only_commands_that_exist_and_each_exactly_once() {
+        on_big_stack(|| {
+            let mut commands = Vec::new();
+            all_commands(&Cli::command(), "", &mut commands);
+            let known: std::collections::BTreeSet<&str> =
+                commands.iter().map(|(p, _)| p.as_str()).collect();
+            let mut seen = std::collections::BTreeSet::new();
+            for entry in clihelp::TABLE {
+                assert!(
+                    known.contains(entry.path),
+                    "the table names `{}`, which is not a command",
+                    entry.path
+                );
+                assert!(
+                    seen.insert(entry.path),
+                    "`{}` is in the table twice",
+                    entry.path
+                );
+            }
+            let missing: Vec<&&str> = known.iter().filter(|k| !seen.contains(**k)).collect();
+            assert!(
+                missing.is_empty(),
+                "no one-line description or example for {missing:?}"
+            );
+        });
+    }
+
+    #[test]
+    fn a_usage_mistake_exits_2_and_the_older_commands_keep_the_three_part_errors() {
+        on_big_stack(|| {
+            // Wrong arguments are clap's usage errors: exit status 2 for every command, old and new.
+            for words in [
+                vec!["x", "delta-info"],
+                vec!["x", "nand-info", "--nope"],
+                vec!["x", "queue-run", "--bogus"],
+                vec!["x", "image-verify", "only-the-image"],
+                vec!["x", "no-such-command"],
+            ] {
+                let error = command_with_help()
+                    .try_get_matches_from(&words)
+                    .unwrap_err();
+                assert_eq!(error.exit_code(), 2, "{words:?}");
+            }
+            // The text-only errors of the older commands are classified, not one generic text.
+            let a = lib::core::api::plain_from_message("No such file or directory (os error 2)");
+            let b = lib::core::api::plain_from_message("Permission denied (os error 13)");
+            assert_ne!(a.what_to_do, b.what_to_do);
+        });
+    }
+
+    #[test]
+    fn the_readme_command_table_lists_real_commands_and_every_command_is_in_the_readme() {
+        on_big_stack(|| {
+            let readme = std::fs::read_to_string(repo_root().join("README.md")).unwrap();
+            let mut commands = Vec::new();
+            all_commands(&Cli::command(), "", &mut commands);
+            let paths: std::collections::BTreeSet<String> =
+                commands.iter().map(|(p, _)| p.clone()).collect();
+            let last_segments: std::collections::BTreeSet<String> = paths
+                .iter()
+                .filter_map(|p| p.rsplit(' ').next().map(str::to_string))
+                .collect();
+            // The first column of the command table.
+            let table: Vec<&str> = readme
+                .lines()
+                .skip_while(|l| !l.starts_with("| Command | Arguments | Behavior |"))
+                .skip(2)
+                .take_while(|l| l.starts_with('|'))
+                .collect();
+            assert!(
+                table.len() > 40,
+                "the README command table was not found ({} rows)",
+                table.len()
+            );
+            let mut problems = Vec::new();
+            for row in &table {
+                let first = row.split('|').nth(1).unwrap_or("");
+                for token in first.split('`').skip(1).step_by(2) {
+                    if !paths.contains(token) && !last_segments.contains(token) {
+                        problems.push(format!(
+                            "the README table lists `{token}`, which is not a command"
+                        ));
+                    }
+                }
+            }
+            for (path, command) in &commands {
+                if command.is_hide_set() {
+                    continue;
+                }
+                if !readme.contains(path.as_str()) {
+                    problems.push(format!("the README never mentions the command `{path}`"));
+                }
+            }
+            assert!(problems.is_empty(), "{}", problems.join("\n"));
+        });
     }
 }
