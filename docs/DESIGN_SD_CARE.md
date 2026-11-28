@@ -1,0 +1,962 @@
+# Design: My SD (looking after the whole card)
+
+> Kid friendly, mother approved. This is a **design document**: it changes no code. It replaces the older tool screens
+> (Dashboard, Updates, Apps, App Store, Sources, Config, System software, SSH and friends) with one easy way of looking after
+> a memory card, and it moves the logic those screens run in the web view into the Rust engine. Read
+> [PRODUCT_DESIGN.md](PRODUCT_DESIGN.md) (the contract), [UX.md](UX.md) (words and rules), [ARCHITECTURE.md](ARCHITECTURE.md)
+> and [API_SURFACE.md](API_SURFACE.md) first. Status of everything below: **designed**, nothing built. Written 2026-11-28 after the
+> owner ran the real app.
+
+## 0. What the owner asked for, in one page
+
+1. **One simple "My SD" screen** for the selected card: every app and package (installed, not installed, out of date), the system
+   software (is it out of date?), and the games that are missing content compared with the person's game library. **Install all /
+   Update all**, and install or update one thing. It replaces the six-tab tool area.
+2. **"Make this card current"**: one button, one sentence before ("This updates 3 things and adds 1, 48 MB, and switches off 2 themes
+   because the system software changes"), one result after, one **Undo**. Things that are missing or out of date are handled for the
+   person, including clean-ups that break after a system update (themes). No checklist of manual steps.
+3. **Every attached card is scanned.** Switch cards (Atmosphere, Hekate, emuMMC) are recognised and a blank card is offered for
+   preparing. Updating all cards is one action. The main card is never written (section 4.3 says exactly how).
+4. **Game library**: choose the game folders, scan, see a visual list (cover, name, base version, update version, extra-content
+   count) that copes with hundreds of games, with game-manager tools (consolidate, rename, find what is missing, convert, install).
+5. **Remote management** of a Switch and an **RCM payload launcher** are assessed for feasibility (section 11).
+6. **Loading states** that are tasteful and purposeful instead of a grey block; **real app icons** instead of emoji; a **real public
+   catalogue** (the Homebrew App Store) next to the built-in list, with every install tracked by where it came from; **firmware computed
+   by the engine for the selected card**, never from a hard-coded list.
+
+## 1. Problem statement and audit of the legacy screens
+
+### 1.1 Why the old screens fail the contract
+
+The game screens (My Games, Add games, Make room, Card health, Clone, Backups, Waiting list) were rebuilt on the engine and the design
+system. Everything under "Homebrew and tools", plus "System software", is the first version of the app and was only re-skinned. It has
+four structural problems, and each one is visible to the owner:
+
+- **Two ideas of "the card".** The game screens choose a card by label (`card:SWITCHTEST`, remembered in the browser as
+  `ssm.selectedCard`). The legacy screens use one mounted folder, `pathConfig.sd_root`, which defaults to the workspace's own `SD`
+  folder (in a development run that is `target/debug/SD`). Choosing a card in the selector changes nothing on the Dashboard.
+- **Install state lives in the workspace, not on the card.** `configs/manifest.lock` records what the *workspace* installed
+  (`cmd_get_atmosphere_version` reads it first and only says "detected" when it is missing). A fresh card, a card another tool
+  touched and a card plugged into a second computer all read as "0 installed".
+- **Logic runs in the web view.** `FirmwareView.tsx` calls `fetch("https://api.github.com/...")` on open (a hidden network call that the
+  contract forbids), parses releases, compares versions and carries a hard-coded list of archive.org links that already stops at
+  22.5.0 while the newest official system software is 23.5.0 (NinUpdates, 2026-11-10). Its compatibility check reads
+  `minAtmosphere` and `minHekate`, which no code ever fills in, so the verdict is always "review the release notes yourself".
+- **Hard-coded English everywhere.** The views are written in raw JSX text; only Settings, Sources and the new game screens go through `t()`.
+
+### 1.2 The audit (what was found in the code on 2026-11-28)
+
+"`t()` calls" counts calls to the translation function in the file. "Webview logic" means decisions or network calls made in
+TypeScript that belong to the engine.
+
+| Screen (file, lines) | `t()` calls | Hard-coded English (examples) | Webview logic and state | Contract breaks | Fate |
+| --- | --- | --- | --- | --- | --- |
+| Dashboard (`DashboardView.tsx`, 499) | 0 | "Switch environment manager", "Clean setup + maintenance", "Detected storage targets", "Reset manifest" | Stats (`total`, `installed`, `updateCount`) are computed from the workspace manifest, not the card; "highlight" button logic; path compares with a regex | Says 0 installed after a scan of a card that has everything; no reaction to the chosen card; two "Run post-install actions" buttons; a red **Reset manifest** on the front page; jargon ("RCM Loader Drive", "Boot Bin"); `style={{...}}` layout and colours | **Replaced by My SD** |
+| Updates (`UpdatesView.tsx`, 312) | 0 | "Batch install preview", "Install order: Atmosphere -> Hekate -> everything else" | Timeline state (`isNext`, `isDone`) derived in the view; icon lookup by guessing file names (`matchedIcon`); three copies of the same icon component across Updates, Apps and Catalog | A card per package (hundreds of boxes), "Order #1000", raw ids ("sys_patch") shown to the person; emoji in names; icons fetched as a JSON array of bytes and base64-encoded in JS | **Replaced by My SD** (its best ideas are carried forward, section 2) |
+| Apps (`AppsView.tsx`, 302) | 3 | "Uninstall", "Select all" | Installed list from the NRO scanner of the *workspace* SD | Deletes through a different path than the installer; no per-card view | **Merged into My SD** (row actions) |
+| App Store / Catalog (`CatalogView.tsx`, 263) | 0 | "Catalog browser..." | Filters the same 48 internal sources | Not a catalogue of anything but the internal list; no real icons | **Merged into My SD** ("Browse more apps") |
+| Sources (`SourcesView.tsx`, 210) | 15 | few | Editing raw source definitions | Raw JSON, ids and repo names on a main path | **Moves to Advanced** as "Catalogue sources" |
+| Config (`ConfigView.tsx`, 416) | 0 | all labels | Edits `switch_configs.json` templates and previews diffs in the view | Looks unfinished; raw keys; nobody should need it | **Rebuilt, rarely needed** (section 6.4) |
+| System software (`FirmwareView.tsx`, 633) | 0 | all labels and the six-step checklist | `fetch` to GitHub, version sorting, compatibility maths, hard-coded `DEFAULT_FIRMWARES` (7 archive.org URLs, newest 22.5.0), custom-URL box | Hidden network call; hard-coded versions; downloads into the **workspace** `SD/firmware`, not the selected card; a six-step manual checklist ("temporarily disable Switch themes"); a free URL field | **Replaced by the System software row of My SD** plus a detail drawer |
+| SSH (`RemoteView.tsx`, 622) | 0 | all | SFTP browser in the view; `confirm()` and `prompt()` | An SSH **password** field kept in React state (the contract says never a password); browser dialogs; raw IP form | **Moves to Advanced** as "Remote Switch" (section 11) |
+| Utilities (`UtilitiesView.tsx` 39, `utilities/` 1,400+) | 0 | all (eight sub-tabs: Preflight, Logo, Security shield, Benchmark, Emulation doctor, RCM guide, Sysmodules, Backup) | Several run in the engine, the rest compose in the view | A tile grid of eight unrelated tools; the RCM "guide" is text only | **Preflight and Sysmodules fold into My SD**; the rest become Advanced > Tools |
+| Logs (`LogsView.tsx`, 63) | 0 | headings | none | Fine as an Advanced page | **Stays, in Advanced** |
+| Help (`HelpView.tsx`, 83) | 1 | all | none | Static English | Rewritten with `t()` |
+
+Whole-app findings behind the table:
+
+- `configs/sources.defaults.json` holds 48 entries, all `github_release`; **44 of them carry an emoji in `name`** ("🌍 Atmosphere CFW"). That
+  is where the emoji and globe icons come from.
+- **The legacy install path never checks the main card.** The refusal of the card labelled `SWITCH SD` lives in the raw writer and the games
+  commands (`target.refuse_main`, `platform/mod.rs`). `core/transaction` and `commands/updates.rs`, which write files into `sd_root`, have no
+  label check. Any new writing path must call the same guard (section 4.3).
+- `cmd_get_icon` returns `Vec<u8>`, which Tauri turns into a JSON array of numbers, which JavaScript then base64-encodes byte by byte. The game
+  screens' `cmd_games_icon` already returns a data URL; one icon path is enough.
+- The Boot Bin path is built from raw strings and a drive-letter fix written for Windows (`normalize_drive_path`); display text must come from
+  one engine function that formats paths for the platform it runs on.
+- Hekate's version is read from the **file name** `hekate_ctcaer_X.bin` (`core/preflight.rs`), which breaks the rule "identify by what it is,
+  never by name". Atmosphere's version "cannot be read from the card" (same file). Both can be read from the files themselves (section 8).
+- The skeleton (`.skeleton`) is one flat grey block that pulses its opacity. It tells the person nothing and looks broken (section 12.2).
+- Two icon caches exist: game icons (JPEG, `~/.cache/switch-sd-mgr/icons`, 99 files on the owner's computer) and homebrew icons read out of NRO files
+  (`<data folder>/cache/icons`). Neither knows about the other.
+
+## 2. What the earlier Updates design did well (carry forward)
+
+Three generations exist. Findings from `git log -- src/views/UpdatesView.tsx` and the retired Python app, which still sits in the git-ignored
+`Reference/` folder (its web page is `Reference/web/templates/index.html`).
+
+**Generation 1: the Python v6 dashboard (`Reference/`).** Four tabs only (Dashboard, Sources, Config manager, Settings), and the Dashboard *is*
+the update page:
+
+- A row of four numbers (Total, Installed, Pending, Updates available) and **one big "Check for Updates" button with "Last checked: ..."**.
+- Then sections **in the order the person cares about**: *Updates Available* (with **Update All**), *Up to Date* (a collapsed line of small
+  badges: "Up to Date (23 packages)"), *Not Yet Installed* (with **Install All**), *Installed Packages* (collapsible), and a separate RCM section.
+- A real batch job with a status, a **Cancel** and a per-package cancel; a "custom files" widget that said whether the person's own files were in sync.
+- Failure was a result per package, not a dead screen.
+
+**Generation 2: the first Tauri Updates page (commit 90d24e6, 2026-05-30).** Added the phased order (**Core first**: Atmosphere, then Hekate, then
+everything else), phase chips with counts, status pills (update available, not installed, up to date), and `local -> remote` version text.
+
+**Generation 3: the page before the flat redesign (commit a828d18, 2026-11-27).** Added the **install timeline** (done, next, installing,
+queued nodes), a real icon per package read from the NRO files, per-card in-flight states ("Installing...", the engine's progress message inside
+the card), grouped sections ("Core first", "Updates available", "Ready to install", "Installed / current", "Needs attention"), a result per package
+and the verbs **Install / Update / Reinstall** on the card.
+
+What to keep, in plain terms:
+
+| Keep | Why | Where it lives in the new design |
+| --- | --- | --- |
+| Sections ordered by what the person must do: needs attention, update ready, not installed, up to date (collapsed) | The person reads top down and stops when done | My SD list order (section 5.2) |
+| **One "Check" button with "Last checked: 3 minutes ago"** | Honest about freshness | The header of My SD |
+| **Update All / Install All** next to the section they act on | Obvious scope | Section buttons and the one big **Make this card current** |
+| **Core first** (Atmosphere before Hekate before the rest), shown, not just obeyed | The person sees why the order is what it is | The "Start-up files" group is always first; the review lists steps in order |
+| Up to date = a quiet collapsed line, not hundreds of boxes | 30 of 48 things are fine; they must not shout | "23 things are up to date" disclosure |
+| Real icons from the app files themselves | Recognition at a glance | Icon policy, section 12.3 |
+| Per-item progress inside the row, a Cancel that says it is safe | Calm progress | Row states in 12.2 |
+| `old -> new` version text | The smallest honest "before and after" | Row text "1.12.1 to 1.12.2" |
+
+What to drop: the **Order #1000** field, raw ids, a card per package, phase badges as decoration, the timeline as a separate panel (the order is part of
+the review and the row list), and every English literal.
+
+## 3. Target information architecture
+
+```
+Sidebar (top to bottom)
+  Card selector (all cards, one line each: name, kind, "Look only", state dot)
+  My SD                 (default)   "Is my card up to date? Make it current."
+  My Games                          "What games are on my card?"
+  Game library                      "Where are my game files? What is missing?"   (replaces the folder half of Add games)
+  Make room                         "I am running out of space"
+  ---  More
+  Card health                       "Is my card OK?"
+  Clone to a new SD                 (unchanged, plan only)
+  Backups and undo                  (now also lists card-care changes)
+  Waiting list                      (now also runs "make current" jobs)
+  ---  Advanced (collapsed group, one line each)
+  Remote Switch                     files and installs over the network, rarely needed (section 11)
+  Boot a payload                    send a payload to a Switch in RCM from this computer (section 11)
+  Card settings                     the rebuilt Config manager (section 6.4)
+  Catalogue sources                 where apps come from (the old Sources, made plain)
+  Tools                             logo, hosts shield, speed test, emulation doctor, background modules
+  Logs
+  ---  pinned to the bottom
+  Settings, Help
+```
+
+Survives, merged or removed:
+
+| Old | After |
+| --- | --- |
+| Dashboard | **Removed.** My SD is the front page. Detected storage targets are the card selector. |
+| Updates | **Removed.** Replaced by My SD. |
+| Apps | **Merged** into My SD (installed apps are rows; Uninstall is a row action). |
+| App Store (Catalog) | **Merged**: "Browse more apps" opens a drawer over the real catalogue (section 9). |
+| Sources | Moves to **Advanced > Catalogue sources**. |
+| Config | Moves to **Advanced > Card settings**, rebuilt. |
+| System software (Firmware) | **Merged**: a row in My SD, with a detail drawer. |
+| SSH | Moves to **Advanced > Remote Switch**, rebuilt on FTP first. |
+| Utilities | Preflight and Sysmodules fold into My SD; the rest become **Advanced > Tools**. |
+| Add games | The folder and scan half becomes **Game library**; the wizard stays as the **Add games** flow opened from the library, My Games and My SD. |
+| Update my games | **Removed as a screen**: "games missing content" is a section of My SD and a filter in Game library; the engine (`library_plan`, policy in PRODUCT_DESIGN 9.1) is unchanged. |
+
+Rules: a person who never opens Advanced never meets a path, a repository name, an id or a version-picker. The card selector stays the one place a card is
+chosen, and *every* screen reads it (no `sd_root` for anything the person sees).
+
+## 4. Cards: scan all, recognise, prepare, update all
+
+### 4.1 Scan every attached card
+
+`care_cards` (new, read-only, cheap: a directory listing and four small header reads per card, target under 300 ms a card) lists every removable disk the
+platform layer already finds (`cmd_games_cards` today) and classifies each by **what is on it**, never by its label alone:
+
+| `kind` | How it is recognised | Plain words | Offered |
+| --- | --- | --- | --- |
+| `switch_card` | An `atmosphere/` or `bootloader/` folder, an `emuMMC/` folder or a 0xE0 partition, `hbmenu.nro` | "Switch card" | Make current, look at games, health |
+| `blank` | A readable FAT32 volume with nothing but operating-system folders (what `preflight` already calls "virgin"; `check_volume`) | "Empty card" | **Set up as a Switch card** |
+| `needs_format` | No partition, a file system the console cannot start from (NTFS, exFAT for a CFW card), or unreadable | "This card needs formatting first" | Explains how; **no formatting in this app yet** (the formatter belongs to Clone, PRODUCT_DESIGN 9.2) |
+| `data_card` | A readable card with files but no Switch folders | "A card with your own files" | Look only, unless the person says it is a Switch card |
+| `rcm_loader` | The existing layout detection (`rcm_loader` role) | "Payload dongle" | Boot a payload (Advanced) |
+
+Each card also reports: `writable` (and the plain reason when not), free and total space, and `facts`: whether Atmosphere, Hekate, an emuMMC and a
+`firmware/` folder are present, and the last time this app looked. The selector shows one line per card. Polling stays at the current 5 s for the list;
+`care_status` is run on demand and cached for 30 s like card health.
+
+### 4.2 Why a card can legitimately show "not installed"
+
+The status of a thing is a property of **the card in front of the person**, not of the computer. The test card `SWITCHTEST` was prepared as an emuMMC and
+games lab card. If it carries no Atmosphere or Hekate files, then "Atmosphere: not on this card" is the *truth*, not an error, while the main card has
+them. The screen therefore never shows red for "not installed". It shows a neutral "Not on this card" with an **Install** button (enabled on a writable
+card, disabled with a reason on a look-only card). Two details keep that honest:
+
+- The detection reads the card (section 8). It never consults the workspace manifest to decide what is installed.
+- The wording says where: "Atmosphere is not on SWITCHTEST", not "Atmosphere is not installed".
+
+### 4.3 Update all cards, and the main card
+
+The safety rule (AGENTS.md) is unchanged: **nothing is ever written to the card labelled `SWITCH SD`**, whatever its letter case; the engine refuses it
+in the plan, the build and the apply. "Update all cards" therefore means:
+
+1. **Every writable card is planned and, after one review, updated** one after the other (the Waiting list runs one heavy job at a time). Downloads
+   are shared: a file fetched for card 1 is reused for card 2 from the download cache, checked again by hash.
+2. **The main card is shown, read, and planned, but not written.** Its row says "Look only: we never change this card" and shows what is out of
+   date ("3 things are ready"). In place of **Make current** it offers **Save the update to a folder**: the engine builds the same staged files into a folder
+   the person picks (`care_export`), with a short plain note ("Copy everything in this folder onto the root of your card, then plug it in and press Look
+   again"). After the person copies by hand, **Look again** reads the card and shows "Now up to date". This is the long-standing "copy `sd/` onto the card"
+   flow of the original updater, made safe and checked.
+3. The summary line says it plainly: "Updated 2 cards. Your main card was not changed: its update is saved in Documents/SD update."
+
+A product-level decision remains open (PRODUCT_DESIGN section 10, item 1): an ordinary person's *only* card is their main card. The proposal in
+question 1 of section 19 is to keep the hard rule for the label `SWITCH SD` (the owner's own card) and let any other card become writable once the
+person has marked it ("this is a card I want this app to change", stored with its disk signature).
+
+### 4.4 A blank card
+
+**Set up as a Switch card** is a normal care plan whose "installed" list is empty: Atmosphere, Hekate, the starter apps, the `firmware/` folder if wanted,
+the recommended settings. It is *file-level only* (the card is already a FAT32 volume the computer has mounted). It does not create an emuMMC (that is a
+console-side step in Hekate), does not partition, and does not format; it says so in one sentence and links to Help. A card that needs formatting gets the
+`needs_format` explanation instead of a plan.
+
+## 5. The My SD screen
+
+### 5.1 Principles
+
+- One card, one page, one primary button. The primary button is always the next obvious step: **Make this card current**, **Set up this card**, or (nothing to
+  do) **Look again**.
+- Rows are things, not packages: a name, a small real icon, "what it is" in a few words, the version and one status word with a mark.
+- Everything not needing attention is quiet and collapsed. Nothing red unless something is truly wrong.
+- Every screen string goes through `t()` (keys under `care.*`); every error is the three-part message.
+
+### 5.2 Groups and rows
+
+| Group (plain title) | Rows | Source of truth |
+| --- | --- | --- |
+| **Start-up files** | Atmosphere, Hekate | The card's own files (section 8) against the latest release |
+| **System software** | One row: the console software on the card's emuMMC | `firmware_status` for the card against `firmware_latest` (section 8.4) |
+| **Apps** | Every installed app, overlay and background module, then "Recommended for you" (not installed), then "Browse more apps" | The card's manifest, the app files, the catalogue |
+| **Games** | One line: "7 updates and 3 extra packs are ready in your library" (with a link to the list) | `library_plan` for the card |
+| **Card checks** | One line: "Card health: Healthy" or the top finding | `card_health` |
+
+Row status words (never colour alone): **Up to date**, **Update ready** (with "1.12.1 to 1.12.2"), **Not on this card**, **Newer than the list**, **Can't tell the
+version** (a calm grey; the row offers **Look closer**), **Installed by hand** (found on the card but not recorded; offers **Keep an eye on this** which adopts it
+into the card's manifest with its origin).
+
+Order inside the list: needs a look, update ready, not on this card (only the recommended set, at most 12 rows by default), up to date (collapsed).
+A search box and a filter menu ("Update ready", "Not on this card", "Apps I added myself") sit in one quiet toolbar, as in My Games.
+
+### 5.3 Wireframes
+
+Widths are about 90 columns. `[ ]` is a button, `(*)` a mark. Words are the copy; keys are in `en.json` when built.
+
+**A. One card with updates (the common case)**
+
+```
++-- My SD ------------------------------------------------------------------------------------+
+| SWITCHTEST   Switch card, 58 GB, 41.2 GB free            Last checked 3 minutes ago [Look again]|
+|                                                                                              |
+|  This card is 5 things behind.                                                               |
+|  Updates 4 and adds 1 (96 MB, fits). Switches off 2 Home Menu themes because the system      |
+|  software changes. Nothing else changes.                          [ Make this card current ] |
+|                                                                                              |
+|  START-UP FILES                                                                              |
+|  [A] Atmosphere        1.12.1  ->  1.12.2        Update ready                      [Update]  |
+|  [H] Hekate            6.5.5                       Up to date                                |
+|                                                                                              |
+|  SYSTEM SOFTWARE                                                                             |
+|  [S] Console software  23.0.1  ->  23.5.0        Update ready          Details...  [Update]  |
+|      Atmosphere 1.12.2 supports up to 23.5.0, so this is safe once Atmosphere is updated.    |
+|                                                                                              |
+|  APPS                                          [Search apps        ] [Filter v]              |
+|  [ ] sys-patch         1.6.2   ->  1.6.3         Update ready                      [Update]  |
+|  [ ] Ultrahand         2.5.3   ->  2.5.4         Update ready                      [Update]  |
+|  [ ] Sphaira                                      Not on this card                 [Install] |
+|  v 21 apps are up to date                                                                    |
+|  Recommended for you (4 more)            Browse more apps (518 available)...                 |
+|                                                                                              |
+|  GAMES                                                                                       |
+|  7 updates and 3 extra packs are ready in your game library.            [ See the games ]    |
+|                                                                                              |
+|  CARD CHECKS     Healthy. Nothing to fix.                                                    |
++----------------------------------------------------------------------------------------------+
+```
+
+The review that **Make this card current** opens is the usual PlanReview (section 7.4).
+
+**B. All cards**
+
+```
++-- My SD ------------------------------------------------------------------------------------+
+| 3 cards found                                                      [ Update all cards (2) ]  |
+|                                                                                              |
+|  SWITCHTEST   Switch card   58 GB     5 things behind                     [ Make current ]   |
+|  NEWCARD      Empty card    128 GB    Not set up yet                      [ Set up ]         |
+|  SWITCH SD    Switch card   512 GB    Look only. 3 things are ready.   [ Save update to folder ]|
+|               We never change this card.                                                     |
+|                                                                                              |
+|  Update all cards: updates SWITCHTEST and sets up NEWCARD. Your main card is not changed.    |
+|  Total download 212 MB, shared between the cards.                                            |
++----------------------------------------------------------------------------------------------+
+```
+
+Pressing a row opens that card's page (A). **Update all cards** opens one review listing each card's plan.
+
+**C. A blank card**
+
+```
++-- My SD ------------------------------------------------------------------------------------+
+| NEWCARD   Empty card, 128 GB, 127 GB free                                     [Look again]   |
+|                                                                                              |
+|  This card is empty. Set it up as a Switch card?                                             |
+|  Adds Atmosphere 1.12.2, Hekate 6.5.5 and 12 starter apps (88 MB, fits).                     |
+|  It does not make an emuMMC; you do that on the console, and Help shows how.   [ Set up card ]|
+|                                                                                              |
+|  What is included            (v)                                                              |
+|    Start-up files  Atmosphere, Hekate                                                        |
+|    Starter apps    Sphaira, Ultrahand, sys-patch, Checkpoint ... (12)      [Choose apps...]  |
+|                                                                                              |
+|  Not what you wanted? [Use this card for my own files]  (we will not offer to set it up again)|
++----------------------------------------------------------------------------------------------+
+```
+
+A `needs_format` card shows the same frame with one calm paragraph: "This card is not set up in a way the console can start from. Format it as FAT32 with
+your computer's disk tool, then press Look again. (Formatting inside this app is coming with Clone.)" and the single button **Look again**.
+
+**D. Nothing needs doing**
+
+```
++-- My SD ------------------------------------------------------------------------------------+
+| SWITCHTEST   Switch card, 58 GB, 41.2 GB free            Last checked just now  [Look again] |
+|                                                                                              |
+|  Your card is up to date.                                                                    |
+|  Atmosphere 1.12.2, Hekate 6.5.5, system software 23.5.0 and 26 apps are current.            |
+|  Your games have everything your library has.                                                |
+|                                                                                              |
+|  v Show everything on this card (28)                                                         |
+|  Recommended for you (3 more)            Browse more apps (518 available)...                 |
++----------------------------------------------------------------------------------------------+
+```
+
+The primary button is the quiet **Look again**; there is no loud call to action when there is none.
+
+**E. Working (looking, then making current)**
+
+```
+Looking (first load, or Look again)
++-- My SD ------------------------------------------------------------------------------------+
+| SWITCHTEST   Switch card, 58 GB                           Looking at your card...            |
+|  Reading start-up files   done                                                               |
+|  Reading apps             21 of 28                                                           |
+|  Checking for newer versions   12 of 48                                                      |
+|  -- the groups below fill in row by row as answers arrive; rows keep their final height --  |
+|  [A] Atmosphere        1.12.1                    checking...                                 |
+|  [H] Hekate            6.5.5                     Up to date                                  |
+|  [ ] ################        ####                  ######      (quiet skeleton rows)           |
++----------------------------------------------------------------------------------------------+
+
+Making current
++-- Making your card current -------------------------------------------------------[ Stop ]-+
+|  Step 2 of 5: Updating Hekate (3 of 4 things done)                                           |
+|  [====================------]  62 MB of 96 MB    about 40 seconds left                       |
+|  Please keep the card plugged in. You can keep using the app.                                |
+|   (ok) Atmosphere 1.12.2            (..) Hekate 6.5.5       ( ) sys-patch    ( ) Ultrahand   |
++----------------------------------------------------------------------------------------------+
+```
+
+After: "Done. 4 things updated, 1 added. Your card is checked." with an **Undo** bar and the row list re-read from the card. The
+"Stop" button says in its tooltip that it is safe.
+
+### 5.4 Behaviour details
+
+- **Freshness is shown, never hidden.** The cached look is shown at once with its age; a refresh runs in the background and rows settle one at a time. The
+  catalogue and release checks need the network and say so ("Checked online 3 minutes ago"); offline, rows keep what the card shows and the status
+  becomes "Can't check online right now" (calm, three parts).
+- **Pinned and ignored.** Any row can be set to "Leave this one alone" (stored per card in the manifest). Left-alone things never appear in a plan and are
+  counted as "1 left alone".
+- **Individual actions** (Install, Update, Uninstall) are the same engine plan with a single item and the same review, so there is exactly one way to change a
+  card. Uninstall of an app deletes only files recorded for it (section 10) and says which.
+- **Look-only cards** show the same page; all buttons that would change the card are disabled with a plain reason; **Save the update to a folder** is the
+  action.
+- **Keyboard and screen readers:** the group titles are headings, each row is a list item with a button group, status is words plus a mark, the review is the
+  shared dialog.
+
+## 6. The Game library screen
+
+### 6.1 Folders
+
+A library is one or more **game folders**, listed once and used everywhere a folder is needed (Add games, Update my games' sources, Game library, the Library
+tools, and even the firmware and homebrew-package folders: a folder has a **purpose**).
+
+```
++-- Game library -----------------------------------------------------------------------------+
+|  Your game folders                                                       [ Add a folder ]    |
+|  /home/me/Shares/Games/Switch   412 games, 38 updates, 61 extras   checked 2 hours ago   (...)|
+|  /media/usb/Switch2             118 games                          [Can't reach right now]    |
+```
+
+- Empty state: the **Add a folder** button is centred in the page with one sentence ("Tell us where your game files are. We only read them."), no other control.
+- `library.json` gains a `purpose` per folder (`games` by default; `firmware`, `apps` and `themes` for the other screens that need a folder) so *one* list of
+  places serves every area. Existing files keep working (the field defaults).
+- A folder shows its state in words (reachable or not, last scan, counts), a menu (Rescan, Pause, Remove from list: "your files are not deleted").
+- Scan is one primary button, **Look for games**. It streams: rows appear while the scan is running (section 12.2), progress says "Looked at 140 of 530",
+  Cancel is safe, a stopped scan resumes (the index is saved every 25 packages; this is already how `library-scan` works).
+
+### 6.2 The list
+
+Grouped by game: one row per **game**, not per file. A row:
+
+```
+[cover] Pokemon Quest                  Base 1.0.0   Update 1.0.4   Extra: 3 of 5     3 files      [Details]
+        Game Freak                      ok           ok            2 missing                      [Add to card v]
+```
+
+- **Cover** is the game's own icon from its control data (the engine already reads it for packages: `title-info`), neutral tile when missing.
+- **Columns:** name (maker under it), base version, update version when present, extra content count (have/known), size, state tags: *Complete*, *Missing
+  update*, *Missing extra content*, *Damaged*, *Not on any card*, *On SWITCHTEST*.
+- **Search and filter** in one toolbar: search by name or id; filter menu with live counts: On the selected card / Not on it / Missing an update / Missing extra
+  content / Damaged / Duplicates / In folder X; sort: Name, Newest, Size.
+- **Groups:** A/B/C headers (sticky) and a "Group by" menu: None, Letter, Folder, Status. Collapsible groups, remembered.
+- **Detail drawer:** artwork, versions found (every package with its folder), what the library is missing for this game (update, extras), what the *card* has
+  and lacks, and the actions below.
+
+### 6.3 Library tools (game-manager abilities)
+
+Every tool is plan then confirm, writes only inside the person's own library folders (or the card through the existing install pipeline), and says what it will
+touch first. None changes a package's bytes except Convert, which is byte-exact by hash.
+
+| Tool | What it does | Feasibility and lawfulness |
+| --- | --- | --- |
+| **Find what's missing** | Per game: newest update and extra content the **library** has but the card lacks (exists today: `library_plan`), and optionally what exists **online** (titledb `versions.json`, MIT, metadata only, opt-in) but the library lacks | Engine exists for the first; the online second opinion is a P2 in PARITY. Never downloads games; it only says a newer version exists |
+| **Tidy names** | Rename files to `Name [TitleID][vVersion].ext` from the content meta (never from the old name) | Rename only; plan lists every old and new path; written as a journal so **Undo** restores names |
+| **Consolidate folders** | Find the same content in several folders (by content ids from the headers) and offer to keep one copy in a chosen folder | Copy then verify by hash, then (only if the person ticks it) remove the duplicate; hash check is the existing byte-exact rule |
+| **Find damaged files** | `package-verify` across the library | Exists per package; add a bulk, resumable run |
+| **Install to the card** | The existing Add games wizard, opened with the selected games | Proven path |
+| **Convert** | NSP <-> NSZ and XCI <-> XCZ: compress or decompress, then verify every inner NCA against its content id | Feasible in Rust: the reader (`core/ncz.rs`) exists, a writer (zstd, NCZ section table) is new work. **Byte-exact for the NCAs**, not for the container. XCI -> NSP is *not* offered: it needs tickets the cartridge does not carry and a rebuilt container |
+| **Install to the Switch** | Send to a console running Sphaira/DBI (section 11) | Later; needs the remote work first |
+
+Lawfulness note, stated in Help in plain words: the app reads, organises, verifies and installs the person's own files. It never fetches game content, and it
+refuses what it cannot prove (a copy made for another console, a damaged package). The online catalogue of versions is metadata.
+
+### 6.4 Config manager, rebuilt
+
+Config manager becomes **Advanced > Card settings**: a short list of the settings people actually change (Atmosphere `system_settings.ini`, `exosphere.ini`,
+Hekate boot entries and the emuMMC pointer), each a labelled control with a plain sentence, a "Recommended" button and the diff-before-save PlanReview, plus
+one "Edit as text" disclosure for the power user. Every write goes through the same care plan (so it has Undo and the main-card refusal). The raw template
+editor and its diff modals stay as a disclosure, rewritten with `t()`. It must look finished: the same list rows, no boxes in boxes, no raw keys by
+default.
+
+## 7. "Make this card current": the plan and apply model
+
+### 7.1 The pipeline (same shape as every write in the product)
+
+| Step | Engine command | Writes | Notes |
+| --- | --- | --- | --- |
+| **Plan** | `care_plan` | nothing | Reads the card, the catalogue, the library. Returns parts, steps, sizes, downloads, space, refusals, warnings, `plan_hash`. |
+| **Build** | `care_build` (confirm = `plan_hash`) | **only a staging folder on this computer** | Downloads each file, checks size and SHA-256 (the digest GitHub computed, the catalogue's `md5` as a second check only when it is all there is), unpacks with the existing safe archive code, merges configs, never touches the card. Returns `stage_id`. |
+| **Apply** | `care_apply` (confirm = `stage_id`) | the card's files, through the transaction journal | Copies staged files to the card with the same old-state backup the legacy transaction keeps (replaced files saved to `~/switch-sd-backups/care/<id>/`), an undo record, and a journal that resumes after a power cut. Refuses the main card and anything that is not USB or removable (the same card guard as the raw writer). |
+| **Finish** | inside apply | the card's files | Writes the card's manifest, runs the clean-ups (7.3), and writes libget records for catalogue installs (section 10). Safe to repeat. |
+| **Verify** | `care_verify` (also runs after apply) | nothing | Re-reads the card and compares with the plan; the screen shows what it found. |
+| **Undo** | `care_undo` (confirm = undo id) | the card's files | Puts back the saved files and removes what was added; refuses when the card moved on (files changed since) and says which. |
+
+Games are a *second part* of the same plan, using the **existing** pipeline untouched: `library_plan` actions become queue steps (install-plan, build a
+delta, apply with the Rust writer, finish) in the Waiting list. Default policy matches PRODUCT_DESIGN 9.1: updates and extra content for games already on the
+card; never new games, never removals, never downgrades. The person sees them as one line in the same review.
+
+### 7.2 What the plan computes
+
+1. **Facts**: for each thing the card has (section 8) and each thing the person wants (the starter set, anything in the manifest, anything the person ticked).
+2. **Targets**: the latest release from each thing's recorded origin (section 9), cached with its age.
+3. **Verdicts**: current, behind (with the versions), not present, newer than the list, unknown version.
+4. **Order**: core first (Atmosphere, then Hekate), then system software, then apps, then game updates, then clean-ups. Atmosphere and Hekate are brought up *before*
+   the firmware because they must support it (8.4).
+5. **Space and fit** on the card (the same space bar as Add games), with the largest pieces named when it does not fit.
+6. **Clean-ups** that the plan *causes* (7.3), listed in the sentence.
+7. **Refusals and warnings** in the engine's plain voice: "Atmosphere 1.12.2 supports up to 23.5.0, so system software 24.0.0 is not offered yet."
+
+### 7.3 Automatic clean-ups after changes that can break things
+
+The engine already knows these (`preflight`, `contents`, `ovlcheck`); the plan turns them from findings into steps, each reversible, each named in the review:
+
+| When the plan changes... | The engine does | How it can be reversed |
+| --- | --- | --- |
+| system software (or Atmosphere to a version that supports a newer system) | **Switches off Home Menu themes** (`contents::quarantine` for applet mods; the theme guard is checked first) | `contents::restore`; the result says "Your themes are saved. Switch them back on from Card settings once you have checked they work." |
+| Atmosphere | Removes the old `atmosphere` files the release lists as stale (`clean_paths` in the source definition), keeps the person's `config/` and `hosts` | Backup folder of the apply |
+| Atmosphere or system software, with static sigpatches present | Warns, and offers to replace them with sys-patch (never silently) | Backup |
+| Hekate | Keeps only the newest payload in the root, replaces `bootloader/update.bin`, keeps `hekate_ipl.ini` and `bootloader/ini/` | Backup |
+| any | Overlays marked incompatible with Atmosphere 1.10+ are listed and updated if a newer version exists; otherwise left and named | n/a |
+
+Nothing in this table deletes the person's own files; the backup of every replaced or removed file is part of the undo record.
+
+### 7.4 What the person sees
+
+The review (PlanReview) has the sentence, then a compact "Step by step" list in the real order (the old timeline, as text), the space bar, the notes ("Good to
+know", "This can't be done yet"), and the primary **Make this card current**. After the work the result is the UndoBar ("Changed your mind? Undo.") and the
+re-read My SD. An error is the three-part message with the safe state ("Your card was not changed. The files are in your downloads folder.").
+
+### 7.5 Safety with the main card
+
+Repeating the rule where it is easiest to break: `care_apply`, `care_undo` and `care_finish` call the same guard as `apply_delta` (`target.refuse_main`, USB or
+removable only, identity of the card recorded at plan time and compared at apply time). The legacy installer path is **removed** with the legacy screens so no
+second, unguarded writer survives. A test writes a plan against a fake main card and expects "protected" at every step.
+
+## 8. Reading the card: versions from the files themselves
+
+All of this is read-only and works with no network, no keys and no workspace.
+
+### 8.1 Atmosphere: `atmosphere/package3`
+
+The header of `package3` carries the release (`ExternalPackageHeader` in `fusee/program/source/fusee_external_package.hpp` of the Atmosphere source: magic
+`PK31`, then `supported_hos_version`, `release_version`, `git_revision`). **Verified on 2026-11-28 against a real card's file** (the copy under
+`scratch/ws-rcm/SD/atmosphere/package3`, 8 MiB; a file copy, not a card):
+
+| Offset | Size | Field | Bytes seen | Meaning |
+| --- | --- | --- | --- | --- |
+| 0x00 | 4 | magic | `PK31` | package3 |
+| 0x34 | 4 (LE) | `supported_hos_version` | `00 00 05 17` = 0x17050000 | system software **23.5.0** (major 0x17, minor 5, micro 0) |
+| 0x38 | 4 (LE) | `release_version` | `00 02 0c 01` = 0x010c0200 | Atmosphere **1.12.2** (major 1, minor 0x0c, micro 2) |
+| 0x3C | 4 (LE) | `git_revision` | `03 37 3f 4e` = 0x4e3f3703 | commit starting `4e3f370` (the 1.12.2 release commit) |
+
+So one 64-byte read gives "Atmosphere 1.12.2, supports system software up to 23.5.0". A file that is not `PK31` (a very old Atmosphere) reads as "older Atmosphere, version
+unknown" and is always offered an update. The latest Atmosphere's own support is **machine readable from its source**: `ATMOSPHERE_TARGET_FIRMWARE_CURRENT` in
+`libraries/libvapours/include/vapours/ams/ams_target_firmware.h` (it reads `23_5_0` at release 1.12.2) and `ATMOSPHERE_RELEASE_VERSION_*` in `ams_api_version.h`; the
+release notes say the same in prose ("Basic support was added for 23.5.0."). The engine reads the header at the release's tag; the prose is only a cross-check.
+(Today `core/firmware.rs::support_notes` scrapes prose; it stays as the fallback.)
+
+### 8.2 Hekate: the payload's own version block
+
+Hekate stamps its payload with an `ipl_ver_meta_t` (`bootloader/main.c`: magic `BL_MAGIC` "ICTC", then the version as `'0'+major`, `'0'+minor`, `'0'+hotfix`, a
+release byte); `is_ipl_updated` in the same file reads it at `PATCHED_RELOC_SZ (0x94) + sizeof(boot_cfg_t)`. **Verified on the same real card copy:**
+`bootloader/update.bin` and `hekate_ctcaer_6.5.5.bin` are byte-identical, and at 0x118 hold `49 43 54 43 36 35 35 31` = "ICTC6551" = Hekate **6.5.5**. The reader
+checks `bootloader/update.bin` first, then any `hekate_ctcaer_*.bin` in the root, and uses a file name only as a hint when no file has the block (and says "version
+from the file name"). Presence checks stay: `bootloader/sys/nyx.bin`, `bootloader/update.bin`. The latest Hekate's supported system software is on its release page
+("Latest HOS supported: 23.5.0").
+
+### 8.3 Other things on the card
+
+| Thing | How the version is found |
+| --- | --- |
+| Homebrew `.nro` | The NRO's own NACP (`core/nro_scanner.rs` already reads title, author, version and the icon) |
+| Sysmodules, overlays | The card's manifest first; otherwise a hash of the main file against the release asset's file (so "installed by hand" can still be matched) |
+| Anything we installed | The card's manifest (section 10) |
+| System software | The card's emuMMC (`firmware_status`, needs keys and raw read access) |
+
+### 8.4 System software: three numbers, computed by the engine for the selected card
+
+| Number | Where it comes from | Never from |
+| --- | --- | --- |
+| `installed` | The selected card's emuMMC (`firmware_status`). A card with no emuMMC has **no visible version** (the console's own storage cannot be read from the card): the row says "This card has no emuMMC, so the console's own system software can't be seen from here" and shows only what Atmosphere on the card supports. | The workspace, a setting, the last download |
+| `official_latest` | NinUpdates' public feed for the Switch (`yls8.mtheall.com/ninupdates/feed.php`: items titled "Switch 23.5.0", dated 2026-11-10 when checked) | A constant in the program |
+| `supported_max` | The **lower** of: what the card's Atmosphere supports (8.1), what the latest Atmosphere release supports (8.1, source header), what the latest Hekate supports | A constant in the program |
+| `recommended` | The newest version that is `<= min(official_latest, supported_max)` **and** has a verified source (9.4) | |
+
+Verdict in words: "Up to date", "Update ready: 23.0.1 to 23.5.0", "A newer system software (24.0.0) is out, but Atmosphere does not support it yet. Stay on 23.5.0 for
+now." The last case is the most important sentence the screen can say, and it never appears when it is not true.
+
+Where the files go: the engine resolves the **selected card** to its mount point, refuses the main card and any card that is not mounted writable, and
+puts the verified files in the card's `firmware/` folder (the folder Daybreak reads) in the same care plan, after Atmosphere and Hekate and before the theme
+clean-up. The next step ("Open Daybreak on your console and choose Install") is one sentence after the result, not a six-step checklist. Installing straight into
+an emuMMC through the delta writer is the designed next step (PRODUCT_DESIGN 8.1, "System software: install through the delta writer"). The legacy download into the
+workspace folder is removed.
+
+## 9. Data sources and the catalogue
+
+### 9.1 Research notes
+
+| Source | What it is | Findings (checked 2026-11-28) | Use |
+| --- | --- | --- | --- |
+| **Homebrew App Store, official CDN** `https://switch.cdn.fortheusers.org/repo.json` | The package list the console's Homebrew App Store reads (libget "repo") | **518 packages**, last modified 2026-11-25, 159 entries updated in 2026; includes Hekate 6.5.5 (12/11/2026), Sphaira 1.1.1, Ultrahand 2.5.4, Goldleaf 1.2.1; no Atmosphere. Entry fields: `name`, `title`, `author`, `category` (game, tool, emu, advanced, theme, ...), `version`, `license`, `description`, `details`, `changelog`, `url` (project page), `binary` (path of the main file), `md5`, `filesize`, `extracted`, `updated`, `app_dls`, `screens`. Per package: `/packages/<name>/icon.png`, `/packages/<name>/info.json`, `/packages/<name>/manifest.install`, `/zips/<name>.zip` (all answered 200). | **Primary public catalogue** |
+| `https://switchbru.com/appstore/repo.json` | The Homebrew App Store's own mirror | Same format, **395 packages, last modified 2026-06-16**: stale next to the CDN. `access-control-allow-origin: *` | Fallback mirror only |
+| **libget** (fortheusers, GPLv3) | The package manager behind the store | A repo serves `repo.json`; `zips/<name>.zip` holds the files plus `info.json` and `manifest.install`; installed state is kept under a `.get/packages` folder; `manifest.install` lines start `U:` (replaced on every update) or `G:` (kept once installed: user changes survive) | The tracking model to be compatible with (section 10) |
+| **GitHub Releases** | Where Atmosphere and 20 of the 48 starter apps (not in the store) are published | The 48 built-in entries are all `github_release`; 28 of 48 also appear in the store by name; Atmosphere, DBI, Lockpick_RCM, sys-patch, Awoo and 15 more do not | Origin kind for everything the store lacks |
+| **Atmosphere source** | `ams_target_firmware.h` and `ams_api_version.h` at the release tag | Machine-readable supported system software and release number | Firmware logic (8.4) |
+| **NinUpdates** | Public reports of Nintendo's update servers | RSS feed lists Switch 23.5.0 (2026-11-10); source code on GitHub (yellows8/ninupdates); no documented API | Newest official system software |
+| **blawar/titledb** (MIT) | Metadata only: `versions.json` per title id, `cnmts.json`, region name files | Not downloaded by default | Optional "what exists online" for the library |
+| Firmware ZIPs | Mirrors of the official system update | The program's current default repository (`THZoria/NX_Firmware`) shows no licence text, no statement of origin, and a file listing that includes key files; the archive.org links in the view are unreviewed | See 9.4: **no mirror is baked in; the person or the owner picks one** |
+
+Licensing and etiquette:
+
+- The catalogue lists **other people's software**; each package carries its own licence in the `license` field (in the CDN list 147 GPLv3, 103 `n/a`, 91 GPLv2, 62
+  MIT, and a long tail of "none" and blanks). The app is a download manager (like the store's own client): it downloads the package the person asks for, shows its
+  licence and project page in the detail, and never repackages. Packages with `n/a` or `none` get a calm line "No licence stated", and the person decides.
+- Catalogue access is polite: one `repo.json` request per refresh with `If-None-Match`/`If-Modified-Since`, a refresh at most every six hours unless the person
+  presses Look again, an identifying but generic user agent, and no data about the card or the person ever sent.
+- GitHub's unauthenticated API allows 60 requests an hour; 48 sources checked one by one would exhaust it. The engine uses `ETag` conditional requests (a 304 does not
+  count), a cache, and the catalogue for anything the store carries.
+
+### 9.2 One catalogue, several origins
+
+The catalogue is the merge of **origins**, each with a trust label:
+
+| Origin kind | Examples | Version check | Install | Trust label |
+| --- | --- | --- | --- | --- |
+| `builtin` | The reviewed starter list (`sources.defaults.json`, cleaned: no emoji, a `group`, a `purpose`) | GitHub release tag | Release asset | "Recommended" |
+| `appstore` | The CDN repo | `repo.json` `version` and `updated` | `zips/<name>.zip` + `manifest.install` | "From the Homebrew App Store" |
+| `github` | Anything the person adds (`owner/repo`) | Release tag | Release asset (pattern) | "From GitHub: owner/repo" |
+| `file` | A zip in a library folder with purpose `apps` | Hash | Unzip | "From your own file" |
+
+One canonical id per app: a built-in entry that matches a store package (by repository URL, then by name) is **one row** that lists both origins and prefers the one it
+was installed from. Versions in the store are free text (78 of 395 mirror entries are not plain numbers, for example a date), so the engine compares with a tolerant
+comparer (numbers when both are numbers, otherwise "different from installed, check date") and never claims "newer" it cannot prove.
+
+### 9.3 Browsing
+
+"Browse more apps" is a virtualised list over the catalogue (518 rows now, more later): icon, name, one-line description, author, category, licence word, an
+install button; search and category filter; a detail drawer with the store's `details`, `changelog`, screenshots count, project link and licence. Nothing in it is
+fetched until the drawer is opened, except the first `repo.json`.
+
+### 9.4 Firmware sources
+
+Firmware bytes are the legally sensitive part, so the engine takes no side: `firmware_sources` is a **configured list** (empty on first run), each entry a GitHub
+release feed, a folder, or a URL template the person typed, with the origin shown to them ("Using your folder /home/me/firmware" or "Using THZoria/NX_Firmware, which
+nobody here has reviewed: [Use it] [Choose another]"). The owner decides the shipped default (section 19, question 7). Every source is verified the same way:
+
+1. SHA-256 of the archive against the digest the host published, when there is one;
+2. every NCA's SHA-256 prefix against its own content id (this is the check `fwinstall` already performs: "Package NCAs whose SHA-256 does not match their own content id");
+3. the system update's version (from its meta) must equal the version asked for;
+4. optionally (to be confirmed against NinUpdates' per-version report) the update's content ids against the public report for that version.
+
+A firmware version that fails any step is not placed on the card.
+
+## 10. Install tracking: where did this come from?
+
+Each card carries its own record, so a card is self-describing on any computer: `switch/switch-sd-mgr/installed.json` on the card (inside the `switch/` folder
+the homebrew world already uses; a location to be confirmed on a test card before building).
+
+```json
+{ "version": 1,
+  "tool": "switch-sd-mgr 7.1.0",
+  "items": {
+    "atmosphere": {
+      "origin": { "kind": "github", "repo": "Atmosphere-NX/Atmosphere" },
+      "version": "1.12.2", "installed_at": "2026-11-28T18:02:11Z",
+      "asset": { "name": "atmosphere-1.12.2-...zip", "sha256": "..." },
+      "files": [ { "path": "atmosphere/package3", "sha256": "...", "mode": "U" } ],
+      "left_alone": false },
+    "checkpoint": {
+      "origin": { "kind": "appstore", "repo": "https://switch.cdn.fortheusers.org", "name": "Checkpoint" },
+      "version": "3.8.0", "installed_at": "...", "asset": { "name": "Checkpoint.zip", "md5": "..." },
+      "files": [ { "path": "switch/Checkpoint/Checkpoint.nro", "sha256": "...", "mode": "U" } ] } } }
+```
+
+- **Updates come from the same place.** A plan for `checkpoint` reads `origin`; it never silently moves an app to another source. Moving is an explicit
+  row action ("Get this from GitHub instead").
+- **`mode`** is the libget idea: `U` files are replaced on update, `G` files (configs, the person's own settings) are written once and kept. Configs are `G` by default.
+- **Uninstall** removes only the recorded files whose hash still matches (a file the person edited is kept and listed), then empty folders.
+- **For store installs we also write libget's own records** (`info.json` and `manifest.install`, from the package) in the place the console's Homebrew App Store reads
+  (location to be confirmed on a test card), so the store on the console and this app agree about what is installed. Where the location is not confirmed this step is
+  skipped and the plan says nothing about it.
+- **Migration:** the legacy workspace `configs/manifest.lock` (logical `sd/...` paths) is read once when a card is first looked at: a lock entry whose files all exist on
+  the card with matching hashes is adopted into the card's record (origin from the lock's `source_repo`); the lock is then never read for decisions again.
+- **Installed by hand:** items found on the card and matched to the catalogue by hash or NACP name but not in the record are shown as "Installed by hand" until the
+  person chooses **Keep an eye on this**.
+
+## 11. Remote management and the RCM payload launcher: feasibility
+
+### 11.1 RCM payload launcher ("Boot a payload")
+
+**Goal.** With a Switch in RCM connected by USB, the person picks a payload (Hekate, Atmosphere's `fusee.bin`, a custom `.bin`) and the computer sends it. The
+product today only *copies* payloads into a dongle folder (`rcm_root`, "Boot Bin"), which is the part the owner found confusing.
+
+**What exists in Rust.** `tegra-rcm` 0.7.1 (the `switcheroo` project, released 2024-07-16): Linux and macOS through `rusb`, Windows through the `libusbk` crate; its README says Windows is
+work in progress; Linux uses raw `usbfs` ioctls (its dependency list names `nix` with `ioctl`), which is how the oversized control request of the bootROM exploit is sent. **Its licence
+is GPL-2.0-or-later, and this project is MIT**: adding it as a dependency would make the shipped program GPL. Options: (a) write the small, public protocol client ourselves behind `platform/`
+(the exploit is public and documented; the work is the device wait, the payload header and the intermezzo, about a few hundred lines) using `rusb` (MIT) or `nusb` (MIT or
+Apache-2.0, 0.2.9, Windows, macOS, Linux); (b) keep it out of the product and only guide.
+
+| Platform | What is needed | Risk |
+| --- | --- | --- |
+| Linux | The USB id `0955:7321` must be openable by the user: a udev rule (the helper install already writes one for card reads; it grows a second line, `TAG+="uaccess"`) | Low. The oversized control transfer needs usbfs access, not libusb alone |
+| macOS | `rusb` works; no driver | Low to medium; untested here |
+| Windows | The Switch in RCM shows as an unknown "APX" device. Tools for this (TegraRcmSmash, TegraRcmGUI) install a **libusbK** driver for it; WinUSB cannot send the oversized request | **High**: a driver install (admin, Zadig-style) the app must not do silently; signed-driver and antivirus friction; `tegra-rcm`'s Windows path is "WIP". Ship Windows as "Guide only" until a lab proves it |
+
+Scope proposal: **Phase 10, Linux first**, behind a build feature. Plain words: "Put your Switch in RCM, connect it, choose Hekate, press **Send**." The send step writes
+nothing on any card and needs no password after the one-time rule. Risks to state: only works on units with the unpatched Tegra X1; a wrong payload can leave the console
+at a black screen (hold power to restart); legal/policy risk is the exploit itself is public (CVE-2018-6242). The app only sends payloads the person picked from a folder; it never
+fetches a payload for them except Hekate and Atmosphere from the care flow.
+
+### 11.2 Remote management of a Switch
+
+| Route | How it works | PC side in Rust | Switch side | Verdict |
+| --- | --- | --- | --- | --- |
+| **FTP over the network** | A homebrew FTP server on the console (ftpd, sys-ftpd-light, Sphaira's server; DBI has one) | `suppaftp` 13.0.0 (MIT or Apache-2.0, async and rustls, released 2026-11-17): pure TCP, no drivers, every OS | The person starts the server on the console and types its address once | **Feasible now. Do this first.** Browse, upload, download, delete; files only, no raw or emuMMC writes; installing games over FTP is done by Sphaira/DBI watching a folder (details to verify per app) |
+| **SSH/SFTP** | The existing `RemoteView` (crate `ssh2`) | Exists | Needs an SSH server on the console | Keep as Advanced > Remote Switch "SSH"; **no password stored**, key or per-use prompt only (contract rule 9) |
+| **MTP over USB (Haze, shipped in the Atmosphere pack, `switch/haze.nro`)** | The console appears as a portable device | Windows and macOS file managers and Linux's gvfs already mount it | Haze | **Do not write an MTP client.** Treat an OS-mounted Haze as just another folder the app can read and (for files) write: "Switch over USB" appears as a mounted target. A Rust MTP client needs libusb access to a device Windows already owns |
+| **USB install protocols** (DBI backend, Tinfoil, Goldleaf) | A USB bulk protocol the console app speaks | `nusb`/`rusb`; the reference DBI backend is a Python script, which we would re-implement in Rust | Needs the app running and, on Windows, a WinUSB/libusbK driver | **Later (Phase 12+)**: highest effort, driver risk, and it adds nothing the offline install does not do better |
+
+What "install to the Switch" can honestly mean in this product: (1) send *files* (homebrew, themes, the firmware folder) over FTP or an MTP-mounted folder, and (2) hand packages to
+a console-side installer app. Neither replaces writing the card directly, which stays the product's strength.
+
+## 12. Visual language
+
+Everything reuses `src/styles/tokens.css` (the two designed palettes, the type, space, radius and motion scales); nothing here adds a colour outside it, and
+`npm run styles:check` stays the gate. New skeleton colours are two new tokens (`--skeleton`, `--skeleton-sheen`) in `tokens.css`.
+
+### 12.1 Density and spacing
+
+Rows are `--row-h` (3.5 rem) with 12 px vertical padding, hairlines between rows, group titles in `--text-section`, one filled primary per screen section (UX 8.3). The My SD
+page is one reading column up to 60 rem (wider than the 46 rem flow measure because rows hold a version column), the list scrolls in the page, the header and the "Make current"
+sentence stay at the top. A group of rows is never inside a bordered box; the tile style (a bordered card) exists only for the card list in the all-cards view.
+
+### 12.2 Loading and progress: purposeful, not a grey block
+
+The old `.skeleton` is one rounded grey rectangle pulsing its opacity. Replace it with **structure-matching skeletons plus words**:
+
+| Area | What the person sees | Behaviour |
+| --- | --- | --- |
+| **Scanning a card** | The My SD page with its real header, then group titles in place; under each, rows built from the real row grid (a 2.5 rem icon square, a 12 rem and a 6 rem text bar, a 5 rem status bar). A line says what is happening in words: "Reading start-up files ... Reading apps, 21 of 28 ... Checking for newer versions, 12 of 48". | Rows resolve in place, top to bottom, with a 120 ms fade; **row heights never change**, so the page never jumps. A determinate bar appears only when a total is known. |
+| **Scanning a library** | A counting header ("Looked at 140 of 530 files, 118 games found") and one chip per folder with its own count; the list below **fills while it scans**, newest group at the end; the first screenful appears within a second | Cancel is always visible and says it is safe; "You can keep using the app." Honest time: the cold 530-package scan over a network share took 64 s (docs/LIBRARY.md), so the estimate is shown only once it is stable |
+| **Checking for updates** | Each row shows a tiny "checking..." mark in the status column, then settles; the header counts "checked 12 of 48"; offline resolves to "Can't check online right now" calmly, per row | Network calls run in parallel (limit 4) and stream results through events, so the screen never waits for the slowest one |
+| **Making current** | The working panel (wireframe E): the step in words, a real byte bar, per-item ticks | Progress comes from the engine's progress events with plain sentences |
+
+The motion itself: a single soft **sheen** (a low-contrast band sliding across the bars with `transform: translateX`, 1.6 s, one `animation` property), two tokens for its
+colours, and nothing else moving. No spinners inside a row, no bouncing, no pulsing opacity of whole panels.
+
+`prefers-reduced-motion: reduce`: no sheen, no sweep, no fade; the skeleton bars are static (`--skeleton`), progress widths change without a transition, and every
+loading state still shows its words and counts (they carry the information). Rule enforced by the style check: any `animation` or `transition` outside
+`@media (prefers-reduced-motion: no-preference)` fails `styles:check`. Loading regions use `aria-busy="true"` and a polite live region that announces changes at most every
+few seconds ("Reading apps, 21 of 28").
+
+### 12.3 Icon policy
+
+- **No emoji and no globe, anywhere.** Names in the catalogue are plain text (the 44 emoji names are cleaned at the source and the engine strips any emoji from a display name).
+- **Real icons, in this order:** (1) the icon inside an installed `.nro` (the card's own file, no network; `nro_scanner` already extracts it), (2) the catalogue icon
+  (`packages/<name>/icon.png`, fetched when a row is first shown, cached), (3) for games the Control NCA icon (existing), (4) a **neutral monogram tile**: the first letter in
+  `--text` on `--art-bg`, the same size as a real icon, no colour per app. Atmosphere and Hekate use the monogram tile in the "Start-up files" group (no logos are shipped or fetched).
+- UX.md 8.3 and 8.5 say a game with no picture gets a neutral tile with a glyph "never initials". That stays for **games**. The monogram is the rule for **apps and packages only**,
+  small, and only until a real icon exists (question 6).
+- **One icon cache and one command.** `icon_get { kind, key }` returns a data URL (or the bytes as a binary response, not a JSON array) from
+  `<cache folder>/switch-sd-mgr/icons/{games,apps,catalog}/`; entries are keyed by content (title id and control hash; NRO hash; catalogue name and `updated`), written once, and
+  checked by size. The old `cmd_get_icon` and the three copies of the React icon component are deleted. Icons load for visible rows only, six at a time.
+
+## 13. Accessibility and reduced motion
+
+All of UX section 6 applies, plus: group titles are real headings; the row's status is text; **Make this card current** is the only primary; the review and the working panel
+are the shared dialog and live region; every dialog restores focus; the loading states announce words, not "loading"; targets are 44 px for the primary and 40 px for rows;
+the page works at 200 percent text and at 800 px (the card list stacks, the version moves under the name); reduced motion is section 12.2; colour is never the only signal
+(each status has a mark and a word); keyboard: `/` focuses search, Enter on a row opens its detail, the review is reachable by Tab from the header sentence.
+
+## 14. Performance: hundreds of items
+
+| Concern | Plan |
+| --- | --- |
+| Game list of hundreds or thousands | The existing hand-windowed list and grid (a test already keeps 1500 games under 60 DOM nodes) with `rem` heights; group headers are rows in the same windowing, so grouping costs nothing extra |
+| Search and filter | The engine sends **light rows** (id, name, versions, counts, size, flags; about 200 bytes each, 2,000 games is 400 KB) once; search, filter and sort run in the view over those rows; details load on open |
+| Scan speed | The engine's scan is unchanged (headers only; 530 packages cold 64 s, warm 30 s over a share) but **streams**: an event per batch of 25 rows (the index is already flushed every 25) so the list fills while it runs; the warm path is dominated by walking and `stat`; add a `quick` pass that trusts `(path, size, mtime)` and defers the walk of a source that answered recently |
+| Memory | The library index is held once in the engine, keyed by its modification time; the view holds light rows only |
+| Catalogue (518 now) | One `repo.json` parsed in Rust (1.7 MB); the engine returns pages of 100 rows and a search over name, title and description; `details` and `changelog` (the heavy text) are sent only for the open item |
+| Icons | Visible rows only, six at a time, data URLs cached in memory by key; a missing icon becomes the monogram immediately so the row never waits |
+| Several cards | `care_cards` is cheap and polled; `care_status` runs per selected card and is cached 30 s; "update all" plans cards one at a time (a plan reads a card and the catalogue; the catalogue answer is shared) |
+| Updates check | At most four parallel requests, conditional requests, a six-hour cache, a hard overall time limit with a calm "Couldn't check 3 of 48 right now" result |
+| UI freeze | All work stays off the UI thread as today; the view never loops over thousands of rows in render without windowing |
+
+Targets, added to PRODUCT_DESIGN section 6 when built: My SD shows the cached look in under 200 ms and the fresh card facts in under 1.5 s; a 2,000-game library list scrolls at 60 fps on the laptop; typing in search
+updates in under 50 ms.
+
+## 15. Engine commands: one engine, three faces
+
+New names follow the existing pattern: MCP tool = `games` subcommand with dashes = `cmd_` Tauri command. A test (`every_capability_exists_on_all_three_faces`) and `clihelp.rs` rows are part of
+each phase. **WRITES** tools need `--allow-write`, a `confirm`, and `--allow-root` for any path.
+
+| MCP tool (CLI `games ...`) | Tauri command | Reads / writes | Purpose |
+| --- | --- | --- | --- |
+| `care_cards` | `cmd_care_cards` | reads | Every attached card, classified (4.1) |
+| `care_status` | `cmd_care_status` | reads (network optional) | One card's groups, rows and verdicts |
+| `care_plan` | `cmd_care_plan` | reads | The plan (7.2) for one card; `care_plan_all` for several |
+| `care_build` | `cmd_care_build` | WRITES a staging folder | Download, verify, stage (7.1) |
+| `care_apply` | `cmd_care_apply` | WRITES the card's files | Apply staged files, finish, write manifests (never the main card) |
+| `care_verify` | `cmd_care_verify` | reads | Compare the card with the plan |
+| `care_undo` | `cmd_care_undo` | WRITES the card's files | Put back an apply |
+| `care_export` | `cmd_care_export` | WRITES a chosen folder | Save the update to a folder (look-only cards, main card) |
+| `catalog_refresh` | `cmd_catalog_refresh` | network, writes the cache | Refresh the origins (conditional requests) |
+| `catalog_list` / `catalog_item` | `cmd_catalog_list` / `cmd_catalog_item` | reads | Paged search; one item's detail |
+| `catalog_sources_get` / `catalog_sources_set` | `cmd_catalog_sources_*` | reads / writes the sources file | Advanced > Catalogue sources |
+| `icon_get` | `cmd_icon_get` | reads (cache; network for a catalogue icon) | One icon, as a data URL |
+| `firmware_latest` | `cmd_firmware_latest` | network, cached | Official latest, Atmosphere and Hekate support, the recommended version |
+| `firmware_status` (extended) | `cmd_games_firmware_status` | reads | Adds `source` and whether the card has an emuMMC |
+| `firmware_fetch` | `cmd_firmware_fetch` | WRITES staging, verified | Download and verify a version (9.4); placing it on the card is part of `care_apply` |
+| `library_folders_get` / `library_folders_set` | `cmd_library_folders_*` | reads / writes the library file | Folders with a purpose (6.1) |
+| `library_list` | `cmd_library_list` | reads | Light game rows for the Library list |
+| `library_game` | `cmd_library_game` | reads | One game's detail (versions, what is missing, where) |
+| `library_tidy_plan` / `library_tidy_apply` | `cmd_library_tidy_*` | reads / WRITES the library folders | Rename and consolidate with undo |
+| `library_convert_plan` / `library_convert_apply` | `cmd_library_convert_*` | reads / WRITES a new file | NSP and NSZ, XCI and XCZ (later) |
+| `rcm_status`, `rcm_payloads` / `rcm_send` | `cmd_rcm_*` | reads / sends over USB | Phase 10 |
+| `remote_ftp_ls`, `remote_ftp_get` / `remote_ftp_put`, `remote_ftp_delete` | `cmd_remote_ftp_*` | network / WRITES remote files | Phase 11 |
+
+Existing commands that stay: all `cmd_games_*`, the queue, clone plan, app update. `care_*` jobs run in the Waiting list so the one-heavy-job rule holds. Progress uses the existing
+`games://progress` events with plain sentences, plus `care://item` events (`{ id, state, message }`) so a row can show its own progress.
+
+### 15.1 JSON sketches
+
+`care_cards` result:
+
+```json
+{ "cards": [
+  { "id": "card:SWITCHTEST", "label": "SWITCHTEST", "device": "/dev/sdb", "kind": "switch_card",
+    "role": "test_card", "writable": true, "writable_reason": null,
+    "total_bytes": 58000000000, "free_bytes": 41200000000,
+    "facts": { "atmosphere": "1.12.1", "hekate": "6.5.5", "emummc": "partition", "firmware_folder": true },
+    "looked_at": "2026-11-28T18:02:11Z" },
+  { "id": "card:NEWCARD", "label": "NEWCARD", "kind": "blank", "writable": true,
+    "total_bytes": 128000000000, "free_bytes": 127000000000, "facts": {} },
+  { "id": "card:SWITCH SD", "label": "SWITCH SD", "kind": "switch_card", "role": "main_card",
+    "writable": false, "writable_reason": "main_card",
+    "facts": { "atmosphere": "1.12.1", "hekate": "6.5.4", "emummc": "partition", "firmware_folder": false } } ] }
+```
+
+`care_status { target }` result (abridged):
+
+```json
+{ "card": "card:SWITCHTEST", "checked_at": "2026-11-28T18:02:11Z", "online": { "state": "ok", "checked_at": "2026-11-28T17:59:00Z" },
+  "summary": { "behind": 5, "not_present": 1, "unknown": 0, "left_alone": 0, "plan_hint": "make_current" },
+  "groups": [
+    { "id": "core", "items": [
+      { "id": "atmosphere", "name": "Atmosphere", "kind": "cfw", "status": "behind",
+        "installed": { "version": "1.12.1", "read_from": "package3_header" },
+        "latest": { "version": "1.12.2", "origin": { "kind": "github", "repo": "Atmosphere-NX/Atmosphere" }, "supports_system": "23.5.0" },
+        "icon": { "kind": "monogram", "letter": "A" } },
+      { "id": "hekate", "name": "Hekate", "status": "current", "installed": { "version": "6.5.5", "read_from": "payload_header" } } ] },
+    { "id": "system", "items": [
+      { "id": "system_software", "status": "behind", "installed": { "version": "23.0.1", "read_from": "emummc" },
+        "latest": { "official": "23.5.0", "supported_max": "23.5.0", "recommended": "23.5.0", "source": "ninupdates" } } ] },
+    { "id": "apps", "items": [ { "id": "sys_patch", "name": "sys-patch", "status": "behind",
+        "installed": { "version": "1.6.2", "read_from": "manifest" }, "latest": { "version": "1.6.3", "origin": { "kind": "github" } },
+        "icon": { "kind": "nro", "key": "a1b2..." } } ], "counts": { "current": 21, "behind": 2, "not_present": 4 } },
+    { "id": "games", "summary": { "updates": 7, "extras": 3, "library_scanned_at": "2026-11-28T12:00:00Z" } },
+    { "id": "checks", "summary": { "overall": "good" } } ] }
+```
+
+`care_plan { target, options: { items?: [ids], include_games: true, include_recommended: false, leave_alone: [ids] } }` result:
+
+```json
+{ "plan_hash": "9f3c...", "card": "card:SWITCHTEST", "executable": true,
+  "sentence": { "key": "care.plan.sentence", "updates": 4, "adds": 1, "bytes": 96000000, "themes_switched_off": 2 },
+  "steps": [
+    { "order": 1, "id": "atmosphere", "action": "update", "from": "1.12.1", "to": "1.12.2", "bytes": 38000000, "origin": { "kind": "github", "repo": "Atmosphere-NX/Atmosphere" } },
+    { "order": 2, "id": "hekate", "action": "none" },
+    { "order": 3, "id": "system_software", "action": "update", "from": "23.0.1", "to": "23.5.0", "bytes": 0, "note": "files_to_firmware_folder" },
+    { "order": 4, "id": "cleanup.themes", "action": "quarantine", "count": 2 } ],
+  "games": { "updates": 7, "extras": 3, "queue_job": "library_plan:..." },
+  "downloads": [ { "url_host": "github.com", "name": "atmosphere-...zip", "bytes": 38000000, "sha256": "..." } ],
+  "space": { "needed_bytes": 96000000, "free_bytes": 41200000000, "over_by_bytes": 0, "fits": true },
+  "refusals": [], "warnings": [ { "code": "static_patches", "message": "..." } ],
+  "card_identity": { "label": "SWITCHTEST", "disk_signature": "0x...", "size": 58000000000 } }
+```
+
+`firmware_latest` result:
+
+```json
+{ "checked_at": "2026-11-28T18:00:00Z", "offline": false,
+  "official": { "version": "23.5.0", "published": "2026-11-10", "source": "ninupdates_feed" },
+  "atmosphere": { "release": "1.12.2", "supports_up_to": "23.5.0", "read_from": "ams_target_firmware.h@1.12.2" },
+  "hekate": { "release": "6.5.5", "supports_up_to": "23.5.0", "read_from": "release_notes" },
+  "recommended": "23.5.0", "reason": "official latest is supported by the latest Atmosphere and Hekate" }
+```
+
+`catalog_item` result (abridged): `{ "id": "checkpoint", "name": "Checkpoint", "author": "FlagBrew", "category": "tool", "license": "GPLv3", "description": "Save Manager",
+"origins": [ { "kind": "appstore", "version": "3.8.0", "updated": "2021-11-13", "bytes": 3557192 }, { "kind": "github", "repo": "FlagBrew/Checkpoint", "version": "v3.9.5" } ],
+"project_url": "https://github.com/FlagBrew/Checkpoint", "icon": { "kind": "catalog", "key": "checkpoint@2021-11-13" } }`.
+
+## 16. Migration and removal list
+
+Nothing is removed until the replacement exists and its tests pass (phase 9 does the removals together, so there is never a gap).
+
+| Remove or move | Replacement |
+| --- | --- |
+| `views/DashboardView.tsx`, `UpdatesView.tsx`, `AppsView.tsx`, `CatalogView.tsx`, `FirmwareView.tsx` | `views/care/` (My SD) |
+| `views/RemoteView.tsx` | Advanced > Remote Switch (FTP first) |
+| `views/ConfigView.tsx` | Advanced > Card settings (rebuilt) |
+| `views/SourcesView.tsx` | Advanced > Catalogue sources |
+| `views/UtilitiesView.tsx` and the eight sub-tabs | My SD (preflight, background modules) and Advanced > Tools |
+| `hooks/useUpdates.ts`, `useSources.ts`, `useConfigs.ts`, `useSsh.ts`, `useWorkspace.ts`, the `ProgressPanel` | Care state (`useCare`) over the engine; the shared `JobProgress` |
+| `cmd_get_icon`, `cmd_get_installed_homebrew` (view-driven), `cmd_download_firmware` (workspace target), `cmd_get_atmosphere_version`, `cmd_get_hekate_version` | `icon_get`, `care_status`, `firmware_fetch` + `care_apply` |
+| The workspace `manifest.lock` as a source of truth; `pathConfig.sd_root` as "the card" | The card's own record; the card selector |
+| `DEFAULT_FIRMWARES`, `fetch` to GitHub in the view | `firmware_latest`, `firmware_sources` |
+| Emoji in `configs/sources.defaults.json` (44 of 48 names) | Plain names, `group`, `purpose` fields; the engine strips emoji from display names |
+| The two "post-install" buttons and **Reset manifest** on the front page | The care plan's finish step; "Forget what this app knows about this card" in Card settings |
+| Hard-coded strings in the views above (well over a hundred literals) | `t()` keys under `care.*`, `catalog.*`, `library.*`, `remote.*`, `rcm.*`; a unit test fails on any JSX text literal in `src/views` outside an allow-list that shrinks to empty in phase 9 |
+| English `title` and `aria-label` attributes | The same keys |
+| Docs: UX 1 (information architecture) and 8.7 ("what remains"), PRODUCT_DESIGN 4 (product map), README command table, in-app Help | Updated in the phase that changes them |
+
+## 17. Test plan
+
+- **Engine unit tests, no private data.** Fake cards built in temp folders: a `switch_card` (synthetic `package3` with `PK31` and the three fields at 0x34, 0x38, 0x3C; a
+  synthetic Hekate payload with "ICTC" and four version bytes at 0x118), a `blank` card (only OS junk), `needs_format`, `data_card`, a main card. Golden tests assert the readers return
+  1.12.2 / 23.5.0 / 6.5.5 from the byte layouts verified above, and that a damaged or short file gives "version unknown", not a panic.
+- **Replay test with the real header bytes** (the 64 bytes of the verified `package3` and the 0x120 bytes of the Hekate payload are small and not secret; they can live in the test as
+  hex).
+- **Guards.** A plan, build, apply, finish and undo against a fake main card each return `protected`; the apply refuses when the card identity changed since the plan; a card that is not
+  USB or removable is refused; "update all cards" skips the main card with `skipped: look_only`.
+- **Plan correctness.** Table-driven: behind, ahead, unknown, left-alone, pinned, offline, firmware newer than Atmosphere supports (must say "stay on"), firmware equal, no emuMMC,
+  space exceeded, themes present with and without the guard sysmodule (the clean-up appears exactly when it should).
+- **Apply and undo on a temp folder card** with a fake writable root: files placed, manifest written, backup made, undo restores byte for byte, a file edited since refuses the undo and
+  names it; interruption injected at every journal checkpoint (the transaction journal already has this style of test).
+- **Network behaviour with recorded fixtures.** A trimmed CDN `repo.json`, a NinUpdates feed, the two Atmosphere headers: a conditional request returns 304, offline degrades per
+  row, a malformed feed does not change the recommended version, GitHub rate limiting gives the calm "couldn't check" result, and **no network call happens unless Look again or a
+  setting asks for it** (a test with a request counter).
+- **Version comparer.** Free-text versions from the real store (dates, `1.0b`, `n/a`): never "newer" without proof.
+- **Parity.** The three-faces test and `clihelp.rs` rows for every new command; MCP schema enums; `WRITES` descriptions.
+- **Front end.** Mock engine (`mockApi`) extended with three cards, a blank card, a look-only card and a slow network; component tests for each wireframe state (A to E); a
+  no-hard-coded-strings test over `src/views`; a11y: `jsx-a11y` clean, names and roles on rows and the working panel; 1,500 and 5,000 row lists stay under a DOM-node budget; reduced motion
+  (the style check forbids animation outside `no-preference`; a test sets `matchMedia` and asserts static skeletons); icon fallbacks (no network, 404, bad image) produce the monogram.
+- **Screenshots** in light and dark at 1280x800, 900x600 and 600 wide, with text at 200 percent, with the `gui-dev` preview in mock mode (as UX 8.6 did).
+- **Hardware labs** (`.claude/skills/card-lab/SKILL.md`): on `SWITCHTEST` only, plan then apply a small care plan (one app update), verify, then the person checks the console; then
+  an undo; then a Hekate update and a theme quarantine with the person confirming the Home Menu; the firmware-folder placement with Daybreak on the console is the person's check.
+  Windows and macOS stay "compiled only" until a lab says otherwise. RCM: a Linux lab with a real unit in RCM.
+- **CI gates stay**: `make ci` on the build server, one agent at a time.
+
+## 18. Phased build plan
+
+Each phase is sized for **one agent** (the laptop has 16 GB and runs one agent at a time; builds and tests run on the Remote_Build server). Order is by owner value. Every phase
+ends with `make ci` green, the docs rows (ARCHITECTURE index, API_SURFACE, UX, PARITY) updated and no hard-coded strings in anything it adds.
+
+| # | Phase | Delivers | Done when | Main risks |
+| --- | --- | --- | --- | --- |
+| **1** | **Card truth (engine, read-only)** | `core/cardfacts.rs` (package3 and Hekate readers, classification), `care_cards`, `care_status` for the core group and the firmware row (installed from the card, latest from NinUpdates and the Atmosphere header, cached), per-card manifest *reader* (with the legacy lock migration), CLI + MCP + Tauri, help rows | Fake-card tests and the real-header replay tests pass; `care_cards` and `care_status` on the real `SWITCHTEST` (read-only) answer with the right facts, the main card is listed look-only; no network without a Look; docs updated | The manifest's location on the card is unconfirmed; the emuMMC firmware read needs the card's read access (use the same helper rule); NinUpdates feed format is an unversioned RSS page (fixture and a calm fallback) |
+| **2** | **My SD screen, read-only** | The new `views/care/` page (wireframes A, C, D, E-looking), card selector reads `care_cards`, skeleton system and tokens, one icon path (`icon_get`, NRO icons and monograms), `care.*` strings, sidebar rewired; the old screens are moved under Advanced, still working | All five states shown on the mock engine and on the real `SWITCHTEST`; the owner sees the card's real versions; reduced motion tested; the no-literal-strings test passes for the new files | Scope creep into the writes; the icon cache change touches both old and new screens |
+| **3** | **Make this card current (one card, files)** | `care_plan`, `care_build`, `care_apply`, `care_verify`, `care_undo`, the review, the working panel, theme and stale-file clean-ups, the card's manifest *writer*, main-card guard on the new path | A lab on `SWITCHTEST`: update one app and Hekate, verify, undo; the guard test suite passes; interruption tests pass | The first real file-level writes of this path (lab needed); config merge rules for Hekate and Atmosphere; the user's own files must never be touched |
+| **4** | **Real catalogue and tracking** | `catalog_*`, the CDN origin merged with the built-in list, canonical ids, tolerant version comparer, Browse more apps drawer, origin tracking in the manifest, libget records (once the location is confirmed), clean names | The merged list shows 500+ apps with origin and licence; an update uses the recorded origin; an app can be installed from the store on `SWITCHTEST` | Licence variety; free-text versions; GitHub rate limits; the libget record location |
+| **5** | **All cards, blank card, Update all** | `care_plan_all`, the all-cards page (wireframe B), blank card setup (C), `needs_format` text, "Save the update to a folder" for look-only cards, the queue integration | Two writable cards updated from one review with shared downloads; the main card is never written and its folder export works; blank-card setup produces a card that scans as `switch_card` | Disk label handling when two cards share a label; export folder instructions must be exact |
+| **6** | **System software** | `firmware_latest`, `firmware_sources` (empty default), `firmware_fetch` with the four checks, placement in `firmware/` as a care step, the "stay on 23.5.0" sentence, removal of the workspace download | A plan on `SWITCHTEST` names the right recommended version without any constant; a verified firmware lands in the card's `firmware/` folder only; Daybreak on the console accepts it (owner check) | Which mirror to trust (question 7); content-id cross-check against NinUpdates is unverified |
+| **7** | **Game library screen** | Folders with purpose, streaming scan events, `library_list`, the virtualised grouped list, the detail drawer, filters, the centred empty state, the Add games wizard opened from here, Update my games folded into My SD and the library filter | 2,000-row list stays inside the DOM budget; scan fills the list while running; counts match `library_plan`; the owner's real 530-package library looks right | Scan time over network shares; light-row payload size; grouping by game across several folders |
+| **8** | **Library tools** | `library_tidy_*` (rename, consolidate with undo), bulk verify, optional online versions (titledb, opt-in), duplicate report | Rename and consolidate on a temp library are reversible and byte-checked; the online check says only "exists" | Destructive potential in consolidate (copy, verify, then delete only on a ticked option) |
+| **9** | **Remove the legacy screens, finish Config** | Delete the files in section 16, Card settings rebuilt, Catalogue sources, Tools page, Help rewritten, string allow-list empty, docs and sidebar final | Legacy folder gone; the policy and parity tests green; nothing in `src/views` has a literal | Losing a rarely used utility by accident: each one is mapped in section 3 first |
+| **10** | **RCM payload launcher (Linux first)** | `rcm_*`, an own small implementation in `platform/`, a udev addition, the Boot a payload page, Windows as a guide | A lab with a real unit boots Hekate from the computer on Linux | Licence (do not link GPL `tegra-rcm`), hardware needed, Windows driver |
+| **11** | **Remote Switch (FTP)** | `remote_ftp_*` on `suppaftp`, a browse and upload page in Advanced, SSH kept without stored passwords | Upload a theme and download a save from a console running an FTP homebrew | Server differences; credentials policy |
+| **12** | **Convert NSP and NSZ (later)** | `library_convert_*` with the NCZ writer | Round trip is byte-exact per NCA on the real library samples | Effort; the container is not byte-identical, which the screen says |
+
+**Recommended first phase: Phase 1, "Card truth".** It is the cause of the owner's loudest complaint (the app does not know what is on the selected card), it is read-only (no card is
+written, no lab needed), it already proves the two byte-level readers on real data, and every later screen and plan depends on it. Phase 2 follows immediately and gives the owner something
+to look at in the same week.
+
+## 19. Questions for the owner (with a recommended default so work can proceed)
+
+1. **Main card and ordinary users.** Keep the hard rule for the label `SWITCH SD`, and let any other card be written only after the person marks it ("this is a card I want this app to change")?
+   *Default: yes. Main card gets "Save the update to a folder".*
+2. **Where the card's own record lives.** `switch/switch-sd-mgr/installed.json` on the card? *Default: yes, confirmed on `SWITCHTEST` first.*
+3. **Is the Homebrew App Store catalogue acceptable as the public catalogue**, with licences shown and nothing repackaged? *Default: yes, CDN primary, the switchbru.com mirror as fallback.*
+4. **Should store installs also write libget's records** so the console's store agrees? *Default: yes once the location is confirmed on a test card.*
+5. **Which apps are in the "Recommended" starter set** (the 48 reviewed entries today, fewer on a blank card)? *Default: Atmosphere, Hekate, Sphaira, Ultrahand, sys-patch, Checkpoint or JKSV, ftpd, Lockpick_RCM, Daybreak (ships with Atmosphere); the rest are Browse.*
+6. **Monograms for apps.** UX says "never initials" for games. OK to use a small neutral monogram for apps only? *Default: yes, apps only.*
+7. **Firmware bytes.** No default mirror baked in (the person picks a folder or a source; the app verifies)? Or the owner names one reviewed source to ship? *Default: none baked in; folder or typed source; the four checks always run.*
+8. **Theme clean-up.** When system software changes, switch off Home Menu themes automatically (saved, reversible)? *Default: yes, always shown in the sentence.*
+9. **"Update all" on games.** Include game updates and extra content in **Make this card current** by default, or keep games as a second button? *Default: included for games already on the card (PRODUCT_DESIGN 9.1 rules), shown as one line, untick-able.*
+10. **Library folder purposes.** One folder list for games, firmware, apps and themes? *Default: yes.*
+11. **RCM.** Build our own small payload sender (MIT-clean, Linux first), or guide only? *Default: build it in Phase 10, Linux first, Windows guide-only until a lab.*
+12. **Remote Switch.** FTP first, no own MTP client (use the OS-mounted Haze folder)? *Default: yes.*
+13. **Online checks.** Is it fine that Look again contacts GitHub, the App Store CDN and NinUpdates, with nothing about the card or the person sent, and that the person can switch each off? *Default: yes, disclosed in Settings and Help.*
+14. **Naming.** "My SD" for the page and "Game library" for the library? *Default: yes.*
+15. **Remove SSH password storage.** Keep SSH at all, key or prompt only? *Default: keep as Advanced, never store a password.*
+
+## 20. Sources (public documentation only)
+
+- Homebrew App Store: https://github.com/fortheusers/hb-appstore (GPLv3), libget: https://github.com/fortheusers/libget and its wiki "Overview & Glossary"; repository lists
+  https://switch.cdn.fortheusers.org/repo.json and https://switchbru.com/appstore/repo.json (fetched and counted 2026-11-28; per-package paths `packages/<name>/icon.png`, `info.json`,
+  `manifest.install`, `zips/<name>.zip`).
+- Atmosphere: https://github.com/Atmosphere-NX/Atmosphere (release 1.12.2, changelog "Basic support was added for 23.5.0"); source files `fusee/program/source/fusee_external_package.hpp`,
+  `libraries/libvapours/include/vapours/ams/ams_target_firmware.h`, `ams_api_version.h`.
+- Hekate: https://github.com/CTCaer/hekate (release 6.5.5, "Latest HOS supported: 23.5.0"; `bootloader/main.c` `ipl_ver` and `is_ipl_updated`, `bootloader/main.h` `PATCHED_RELOC_SZ`).
+- NinUpdates: https://yls8.mtheall.com/ninupdates/reports.php and its RSS feed `feed.php`; source https://github.com/yellows8/ninupdates.
+- Titles metadata: https://github.com/blawar/titledb (MIT).
+- RCM: crate `tegra-rcm` (https://docs.rs/crate/tegra-rcm/latest, https://lib.rs/crates/tegra-rcm; repository budde25/switcheroo; GPL-2.0-or-later), `libusbk` crate, TegraRcmSmash
+  (https://github.com/rajkosto/TegraRcmSmash) and TegraRcmGUI (https://github.com/eliboa/TegraRcmGUI) for the Windows driver approach, crate `nusb` (https://lib.rs/crates/nusb).
+- Remote: crate `suppaftp` (https://lib.rs/crates/suppaftp); Sphaira https://github.com/NaGaa95/sphaira, DBI https://github.com/rashevskyv/dbi, sys-ftpd-light https://github.com/cathery/sys-ftpd-light
+  (the ports and menu paths come from community pages and must be checked against each project's own README before the phase starts).
+- Earlier designs: `git log -- src/views/UpdatesView.tsx` (commits 90d24e6, a828d18, ca267f6) and the git-ignored `Reference/` folder (Python v6).

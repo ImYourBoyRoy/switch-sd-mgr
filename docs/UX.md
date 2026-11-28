@@ -413,6 +413,7 @@ Checked on the screens in mock mode (`npm run dev`, `?mock=1`; the older tool sc
 - A native `<select>` replaced the three big card chips; it is one tab stop with a label, and says "Look only" in words.
 
 ### 8.7 What remains
+- **Planned redesign (2026-11-28):** the older tool screens named below are to be replaced by one My SD screen and a Game library screen; the design, the wireframes, the loading-state and icon rules are in `docs/DESIGN_SD_CARE.md`. Until it is built, the rules in this file apply to what exists.
 - The older tool screens (Dashboard, Updates, Sources, Config, Apps, App Store, SSH, Utilities, Firmware, Logs) share the visual language but still carry hard-coded English text and
   some inline layout styles (`display:flex` and spacing, no colours); moving them to `t()` and to classes is the next clean-up.
 - Right-to-left layouts are not designed yet.

@@ -9,6 +9,21 @@ Open work for the offline install toolkit. Status words: **next**, **in progress
 - **done (image files, NAND USER)** Installer write path: `install` (core/installer.rs, titleops.rs) installs NSP/XCI packages with plain NCAs into an emuMMC image file; records are byte-identical to the real card's (see docs/FORMATS.md), exports round-trip byte-identical, consistency checks before and after. **Next** SD-card target, compressed sources, hardware boot test of an image installed this way.
 - **done (image files, planning + write)** `uninstall`: records, tickets and content removal with an install-then-uninstall round trip back to the original USER file map; steps stay `lab_verified: false` until the console uninstall labs.
 
+## My SD and Game library redesign (owner feedback, 2026-11-28): designed, nothing built
+
+- **designed** `docs/DESIGN_SD_CARE.md`: one My SD screen for the selected card (Make this card current, update all cards, blank-card setup, automatic theme clean-up), a Game library screen, the engine commands behind both (`care_*`, `catalog_*`, `firmware_latest`, `library_list`, `icon_get`), the real public catalogue, install tracking by origin, dynamic firmware, RCM and remote feasibility, loading states and a 12-phase build plan. **Recommended first phase: Phase 1, "Card truth"** (read-only engine facts for the selected card). Questions for the owner, each with a default, are in section 19.
+- **debt (from the audit, DESIGN_SD_CARE 1.2)**, all removed by the phases above:
+  - The legacy screens (Dashboard, Updates, Apps, Catalog, Config, Firmware, SSH, Utilities, Logs, Help) have no or almost no `t()` calls: all English is hard-coded.
+  - `FirmwareView.tsx` calls `fetch` to GitHub from the web view on open (a hidden network call), carries `DEFAULT_FIRMWARES` (seven archive.org links, newest 22.5.0 while the newest official system software is 23.5.0) and a compatibility check whose minimum versions are never filled in.
+  - `cmd_download_firmware` writes into the workspace `SD/firmware` (in a development run `target/debug/SD`), not the selected card.
+  - Install state is the workspace `configs/manifest.lock`, not the card: the Dashboard says 0 installed for a card that has everything; the card selector changes nothing there (`pathConfig.sd_root` against `card:LABEL`).
+  - The legacy file-level installer (`commands/updates.rs`, `core/transaction`) has **no main-card check**; only the raw writer and the games commands call `refuse_main`. Any new path must use the same guard.
+  - Hekate's version is read from a file name (`core/preflight.rs`) and Atmosphere's is not read; both are readable from the files (DESIGN_SD_CARE 8.1, 8.2, verified on a file copy of a real card).
+  - 44 of the 48 starter sources have an emoji in `name`; icons are two unrelated caches, `cmd_get_icon` returns a JSON array of bytes, and three React components repeat the icon logic.
+  - The Boot Bin path is shown with Windows separators on Linux (raw strings and `normalize_drive_path`); `RemoteView` keeps an SSH password in state and uses `confirm()` and `prompt()`.
+  - The skeleton is one flat grey block (`.skeleton`); the reduced-motion rule is not enforced by `styles:check`.
+  - UX.md section 1 and 8.7, PRODUCT_DESIGN section 4 and the README command table still describe the old tool group.
+
 ## Product contract (user, 2026-11-27)
 
 Kid friendly, mother approved. Fully Rust (zero Python, no shipped shell tools, no external tools required), platform agnostic (Linux, Windows, macOS), a 10/10 design. The contract is `docs/PRODUCT_DESIGN.md`; every item below is built against it.

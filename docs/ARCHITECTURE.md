@@ -89,6 +89,7 @@ external tool is required to use any feature; shell scripts exist only for build
 | --- | --- |
 | `docs/API_SURFACE.md` | API surface for the GUI (and agents) |
 | `docs/ARCHITECTURE.md` | This file: the shape of the program and an index of every tracked source file. |
+| `docs/DESIGN_SD_CARE.md` | Design: the My SD screen, Make this card current, the Game library screen, catalogue, firmware, RCM and remote options, build phases |
 | `docs/FORMATS.md` | Formats learned from real hardware |
 | `docs/LIBRARY.md` | Package library and update planner |
 | `docs/PARITY.md` | Feature parity and gaps: console content management |

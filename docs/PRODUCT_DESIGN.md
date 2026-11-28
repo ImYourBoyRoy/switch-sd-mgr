@@ -91,6 +91,10 @@ through the CLI and an MCP server, with every guarantee intact.
 | **Homebrew and tools** | Existing catalog/update features (Atmosphere, Hekate, overlays) in the same visual language. | unchanged, now consistent. |
 | **Backups and undo** | The changes that can still be put back (installs, updates, tidy-ups) with their undo files; a finished move or removal is not listed. | "Changed your mind? Put it back." |
 
+**Update (2026-11-28).** The owner ran the real app and found the older tool screens poor. [DESIGN_SD_CARE.md](DESIGN_SD_CARE.md) designs one **My SD** screen that replaces
+"Update my games" (as a screen), "System software" and the whole "Homebrew and tools" group, a **Game library** screen, and the engine commands behind them. Until it is built the rows above
+describe today's screens.
+
 ## 4b. Decisions (user, 2026-11-27)
 
 - **No user-facing undo for removing a game.** Protection is an optional "export to NSP first" (every file verified before
@@ -168,7 +172,7 @@ console confirmed it.
    writes an image file only; the app can plan it and check the installed version), orphan and stale content cleanup
    actions, a ticket manager.
 4. **Experience: in progress.** Done: the design system and component kit; My Games, Add games, Update my games, Make room,
-   Card health, Backups and undo and the Waiting list on the real commands; first-run card screen. Open: a screen for the
+   Card health, Backups and undo and the Waiting list on the real commands; first-run card screen. Open: the My SD and Game library redesign (docs/DESIGN_SD_CARE.md, designed, phases 1 to 12), a screen for the
    half-moved repair (its engine, commands and plain choice names exist), system software in the GUI beyond status, onboarding and Help
    copy for the new screens, the accessibility and localization pass (English only today), and a real-hardware click-through
    of every screen.
@@ -217,6 +221,13 @@ One row per capability, honest about how far each has been proven. The words:
 | Clone to a new SD card: the read-only plan (`clone-plan`: categories with sizes, three layouts, fit and over-by, what to leave out) | implemented | Unit-tested on fake cards (folders and sparse disk images). Reads a card by label, a folder or an image; the real-card read-only check is an ignored test the owner runs (`CLONE_SOURCE_LABEL`); not yet run on a real card. Writes nothing anywhere. |
 | Clone to a new SD card: the screen over the plan (tiles, layouts, live space bar, Clone greyed out unless `executable`) | implemented (plan only) | Pressing Clone only shows what the writing step will do; it calls nothing that writes. Tested on the mock engine; not looked at on a real card. |
 | Clone to a new SD card: capture, write and verify | **designed** (9.2) | Not built; needs its own approval. |
+| My SD: one screen for the selected card (start-up files, system software, apps, games missing content, card checks), Make this card current with plan, show-after and Undo, automatic clean-ups (themes), update all cards, set up a blank card | **designed** (docs/DESIGN_SD_CARE.md) | Replaces Dashboard, Updates, Apps, App Store and System software. The card is read from its own files; the main card is never written (it gets "Save the update to a folder"). Nothing built. |
+| Card facts read from the files: Atmosphere version and supported system software from the `package3` header, Hekate version from the payload block | **designed**; byte layouts **verified** on a file copy of a real card (read-only, 2026-11-28) | Offsets and values are in DESIGN_SD_CARE 8.1 and 8.2. No engine code yet; today Hekate is read from a file name and Atmosphere is not read at all. |
+| System software computed by the engine for the selected card (newest official from the NinUpdates feed, supported maximum from the Atmosphere and Hekate releases, verified source, written to the card's `firmware/` folder) | **designed** | Replaces the web view's hard-coded list and workspace download. No mirror is baked in (open question). |
+| Real public catalogue (Homebrew App Store CDN, 518 packages checked 2026-11-28) beside the reviewed built-in list; installs tracked by origin in a record on the card; real icons or neutral monograms, no emoji | **designed** | Licences shown per app; conditional requests; nothing repackaged. |
+| Game library screen: folders with a purpose, streaming scan, virtualised grouped list, library tools (tidy names, consolidate, find missing, convert NSP and NSZ later) | **designed** | The scan and plan engine exist (`library-scan`, `library-plan`); the screen, the streaming events and the tools do not. |
+| Purposeful loading states per area (structure-matching skeletons, words, counts) that respect reduced motion | **designed** | Replaces the single grey `.skeleton` block. |
+| RCM payload launcher from the computer (own small implementation, Linux first); remote Switch over FTP (and an OS-mounted MTP folder) | **designed** (feasibility assessed) | The GPL-2.0 `tegra-rcm` crate cannot be linked into this MIT program; Windows needs a libusbK driver, so it stays guide-only until a lab. No code. |
 | First-run setup: live steps for the card, the keys, the folders and the sources; skips what is satisfied; re-runnable from Settings | implemented | `setup_status` (MCP, `games setup-status`, `cmd_setup_status`) over fake cards, keys and folders in tests; the app's own files go in the per-user folder when the program is not portable. Not clicked through with a real card plugged in. |
 | Keys found by themselves: the keys folder, the card in use, every plugged-in card (read in place), `~/.switch`; counts only | implemented | Unit-tested with fake keys. `title.keys` is counted when present (this app does not use it); no other file that key dumpers write is looked for, because none is verified in docs/FORMATS.md. |
 | Starter sources work in a development run, a portable package and an installed app | implemented | The reviewed `sources.defaults.json` is compiled in as the fallback; a failure shows in the dialog in three parts. |
