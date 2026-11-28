@@ -34,6 +34,8 @@ export interface GamePart {
   sizeBytes: number;
   /** Name for extra content when known. */
   name?: string;
+  /** Archived part: the console keeps this update or extra's entry but its files are gone (the game itself is fine). */
+  archived?: boolean;
 }
 
 export type ProblemCode =
@@ -127,6 +129,7 @@ export type RefusalCode =
   | "not_installed"
   | "unsupported_storage"
   | "sd_unavailable"
+  | "unproven"
   | "no_direct_write"
   | "export_no_space"
   | "other";
@@ -211,7 +214,8 @@ export interface RemovalGame {
 
 export interface RemoveItem {
   gameId: string;
-  parts: "everything" | "extras" | "update";
+  /** `archivedUpdate` and `archivedExtras` are the leftover entries of archived parts only. */
+  parts: "everything" | "extras" | "update" | "archivedUpdate" | "archivedExtras";
 }
 
 export interface RemoveOptions {

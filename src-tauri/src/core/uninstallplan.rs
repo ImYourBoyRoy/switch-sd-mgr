@@ -551,4 +551,26 @@ mod tests {
         let update = plan_for(&inv, 0x01005d100807a800, &UninstallOptions::default(), true);
         assert!(!update.archived);
     }
+
+    #[test]
+    fn a_leftover_update_entry_is_planned_as_a_partial_removal_that_stays_unproven_on_the_memory_card()
+     {
+        // Base with content on the console, update recorded on the memory card with nothing behind it.
+        let mut inv = inventory();
+        inv.apps[0].records.truncate(2);
+        let update = &mut inv.apps[0].records[1];
+        update.storage = "sd card".into();
+        update.contents.clear();
+        update.in_content_db = Some(false);
+        assert!(!inv.apps[0].is_archived());
+        let plan = plan_for(&inv, 0x01005d100807a800, &UninstallOptions::default(), true);
+        assert!(plan.executable(), "{:?}", plan.refusals);
+        // Only that record goes: the game and its ticket stay, and it is not the archived whole-entry removal.
+        assert!(!plan.archived && !plan.removes_application);
+        assert_eq!(plan.removes.len(), 1);
+        assert!(plan.removes[0].content_to_delete.is_empty());
+        // No lab removed an update stored on the memory card, so the plan says it is unproven (the writer
+        // refuses to run it until a lab confirms it).
+        assert!(plan.steps.iter().any(|s| !s.lab_verified));
+    }
 }

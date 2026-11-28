@@ -14,7 +14,7 @@ export function matchesFilter(game: Game, filter: FilterId, favourites: Readonly
     case "update":
       return game.update !== undefined;
     case "extra":
-      return game.extraMissing > 0 || game.parts.some((p) => p.kind === "extra");
+      return game.extraMissing > 0 || game.parts.some((p) => p.kind === "extra" && !p.archived);
     case "problem":
       return game.problems.length > 0;
     case "favourite":

@@ -199,7 +199,9 @@
 }
 
 .status-item[data-kind="extra"],
-.status-item[data-kind="archived"] {
+.status-item[data-kind="archived"],
+.status-item[data-kind="archivedUpdate"],
+.status-item[data-kind="archivedExtra"] {
   color: var(--muted);
 }
 

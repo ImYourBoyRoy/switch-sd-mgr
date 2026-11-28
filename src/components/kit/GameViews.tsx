@@ -10,7 +10,7 @@ import { formatBytes, relativeTime } from "../../api/format";
 import type { Game } from "../../api/types";
 import { GameArt, StorageChip } from "./basics";
 
-export type StatusKind = "problem" | "update" | "extra" | "archived";
+export type StatusKind = "problem" | "update" | "extra" | "archived" | "archivedUpdate" | "archivedExtra";
 
 /** What is worth saying about a game, most important first. An archived game is only that: calm, not a problem. */
 export function gameStatuses(game: Game): StatusKind[] {
@@ -18,16 +18,19 @@ export function gameStatuses(game: Game): StatusKind[] {
   const out: StatusKind[] = [];
   if (game.problems.length > 0) out.push("problem");
   if (game.update) out.push("update");
-  if (game.extraMissing > 0 || game.parts.some((p) => p.kind === "extra")) out.push("extra");
+  if (game.extraMissing > 0 || game.parts.some((p) => p.kind === "extra" && !p.archived)) out.push("extra");
+  // An archived update or extra (the console would download it again) is calm, and the game itself is fine.
+  if (game.parts.some((p) => p.kind === "update" && p.archived)) out.push("archivedUpdate");
+  else if (game.parts.some((p) => p.kind === "extra" && p.archived)) out.push("archivedExtra");
   return out;
 }
 
-const STATUS_KEY: Record<StatusKind, StringKey> = { problem: "games.badge.problem", update: "games.badge.update", extra: "games.badge.extra", archived: "games.badge.archived" };
+const STATUS_KEY: Record<StatusKind, StringKey> = { problem: "games.badge.problem", update: "games.badge.update", extra: "games.badge.extra", archived: "games.badge.archived", archivedUpdate: "games.badge.archivedUpdate", archivedExtra: "games.badge.archivedExtra" };
 
 export function StatusIcon({ kind, size = 14 }: { kind: StatusKind; size?: number }) {
   if (kind === "problem") return <AlertTriangle size={size} aria-hidden="true" />;
   if (kind === "update") return <ArrowUpCircle size={size} aria-hidden="true" />;
-  if (kind === "archived") return <Archive size={size} aria-hidden="true" />;
+  if (kind === "archived" || kind === "archivedUpdate" || kind === "archivedExtra") return <Archive size={size} aria-hidden="true" />;
   return <Package size={size} aria-hidden="true" />;
 }
 

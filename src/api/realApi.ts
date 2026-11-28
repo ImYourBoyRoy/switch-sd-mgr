@@ -708,24 +708,25 @@ export function createRealApi(): GamesApi & { setKeysPath: (path: string) => voi
     async planRemoveMany(cardId, requested, options): Promise<Plan> {
       const games = await gamesOf(cardId);
       const items: Array<{ title_id: string; cascade: boolean }> = [];
-      const shown: Array<{ titleId: string; name: string; iconUrl?: string; what: string; sizeBytes: number }> = [];
+      const shown: Array<{ titleId: string; name: string; iconUrl?: string; what: string; sizeBytes: number; archived?: boolean }> = [];
       for (const r of requested) {
         const game = games.find((g) => g.id === r.gameId);
         if (!game) return fail("not_found", `${r.gameId} is not on this card`);
         if (r.parts === "everything") {
           items.push({ title_id: game.id, cascade: true });
           // An archived game has no files: only the console's leftover entry goes.
-          shown.push({ titleId: game.id, name: game.name, iconUrl: game.iconUrl, what: game.archived ? t("plan.what.leftover") : t("plan.what.everything"), sizeBytes: game.archived ? 0 : game.sizeBytes });
+          shown.push({ titleId: game.id, name: game.name, iconUrl: game.iconUrl, what: game.archived ? t("plan.what.leftover") : t("plan.what.everything"), sizeBytes: game.archived ? 0 : game.sizeBytes, ...(game.archived ? { archived: true } : {}) });
         } else {
-          const kind = r.parts === "update" ? "update" : "extra";
-          for (const p of game.parts.filter((x) => x.kind === kind)) {
+          const leftover = r.parts === "archivedUpdate" || r.parts === "archivedExtras";
+          const kind = r.parts === "update" || r.parts === "archivedUpdate" ? "update" : "extra";
+          for (const p of game.parts.filter((x) => x.kind === kind && (!leftover || x.archived === true))) {
             items.push({ title_id: p.titleId, cascade: false });
-            shown.push({ titleId: p.titleId, name: game.name, iconUrl: game.iconUrl, what: r.parts === "update" ? t("plan.what.update") : t("plan.what.extra"), sizeBytes: p.sizeBytes });
+            shown.push({ titleId: p.titleId, name: game.name, iconUrl: game.iconUrl, what: leftover ? t("plan.what.leftoverPart") : kind === "update" ? t("plan.what.update") : t("plan.what.extra"), sizeBytes: p.sizeBytes, ...(leftover ? { archived: true } : {}) });
           }
         }
       }
       // There is nothing to copy when every game is archived (no files), so the copy option is ignored then.
-      const allArchived = requested.every((r) => r.parts === "everything" && games.find((g) => g.id === r.gameId)?.archived === true);
+      const allArchived = shown.length > 0 && shown.every((s) => s.archived === true);
       const exporting = options.exportFirst && Boolean(options.exportDir) && !allArchived;
       const engineOptions = { keep_tickets: true, ...(exporting ? { export_first: true, export_dir: options.exportDir } : {}) };
       const view = await call<RustBulkUninstallView>("cmd_games_uninstall_bulk_plan", { target: targetOf(cardId), items, options: engineOptions });

@@ -8,7 +8,7 @@ import { moveSteps } from "./realMap";
 import { mapClonePlan, toRustCloneRequest } from "./cloneMap";
 import { MockCloneRefusal, mockClonePlan } from "./cloneMock";
 import { mapCloneError } from "./errors";
-import { artwork, buildArchivedGames, buildCards, buildGames, buildHealth, buildSources, MOCK_NOW } from "./mockData";
+import { artwork, buildArchivedGames, buildCards, buildGames, buildPartlyArchivedGame, buildHealth, buildSources, MOCK_NOW } from "./mockData";
 import type {
   AppUpdateInfo,
   AppUpdateResult,
@@ -68,7 +68,7 @@ export function createMockApi(options: MockOptions = {}): GamesApi {
     if (test) test.freeBytes = options.freeBytes;
   }
   const gamesByCard = new Map<string, Game[]>([
-    ["card-test", [...buildGames().slice(0, 12), ...buildArchivedGames()]],
+    ["card-test", [...buildGames().slice(0, 12), buildPartlyArchivedGame(), ...buildArchivedGames()]],
     ["card-main", [...buildGames(), ...buildArchivedGames(3)]],
     ["card-rcm", []],
   ]);
@@ -233,26 +233,30 @@ export function createMockApi(options: MockOptions = {}): GamesApi {
       const chosen = requested.map((r) => {
         const game = gamesOf(cardId).find((g) => g.id === r.gameId);
         if (!game) throw new UiErrorException({ kind: "unknown", detail: "not found" });
-        const total = r.parts === "everything" ? game.sizeBytes : game.parts.filter((p) => (r.parts === "extras" ? p.kind === "extra" : p.kind === "update")).reduce((sum, p) => sum + p.sizeBytes, 0);
-        return { game, parts: r.parts, total };
+        const leftover = r.parts === "archivedUpdate" || r.parts === "archivedExtras";
+        const total = r.parts === "everything" ? game.sizeBytes : game.parts.filter((p) => (r.parts === "extras" || r.parts === "archivedExtras" ? p.kind === "extra" : p.kind === "update") && (!leftover || p.archived === true)).reduce((sum, p) => sum + p.sizeBytes, 0);
+        return { game, parts: r.parts, total, leftover };
       });
-      const what = (parts: RemoveItem["parts"], archived?: boolean) => (archived ? t("plan.what.leftover") : parts === "everything" ? t("plan.what.everything") : parts === "extras" ? t("plan.what.extra") : t("plan.what.update"));
+      const what = (parts: RemoveItem["parts"], archived?: boolean) => (archived ? t(parts === "everything" ? "plan.what.leftover" : "plan.what.leftoverPart") : parts === "everything" ? t("plan.what.everything") : parts === "extras" ? t("plan.what.extra") : t("plan.what.update"));
       const total = chosen.reduce((sum, c) => sum + c.total, 0);
       // An archived game has no files, so there is nothing to copy first.
       const exporting = opts.exportFirst && Boolean(opts.exportDir) && !chosen.every((c) => c.game.archived);
       const exportFree = options.exportFreeBytes ?? 500 * GB;
-      const plan = makePlan(cardId, "remove", chosen.map((c) => ({ gameName: c.game.name, iconUrl: c.game.iconUrl, what: what(c.parts, c.game.archived), sizeBytes: c.total })), 0, total, () => {
+      const plan = makePlan(cardId, "remove", chosen.map((c) => ({ gameName: c.game.name, iconUrl: c.game.iconUrl, what: what(c.parts, c.game.archived || c.leftover), sizeBytes: c.total })), 0, total, () => {
         for (const c of chosen) {
+          if (c.leftover) continue; // held back: not proven on a console yet
           if (c.parts === "everything") gamesByCard.set(cardId, gamesOf(cardId).filter((g) => g.id !== c.game.id));
           else c.game.parts = c.game.parts.filter((p) => (c.parts === "extras" ? p.kind !== "extra" : p.kind !== "update"));
         }
       });
       plan.freeAfterBytes = -1;
       plan.removal = {
-        games: chosen.map((c) => ({ name: c.game.name, iconUrl: c.game.iconUrl, what: what(c.parts, c.game.archived), sizeBytes: c.total, freesBytes: c.total, ...(c.game.archived ? { archived: true } : {}) })),
+        games: chosen.map((c) => ({ name: c.game.name, iconUrl: c.game.iconUrl, what: what(c.parts, c.game.archived || c.leftover), sizeBytes: c.total, freesBytes: c.total, ...(c.game.archived || c.leftover ? { archived: true } : {}) })),
         export: exporting ? { planned: true, dir: opts.exportDir, neededBytes: total, freeBytes: exportFree, overByBytes: Math.max(0, total - exportFree), fits: total <= exportFree } : undefined,
       };
       if (plan.removal.export && !plan.removal.export.fits) plan.refusals.push({ code: "export_no_space" });
+      // Like the engine: removing only an archived update or extra is not proven on a console yet.
+      for (const c of chosen) if (c.leftover) plan.refusals.push({ code: "unproven", gameName: c.game.name });
       exportDirs.set(plan.id, exporting ? chosen.map((c) => `${opts.exportDir}/${c.game.name}`) : []);
       return plan;
     },

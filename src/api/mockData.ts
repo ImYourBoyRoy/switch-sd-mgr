@@ -173,6 +173,23 @@ export function buildArchivedGames(count = ARCHIVED_TITLES.length): Game[] {
   });
 }
 
+/** A game that runs but whose update is archived (the shape of No Man's Sky on the test card): the base is real, the update has no files. */
+export function buildPartlyArchivedGame(): Game {
+  const id = "0100853015e86000";
+  return {
+    id,
+    name: "Starfall Drifter",
+    publisher: "Orbit Orange",
+    displayVersion: "6.45.0",
+    iconUrl: artwork("Starfall Drifter", 5),
+    sizeBytes: 3 * GB,
+    storage: "console",
+    parts: [part(id, "base", 0, "1.0.0", "console", 3 * GB), { ...part(id.slice(0, 13) + "800", "update", 65536 * 77, "77", "card", 0), archived: true }],
+    extraMissing: 0,
+    problems: [],
+  };
+}
+
 export function buildCards(): CardInfo[] {
   return [
     { id: "card-test", label: "SWITCHTEST", role: "test_card", sizeBytes: 62.5 * GB, freeBytes: 41.2 * GB, health: "ok", writable: true, firmware: "23.5.0" },

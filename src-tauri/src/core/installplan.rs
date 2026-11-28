@@ -373,29 +373,24 @@ fn plan_title(
 
     // Existing records of this title.
     let id = id_value(title);
-    // An archived game is not installed: the console keeps an entry but no files, so a package of it
-    // is a fresh install (the writer reuses the entry and the ticket that are already there).
+    // An archived game, update or extra is not installed: the console keeps an entry but no files, so a
+    // package of it is a fresh install (the writer reuses the entry and the ticket that are already there).
     let existing = ctx
         .installed
         .apps
         .iter()
-        .filter(|a| !a.is_archived())
         .flat_map(|a| a.records.iter())
+        .filter(|r| !r.is_hollow())
         .find(|r| id_value(&r.title_id) == id);
     let base_id = match meta.meta_type {
         0x80 => id,
         _ => meta.related_id.as_deref().map(id_value).unwrap_or(0),
     };
-    let base_installed = ctx
-        .installed
-        .apps
-        .iter()
-        .filter(|a| !a.is_archived())
-        .any(|a| {
-            a.records
-                .iter()
-                .any(|r| r.kind == "application" && (id_value(&r.title_id) == base_id))
-        });
+    let base_installed = ctx.installed.apps.iter().any(|a| {
+        a.records.iter().any(|r| {
+            r.kind == "application" && !r.is_hollow() && (id_value(&r.title_id) == base_id)
+        })
+    });
 
     let (action, replaces) = match existing {
         None => (Action::Add, None),
@@ -787,6 +782,48 @@ mod tests {
         let mut c = ctx(&app);
         c.reinstall = true;
         assert_eq!(plan(&again, &c).titles[0].action, Action::Reinstall);
+    }
+
+    #[test]
+    fn an_archived_update_or_game_is_installed_again_as_a_fresh_add() {
+        // The base is installed; the same update is only remembered (hollow): a package of it is an add.
+        let mut inv = installed("01005d100807a000", "application", 0, "cc");
+        inv.apps[0].records.push(Record {
+            title_id: "01005d100807a800".into(),
+            version: 65536,
+            kind: "patch",
+            storage: "sd card".into(),
+            in_content_db: Some(false),
+            contents: Vec::new(),
+            ticket: None,
+        });
+        assert!(!inv.apps[0].is_archived());
+        let same = package(
+            vec![meta(
+                "01005d100807a800",
+                0x81,
+                65536,
+                Some("01005d100807a000"),
+                &["aa"],
+            )],
+            vec![],
+        );
+        let plan1 = plan(&same, &ctx(&inv));
+        assert_eq!(plan1.titles[0].action, Action::Add);
+        assert!(
+            plan1.refusals.is_empty() && plan1.warnings.is_empty(),
+            "{:?}",
+            plan1.warnings
+        );
+        // A fully archived game is installed again the same way.
+        let mut gone = installed("01005d100807a000", "application", 0, "cc");
+        gone.apps[0].records[0].contents.clear();
+        gone.apps[0].records[0].in_content_db = Some(false);
+        let again = package(
+            vec![meta("01005d100807a000", 0x80, 0, None, &["aa"])],
+            vec![],
+        );
+        assert_eq!(plan(&again, &ctx(&gone)).titles[0].action, Action::Add);
     }
 
     #[test]

@@ -180,7 +180,37 @@ describe("archived games (the console keeps an entry, the files are gone)", () =
     expect(games.find((g) => g.id === APP)?.archived).toBeUndefined();
     const damaged = games.find((g) => g.id === "0100853015e86000");
     expect(damaged?.archived).toBeUndefined();
-    expect(damaged?.problems.map((p) => p.code)).toEqual(["not_listed"]);
+    // Its update is only an archived part (no files, not listed): the game is fine, so no problem.
+    expect(damaged?.problems).toEqual([]);
+    expect(damaged?.parts.map((p) => [p.kind, p.archived === true])).toEqual([["base", false], ["update", true]]);
+    // A record that HAS files but is not listed is still a real problem.
+    handlers.cmd_games_installed = () => ({
+      ...archivedView,
+      inventory: { apps: [{ application_id: APP, records: [{ title_id: APP, version: 0, kind: "application", storage: "built-in user", in_content_db: false, contents: [{ size: 10 }] }] }] },
+    });
+    const broken = await createRealApi().listGames("card:SWITCHTEST");
+    expect(broken[0].problems.map((p) => p.code)).toEqual(["not_listed"]);
+  });
+
+  it("holds back removing just an archived update (a step no console lab confirmed), and removes the whole game as before", async () => {
+    handlers.cmd_games_installed = () => archivedView;
+    const NMS = "0100853015e86000";
+    const NMS_PATCH = "0100853015e86800";
+    handlers.cmd_games_uninstall_bulk_plan = () => ({
+      items: [{ title_id: NMS_PATCH, cascade: false, plan: { refusals: [], warnings: [], archived: false, steps: [{ lab_verified: false }] }, game: { storage: "mixed", archived: false, sizes: { total: 0 }, frees_bytes: 0 }, covered_by: null }],
+      executable: true,
+      refusals: [],
+      export: { planned: false, dir: null, needed_bytes: 0, free_bytes: null, over_by_bytes: 0 },
+      totals: { games: 1, archived_games: 0, records: 1, frees_bytes: 0, sd_card_titles: 1 },
+      plan_hash: "part-1",
+    });
+    const api = createRealApi();
+    await api.listGames("card:SWITCHTEST");
+    const plan = await api.planRemoveMany("card:SWITCHTEST", [{ gameId: NMS, parts: "archivedUpdate" }], { exportFirst: true, exportDir: "/copies" });
+    // Only the archived update record goes, one record, no cascade, and nothing is copied first.
+    expect(callOf("cmd_games_uninstall_bulk_plan")?.args).toEqual({ target: { image: "card:SWITCHTEST" }, items: [{ title_id: NMS_PATCH, cascade: false }], options: { keep_tickets: true } });
+    expect(plan.removal?.games[0]).toMatchObject({ archived: true, what: t("plan.what.leftoverPart") });
+    expect(plan.refusals.map((r) => r.code)).toContain("unproven");
   });
 
   it("plans removing archived games as leftover entries: no copy is asked for, nothing is said to be freed", async () => {

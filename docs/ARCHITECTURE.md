@@ -185,7 +185,7 @@ external tool is required to use any feature; shell scripts exist only for build
 | `src-tauri/src/core/bootimages.rs` | Boot image packages (BCPKG2 partitions) implied by a firmware package. |
 | `src-tauri/src/core/cardapply.rs` | The flow behind `delta-apply`, `delta-undo` and the hidden `elevated-apply`: pre-flight and plan, elevation through the helper or the OS prompt, the elevated half that re-runs every gate, the result file. |
 | `src-tauri/src/core/cardcompare.rs` | Read-only comparison of a release archive (or single file) against what is already on a card. |
-| `src-tauri/src/core/cardhealth.rs` | Read-only card health check, space map and "what can I free" advisor; archived games are one Info note, never a problem. |
+| `src-tauri/src/core/cardhealth.rs` | Read-only card health check, space map and "what can I free" advisor; archived games and archived parts are Info notes, never a problem. |
 | `src-tauri/src/core/cards.rs` | Read-only listing of the USB cards attached to the computer, by label and role. |
 | `src-tauri/src/core/catalogaudit.rs` | Read-only health audit of the update catalog. |
 | `src-tauri/src/core/cleaninstall.rs` | Clean-install helpers: purge exactly the files a package owns before its new version lands, |
@@ -236,7 +236,7 @@ external tool is required to use any feature; shell scripts exist only for build
 | `src-tauri/src/core/sysmodules.rs` | Sysmodule installation and toggle helpers. |
 | `src-tauri/src/core/titleinfo.rs` | Names, publishers, display versions and icons of installed titles and packages (read-only); an archived game's name and icon come from the console's own view cache (save `8000000000000041`). |
 | `src-tauri/src/core/titleops.rs` | Record-level edits for installing and removing games, as pure functions over file contents. |
-| `src-tauri/src/core/titles.rs` | Read-only inventory of the games installed in an emuMMC (or any NAND image); decides which applications are archived (every record hollow: no content, not in the content database). |
+| `src-tauri/src/core/titles.rs` | Read-only inventory of the games installed in an emuMMC (or any NAND image); decides which records are hollow (no content, not in the content database) and which applications are archived (every record hollow); a hollow update or extra of a game that has content is an archived part. |
 | `src-tauri/src/core/transaction.rs` | Durable, reversible file replacement for CFW installs and custom overrides. |
 | `src-tauri/src/core/uninstallplan.rs` | Read-only uninstall planning: what removing a game, an update or DLC from an emuMMC touches; an archived game is planned as one leftover-entry removal. |
 | `src-tauri/src/core/userdata.rs` | Where the app keeps its files (portable beside the program, else the per-user app-data folder), the reviewed public configs and starter sources compiled into the program, seeding of a missing data folder (never overwriting), and the starter-source lookup. |

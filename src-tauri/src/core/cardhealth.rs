@@ -745,13 +745,24 @@ pub fn analyze(inputs: &HealthInputs) -> HealthReport {
     // "missing from the content list": they are reported once, as archived (below).
     let archived_apps: Vec<&crate::core::titles::App> =
         inv.apps.iter().filter(|a| a.is_archived()).collect();
+    // A hollow update or add-on of a game that still has content is an archived part: the game runs and
+    // the console would download that part again. Also not a problem (a game missing files still is).
+    let archived_parts: Vec<String> = inv
+        .apps
+        .iter()
+        .filter(|a| !a.is_archived())
+        .flat_map(|a| a.records.iter())
+        .filter(|r| r.is_hollow())
+        .map(|r| format!("{} ({})", r.title_id, r.kind))
+        .collect();
     let elsewhere: BTreeSet<String> = if inputs.card_scan.is_some() {
         inv.apps
             .iter()
             .filter(|a| !a.is_archived())
             .flat_map(|a| a.records.iter())
             .filter(|r| {
-                record_storage(r) == Storage::Card
+                !r.is_hollow()
+                    && record_storage(r) == Storage::Card
                     && r.in_content_db == Some(false)
                     && !r.contents.iter().any(|c| {
                         present_on_card.contains(c.content_id.to_ascii_lowercase().as_str())
@@ -863,7 +874,9 @@ pub fn analyze(inputs: &HealthInputs) -> HealthReport {
         .iter()
         .filter(|a| !a.is_archived())
         .flat_map(|a| a.records.iter())
-        .filter(|r| r.in_content_db == Some(false) && !elsewhere.contains(&r.title_id))
+        .filter(|r| {
+            r.in_content_db == Some(false) && !r.is_hollow() && !elsewhere.contains(&r.title_id)
+        })
         .map(|r| format!("{} ({})", r.title_id, r.kind))
         .collect();
     if !archived_apps.is_empty() {
@@ -883,6 +896,22 @@ pub fn analyze(inputs: &HealthInputs) -> HealthReport {
                     .map(|a| a.application_id.clone())
                     .collect(),
             ),
+            bytes: None,
+            safe_fix: false,
+        });
+    }
+    if !archived_parts.is_empty() {
+        findings.push(Finding {
+            code: "archived_parts",
+            severity: Severity::Info,
+            title: "Archived updates and extra content".into(),
+            what_happened: format!(
+                "{} update or extra content entr(ies) are archived: the console remembers them but their files are gone, so it would download them again. The games themselves are fine.",
+                archived_parts.len()
+            ),
+            still_safe: "Nothing is wrong and nothing was changed. Your saved progress is kept.".into(),
+            what_to_do: "Nothing to do. You can install the update again from a file you own, or remove the leftover entry.".into(),
+            details: capped(archived_parts),
             bytes: None,
             safe_fix: false,
         });
@@ -2618,6 +2647,31 @@ mod tests {
                 .iter()
                 .all(|e| e.application_id != "0100000000005000")
         );
+    }
+
+    #[test]
+    fn an_archived_update_of_an_installed_game_is_one_info_note_but_missing_files_still_are_a_problem()
+     {
+        let mut inputs = healthy_inputs();
+        // The memory-card game lost only its update: recorded, hollow.
+        let mut update = record("0100000000003800", "patch", "sd card", &[]);
+        update.in_content_db = Some(false);
+        inputs.inventory.apps[1].records.push(update);
+        let report = analyze(&inputs);
+        let found = codes(&report);
+        assert!(found.contains(&"archived_parts"), "{found:?}");
+        assert!(
+            !found.contains(&"unlisted_games")
+                && !found.contains(&"games_on_other_card")
+                && !found.contains(&"broken_games"),
+            "{found:?}"
+        );
+        assert_eq!(report.overall, "good", "{found:?}");
+        // A game whose listed files are missing from the card is still a problem.
+        let mut broken = healthy_inputs();
+        broken.card_scan.as_mut().unwrap().files.clear();
+        let found = codes(&analyze(&broken));
+        assert!(found.contains(&"broken_games"), "{found:?}");
     }
 
     #[test]

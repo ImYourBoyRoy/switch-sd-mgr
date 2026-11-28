@@ -88,7 +88,7 @@ pub struct Ticket {
     pub signature_type: u32,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone)]
 pub struct Record {
     pub title_id: String,
     pub version: u32,
@@ -107,8 +107,27 @@ impl Record {
     /// The console keeps this record but has nothing behind it: no content is registered and the
     /// content database of its storage, which was read, does not list it. A record whose database
     /// could not be read (`in_content_db` None) is never hollow: nothing can be said about it.
+    /// A hollow update or add-on of a game that still has content is an *archived part*: the game
+    /// runs, the console would download that part again (docs/FORMATS.md "Archived games").
     pub fn is_hollow(&self) -> bool {
         self.contents.is_empty() && self.in_content_db == Some(false)
+    }
+}
+
+/// The JSON of a record: its fields plus `archived` (the record is hollow), derived so the two never disagree.
+impl Serialize for Record {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeStruct;
+        let mut out = serializer.serialize_struct("Record", 8)?;
+        out.serialize_field("title_id", &self.title_id)?;
+        out.serialize_field("version", &self.version)?;
+        out.serialize_field("kind", &self.kind)?;
+        out.serialize_field("storage", &self.storage)?;
+        out.serialize_field("in_content_db", &self.in_content_db)?;
+        out.serialize_field("contents", &self.contents)?;
+        out.serialize_field("ticket", &self.ticket)?;
+        out.serialize_field("archived", &self.is_hollow())?;
+        out.end()
     }
 }
 
@@ -450,15 +469,9 @@ pub fn inventory(raw: &RawTitleData) -> Result<Inventory> {
                 .unwrap_or_default();
             // Patches share the application's rights id in some packages; match the title id.
             let ticket = by_title.get(&s.title_id).map(|t| (*t).clone());
-            if db.is_some() && value.is_none() {
-                app_warnings.push(format!(
-                    "{:016x} v{} ({}) is recorded for application {app_id:016x} but missing from the {} content database",
-                    s.title_id,
-                    s.version,
-                    kind_of(s.meta_type),
-                    storage_name(s.storage_id)
-                ));
-            }
+            // A record the content database does not list has no content either: it is hollow, an
+            // archived game or an archived update or add-on, which is how the console keeps what was
+            // uninstalled. That is not a disagreement, so it is not a warning.
             records.push(Record {
                 title_id: format!("{:016x}", s.title_id),
                 version: s.version,
@@ -472,7 +485,7 @@ pub fn inventory(raw: &RawTitleData) -> Result<Inventory> {
         let archived = !records.is_empty() && records.iter().all(Record::is_hollow);
         let newest_patch = records
             .iter()
-            .filter(|r| r.kind == "patch" && r.storage == "built-in user")
+            .filter(|r| r.kind == "patch" && r.storage == "built-in user" && !r.is_hollow())
             .map(|r| r.version)
             .max();
         let listed_version = listed.get(&app_id).copied();
@@ -731,8 +744,37 @@ mod tests {
     #[test]
     fn the_inventory_cross_checks_records_and_flags_gaps() {
         let app = 0x01005d100807a000u64;
-        // The base is installed; the update is recorded but its content meta is missing, and the
-        // empty version list disagrees with the installed patch.
+        // The base and the update are installed, and the empty version list disagrees with the update.
+        let raw = raw_with(
+            vec![(
+                kvs_name(app),
+                ns_value(2, 1, &[(app, 0, 0x80, 4), (app + 0x800, 65536, 0x81, 4)]),
+            )],
+            &[
+                db_entry(app, 0, 0x80, &[(1, 100)]),
+                db_entry(app + 0x800, 65536, 0x81, &[(2, 50)]),
+            ],
+            None,
+        );
+        let inv = inventory(&raw).unwrap();
+        assert_eq!(inv.apps.len(), 1);
+        assert_eq!(inv.apps[0].records.len(), 2);
+        assert_eq!(inv.warnings.len(), 1);
+        assert!(inv.warnings[0].contains("version list says v0"));
+        assert!(
+            inv.apps[0]
+                .records
+                .iter()
+                .all(|r| r.in_content_db == Some(true))
+        );
+        assert!(!inv.apps[0].is_archived());
+    }
+
+    #[test]
+    fn a_hollow_update_of_a_game_with_content_is_an_archived_part_not_a_disagreement() {
+        let app = 0x0100853015e86000u64;
+        // Base installed, update recorded but not listed and with no content: the console would
+        // download it again. No warning, the game is not archived, only that record is.
         let raw = raw_with(
             vec![(
                 kvs_name(app),
@@ -742,15 +784,13 @@ mod tests {
             None,
         );
         let inv = inventory(&raw).unwrap();
-        assert_eq!(inv.apps.len(), 1);
-        assert_eq!(inv.apps[0].records.len(), 2);
-        assert_eq!(inv.warnings.len(), 2);
-        assert!(inv.warnings[0].contains("missing from the built-in user content database"));
-        assert!(inv.warnings[1].contains("version list says v0"));
-        assert_eq!(inv.apps[0].records[0].in_content_db, Some(true));
-        assert_eq!(inv.apps[0].records[1].in_content_db, Some(false));
-        // A game that lost its update is damaged, not archived.
+        assert!(inv.warnings.is_empty(), "{:?}", inv.warnings);
         assert!(!inv.apps[0].is_archived());
+        assert!(!inv.apps[0].records[0].is_hollow() && inv.apps[0].records[1].is_hollow());
+        let json = serde_json::to_value(&inv.apps[0]).unwrap();
+        assert_eq!(json["archived"], false);
+        assert_eq!(json["records"][0]["archived"], false);
+        assert_eq!(json["records"][1]["archived"], true);
     }
 
     #[test]
@@ -789,7 +829,8 @@ mod tests {
         );
         let inv = inventory(&raw).unwrap();
         assert!(!inv.apps[0].is_archived());
-        assert_eq!(inv.warnings.len(), 1); // the update missing from the SD database
+        assert!(inv.warnings.is_empty(), "{:?}", inv.warnings);
+        assert!(inv.apps[0].records[1].is_hollow());
         // A listed record with no files at all is not hollow either (the console lists it).
         let raw = raw_with(
             vec![(kvs_name(app), ns_value(1, 1, &[(app, 0, 0x80, 4)]))],

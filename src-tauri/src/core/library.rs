@@ -1238,7 +1238,8 @@ fn installed_view(inv: &Inventory) -> BTreeMap<u64, InstalledApp> {
         let entry = out.entry(id).or_default();
         entry.required = app.required_version;
         entry.listed = app.listed_version;
-        for record in &app.records {
+        // A hollow record (an archived update or extra) is not installed: the library offers it.
+        for record in app.records.iter().filter(|r| !r.is_hollow()) {
             match record.kind {
                 "application" => entry.base = Some((record.version, record.storage.clone())),
                 "patch" => entry.patch = Some((record.version, record.storage.clone())),

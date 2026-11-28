@@ -31,6 +31,11 @@ function readMode(): "grid" | "list" {
 const FILTER_IDS: FilterId[] = ["console", "card", "update", "extra", "problem", "favourite"];
 
 function partLabel(part: GamePart): string {
+  if (part.archived) return t("drawer.part.archived", { name: partBase(part) });
+  return partBase(part);
+}
+
+function partBase(part: GamePart): string {
   if (part.kind === "update") return t("drawer.update", { version: part.displayVersion ?? "" });
   if (part.kind === "extra") return part.name ?? t("drawer.part.extra");
   return t("drawer.game");
@@ -69,9 +74,11 @@ function ArchivedDrawer({ game, writable, onClose, onInstallAgain, onRemove }: {
   );
 }
 
-function GameDrawer({ game, writable, onClose, onAction, onRemove }: { game: Game; writable: boolean; onClose: () => void; onAction: (request: ActionRequest) => void; onRemove: (parts: RemoveItem["parts"]) => void }) {
-  const extras = game.parts.filter((p) => p.kind === "extra");
-  const hasUpdate = game.parts.some((p) => p.kind === "update");
+function GameDrawer({ game, writable, onClose, onAction, onRemove, onInstallAgain }: { game: Game; writable: boolean; onClose: () => void; onAction: (request: ActionRequest) => void; onRemove: (parts: RemoveItem["parts"]) => void; onInstallAgain: () => void }) {
+  const extras = game.parts.filter((p) => p.kind === "extra" && !p.archived);
+  const hasUpdate = game.parts.some((p) => p.kind === "update" && !p.archived);
+  const archivedUpdate = game.parts.find((p) => p.kind === "update" && p.archived);
+  const archivedExtras = game.parts.filter((p) => p.kind === "extra" && p.archived);
   const onCard = game.storage === "card" || game.storage === "both";
   return (
     <Drawer label={game.name} onClose={onClose}>
@@ -101,12 +108,30 @@ function GameDrawer({ game, writable, onClose, onAction, onRemove }: { game: Gam
           {game.parts.map((p) => (
             <li className="part-item" key={p.titleId}>
               <span>{partLabel(p)}</span>
-              <span>{formatBytes(p.sizeBytes)}</span>
+              <span>{p.archived ? t("games.archived.size") : formatBytes(p.sizeBytes)}</span>
             </li>
           ))}
           {game.parts.length === 0 ? <li className="part-item">{t("drawer.size", { size: formatBytes(game.sizeBytes) })}</li> : null}
         </ul>
       </section>
+      {archivedUpdate || archivedExtras.length > 0 ? (
+        <section className="drawer-section" aria-label={t("drawer.archivedPart.title")}>
+          <h3>{t("drawer.archivedPart.title")}</h3>
+          {archivedUpdate ? <p>{archivedUpdate.displayVersion ? t("drawer.archivedPart.update", { version: archivedUpdate.displayVersion }) : t("drawer.archivedPart.update.plain")}</p> : null}
+          {archivedExtras.length > 0 ? <p>{t("drawer.archivedPart.extra", { count: archivedExtras.length })}</p> : null}
+          {writable ? (
+            <div className="drawer-actions">
+              <button type="button" className="btn-secondary" onClick={onInstallAgain}>
+                {archivedUpdate ? t("drawer.archivedPart.install.update") : t("drawer.archivedPart.install.extra")}
+              </button>
+              <button type="button" className="btn-secondary" onClick={() => onRemove(archivedUpdate ? "archivedUpdate" : "archivedExtras")}>
+                {archivedUpdate ? t("drawer.archivedPart.remove.update") : t("drawer.archivedPart.remove.extra")}
+              </button>
+            </div>
+          ) : null}
+          {writable ? <p className="drawer-note">{t("drawer.archivedPart.note")}</p> : null}
+        </section>
+      ) : null}
       {writable ? (
         <section className="drawer-section">
           <h3>{t("drawer.actions")}</h3>
@@ -273,7 +298,7 @@ export function MyGamesView({ openAdd }: { openAdd: () => void }) {
         open.archived ? (
           <ArchivedDrawer game={open} writable={writable} onClose={() => setOpen(null)} onInstallAgain={() => { setOpen(null); openAdd(); }} onRemove={() => setRemoving([{ gameId: open.id, parts: "everything" }])} />
         ) : (
-          <GameDrawer game={open} writable={writable} onClose={() => setOpen(null)} onAction={setAction} onRemove={(parts) => setRemoving([{ gameId: open.id, parts }])} />
+          <GameDrawer game={open} writable={writable} onClose={() => setOpen(null)} onAction={setAction} onRemove={(parts) => setRemoving([{ gameId: open.id, parts }])} onInstallAgain={() => { setOpen(null); openAdd(); }} />
         )
       ) : null}
       {action ? <ActionFlow key={`${action.kind}-${action.kind === "move" ? action.to : ""}`} request={action} onClose={() => { setAction(null); setOpen(null); }} onFollowUp={setAction} /> : null}

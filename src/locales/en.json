@@ -925,5 +925,20 @@
   "remove.archived.keep": "Keep them",
   "remove.archived.done": "Removed {count} leftover entries.",
   "remove.archived.done_one": "Removed {count} leftover entry.",
-  "remove.archived.done.final": "The console should stop listing them. To play a game again, add it from a game file you own."
+  "remove.archived.done.final": "The console should stop listing them. To play a game again, add it from a game file you own.",
+  "games.badge.archivedUpdate": "Update archived",
+  "games.badge.archivedExtra": "Extra archived",
+  "drawer.archivedPart.title": "Archived",
+  "drawer.archivedPart.update": "Update {version} is archived: its files are gone and the console would download it again. The game itself is fine.",
+  "drawer.archivedPart.update.plain": "The update is archived: its files are gone and the console would download it again. The game itself is fine.",
+  "drawer.archivedPart.extra": "{count} extra packs are archived: their files are gone and the console would download them again. The game itself is fine.",
+  "drawer.archivedPart.extra_one": "An extra pack is archived: its files are gone and the console would download it again. The game itself is fine.",
+  "drawer.archivedPart.install.update": "Install the update again",
+  "drawer.archivedPart.install.extra": "Install the extra content again",
+  "drawer.archivedPart.remove.update": "Remove the leftover update entry",
+  "drawer.archivedPart.remove.extra": "Remove the leftover extra entries",
+  "drawer.archivedPart.note": "Install again opens Add games. Removing a leftover entry only changes the console’s list, but it has not been proven on a console yet, so it is held back for now.",
+  "drawer.part.archived": "{name} (archived)",
+  "plan.what.leftoverPart": "Leftover entry",
+  "plan.refusal.unproven": "{game}: removing just this part has not been proven on a real console yet, so it is held back. Nothing was changed. Removing the whole game still works."
 }

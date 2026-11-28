@@ -77,6 +77,8 @@ export const targetOf = (cardId: string) => ({ image: cardId });
 
 export interface RustRecord {
   title_id: string;
+  /** The engine's flag: this record is hollow (no content, not in the content database). */
+  archived?: boolean;
   version: number;
   kind: string;
   storage: string;
@@ -123,7 +125,9 @@ function problemsOf(app: RustApp): Problem[] {
   // An archived game has nothing to be wrong: the console remembers it and its files are gone on purpose.
   if (app.archived) return out;
   const base = app.records.some((r) => r.kind === "application");
-  if (app.records.some((r) => r.in_content_db === false)) out.push({ code: "not_listed" });
+  // A record the content database does not list and that has no content is an archived part (the console
+  // would download it again), not a problem. One that has content but is not listed still is.
+  if (app.records.some((r) => r.in_content_db === false && (r.contents ?? []).length > 0)) out.push({ code: "not_listed" });
   if (!base && app.records.length > 0) out.push({ code: "extra_without_game" });
   return out;
 }
@@ -136,6 +140,7 @@ export function mapApp(app: RustApp, meta: RustMeta | undefined | null, iconUrl?
     displayVersion: r.kind === "patch" ? String(releaseNumber(r.version)) : undefined,
     storage: storageOf(r.storage),
     sizeBytes: (r.contents ?? []).reduce((s, c) => s + c.size, 0),
+    ...(!app.archived && r.in_content_db === false && (r.contents ?? []).length === 0 ? { archived: true } : {}),
   }));
   const storages = new Set(parts.map((p) => p.storage));
   const partsTotal = parts.reduce((s, p) => s + p.sizeBytes, 0);
@@ -238,7 +243,7 @@ export interface RustBulkUninstallView {
   items: Array<{
     title_id: string;
     cascade: boolean;
-    plan: { refusals: Array<[string, string]>; warnings: string[]; archived?: boolean };
+    plan: { refusals: Array<[string, string]>; warnings: string[]; archived?: boolean; steps?: Array<{ lab_verified: boolean }> };
     game?: RustUninstallGame | null;
     covered_by?: string | null;
   }>;
@@ -323,18 +328,19 @@ export function mapInstallPlan(kind: Plan["kind"], view: RustInstallPlanView, ct
 /** A removal: every game by name with what it frees, per-title refusals in plain words, and the export folder check. */
 export function mapBulkUninstall(
   view: RustBulkUninstallView,
-  requested: Array<{ titleId: string; name: string; iconUrl?: string; what: string; sizeBytes: number }>,
+  requested: Array<{ titleId: string; name: string; iconUrl?: string; what: string; sizeBytes: number; archived?: boolean }>,
 ): Plan {
   const byTitle = new Map(requested.map((r) => [r.titleId.toLowerCase(), r]));
   const games: RemovalGame[] = view.items
     .filter((i) => !i.covered_by)
     .map((i) => {
       const r = byTitle.get(i.title_id.toLowerCase());
-      const archived = i.plan.archived === true || i.game?.archived === true;
+      const whole = i.plan.archived === true || i.game?.archived === true;
+      const archived = whole || r?.archived === true;
       return {
         name: i.game?.name ?? r?.name ?? t("games.unnamed"),
         iconUrl: r?.iconUrl,
-        what: archived ? t("plan.what.leftover") : (r?.what ?? t("plan.what.everything")),
+        what: whole ? t("plan.what.leftover") : (r?.what ?? t("plan.what.everything")),
         sizeBytes: archived ? 0 : (i.game?.sizes.total ?? r?.sizeBytes ?? 0),
         freesBytes: i.game?.frees_bytes ?? 0,
         ...(archived ? { archived: true } : {}),
@@ -348,6 +354,12 @@ export function mapBulkUninstall(
   });
   const itemRefusals = view.items.flatMap((i) => (i.plan.refusals ?? []).map(([code, message]) => mapRefusal(code, message, byTitle.get(i.title_id.toLowerCase())?.name)));
   for (const r of itemRefusals) if (!refusals.some((x) => x.code === r.code && x.gameName === r.gameName)) refusals.push(r);
+  // A step no console lab has confirmed is not run by the engine: say so before the person presses the button.
+  for (const i of view.items) {
+    if (i.covered_by || i.plan.archived || !(i.plan.steps ?? []).some((s) => !s.lab_verified)) continue;
+    const name = byTitle.get(i.title_id.toLowerCase())?.name;
+    if (!refusals.some((x) => x.code === "unproven" && x.gameName === name)) refusals.push({ code: "unproven", gameName: name });
+  }
   const warnings = view.items.flatMap((i) => (i.plan.warnings ?? []).map((w) => mapWarning(w, byTitle.get(i.title_id.toLowerCase())?.name)));
   const exp: ExportCheck | undefined = view.export.planned
     ? { planned: true, dir: view.export.dir ?? undefined, neededBytes: view.export.needed_bytes, freeBytes: view.export.free_bytes, overByBytes: view.export.over_by_bytes, fits: view.export.free_bytes === null || view.export.over_by_bytes === 0 }

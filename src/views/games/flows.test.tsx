@@ -191,7 +191,7 @@ describe("My Games", () => {
     fireEvent.click(screen.getByRole("button", { name: t("select.toggle") }));
     fireEvent.click(screen.getByRole("checkbox", { name: t("select.all") }));
     const shown = screen.getAllByRole("listitem").length;
-    expect(screen.getByText(t("select.count", { count: 12 }))).toBeTruthy();
+    expect(screen.getByText(t("select.count", { count: 13 }))).toBeTruthy();
     expect(shown).toBeGreaterThan(0);
   });
 
@@ -250,11 +250,11 @@ describe("My Games: archived games", () => {
   it("says 'N on the card, M archived', keeps the archived games out of the library and behind one chip, collapsed by default", async () => {
     renderGames(mock());
     const list = await screen.findByRole("list", { name: t("games.listLabel") });
-    expect(screen.getByText(t("games.header.counts", { count: 12, archived: 8 }))).toBeTruthy();
+    expect(screen.getByText(t("games.header.counts", { count: 13, archived: 8 }))).toBeTruthy();
     expect(screen.queryByText(/51 games/)).toBeNull();
     // The library is the focus: not one archived game, not one "needs attention" mark for them.
     expect(within(list).queryByText("Lantern Quest")).toBeNull();
-    expect(screen.getByText(t("games.count", { count: 12 }))).toBeTruthy();
+    expect(screen.getByText(t("games.count", { count: 13 }))).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: t("games.archived.chip", { count: 8 }) }));
     const archived = await screen.findByRole("list", { name: t("games.listLabel") });
     await waitFor(() => expect(within(archived).getAllByRole("listitem")).toHaveLength(8));
@@ -327,7 +327,35 @@ describe("My Games: archived games", () => {
     await within(await screen.findByRole("dialog", { name: t("remove.archived.many", { count: 8 }) })).findByText(t("remove.archived.done", { count: 8 }), undefined, { timeout: 3000 });
     const after = await api.listGames("card-test");
     expect(after.some((g) => g.archived)).toBe(false);
-    expect(after).toHaveLength(12);
+    expect(after).toHaveLength(13);
+  });
+
+  it("shows a game whose only update is archived as fine, with a calm note and two actions; removing the leftover entry is held back, not run", async () => {
+    let addOpened = 0;
+    const api = mock();
+    renderGames(api, () => {
+      addOpened += 1;
+    });
+    await screen.findByRole("list", { name: t("games.listLabel") });
+    // In the list: a calm mark, never "Needs attention".
+    const row = screen.getByRole("button", { name: t("games.open", { name: "Starfall Drifter" }) }).closest('[role="listitem"]') as HTMLElement;
+    expect(within(row).getByText(t("games.badge.archivedUpdate"))).toBeTruthy();
+    expect(within(row).queryByText(t("games.badge.problem"))).toBeNull();
+    fireEvent.click(within(row).getByRole("button", { name: t("games.open", { name: "Starfall Drifter" }) }));
+    const drawer = await screen.findByRole("dialog", { name: "Starfall Drifter" });
+    expect(drawer.textContent).toContain(t("drawer.archivedPart.update", { version: "77" }));
+    // The archived update is not offered as something to move or remove with the game's own buttons.
+    expect(within(drawer).queryByRole("button", { name: t("drawer.action.removeUpdate") })).toBeNull();
+    fireEvent.click(within(drawer).getByRole("button", { name: t("drawer.archivedPart.install.update") }));
+    expect(addOpened).toBe(1);
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Starfall Drifter" })).toBeNull());
+    fireEvent.click(screen.getByRole("button", { name: t("games.open", { name: "Starfall Drifter" }) }));
+    const again = await screen.findByRole("dialog", { name: "Starfall Drifter" });
+    fireEvent.click(within(again).getByRole("button", { name: t("drawer.archivedPart.remove.update") }));
+    const flow = await screen.findByRole("dialog", { name: t("remove.archived.one") });
+    await within(flow).findByText(t("plan.refusal.unproven", { game: "Starfall Drifter" }));
+    expect((within(flow).getByRole("button", { name: t("remove.archived.review") }) as HTMLButtonElement).disabled).toBe(true);
+    expect((await api.listGames("card-test")).find((g) => g.name === "Starfall Drifter")?.parts).toHaveLength(2);
   });
 });
 
