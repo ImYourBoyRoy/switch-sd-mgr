@@ -69,7 +69,7 @@ run; **Run setup again** (Settings or Help) shows all five. Every step has **Bac
 5. **You are all set** - what was set (card, keys, folders, sources) and one primary button, **Scan for updates**; **Done** closes.
 
 ### 3.2 My Games
-1. Header "My Games" - "Everything on this card, at a glance." Right side: **Select games** (secondary) and the one primary **Add games**
+1. Header "My Games" - "Everything on this card, at a glance." (with archived games: "12 on the card, 45 archived", never a total that mixes them in). Right side: **Select games** (secondary) and the one primary **Add games**
    (both disabled on a look-only card).
 2. One quiet toolbar: search ("Search your games"), **Filter** (a menu of checkboxes with live counts: On the console, On the card, Has an
    update, Has extra content, Needs attention, Favourites; zero-count options are hidden unless on; the button shows how many are on and the
@@ -88,7 +88,8 @@ run; **Run setup again** (Settings or Help) shows all five. Every step has **Bac
    deleted until you say so. Removing a game can't be undone, so we ask first and can save a copy."
    **Select games** (header) turns on a checkbox on every row or picture and shows a bar with **Select all**, a live count ("3 selected"), a danger
    **Remove** and **Cancel**; the search and filters stay available: the bulk path (section 3.7).
-6. Empty states: "No games here yet" (button Add games); "Nothing matches" (button Clear filters).
+6. Empty states: "No games here yet" (button Add games); "Nothing matches" (button Clear filters); when nothing is installed but the console remembers games, "No games are installed on this card" with the **Archived (N)** button.
+7. **Archived games** (the console keeps the entry, the files are gone: the Home screen shows them greyed out with a download icon). They are not a problem, so they are not in the library list, not in "Needs attention" and not counted by Card health or the dashboard. One quiet button beside the filter, **Archived (N)** (collapsed by default), shows only them, with a calm "Archived" mark and the line "The console remembers these games, but their files are gone, so it shows 'download required'. They are not a problem. Your saved progress is kept."; **Back to my games** returns. A name the console cached is shown, else "Game 0100...A000" (never "Unnamed game"). The panel says the same and offers two actions: **Install again** (opens Add games) and **Remove the leftover entry** (red). In the archived list **Clean up archived games** removes every leftover entry in one reviewed step. The review says "This clears the console's leftover entry for 3 games. No game files are deleted." and "Nothing of your games is deleted. Saved progress and permission to play are kept.", has no "save a copy first" option (there is nothing to copy), and the confirmation ("Remove the leftover entries?", danger button, safe button focused) lists every game as "only the console's entry". Look-only cards list archived games but offer no action.
 
 ### 3.3 Add games (wizard)
 Steps: **Where from -> Choose -> Check -> Add -> Done**.

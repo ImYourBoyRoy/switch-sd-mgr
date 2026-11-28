@@ -3,17 +3,18 @@
  * screen is drawn (1000+ games stay smooth). Status is a small mark and a word, never colour alone, at most two per tile.
  */
 import { useEffect, useMemo, useRef, useState } from "react";
-import { AlertTriangle, ArrowUpCircle, Package, Star } from "lucide-react";
+import { AlertTriangle, Archive, ArrowUpCircle, Package, Star } from "lucide-react";
 import { t } from "../../i18n";
 import type { StringKey } from "../../i18n";
 import { formatBytes, relativeTime } from "../../api/format";
 import type { Game } from "../../api/types";
 import { GameArt, StorageChip } from "./basics";
 
-export type StatusKind = "problem" | "update" | "extra";
+export type StatusKind = "problem" | "update" | "extra" | "archived";
 
-/** What is worth saying about a game, most important first. */
+/** What is worth saying about a game, most important first. An archived game is only that: calm, not a problem. */
 export function gameStatuses(game: Game): StatusKind[] {
+  if (game.archived) return ["archived"];
   const out: StatusKind[] = [];
   if (game.problems.length > 0) out.push("problem");
   if (game.update) out.push("update");
@@ -21,11 +22,12 @@ export function gameStatuses(game: Game): StatusKind[] {
   return out;
 }
 
-const STATUS_KEY: Record<StatusKind, StringKey> = { problem: "games.badge.problem", update: "games.badge.update", extra: "games.badge.extra" };
+const STATUS_KEY: Record<StatusKind, StringKey> = { problem: "games.badge.problem", update: "games.badge.update", extra: "games.badge.extra", archived: "games.badge.archived" };
 
 export function StatusIcon({ kind, size = 14 }: { kind: StatusKind; size?: number }) {
   if (kind === "problem") return <AlertTriangle size={size} aria-hidden="true" />;
   if (kind === "update") return <ArrowUpCircle size={size} aria-hidden="true" />;
+  if (kind === "archived") return <Archive size={size} aria-hidden="true" />;
   return <Package size={size} aria-hidden="true" />;
 }
 
@@ -45,9 +47,9 @@ export function GameStatus({ game, max = 2, id }: { game: Game; max?: number; id
   );
 }
 
-/** What the symbols on the pictures mean. */
-export function StatusLegend() {
-  const kinds: StatusKind[] = ["update", "problem", "extra"];
+/** What the symbols on the pictures mean (the archived list has its one symbol). */
+export function StatusLegend({ archived }: { archived?: boolean }) {
+  const kinds: StatusKind[] = archived ? ["archived"] : ["update", "problem", "extra"];
   return (
     <p className="status-legend" aria-label={t("games.legend.label")}>
       {kinds.map((kind) => (
@@ -90,7 +92,7 @@ export function GameCard({ game, favourite, onOpen, onToggleFavourite, selecting
   const kinds = gameStatuses(game).slice(0, 2);
   const noteId = `note-${game.id}`;
   return (
-    <div className="game-tile" role="listitem" data-selected={selected ? "true" : undefined}>
+    <div className="game-tile" role="listitem" data-selected={selected ? "true" : undefined} data-archived={game.archived ? "true" : undefined}>
       <div className="game-tile-art">
         <GameArt url={game.iconUrl} name={game.name} size="fill" />
         {kinds.length > 0 ? (
@@ -115,7 +117,7 @@ export function GameCard({ game, favourite, onOpen, onToggleFavourite, selecting
         <span className="game-tile-text">
           <span className="game-tile-name">{game.name}</span>
           <span className="game-tile-meta">
-            {formatBytes(game.sizeBytes)} · {t(`games.storage.${game.storage}` as StringKey)}
+            {game.archived ? t("games.archived.tileMeta") : `${formatBytes(game.sizeBytes)} · ${t(`games.storage.${game.storage}` as StringKey)}`}
           </span>
         </span>
       </button>
@@ -132,7 +134,7 @@ export function GameCard({ game, favourite, onOpen, onToggleFavourite, selecting
 export function GameRow({ game, favourite, onOpen, onToggleFavourite, selecting, selected, onToggleSelect }: ItemProps) {
   const sub = [game.publisher, game.lastPlayed ? t("games.lastPlayed", { when: relativeTime(game.lastPlayed) }) : ""].filter(Boolean).join(" · ");
   return (
-    <div className="game-row" role="listitem" data-selected={selected ? "true" : undefined} data-selecting={selecting ? "true" : undefined}>
+    <div className="game-row" role="listitem" data-selected={selected ? "true" : undefined} data-selecting={selecting ? "true" : undefined} data-archived={game.archived ? "true" : undefined}>
       {selecting ? <SelectBox game={game} selected={selected} onToggleSelect={onToggleSelect} /> : null}
       <GameArt url={game.iconUrl} name={game.name} size="sm" />
       <button type="button" className="game-row-main" aria-label={t("games.open", { name: game.name })} onClick={() => (selecting ? onToggleSelect?.(game) : onOpen(game))}>
@@ -147,7 +149,7 @@ export function GameRow({ game, favourite, onOpen, onToggleFavourite, selecting,
       <span className="game-cell game-col-storage">
         <StorageChip storage={game.storage} />
       </span>
-      <span className="game-cell num">{formatBytes(game.sizeBytes)}</span>
+      <span className="game-cell num">{game.archived ? t("games.archived.size") : formatBytes(game.sizeBytes)}</span>
       <span className="game-cell game-col-status">
         <GameStatus game={game} />
       </span>

@@ -23,9 +23,16 @@ export function Disclosure({ label, children }: { label?: string; children: Reac
   );
 }
 
+/** A removal of nothing but archived games: only the console's leftover entries go, no files are involved. */
+export function isArchivedRemoval(plan: Plan): boolean {
+  const games = plan.removal?.games ?? [];
+  return plan.kind === "remove" && games.length > 0 && games.every((g) => g.archived === true);
+}
+
 export function planHeadline(plan: Plan): string {
   const names = plan.items.map((i) => i.gameName);
   const games = names.length === 0 ? t("plan.games", { count: 0 }) : names.length <= 2 ? names.join(" and ") : t("plan.games", { count: names.length });
+  if (isArchivedRemoval(plan)) return t("plan.summary.removeArchived", { games });
   const size = formatBytes(plan.kind === "remove" ? plan.bytesFreed : plan.bytesAdded);
   return t(`plan.summary.${plan.kind}` as StringKey, { games, size });
 }
@@ -79,7 +86,7 @@ export function PlanReview({ plan, confirmLabel, confirmTone = "primary", confir
       ) : null}
       {!blocked && !nothing && plan.changesCard ? (
         <p className="plan-reassure">
-          <ShieldCheck size={18} aria-hidden="true" /> {t(plan.kind === "remove" ? "plan.safe.remove" : plan.kind === "move" ? "plan.safe.move" : "plan.safe")}
+          <ShieldCheck size={18} aria-hidden="true" /> {t(plan.kind === "remove" ? (isArchivedRemoval(plan) ? "plan.safe.removeArchived" : "plan.safe.remove") : plan.kind === "move" ? "plan.safe.move" : "plan.safe")}
         </p>
       ) : null}
       {plan.steps && plan.steps.length > 0 && !blocked ? (

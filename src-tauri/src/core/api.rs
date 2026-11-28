@@ -675,6 +675,14 @@ pub struct AppMeta {
     pub dlc_count: usize,
     /// Sizes of the application's content by kind (see `titleinfo::SizeBreakdown`).
     pub sizes: Option<serde_json::Value>,
+    /// The game is archived: uninstalled on the console, which still keeps its entry (every record is
+    /// hollow, see `titles::App::is_archived`). Never a problem; `problem` stays empty for it.
+    #[serde(default)]
+    pub archived: bool,
+    /// Where `name` came from: `control`, or `console_cache` for an archived game (what the console
+    /// cached of it). None when no name is known.
+    #[serde(default)]
+    pub name_source: Option<String>,
     pub problem: Option<String>,
     pub warnings: Vec<String>,
 }
@@ -753,6 +761,8 @@ fn app_metadata_for(
                             update_version: t.update_version,
                             dlc_count: t.dlc_count,
                             sizes: serde_json::to_value(&t.sizes).ok(),
+                            archived: t.archived,
+                            name_source: t.name_source.map(str::to_string),
                             problem: t.problem.clone(),
                             warnings: t.warnings.clone(),
                         },
@@ -1483,6 +1493,9 @@ pub struct UninstallGame {
     /// `built-in user`, `sd card` or `mixed`.
     pub storage: String,
     pub on_sd: bool,
+    /// An archived game: the removal only takes the console's leftover entry away (no files, no
+    /// tickets, no save data), so there is nothing to free and nothing to export.
+    pub archived: bool,
     pub records: usize,
     pub has_update: bool,
     pub update_version: Option<u32>,
@@ -1541,6 +1554,8 @@ pub struct ItemRefusal {
 #[derive(Debug, Default, Serialize)]
 pub struct UninstallTotals {
     pub games: usize,
+    /// How many of those games are archived (leftover entries only).
+    pub archived_games: usize,
     pub records: usize,
     /// Space freed on the console storage and the memory card together.
     pub frees_bytes: u64,
@@ -1865,6 +1880,13 @@ fn bulk_plan_from(
         };
         if counted_apps.insert(app_id.clone()) {
             totals.games += 1;
+            if plan.archived {
+                totals.archived_games += 1;
+            }
+        }
+        // An archived game has no content: there is nothing to export.
+        if plan.archived {
+            continue;
         }
         let want = wants.entry(app_id.clone()).or_default();
         if plan.removes_application {
@@ -1897,7 +1919,7 @@ fn bulk_plan_from(
     totals.frees_bytes = frees;
     totals.sd_card_titles = planned
         .iter()
-        .filter(|p| p.covered_by.is_none() && p.plan.executable())
+        .filter(|p| p.covered_by.is_none() && p.plan.executable() && !p.plan.archived)
         .flat_map(|p| p.plan.removes.iter())
         .filter(|r| {
             inventory
@@ -1988,6 +2010,7 @@ fn bulk_plan_from(
                             "mixed".into()
                         },
                         on_sd: storages.contains("sd card"),
+                        archived: plan.archived,
                         records: app.records.len(),
                         has_update: update.is_some(),
                         update_version: update.map(|r| r.version),
@@ -2026,6 +2049,7 @@ fn bulk_plan_from(
                 r.content_to_delete.len(), r.ticket_rights_id])).collect::<Vec<_>>(),
             i.plan.refusals.len(),
             i.covered_by,
+            i.plan.archived,
         ])).collect::<Vec<_>>(),
         "options": [options.keep_tickets, options.unverified_ok, options.export_first, export_dir],
         "export": export.jobs.iter().map(|j| [&j.application_id, &j.records, &j.path]).collect::<Vec<_>>(),
@@ -2319,6 +2343,10 @@ pub fn uninstall_bulk_build(
         )?;
         let mut reports: Vec<serde_json::Value> = Vec::new();
         let mut cleanup: Option<sdi::SdCleanup> = None;
+        // Archived games change nothing until the one batch at the end, so they are all planned
+        // against the same inventory (read again only after a normal removal has changed the card).
+        let mut archived: Vec<(String, up::UninstallPlan)> = Vec::new();
+        let mut inventory: Option<titles::Inventory> = None;
         for item in &view.items {
             if let Some(by) = &item.covered_by {
                 reports.push(serde_json::json!({
@@ -2328,9 +2356,12 @@ pub fn uninstall_bulk_build(
             }
             // Planned again on the card as it is after the earlier items.
             let id = parse_title_id(&item.title_id)?;
-            let inventory = uninstall_inventory(target, image)?;
+            if inventory.is_none() {
+                inventory = Some(uninstall_inventory(target, image)?);
+            }
+            let current = inventory.as_ref().expect("read just above");
             let plan = up::plan_for(
-                &inventory,
+                current,
                 id,
                 &up::UninstallOptions {
                     keep_tickets: options.keep_tickets,
@@ -2349,7 +2380,11 @@ pub fn uninstall_bulk_build(
                         .join("; ")
                 )));
             }
-            if let Some(part) = sdi::sd_cleanup_of(&plan, &inventory)? {
+            if plan.archived {
+                archived.push((item.title_id.clone(), plan));
+                continue;
+            }
+            if let Some(part) = sdi::sd_cleanup_of(&plan, current)? {
                 let all = cleanup.get_or_insert_with(sdi::SdCleanup::default);
                 all.titles.extend(part.titles);
                 for c in part.content {
@@ -2359,12 +2394,26 @@ pub fn uninstall_bulk_build(
                 }
             }
             let report =
-                inst::apply_uninstall(image, &plan, &inventory, options.unverified_ok, timestamp)?;
+                inst::apply_uninstall(image, &plan, current, options.unverified_ok, timestamp)?;
+            inventory = None;
             reports.push(serde_json::json!({
                 "title_id": item.title_id,
                 "status": "removed",
                 "report": serde_json::to_value(&report).map_err(|e| anyhow!(e))?,
             }));
+        }
+        if !archived.is_empty() {
+            let plans: Vec<&up::UninstallPlan> = archived.iter().map(|(_, p)| p).collect();
+            let report =
+                serde_json::to_value(inst::apply_archived_cleanup(image, &plans, timestamp)?)
+                    .map_err(|e| anyhow!(e))?;
+            for (title, _) in &archived {
+                reports.push(serde_json::json!({
+                    "title_id": title,
+                    "status": "removed",
+                    "report": report.clone(),
+                }));
+            }
         }
         Ok((reports, cleanup))
     })?;
@@ -3356,7 +3405,7 @@ pub fn library_plan_with(
         plan,
         plan_hash: hash,
         firmware: firmware.map(installplan::unpack_firmware),
-        installed_applications: inventory.apps.len(),
+        installed_applications: inventory.apps.iter().filter(|a| !a.is_archived()).count(),
         library_applications: view.apps.len(),
     })
 }
@@ -5527,6 +5576,106 @@ mod tests {
             plan_uninstall_items(&inventory, &[item("0100000000002000", true)], true, false)
                 .unwrap();
         assert!(!without_card[0].plan.executable());
+    }
+
+    #[test]
+    fn archived_games_plan_as_leftover_entries_with_nothing_to_free_or_export() {
+        use crate::core::titles::{App, Record};
+        let hollow = |id: &str, kind: &'static str| Record {
+            title_id: id.into(),
+            version: 0,
+            kind,
+            storage: "sd card".into(),
+            in_content_db: Some(false),
+            contents: Vec::new(),
+            ticket: None,
+        };
+        let mut inventory = game_inventory();
+        inventory.apps.push(App {
+            application_id: "0100000000007000".into(),
+            registered_at: 1,
+            listed_version: None,
+            required_version: None,
+            records: vec![
+                hollow("0100000000007000", "application"),
+                hollow("0100000000007800", "patch"),
+            ],
+        });
+        let base =
+            std::env::temp_dir().join(format!("switch-sd-mgr-archived-{}", std::process::id()));
+        let options = UninstallOptions {
+            export_first: true,
+            export_dir: Some(base.display().to_string()),
+            ..UninstallOptions::default()
+        };
+        // An archived game together with a real one: only the real one is exported and frees space.
+        let view = bulk_plan_from(
+            Some("SWITCHTEST"),
+            true,
+            &inventory,
+            &BTreeMap::new(),
+            &[
+                item("0100000000007000", true),
+                item("0100000000001000", true),
+            ],
+            &options,
+        )
+        .unwrap();
+        assert!(view.executable, "{:?}", view.refusals);
+        assert_eq!(view.totals.games, 2);
+        assert_eq!(view.totals.archived_games, 1);
+        assert_eq!(view.totals.records, 5);
+        assert_eq!(
+            view.export.jobs.len(),
+            1,
+            "nothing to copy for an archived game"
+        );
+        assert_eq!(view.export.jobs[0].application_id, "0100000000001000");
+        let archived = view
+            .items
+            .iter()
+            .find(|i| i.title_id == "0100000000007000")
+            .unwrap();
+        assert!(archived.plan.archived);
+        assert!(archived.game.as_ref().unwrap().archived);
+        assert_eq!(archived.game.as_ref().unwrap().frees_bytes, 0);
+        // It never counts as a game with files on the memory card (no files there are deleted).
+        assert_eq!(view.totals.sd_card_titles, 0);
+        // The plan hash covers it: the same request against a card where the game is installed differs.
+        let mut installed = inventory.clone();
+        installed.apps.pop();
+        let again = bulk_plan_from(
+            Some("SWITCHTEST"),
+            true,
+            &installed,
+            &BTreeMap::new(),
+            &[item("0100000000001000", true)],
+            &options,
+        )
+        .unwrap();
+        assert_ne!(view.plan_hash, again.plan_hash);
+        // Alone, with the copy option on, the plan is still executable and exports nothing.
+        let alone = bulk_plan_from(
+            Some("SWITCHTEST"),
+            true,
+            &inventory,
+            &BTreeMap::new(),
+            &[item("0100000000007000", true)],
+            &options,
+        )
+        .unwrap();
+        assert!(alone.executable && alone.export.jobs.is_empty());
+        // Without the memory card the plan is refused like any card-side removal.
+        let no_card = bulk_plan_from(
+            Some("SWITCHTEST"),
+            false,
+            &inventory,
+            &BTreeMap::new(),
+            &[item("0100000000007000", true)],
+            &UninstallOptions::default(),
+        )
+        .unwrap();
+        assert!(!no_card.executable);
     }
 
     /// Names for the made-up inventory, as the control data would give them.

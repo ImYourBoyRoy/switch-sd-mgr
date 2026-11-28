@@ -1230,6 +1230,9 @@ pub fn apply_uninstall(
     if !plan.executable() {
         bail!("the uninstall plan has refusals or removes nothing");
     }
+    if plan.archived {
+        return apply_archived_cleanup(image, &[plan], timestamp);
+    }
     let unverified: Vec<String> = plan
         .steps
         .iter()
@@ -1373,6 +1376,142 @@ pub fn apply_uninstall(
             tickets_removed: tickets,
             steps: log.completed,
             unverified_steps: unverified,
+        }),
+        Err(error) => Err(log.fail(error)),
+    }
+}
+
+/// The ns save edits that take the leftover entries of archived applications away: for each
+/// application its record file is deleted and its index entry removed (header counter +3 each), the
+/// whole-application step the uninstall labs captured. `read_kvs` reads a record file of the save;
+/// `apps` pairs each application with the titles its plan removes. Refuses (before anything is
+/// written) when a record file is missing or no longer lists exactly those titles.
+pub(crate) fn archived_cleanup_ns_ops(
+    index_bytes: &[u8],
+    read_kvs: &mut dyn FnMut(&str) -> Result<Vec<u8>>,
+    apps: &[(u64, BTreeSet<String>)],
+) -> Result<Vec<EditOp>> {
+    let mut index = ops::NsIndex::parse(index_bytes)?;
+    let mut result = Vec::new();
+    for (app, titles) in apps {
+        let kvs = kvs_path(*app);
+        let value = ops::NsValue::parse(
+            &read_kvs(&kvs)
+                .with_context(|| format!("the record of {app:016x} is not on the card"))?,
+        )?;
+        let listed: BTreeSet<String> = value
+            .records
+            .iter()
+            .map(|r| format!("{:016x}", r.title_id))
+            .collect();
+        if listed != *titles {
+            bail!(
+                "the console's record of {app:016x} changed since the plan was made (it lists {} title(s), the plan expected {}); plan again",
+                listed.len(),
+                titles.len()
+            );
+        }
+        result.push(EditOp::Delete(kvs));
+        index.note_deletion(*app);
+    }
+    result.extend(ops::file_ops("/index", index_bytes, &index.to_bytes()));
+    Ok(result)
+}
+
+/// Removes the leftover entries of archived games (the console keeps an entry but no content): the
+/// ns record file and the index entry of each, in one edit of the ns save. Nothing else is written:
+/// there is no content to delete and no content database entry, and the tickets, the version list,
+/// the required versions and every save stay as they are. Pre-flight and post-flight consistency
+/// checks as for any removal. The plans must be `archived` (planned against the memory card's
+/// database too, which this image-only look cannot see); a record of the console's own storage that
+/// has content stops the run.
+pub fn apply_archived_cleanup(
+    image: &Image,
+    plans: &[&UninstallPlan],
+    timestamp: u32,
+) -> Result<UninstallReport> {
+    image.check_target()?;
+    if plans.is_empty() || plans.iter().any(|p| !p.archived || !p.executable()) {
+        bail!("only archived games with an executable plan can be cleaned up this way");
+    }
+    let mac: [u8; 16] = image
+        .keys
+        .get("save_mac_key", 16)?
+        .try_into()
+        .map_err(|_| anyhow!("save_mac_key has the wrong length"))?;
+    let before = image.inventory().context("pre-flight consistency check")?;
+    if !before.warnings.is_empty() {
+        bail!(
+            "pre-flight: the emuMMC is not consistent ({} warning(s), first: {}); refusing to write",
+            before.warnings.len(),
+            before.warnings[0]
+        );
+    }
+    let mut apps: Vec<(u64, BTreeSet<String>)> = Vec::new();
+    for plan in plans {
+        let app_id = plan
+            .application_id
+            .as_deref()
+            .and_then(|a| u64::from_str_radix(a, 16).ok())
+            .ok_or_else(|| anyhow!("the plan names no application"))?;
+        // Content on the console's own storage can be looked at here: a game with any is not archived.
+        if before
+            .apps
+            .iter()
+            .filter(|a| u64::from_str_radix(&a.application_id, 16).ok() == Some(app_id))
+            .flat_map(|a| a.records.iter())
+            .any(|r| r.storage == "built-in user" && !r.is_hollow())
+        {
+            bail!("{app_id:016x} has content on the console's storage, so it is not archived");
+        }
+        if !apps.iter().any(|(a, _)| *a == app_id) {
+            apps.push((
+                app_id,
+                plan.removes.iter().map(|r| r.title_id.clone()).collect(),
+            ));
+        }
+    }
+    let mut log = StepLog::default();
+    let result = (|| -> Result<()> {
+        let bytes = edit_save(image, SAVE_NS, &mac, timestamp, |c| {
+            archived_cleanup_ns_ops(
+                &c.read_file("/index")?,
+                &mut |path| c.read_file(path),
+                &apps,
+            )
+        })?;
+        log.done(format!(
+            "application records and index: removed {} leftover entr(ies), wrote {bytes} byte(s)",
+            apps.len()
+        ));
+        let after = image.inventory().context("post-flight consistency check")?;
+        if !after.warnings.is_empty() {
+            bail!(
+                "post-flight: the emuMMC reports {} warning(s): {}",
+                after.warnings.len(),
+                after.warnings[0]
+            );
+        }
+        if after.apps.iter().any(|a| {
+            apps.iter()
+                .any(|(id, _)| u64::from_str_radix(&a.application_id, 16).ok() == Some(*id))
+        }) {
+            bail!("post-flight: a removed entry is still listed");
+        }
+        log.done("post-flight consistency check passed");
+        Ok(())
+    })();
+    match result {
+        Ok(()) => Ok(UninstallReport {
+            removed_titles: plans
+                .iter()
+                .flat_map(|p| p.removes.iter())
+                .map(|r| format!("{} v{}", r.title_id, r.version))
+                .collect(),
+            nca_removed: 0,
+            tickets_removed: 0,
+            steps: log.completed,
+            unverified_steps: Vec::new(),
         }),
         Err(error) => Err(log.fail(error)),
     }
@@ -1570,6 +1709,99 @@ mod tests {
         std::fs::set_permissions(&readonly, perms).unwrap();
         assert!(check_image_target(&readonly).is_err(), "a read-only file");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn ns_index(entries: &[(u64, u64, u64)], counter: u64) -> Vec<u8> {
+        let mut raw = vec![0u8; ops::NS_INDEX_SIZE];
+        raw[..8].copy_from_slice(&counter.to_le_bytes());
+        raw[8..16].copy_from_slice(&(entries.len() as u64).to_le_bytes());
+        let mut index = ops::NsIndex::parse(&raw).unwrap();
+        index.entries = entries.to_vec();
+        index.to_bytes()
+    }
+
+    fn ns_record(titles: &[(u64, u32, u8)]) -> Vec<u8> {
+        let mut value = ops::NsValue::new(1);
+        for (id, version, meta_type) in titles {
+            value.upsert(StorageRecord {
+                title_id: *id,
+                version: *version,
+                meta_type: *meta_type,
+                install_type: 0,
+                storage_id: 5,
+            });
+        }
+        value.to_bytes()
+    }
+
+    #[test]
+    fn cleaning_up_archived_entries_deletes_each_record_file_and_index_entry() {
+        let (a, b, keep) = (
+            0x0100_0000_0000_1000u64,
+            0x0100_0000_0000_2000u64,
+            0x0100_0000_0000_3000u64,
+        );
+        let index = ns_index(&[(a, 3, 9), (keep, 1, 8), (b, 1, 7)], 100);
+        let files = BTreeMap::from([
+            (
+                kvs_path(a),
+                ns_record(&[(a, 0, 0x80), (a + 0x800, 65536, 0x81)]),
+            ),
+            (kvs_path(b), ns_record(&[(b, 0, 0x80)])),
+        ]);
+        let titles = |ids: &[u64]| {
+            ids.iter()
+                .map(|i| format!("{i:016x}"))
+                .collect::<BTreeSet<_>>()
+        };
+        let apps = vec![(a, titles(&[a, a + 0x800])), (b, titles(&[b]))];
+        let mut read = |path: &str| -> Result<Vec<u8>> {
+            files.get(path).cloned().ok_or_else(|| anyhow!("no {path}"))
+        };
+        let edits = archived_cleanup_ns_ops(&index, &mut read, &apps).unwrap();
+        // Both record files go, and nothing but the index changes besides.
+        let deleted: Vec<&str> = edits
+            .iter()
+            .filter_map(|e| match e {
+                EditOp::Delete(p) => Some(p.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(deleted, vec![kvs_path(a), kvs_path(b)]);
+        assert!(edits.iter().all(|e| match e {
+            EditOp::Delete(_) => true,
+            EditOp::Patch { path, .. } | EditOp::Set { path, .. } => path == "/index",
+            _ => false,
+        }));
+        // The index lost both entries, the other game keeps its entry, the counter rose by 3 each.
+        let mut after = index.clone();
+        for edit in &edits {
+            match edit {
+                EditOp::Set { data, .. } => after = data.clone(),
+                EditOp::Patch { offset, bytes, .. } => {
+                    after[*offset as usize..*offset as usize + bytes.len()].copy_from_slice(bytes)
+                }
+                _ => {}
+            }
+        }
+        let parsed = ops::NsIndex::parse(&after).unwrap();
+        assert_eq!(parsed.entries, vec![(keep, 1, 8)]);
+        assert_eq!(parsed.counter, 106);
+    }
+
+    #[test]
+    fn a_changed_or_missing_record_stops_the_cleanup_before_anything_is_written() {
+        let a = 0x0100_0000_0000_1000u64;
+        let index = ns_index(&[(a, 3, 9)], 100);
+        let titles = BTreeSet::from([format!("{a:016x}"), format!("{:016x}", a + 0x800)]);
+        // The record now lists only the base: the plan was made for a different state.
+        let mut changed = |_: &str| -> Result<Vec<u8>> { Ok(ns_record(&[(a, 0, 0x80)])) };
+        let error =
+            archived_cleanup_ns_ops(&index, &mut changed, &[(a, titles.clone())]).unwrap_err();
+        assert!(format!("{error:#}").contains("changed since the plan"));
+        let mut missing = |_: &str| -> Result<Vec<u8>> { Err(anyhow!("gone")) };
+        let error = archived_cleanup_ns_ops(&index, &mut missing, &[(a, titles)]).unwrap_err();
+        assert!(format!("{error:#}").contains("not on the card"));
     }
 
     #[test]

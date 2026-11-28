@@ -185,7 +185,7 @@ external tool is required to use any feature; shell scripts exist only for build
 | `src-tauri/src/core/bootimages.rs` | Boot image packages (BCPKG2 partitions) implied by a firmware package. |
 | `src-tauri/src/core/cardapply.rs` | The flow behind `delta-apply`, `delta-undo` and the hidden `elevated-apply`: pre-flight and plan, elevation through the helper or the OS prompt, the elevated half that re-runs every gate, the result file. |
 | `src-tauri/src/core/cardcompare.rs` | Read-only comparison of a release archive (or single file) against what is already on a card. |
-| `src-tauri/src/core/cardhealth.rs` | Read-only card health check, space map and "what can I free" advisor. |
+| `src-tauri/src/core/cardhealth.rs` | Read-only card health check, space map and "what can I free" advisor; archived games are one Info note, never a problem. |
 | `src-tauri/src/core/cards.rs` | Read-only listing of the USB cards attached to the computer, by label and role. |
 | `src-tauri/src/core/catalogaudit.rs` | Read-only health audit of the update catalog. |
 | `src-tauri/src/core/cleaninstall.rs` | Clean-install helpers: purge exactly the files a package owns before its new version lands, |
@@ -203,7 +203,7 @@ external tool is required to use any feature; shell scripts exist only for build
 | `src-tauri/src/core/ini_parser.rs` | Minimal Switch INI parser and writer used by managed CFW configuration files. |
 | `src-tauri/src/core/inimerge.rs` | Merges a user's settings into the INI a new release ships. Operational Notes: the new file is |
 | `src-tauri/src/core/install.rs` | Shared commit boundary for staged installs, config defaults, and manifests. |
-| `src-tauri/src/core/installer.rs` | Offline install and uninstall of games in the NAND USER partition of an emuMMC image file. |
+| `src-tauri/src/core/installer.rs` | Offline install and uninstall of games in the NAND USER partition of an emuMMC image file, and the one-edit cleanup of archived games' leftover entries (`apply_archived_cleanup`). |
 | `src-tauri/src/core/installplan.rs` | Read-only install planning: what an offline install of a package into an emuMMC would write, |
 | `src-tauri/src/core/keyfile.rs` | Finds the console keys file (`prod.keys`: the keys folder, the card in use, every plugged-in card read in place, `~/.switch`) and reports what it holds, without ever exposing a key; counts the entries of a `title.keys` beside it. |
 | `src-tauri/src/core/lab.rs` | Hardware-lab tooling in Rust: a read-only "light snapshot" of a test card (`lab-capture`) and a |
@@ -211,7 +211,7 @@ external tool is required to use any feature; shell scripts exist only for build
 | `src-tauri/src/core/manifest.rs` | Persistent package manifest with durable writes and rollback-friendly updates. |
 | `src-tauri/src/core/mcp.rs` | A Model Context Protocol server (stdio transport) over the console-content API. |
 | `src-tauri/src/core/mod.rs` | Core services for safe workspace management, downloads, transport, and diagnostics. |
-| `src-tauri/src/core/moveplan.rs` | Read-only plan of a move between console storage and the memory card. |
+| `src-tauri/src/core/moveplan.rs` | Read-only plan of a move between console storage and the memory card (an archived game has nothing to move and is refused). |
 | `src-tauri/src/core/mover.rs` | Moves an installed application between the console storage (NAND USER) and the memory card, the |
 | `src-tauri/src/core/nand.rs` | Read-only Horizon NAND reader that reports the installed system firmware version. |
 | `src-tauri/src/core/ncmdb.rs` | Content meta database (`/save/8000000000000120`) records, generated from a firmware package. |
@@ -234,11 +234,11 @@ external tool is required to use any feature; shell scripts exist only for build
 | `src-tauri/src/core/ssh.rs` | SSH/SFTP transport used by controllers and update orchestration. |
 | `src-tauri/src/core/storage.rs` | Cross-platform removable-storage discovery and safe OS integration helpers. |
 | `src-tauri/src/core/sysmodules.rs` | Sysmodule installation and toggle helpers. |
-| `src-tauri/src/core/titleinfo.rs` | Names, publishers, display versions and icons of installed titles and packages (read-only). |
+| `src-tauri/src/core/titleinfo.rs` | Names, publishers, display versions and icons of installed titles and packages (read-only); an archived game's name and icon come from the console's own view cache (save `8000000000000041`). |
 | `src-tauri/src/core/titleops.rs` | Record-level edits for installing and removing games, as pure functions over file contents. |
-| `src-tauri/src/core/titles.rs` | Read-only inventory of the games installed in an emuMMC (or any NAND image). |
+| `src-tauri/src/core/titles.rs` | Read-only inventory of the games installed in an emuMMC (or any NAND image); decides which applications are archived (every record hollow: no content, not in the content database). |
 | `src-tauri/src/core/transaction.rs` | Durable, reversible file replacement for CFW installs and custom overrides. |
-| `src-tauri/src/core/uninstallplan.rs` | Read-only uninstall planning: what removing a game, an update or DLC from an emuMMC touches. |
+| `src-tauri/src/core/uninstallplan.rs` | Read-only uninstall planning: what removing a game, an update or DLC from an emuMMC touches; an archived game is planned as one leftover-entry removal. |
 | `src-tauri/src/core/userdata.rs` | Where the app keeps its files (portable beside the program, else the per-user app-data folder), the reviewed public configs and starter sources compiled into the program, seeding of a missing data folder (never overwriting), and the starter-source lookup. |
 | `src-tauri/src/core/utils.rs` | Shared retry, atomic-write, path-containment, and safe-delete primitives. |
 
@@ -430,14 +430,14 @@ external tool is required to use any feature; shell scripts exist only for build
 | `src/views/games/CloneView.tsx` | Clone to a new SD: pick the card to copy from and where the clone goes, tick what to copy, choose the layout and see at once whether it fits. Clone stays grey until the plan can be carried out and, for now, only shows what it will do. |
 | `src/views/games/flows.test.tsx` | End-to-end flows against the mock engine: the screens a person actually uses. |
 | `src/views/games/gameFilters.test.ts` | Tests for game search, sort and filter. |
-| `src/views/games/gameFilters.ts` | Pure search, filter and sort for the My Games screen (kept separate so it is unit tested). |
+| `src/views/games/gameFilters.ts` | Pure search, filter and sort for the My Games screen (kept separate so it is unit tested); archived games are their own list. |
 | `src/views/games/GamesContext.tsx` | Shared state for the game screens: connected cards, the selected card, a job runner and local favourites. |
 | `src/views/games/GamesShell.tsx` | Wires the game-management screens into the app: nav model, onboarding and the routed views. |
 | `src/views/games/MakeRoomView.tsx` | Make room: the space map, friendly ideas, leftovers and one-click tidy. |
-| `src/views/games/MyGamesView.tsx` | My Games: a list (default) or pictures of everything on the selected card, with search, a filter menu, favourites and a detail panel. |
+| `src/views/games/MyGamesView.tsx` | My Games: a list (default) or pictures of everything on the selected card, with search, a filter menu, favourites and a detail panel; archived games sit behind one chip with their own panel and the "Clean up archived games" button. |
 | `src/views/games/QueueView.tsx` | Waiting list: queued installs, removals and moves with plain states and retry. |
 | `src/views/games/RepairFlow.tsx` | A game whose move was left half done: the plain two-choice screen, then the usual review, progress and checks. |
-| `src/views/games/RemoveFlow.tsx` | Remove games: multi-select, confirmation by name, optional NSP copy first. |
+| `src/views/games/RemoveFlow.tsx` | Remove games: multi-select, confirmation by name, optional NSP copy first; archived games are removed as leftover entries (own words, no copy option). |
 | `src/views/games/useClonePlan.ts` | Keeps the clone plan current: asks the engine again after a short pause when the choices change, one question at a time, and drops an answer that is no longer about the current choices. |
 | `src/views/games/UpdateGamesView.tsx` | Update my games: what is newer in the library, one button, and the saved update policy. |
 

@@ -1033,3 +1033,64 @@ removes the card copies; the other direction finishes the move (3 flips, 10 file
 cleanly; the full run takes about two hours and was not completed. `card-health` reads copies on the card with the record on the
 console as an SD -> NAND move that flipped (`forward` = keep on the console storage, `back` = to the card): the same
 evidence also fits an unfinished NAND -> SD move, so the repair plan names both ends in words.
+
+## Archived games (what the console keeps of a game that was uninstalled)
+
+Read-only on the test card `SWITCHTEST` (2026-11-28, `installed-titles`, `nand-extract` of one system save, `save-ls`, `save-read`;
+nothing written). The card lists 51 applications: 6 are installed and **45 are archived**. The owner's description is right: these are
+the games the Home screen shows greyed out with a download icon ("needs to be downloaded"). They are not damaged.
+
+**What the console keeps.** The application's **ns record** (`8000000000000040`, `/kvs/<id>.val`, and its `/index` entry) with all
+its storage records (the base, the update, every add-on it ever had; Super Smash Bros. Ultimate keeps one record per add-on, more than
+a hundred), its **tickets** (ES `80000000000000e1`, one per record in most cases; a few records have none), the **required version**
+(`0045`) and the **version list** entry (`0180`), and a cached copy of the **name and picture** (next section). It keeps **no
+content**: no content-database entry in `0121` (console storage) or `0124` (memory card), and no NCA files. The storage id of the
+kept records is the one the game had (here 5, the memory card; a game that lived on the console keeps 4).
+
+**The rule (`titles::App::is_archived`, shown as `archived: true` on every application in the inventory JSON).** A record is *hollow*
+when it has no content and the content database of its storage, which was read, does not list it (`in_content_db == false`). An
+application is archived when **every one of its records is hollow**. Checked against the 51 applications:
+
+| Applications | Records | Result |
+| --- | --- | --- |
+| 45 | all hollow (no content, `in_content_db` false), 1 to 100+ records each, tickets present | archived |
+| 5 | base (and update, add-ons) with content and listed in the content database | installed |
+| 1 (No Man's Sky) | base installed on the console storage with content; its **update** recorded on the memory card but hollow | **not archived**: a real installation whose update is missing, so it keeps its "needs attention" problem (the update the console would have to find) |
+
+A game that merely lost files is **not** archived: its content-database entry still lists the content (`contents` non-empty), so it
+is not hollow. A record whose database could not be read (`in_content_db` null, for example an SD-stored title when the card was not
+given) is never hollow, so nothing is called archived on a guess. An application with no records at all is not archived. An
+installer that was interrupted after the ns record and before the content database leaves the same shape as an archived game (the
+console cannot start it either); the files that may be left are then reported by card health as leftovers, never deleted by the
+cleanup below.
+
+**The old messages.** The 45 archived applications used to read "the application has no Control content registered" (the
+metadata pass) and "missing from the sd card content database" (224 inventory warnings). For an archived application the metadata
+pass now reports no problem, and the inventory drops those warnings (expected, not a disagreement).
+
+**Names and pictures of archived games: found, in the console's own cache.** The system save `8000000000000041` (the "application
+view cache", 270 MB on this card) holds `/cache0/<key>.val` and `/cache1/<key>.val`. The key is 20 bytes written as 40 hex digits: the
+application id (little endian, 8 bytes), the version (little endian u32; the application's newest cached release comes with the
+highest) and the language tag `en-US` padded with zeros. A `cache0` value is the **whole 0x4000-byte NACP followed by the 256x256 icon
+JPEG**, what the game's Control content holds (for ASTRONEER, Pokemon Quest and Big Pharma, installed games, the JPEG is
+byte-identical to the icon read from the Control NCA); a `cache1` value is the same NACP with a 174x174 re-encoded icon. **All 45 archived applications have a `cache0`
+entry, with a name filled in and a picture: 45 of 45 names and 45 of 45 pictures were read.** `parse_nacp`, `best_entry` and the icon cache are reused unchanged (`core/titleinfo.rs`,
+`read_console_cache`). The cache is only a cache: the console fills it when the game is shown and drops entries when an install
+or update replaces them (lab round 4), so an archived game may have none; the app then shows a plain stand-in built from the
+title id ("Game 0100...A000"), never a title list, and never fetches anything. Reading the save costs one extra read of 270 MB, only
+when the card has archived games.
+
+**What a cleanup removes and keeps.** "Remove the leftover entry" takes one application out of the console's list: its ns record
+file and its `/index` entry (the whole-application step of the uninstall labs 3 and 4: the record file is deleted, the entry is
+removed, the header counter rises by 3). The cleanup **does not touch**: the content databases (nothing to remove), content files
+(none), tickets (always kept, whatever `keep_tickets` says), the version list, the required versions, the view cache, and the user
+save data (the code never writes to a save). So "your saved progress is kept" is true of this tool: it never goes near it. That the
+console's own "archive" keeps save data is Nintendo's documented behaviour and is **not** something these readers can show (the
+save data index is not read, docs/PRODUCT_DESIGN.md section 10). It is applied as one edit of the ns save for any number of games
+(`installer::apply_archived_cleanup`), with the usual pre- and post-flight checks and an old-bytes check that each record file still
+lists exactly the titles the plan named. **Not yet run on a console**: the end state of each game equals the proven whole-application
+removal, but no lab has removed an archived entry (with a patch and add-ons) and looked at the Home screen afterwards.
+
+**Installing an archived game again.** The plan treats an archived application as not installed (`installplan`, the library diff), so
+a package of it is a normal add; the writer already reuses an existing ns record (it appends or replaces the storage records) and the
+existing ticket. A move is refused for an archived game (nothing to move). Not yet run on a console.

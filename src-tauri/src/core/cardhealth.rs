@@ -741,9 +741,14 @@ pub fn analyze(inputs: &HealthInputs) -> HealthReport {
     // Game parts recorded on "a memory card" whose files this card does not have: they live on
     // another card (for example a clone of a card that stays in the console).
     let present_on_card = ids_of(inputs.card_scan.as_ref());
+    // Archived games (the console keeps an entry but no files) are neither "on another card" nor
+    // "missing from the content list": they are reported once, as archived (below).
+    let archived_apps: Vec<&crate::core::titles::App> =
+        inv.apps.iter().filter(|a| a.is_archived()).collect();
     let elsewhere: BTreeSet<String> = if inputs.card_scan.is_some() {
         inv.apps
             .iter()
+            .filter(|a| !a.is_archived())
             .flat_map(|a| a.records.iter())
             .filter(|r| {
                 record_storage(r) == Storage::Card
@@ -856,10 +861,32 @@ pub fn analyze(inputs: &HealthInputs) -> HealthReport {
     let unlisted: Vec<String> = inv
         .apps
         .iter()
+        .filter(|a| !a.is_archived())
         .flat_map(|a| a.records.iter())
         .filter(|r| r.in_content_db == Some(false) && !elsewhere.contains(&r.title_id))
         .map(|r| format!("{} ({})", r.title_id, r.kind))
         .collect();
+    if !archived_apps.is_empty() {
+        findings.push(Finding {
+            code: "archived_games",
+            severity: Severity::Info,
+            title: "Archived games".into(),
+            what_happened: format!(
+                "{} game(s) are archived: the console remembers them (they show on the Home screen with a download icon) but their files are gone.",
+                archived_apps.len()
+            ),
+            still_safe: "Nothing is wrong and nothing was changed. Your saved progress is kept.".into(),
+            what_to_do: "Nothing to do. You can install a game again whenever you like, or remove the leftover entries in My Games.".into(),
+            details: capped(
+                archived_apps
+                    .iter()
+                    .map(|a| a.application_id.clone())
+                    .collect(),
+            ),
+            bytes: None,
+            safe_fix: false,
+        });
+    }
     if !elsewhere.is_empty() {
         findings.push(Finding {
             code: "games_on_other_card",
@@ -1245,7 +1272,7 @@ pub fn analyze(inputs: &HealthInputs) -> HealthReport {
 
     // Space map and advisor.
     let mut space_map: Vec<SpaceEntry> = Vec::new();
-    for app in &inv.apps {
+    for app in inv.apps.iter().filter(|a| !a.is_archived()) {
         let app_id = u64::from_str_radix(&app.application_id, 16).unwrap_or(0);
         let (mut base, mut update, mut extra) = (0u64, 0u64, 0u64);
         let (mut updates, mut extras) = (0usize, 0usize);
@@ -2548,6 +2575,48 @@ mod tests {
         assert!(
             !found.contains(&"leftover_files") && !found.contains(&"duplicate_content"),
             "a half-moved game is reported once, as such: {found:?}"
+        );
+    }
+
+    #[test]
+    fn archived_games_are_one_info_note_and_never_a_problem() {
+        // Two archived games recorded on the memory card: no content, not in the card's database.
+        let mut inputs = healthy_inputs();
+        for (id, version) in [("0100000000005000", 0), ("0100000000006000", 0)] {
+            let mut hollow = record(id, "application", "sd card", &[]);
+            hollow.in_content_db = Some(false);
+            hollow.version = version;
+            inputs.inventory.apps.push(App {
+                application_id: id.into(),
+                registered_at: 1,
+                listed_version: None,
+                required_version: None,
+                records: vec![hollow],
+            });
+        }
+        let report = analyze(&inputs);
+        let found = codes(&report);
+        assert!(found.contains(&"archived_games"), "{found:?}");
+        assert!(
+            !found.contains(&"unlisted_games")
+                && !found.contains(&"games_on_other_card")
+                && !found.contains(&"broken_games"),
+            "{found:?}"
+        );
+        assert_eq!(report.overall, "good", "{found:?}");
+        let finding = report
+            .findings
+            .iter()
+            .find(|f| f.code == "archived_games")
+            .unwrap();
+        assert_eq!(finding.severity, Severity::Info);
+        assert!(finding.what_happened.starts_with("2 game(s) are archived"));
+        // They take no room and are not offered for removal advice.
+        assert!(
+            report
+                .space_map
+                .iter()
+                .all(|e| e.application_id != "0100000000005000")
         );
     }
 

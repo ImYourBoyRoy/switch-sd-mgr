@@ -115,6 +115,16 @@ pub fn plan(
         return plan;
     };
     plan.application_id = Some(app.application_id.clone());
+    if app.is_archived() {
+        plan.refusals.push((
+            MoveRefusal::NotInstalled,
+            format!(
+                "{} is archived: the console keeps its entry but the game's files are gone, so there is nothing to move",
+                app.application_id
+            ),
+        ));
+        return plan;
+    }
     if let Some(elsewhere) = app.records.iter().find(|r| storage_of(r).is_none()) {
         plan.refusals.push((
             MoveRefusal::UnsupportedStorage,

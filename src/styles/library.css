@@ -198,8 +198,26 @@
   color: var(--warn);
 }
 
-.status-item[data-kind="extra"] {
+.status-item[data-kind="extra"],
+.status-item[data-kind="archived"] {
   color: var(--muted);
+}
+
+.archived-intro {
+  display: grid;
+  gap: var(--space-2);
+  justify-items: start;
+  padding: var(--space-3) 0;
+}
+
+/* An archived game is listed calmly: its name is quieter, like the greyed-out game on the console. */
+.game-row[data-archived="true"] .game-name,
+.game-tile[data-archived="true"] .game-tile-name {
+  color: var(--muted);
+}
+
+.game-tile[data-archived="true"] .game-tile-art {
+  opacity: 0.7;
 }
 
 .fav-button {

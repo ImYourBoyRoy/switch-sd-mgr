@@ -5,16 +5,20 @@
 //! (256x256 JPEG). The newest installed patch's Control overrides the base game's, exactly as the
 //! console's menu does. Control NCAs are normally key-area encrypted; when a rights id is set the
 //! ticket's title key is unwrapped with `titlekek_XX` (key material is never printed or kept).
+//! An archived game (the console keeps its record, the files are gone) has no Control content; its name
+//! and icon are read from the console's own application view cache (system save `8000000000000041`,
+//! docs/FORMATS.md "Archived games") and nothing is reported as a problem for it.
 //! Sources: the emuMMC's USER partition (BIS), the SD card's `Nintendo` folder (NAX0, core/sdstorage.rs)
 //! and package files (NSP, NSZ, XCI, XCZ via core/nspfile.rs and core/ncz.rs). Nothing here writes
 //! to a card; the only writes are the icon files of the owner-only icon cache the caller names.
 use super::nand::{self, Keys};
 use super::nspfile::{self, PackageReport};
+use super::savefs::SaveContainer;
 use super::sdstorage;
 use super::titles::{self, Inventory, Record};
 use anyhow::{Context, Result, anyhow, bail};
 use serde::Serialize;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Cursor, Read, Seek};
 use std::path::{Path, PathBuf};
 
@@ -306,6 +310,13 @@ pub struct TitleInfo {
     pub storage: String,
     pub update_version: Option<u32>,
     pub dlc_count: usize,
+    /// The game is archived (uninstalled on the console, which still keeps its entry): there is no
+    /// Control content on the card, so `problem` stays empty and the name, when there is one, comes
+    /// from the console's own cache (`name_source` says so).
+    pub archived: bool,
+    /// Where the name came from: `control` (the game's Control content), `console_cache` (what the
+    /// console cached for an archived game) or None (no name known).
+    pub name_source: Option<&'static str>,
     /// Why the metadata is missing, when it is.
     pub problem: Option<String>,
     /// Things worth showing next to the title (for example sizes that look corrupt).
@@ -330,6 +341,8 @@ impl TitleInfo {
             storage: String::new(),
             update_version: None,
             dlc_count: 0,
+            archived: false,
+            name_source: None,
             problem: None,
             warnings: Vec::new(),
         }
@@ -368,6 +381,11 @@ impl TitleInfo {
             self.icon_bytes = Some(bytes.to_vec());
         }
         self.nacp = Some(control.nacp);
+        self.name_source = Some(if source.2 == CONSOLE_CACHE_ID {
+            "console_cache"
+        } else {
+            "control"
+        });
     }
 }
 
@@ -630,7 +648,14 @@ fn infos_from_inventory(
         None
     };
 
+    for (info, app) in infos.iter_mut().zip(&wanted) {
+        info.archived = app.is_archived();
+    }
     for (info, entry) in infos.iter_mut().zip(plan) {
+        // An archived game has no Control content on purpose: that is not a problem.
+        if info.archived {
+            continue;
+        }
         let Some((record, content)) = entry else {
             info.problem = Some("the application has no Control content registered".into());
             continue;
@@ -657,7 +682,156 @@ fn infos_from_inventory(
             Err(error) => info.problem = Some(format!("{error:#}")),
         }
     }
+    // Archived games: the console's own cache still knows their name and icon.
+    let archived: BTreeSet<u64> = infos
+        .iter()
+        .filter(|i| i.archived)
+        .filter_map(|i| u64::from_str_radix(&i.application_id, 16).ok())
+        .collect();
+    if !archived.is_empty() {
+        match nand::SplitImage::open(opts.image)
+            .and_then(|source| read_console_cache(source, opts.base_offset, opts.keys, &archived))
+        {
+            Ok(found) => {
+                for info in infos.iter_mut().filter(|i| i.archived) {
+                    let Some(cached) = u64::from_str_radix(&info.application_id, 16)
+                        .ok()
+                        .and_then(|id| found.get(&id))
+                    else {
+                        continue;
+                    };
+                    let id = info.application_id.clone();
+                    info.apply_control(
+                        cached.control.clone(),
+                        (&id, cached.version, CONSOLE_CACHE_ID),
+                        opts.cache,
+                    );
+                    // The sizes and kinds come from the records, not from the cache.
+                    info.control_content_id = None;
+                }
+            }
+            Err(error) => {
+                for info in infos.iter_mut().filter(|i| i.archived) {
+                    info.warnings.push(format!(
+                        "the console's name cache could not be read ({error:#}), so this game has no name"
+                    ));
+                }
+            }
+        }
+    }
     Ok(infos)
+}
+
+// ---------------------------------------------------------------------------------------------
+// The console's name cache (what it remembers of an archived game)
+
+/// The system save the console keeps its application view cache in (docs/FORMATS.md).
+pub const NS_VIEW_CACHE_SAVE: &str = "/save/8000000000000041";
+/// Stands in for the Control content id of a name that came from the console's cache.
+pub const CONSOLE_CACHE_ID: &str = "console-cache";
+
+/// What the console's cache holds for one application: the Control data of its newest cached version.
+#[derive(Debug, Clone)]
+pub struct CachedControl {
+    pub version: u32,
+    pub control: ControlData,
+}
+
+/// Splits the name of a cache file (without `.val`) into application id, version and language tag:
+/// 20 bytes in hex, the application id and the version little endian, then the tag (for example
+/// `en-US`) padded with zero bytes.
+pub fn parse_cache_key(name: &str) -> Option<(u64, u32, String)> {
+    if name.len() != 40 {
+        return None;
+    }
+    let bytes: Vec<u8> = (0..20)
+        .map(|i| u8::from_str_radix(name.get(i * 2..i * 2 + 2)?, 16).ok())
+        .collect::<Option<_>>()?;
+    let id = u64::from_le_bytes(bytes[..8].try_into().ok()?);
+    let version = u32::from_le_bytes(bytes[8..12].try_into().ok()?);
+    let end = bytes[12..].iter().position(|b| *b == 0).unwrap_or(8);
+    let tag = std::str::from_utf8(&bytes[12..12 + end]).ok()?.to_string();
+    Some((id, version, tag))
+}
+
+/// The Control data in one cache value: the 0x4000-byte NACP, then the icon (a 256x256 JPEG in
+/// `cache0`, a smaller copy in `cache1`).
+pub fn control_from_cache_value(value: &[u8], tag: &str) -> Result<ControlData> {
+    if value.len() < NACP_SIZE {
+        bail!(
+            "a cache entry is {} bytes, expected at least {NACP_SIZE}",
+            value.len()
+        );
+    }
+    let nacp = parse_nacp(&value[..NACP_SIZE])?;
+    let mut icons = BTreeMap::new();
+    let jpeg = &value[NACP_SIZE..];
+    if jpeg.starts_with(&[0xff, 0xd8]) {
+        let language = match tag {
+            "en-US" => "AmericanEnglish",
+            "en-GB" => "BritishEnglish",
+            _ => "AmericanEnglish",
+        };
+        icons.insert(language.to_string(), jpeg.to_vec());
+    }
+    Ok(ControlData { nacp, icons })
+}
+
+/// For each wanted application, the `cache0` file of its newest cached version, from a listing of the
+/// cache save's file paths.
+pub fn pick_cache_files<'a>(
+    paths: impl Iterator<Item = &'a str>,
+    wanted: &BTreeSet<u64>,
+) -> BTreeMap<u64, (u32, String, String)> {
+    let mut best: BTreeMap<u64, (u32, String, String)> = BTreeMap::new();
+    for path in paths {
+        let Some(name) = path
+            .strip_prefix("/cache0/")
+            .and_then(|n| n.strip_suffix(".val"))
+        else {
+            continue;
+        };
+        let Some((id, version, tag)) = parse_cache_key(name) else {
+            continue;
+        };
+        if !wanted.contains(&id) {
+            continue;
+        }
+        if best.get(&id).is_none_or(|(v, _, _)| version > *v) {
+            best.insert(id, (version, tag, path.to_string()));
+        }
+    }
+    best
+}
+
+/// Reads the console's cached Control data for these applications (read-only). An application the
+/// cache does not know is simply missing from the result.
+pub fn read_console_cache<R: Read + Seek>(
+    source: R,
+    base: u64,
+    keys: &Keys,
+    wanted: &BTreeSet<u64>,
+) -> Result<BTreeMap<u64, CachedControl>> {
+    let files = nand::extract_system_files(source, base, keys, &[NS_VIEW_CACHE_SAVE.to_string()])?;
+    let bytes = files
+        .into_iter()
+        .next()
+        .map(|(_, data)| data)
+        .context("the application view cache save is missing")?;
+    let save = SaveContainer::parse(bytes)?;
+    let listing = save.list_files()?;
+    let picked = pick_cache_files(listing.iter().map(|(p, _)| p.as_str()), wanted);
+    let mut found = BTreeMap::new();
+    for (id, (version, tag, path)) in picked {
+        // One unreadable entry costs only that game's name.
+        let Ok(value) = save.read_file(&path) else {
+            continue;
+        };
+        if let Ok(control) = control_from_cache_value(&value, &tag) {
+            found.insert(id, CachedControl { version, control });
+        }
+    }
+    Ok(found)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1126,6 +1300,56 @@ mod tests {
             plausible_sum([54_975_581_392_384u64, 2_306_211_840, 1_016_832].into_iter());
         assert_eq!((sum, bad), (2_307_228_672, 1));
         assert_eq!(plausible_sum(std::iter::empty()), (0, 0));
+    }
+
+    #[test]
+    fn a_cache_file_name_is_the_application_the_version_and_the_language_tag() {
+        // The names seen on a real card: application 0100e63013e60000, version 0x120000, en-US.
+        assert_eq!(
+            parse_cache_key("0000e61330e6000100001200656e2d5553000000"),
+            Some((0x0100e63013e60000, 0x120000, "en-US".to_string()))
+        );
+        assert_eq!(parse_cache_key("0000e61330e60001"), None);
+        assert_eq!(parse_cache_key(&"zz".repeat(20)), None);
+    }
+
+    fn cache_value(name: &str, jpeg: &[u8]) -> Vec<u8> {
+        let mut value = vec![0u8; NACP_SIZE];
+        value[..name.len()].copy_from_slice(name.as_bytes());
+        value[0x200..0x208].copy_from_slice(b"Nintendo");
+        value[0x3060..0x3065].copy_from_slice(b"1.0.2");
+        value.extend_from_slice(jpeg);
+        value
+    }
+
+    #[test]
+    fn a_cache_value_is_a_nacp_followed_by_the_icon() {
+        let value = cache_value("Stray", &[0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]);
+        let control = control_from_cache_value(&value, "en-US").unwrap();
+        assert_eq!(best_entry(&control.nacp.entries).unwrap().name, "Stray");
+        assert_eq!(control.nacp.display_version, "1.0.2");
+        assert_eq!(control.icons["AmericanEnglish"].len(), 7);
+        // Anything after the NACP that is not a JPEG is not taken for an icon.
+        let plain = control_from_cache_value(&cache_value("Stray", &[1, 2, 3]), "en-US").unwrap();
+        assert!(plain.icons.is_empty());
+        assert!(control_from_cache_value(&value[..100], "en-US").is_err());
+    }
+
+    #[test]
+    fn the_newest_cached_version_of_each_wanted_application_is_picked() {
+        let paths = [
+            "/cache0/0000e61330e6000100001200656e2d5553000000.val",
+            "/cache1/0000e61330e6000100003000656e2d5553000000.val", // cache1 holds the small icon
+            "/cache0/0000e61330e6000100000500656e2d5553000000.val",
+            "/cache0/00a00708105d000100000100656e2d5553000000.val", // not wanted
+            "/cache2/cache.dat",
+        ];
+        let wanted = BTreeSet::from([0x0100e63013e60000u64]);
+        let picked = pick_cache_files(paths.iter().copied(), &wanted);
+        assert_eq!(picked.len(), 1);
+        let (version, tag, path) = &picked[&0x0100e63013e60000];
+        assert_eq!((*version, tag.as_str()), (0x120000, "en-US"));
+        assert!(path.starts_with("/cache0/"));
     }
 
     #[test]

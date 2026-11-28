@@ -1,5 +1,7 @@
 // ./src/api/mockData.ts
 /** Deterministic, realistic demo data for the mock engine: 40 games, cards, sources, health findings. */
+import { t } from "../i18n";
+import { shortId } from "./realMap";
 import type { CardInfo, Game, GamePart, HealthReport, LibrarySource, StorageKind } from "./types";
 
 const GB = 1_000_000_000;
@@ -134,6 +136,40 @@ export function buildGames(): Game[] {
     if (index === 17) return { ...game, problems: [{ code: "needs_newer_system" as const }] };
     if (index === 29) return { ...game, problems: [{ code: "ticket_missing" as const }] };
     return game;
+  });
+}
+
+/**
+ * Archived games, as the console keeps them: an entry with no files. The first ones have a name (the console cached it),
+ * the last two do not, so the plain stand-in built from the id shows.
+ */
+const ARCHIVED_TITLES: Array<[string | null, string]> = [
+  ["Lantern Quest", "Paper Lantern"],
+  ["Skyway Racers 2", "Turbo Fox"],
+  ["Garden Friends Deluxe", "Little Sprout Studio"],
+  ["Cafe Cuddles Party", "Mochi Works"],
+  ["Dino Dig Junior", "Fossil Fun"],
+  ["Pirate Cove Races", "Slurp Studio"],
+  [null, ""],
+  [null, ""],
+];
+
+export function buildArchivedGames(count = ARCHIVED_TITLES.length): Game[] {
+  return ARCHIVED_TITLES.slice(0, count).map(([name, publisher], index) => {
+    const id = `0100${(0x5a6b7c8d + index * 0x2222).toString(16).padStart(8, "0")}${(index * 3 % 16).toString(16)}000`.slice(0, 16);
+    return {
+      id,
+      name: name ?? t("games.archived.name", { id: shortId(id) }),
+      publisher,
+      displayVersion: name ? "1.0.0" : "",
+      iconUrl: name ? artwork(name, index + 3) : undefined, // the console's cache keeps the picture of a named game
+      sizeBytes: 0,
+      storage: "card" as StorageKind,
+      parts: [part(id, "base", 0, "1.0.0", "card", 0)],
+      extraMissing: 0,
+      problems: [],
+      archived: true,
+    };
   });
 }
 

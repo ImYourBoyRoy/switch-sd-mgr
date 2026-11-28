@@ -1232,7 +1232,8 @@ struct InstalledApp {
 
 fn installed_view(inv: &Inventory) -> BTreeMap<u64, InstalledApp> {
     let mut out: BTreeMap<u64, InstalledApp> = BTreeMap::new();
-    for app in &inv.apps {
+    // An archived game is not installed (the console keeps an entry but no files): the library offers it.
+    for app in inv.apps.iter().filter(|a| !a.is_archived()) {
         let id = parse_id(&app.application_id);
         let entry = out.entry(id).or_default();
         entry.required = app.required_version;

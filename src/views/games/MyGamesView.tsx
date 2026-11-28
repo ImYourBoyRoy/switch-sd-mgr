@@ -1,7 +1,7 @@
 // ./src/views/games/MyGamesView.tsx
 /** My Games: pictures or a list of everything on the selected card, with search, filters, favourites and a detail panel. */
 import { useMemo, useState } from "react";
-import { Plus } from "lucide-react";
+import { Archive, Plus } from "lucide-react";
 import { t } from "../../i18n";
 import type { StringKey } from "../../i18n";
 import { formatBytes } from "../../api/format";
@@ -27,12 +27,46 @@ function readMode(): "grid" | "list" {
   }
 }
 
+// "archived" is its own list (the chip beside the search), not one of the filters in the menu.
 const FILTER_IDS: FilterId[] = ["console", "card", "update", "extra", "problem", "favourite"];
 
 function partLabel(part: GamePart): string {
   if (part.kind === "update") return t("drawer.update", { version: part.displayVersion ?? "" });
   if (part.kind === "extra") return part.name ?? t("drawer.part.extra");
   return t("drawer.game");
+}
+
+/** An archived game: the console remembers it, the files are gone. Two ways forward: install it again, or clear the leftover entry. */
+function ArchivedDrawer({ game, writable, onClose, onInstallAgain, onRemove }: { game: Game; writable: boolean; onClose: () => void; onInstallAgain: () => void; onRemove: () => void }) {
+  return (
+    <Drawer label={game.name} onClose={onClose}>
+      <div className="drawer-head">
+        <GameArt url={game.iconUrl} name={game.name} size="lg" />
+        <div>
+          {game.publisher ? <p className="drawer-sub">{t("drawer.publisher", { name: game.publisher })}</p> : null}
+          <p className="drawer-sub">
+            <Archive size={14} aria-hidden="true" /> {t("drawer.archived.title")}
+          </p>
+        </div>
+      </div>
+      <p>{t("drawer.archived.what")}</p>
+      {writable ? (
+        <section className="drawer-section">
+          <h3>{t("drawer.actions")}</h3>
+          <div className="drawer-actions">
+            <button type="button" className="btn-primary" onClick={onInstallAgain}>
+              {t("drawer.archived.install")}
+            </button>
+            <button type="button" className="btn-danger" onClick={onRemove}>
+              {t("drawer.archived.remove")}
+            </button>
+          </div>
+          <p className="drawer-note">{t("drawer.archived.install.note")}</p>
+          <p className="drawer-note">{t("drawer.archived.remove.note")}</p>
+        </section>
+      ) : null}
+    </Drawer>
+  );
 }
 
 function GameDrawer({ game, writable, onClose, onAction, onRemove }: { game: Game; writable: boolean; onClose: () => void; onAction: (request: ActionRequest) => void; onRemove: (parts: RemoveItem["parts"]) => void }) {
@@ -126,6 +160,9 @@ export function MyGamesView({ openAdd }: { openAdd: () => void }) {
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
 
   const games = useMemo(() => data ?? [], [data]);
+  const archivedGames = useMemo(() => games.filter((g) => g.archived === true), [games]);
+  const libraryCount = games.length - archivedGames.length;
+  const showingArchived = filters.has("archived");
   const counts = useMemo(() => filterCounts(games, favourites), [games, favourites]);
   const shown = useMemo(() => sortGames(filterGames(games, query, filters, favourites), sort, favourites), [games, query, filters, favourites, sort]);
   const toggleSelect = (game: Game) =>
@@ -150,12 +187,15 @@ export function MyGamesView({ openAdd }: { openAdd: () => void }) {
     });
 
   const sortOptions = [{ id: "name" as SortId, label: t("games.sort.name") }, { id: "size" as SortId, label: t("games.sort.size") }, { id: "recent" as SortId, label: t("games.sort.recent") }];
-  const filtered = query.trim() !== "" || filters.size > 0;
+  const menuActive = useMemo(() => new Set([...filters].filter((f) => f !== "archived")), [filters]);
+  const filtered = query.trim() !== "" || menuActive.size > 0;
+  // Nothing is installed but the console remembers some games: say so instead of "nothing matches".
+  const onlyArchived = !showingArchived && libraryCount === 0 && archivedGames.length > 0 && query.trim() === "";
   return (
     <div className="view view-fill games-view">
       <PageHeader
         title={t("games.title")}
-        subtitle={t("games.subtitle")}
+        subtitle={archivedGames.length > 0 ? t("games.header.counts", { count: libraryCount, archived: archivedGames.length }) : t("games.subtitle")}
         actions={
           <>
             {games.length > 0 ? (
@@ -176,7 +216,12 @@ export function MyGamesView({ openAdd }: { openAdd: () => void }) {
         <>
           <div className="toolbar">
               <SearchBox value={query} onChange={setQuery} />
-              <FilterMenu<FilterId> label={t("games.filter.button")} active={filters} onToggle={toggleFilter} onClear={() => setFilters(new Set())} options={FILTER_IDS.filter((id) => counts[id] > 0 || filters.has(id)).map((id) => ({ id, label: t(`games.filter.${id}` as StringKey), count: counts[id] }))} />
+              {showingArchived ? null : <FilterMenu<FilterId> label={t("games.filter.button")} active={menuActive} onToggle={toggleFilter} onClear={() => setFilters(new Set())} options={FILTER_IDS.filter((id) => counts[id] > 0 || filters.has(id)).map((id) => ({ id, label: t(`games.filter.${id}` as StringKey), count: counts[id] }))} />}
+              {archivedGames.length > 0 ? (
+                <button type="button" className="btn-secondary" aria-pressed={showingArchived} onClick={() => setFilters(showingArchived ? new Set() : new Set<FilterId>(["archived"]))}>
+                  <Archive size={16} aria-hidden="true" /> {showingArchived ? t("games.archived.chip.hide") : t("games.archived.chip", { count: archivedGames.length })}
+                </button>
+              ) : null}
               <SortSelect<SortId> label={t("games.sort.label")} value={sort} onChange={setSort} options={sortOptions} />
               <span className="toolbar-end">
                 <ViewToggle mode={mode} onChange={setMode} />
@@ -200,18 +245,37 @@ export function MyGamesView({ openAdd }: { openAdd: () => void }) {
               </span>
             </div>
           ) : null}
+          {showingArchived ? (
+            <div className="archived-intro">
+              <p>{t("games.archived.intro")}</p>
+              {writable ? (
+                <button type="button" className="btn-danger" onClick={() => setRemoving(archivedGames.map((g) => ({ gameId: g.id, parts: "everything" as const })))}>
+                  {t("games.archived.cleanup")}
+                </button>
+              ) : null}
+              <p className="drawer-note">{t("games.archived.cleanup.hint")}</p>
+            </div>
+          ) : null}
           <div className="toolbar-meta">
             <span aria-live="polite">{filtered ? t("games.count.filtered", { shown: shown.length, total: games.length }) : t("games.count", { count: shown.length })}</span>
-            {mode === "grid" ? <StatusLegend /> : null}
+            {mode === "grid" ? <StatusLegend archived={showingArchived} /> : null}
           </div>
-          {shown.length === 0 ? (
+          {shown.length === 0 && onlyArchived ? (
+            <EmptyState icon={<Archive size={28} aria-hidden="true" />} title={t("games.archived.none.title")} body={t("games.archived.none.body", { count: archivedGames.length })} action={<button type="button" className="btn-secondary" onClick={() => setFilters(new Set<FilterId>(["archived"]))}>{t("games.archived.chip", { count: archivedGames.length })}</button>} />
+          ) : shown.length === 0 ? (
             <EmptyState title={t("games.noMatch.title")} body={t("games.noMatch.body")} action={<button type="button" className="btn-secondary" onClick={() => { setQuery(""); setFilters(new Set()); }}>{t("games.noMatch.action")}</button>} />
           ) : (
             <GameGrid games={shown} mode={mode} favourites={favourites} onOpen={setOpen} onToggleFavourite={(g) => toggleFavourite(g.id)} selecting={selecting} selectedIds={selected} onToggleSelect={toggleSelect} />
           )}
         </>
       ) : null}
-      {open && !action && !removing ? <GameDrawer game={open} writable={writable} onClose={() => setOpen(null)} onAction={setAction} onRemove={(parts) => setRemoving([{ gameId: open.id, parts }])} /> : null}
+      {open && !action && !removing ? (
+        open.archived ? (
+          <ArchivedDrawer game={open} writable={writable} onClose={() => setOpen(null)} onInstallAgain={() => { setOpen(null); openAdd(); }} onRemove={() => setRemoving([{ gameId: open.id, parts: "everything" }])} />
+        ) : (
+          <GameDrawer game={open} writable={writable} onClose={() => setOpen(null)} onAction={setAction} onRemove={(parts) => setRemoving([{ gameId: open.id, parts }])} />
+        )
+      ) : null}
       {action ? <ActionFlow key={`${action.kind}-${action.kind === "move" ? action.to : ""}`} request={action} onClose={() => { setAction(null); setOpen(null); }} onFollowUp={setAction} /> : null}
       {removing ? (
         <RemoveFlow

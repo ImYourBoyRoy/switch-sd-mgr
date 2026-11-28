@@ -239,6 +239,98 @@ describe("My Games", () => {
   });
 });
 
+describe("My Games: archived games", () => {
+  const renderGames = (api: GamesApi, openAdd = () => undefined) =>
+    render(
+      <Providers api={api}>
+        <MyGamesView openAdd={openAdd} />
+      </Providers>,
+    );
+
+  it("says 'N on the card, M archived', keeps the archived games out of the library and behind one chip, collapsed by default", async () => {
+    renderGames(mock());
+    const list = await screen.findByRole("list", { name: t("games.listLabel") });
+    expect(screen.getByText(t("games.header.counts", { count: 12, archived: 8 }))).toBeTruthy();
+    expect(screen.queryByText(/51 games/)).toBeNull();
+    // The library is the focus: not one archived game, not one "needs attention" mark for them.
+    expect(within(list).queryByText("Lantern Quest")).toBeNull();
+    expect(screen.getByText(t("games.count", { count: 12 }))).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: t("games.archived.chip", { count: 8 }) }));
+    const archived = await screen.findByRole("list", { name: t("games.listLabel") });
+    await waitFor(() => expect(within(archived).getAllByRole("listitem")).toHaveLength(8));
+    expect(within(archived).getByText("Lantern Quest")).toBeTruthy();
+    // A plain stand-in from the id, never "Unnamed game", and the calm badge, not "Needs attention".
+    expect(within(archived).getAllByText(/^Game 0100…[0-9A-F]{4}$/).length).toBe(2);
+    expect(within(archived).queryByText(t("games.unnamed"))).toBeNull();
+    expect(within(archived).getAllByText(t("games.badge.archived")).length).toBe(8);
+    expect(within(archived).queryByText(t("games.badge.problem"))).toBeNull();
+    expect(screen.getByText(t("games.archived.intro"))).toBeTruthy();
+    // And back to the library with the same chip.
+    fireEvent.click(screen.getByRole("button", { name: t("games.archived.chip.hide") }));
+    await waitFor(() => expect(screen.queryByText("Lantern Quest")).toBeNull());
+  });
+
+  it("explains an archived game in the panel and offers Install again (Add games) and Remove the leftover entry, nothing else", async () => {
+    let addOpened = 0;
+    renderGames(mock(), () => {
+      addOpened += 1;
+    });
+    await screen.findByRole("list", { name: t("games.listLabel") });
+    fireEvent.click(screen.getByRole("button", { name: t("games.archived.chip", { count: 8 }) }));
+    fireEvent.click(await screen.findByRole("button", { name: t("games.open", { name: "Lantern Quest" }) }));
+    const drawer = await screen.findByRole("dialog", { name: "Lantern Quest" });
+    expect(drawer.textContent).toContain(t("drawer.archived.what"));
+    expect(within(drawer).queryByRole("button", { name: t("drawer.action.moveToCard") })).toBeNull();
+    expect(within(drawer).queryByRole("button", { name: t("drawer.action.removeAll") })).toBeNull();
+    fireEvent.click(within(drawer).getByRole("button", { name: t("drawer.archived.install") }));
+    expect(addOpened).toBe(1);
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Lantern Quest" })).toBeNull());
+  });
+
+  it("removes one leftover entry: the plan says what goes and what is kept, there is no copy option, then it is gone from the list", async () => {
+    const api = mock();
+    renderGames(api);
+    await screen.findByRole("list", { name: t("games.listLabel") });
+    fireEvent.click(screen.getByRole("button", { name: t("games.archived.chip", { count: 8 }) }));
+    fireEvent.click(await screen.findByRole("button", { name: t("games.open", { name: "Lantern Quest" }) }));
+    const drawer = await screen.findByRole("dialog", { name: "Lantern Quest" });
+    fireEvent.click(within(drawer).getByRole("button", { name: t("drawer.archived.remove") }));
+    const flow = await screen.findByRole("dialog", { name: t("remove.archived.one") });
+    await within(flow).findByText(t("plan.summary.removeArchived", { games: "Lantern Quest" }));
+    expect(within(flow).getByText(t("plan.safe.removeArchived"))).toBeTruthy();
+    expect(within(flow).queryByText(t("remove.export.title"))).toBeNull();
+    fireEvent.click(within(flow).getByRole("button", { name: t("remove.archived.review") }));
+    const confirm = await screen.findByRole("alertdialog");
+    expect(confirm.textContent).toContain(t("remove.archived.confirm.body", { count: 1 }));
+    expect(within(confirm).getByRole("button", { name: t("remove.archived.delete") }).className).toContain("btn-danger");
+    expect(document.activeElement).toBe(within(confirm).getByRole("button", { name: t("remove.archived.keep") }));
+    fireEvent.click(within(confirm).getByRole("button", { name: t("remove.archived.delete") }));
+    expect(await within(await screen.findByRole("dialog", { name: t("remove.archived.one") })).findByText(t("remove.archived.done", { count: 1 }), undefined, { timeout: 3000 })).toBeTruthy();
+    const left = (await api.listGames("card-test")).filter((g) => g.archived).map((g) => g.name);
+    expect(left).not.toContain("Lantern Quest");
+    expect(left).toHaveLength(7);
+  });
+
+  it("cleans up all archived games in one reviewed step", async () => {
+    const api = mock();
+    renderGames(api);
+    await screen.findByRole("list", { name: t("games.listLabel") });
+    fireEvent.click(screen.getByRole("button", { name: t("games.archived.chip", { count: 8 }) }));
+    fireEvent.click(await screen.findByRole("button", { name: t("games.archived.cleanup") }));
+    const flow = await screen.findByRole("dialog", { name: t("remove.archived.many", { count: 8 }) });
+    await within(flow).findByText(t("plan.summary.removeArchived", { games: t("plan.games", { count: 8 }) }));
+    fireEvent.click(within(flow).getByRole("button", { name: t("remove.archived.review") }));
+    const confirm = await screen.findByRole("alertdialog");
+    expect(confirm.textContent).toContain(t("remove.archived.confirm.body", { count: 8 }));
+    expect(within(confirm).getAllByRole("listitem")).toHaveLength(8);
+    fireEvent.click(within(confirm).getByRole("button", { name: t("remove.archived.delete") }));
+    await within(await screen.findByRole("dialog", { name: t("remove.archived.many", { count: 8 }) })).findByText(t("remove.archived.done", { count: 8 }), undefined, { timeout: 3000 });
+    const after = await api.listGames("card-test");
+    expect(after.some((g) => g.archived)).toBe(false);
+    expect(after).toHaveLength(12);
+  });
+});
+
 describe("Move a game", () => {
   async function openMove(api: GamesApi) {
     render(

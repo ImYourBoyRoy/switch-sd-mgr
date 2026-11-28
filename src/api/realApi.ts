@@ -714,7 +714,8 @@ export function createRealApi(): GamesApi & { setKeysPath: (path: string) => voi
         if (!game) return fail("not_found", `${r.gameId} is not on this card`);
         if (r.parts === "everything") {
           items.push({ title_id: game.id, cascade: true });
-          shown.push({ titleId: game.id, name: game.name, iconUrl: game.iconUrl, what: t("plan.what.everything"), sizeBytes: game.sizeBytes });
+          // An archived game has no files: only the console's leftover entry goes.
+          shown.push({ titleId: game.id, name: game.name, iconUrl: game.iconUrl, what: game.archived ? t("plan.what.leftover") : t("plan.what.everything"), sizeBytes: game.archived ? 0 : game.sizeBytes });
         } else {
           const kind = r.parts === "update" ? "update" : "extra";
           for (const p of game.parts.filter((x) => x.kind === kind)) {
@@ -723,7 +724,9 @@ export function createRealApi(): GamesApi & { setKeysPath: (path: string) => voi
           }
         }
       }
-      const exporting = options.exportFirst && Boolean(options.exportDir);
+      // There is nothing to copy when every game is archived (no files), so the copy option is ignored then.
+      const allArchived = requested.every((r) => r.parts === "everything" && games.find((g) => g.id === r.gameId)?.archived === true);
+      const exporting = options.exportFirst && Boolean(options.exportDir) && !allArchived;
       const engineOptions = { keep_tickets: true, ...(exporting ? { export_first: true, export_dir: options.exportDir } : {}) };
       const view = await call<RustBulkUninstallView>("cmd_games_uninstall_bulk_plan", { target: targetOf(cardId), items, options: engineOptions });
       const plan = await finishPlan(mapBulkUninstall(view, shown));

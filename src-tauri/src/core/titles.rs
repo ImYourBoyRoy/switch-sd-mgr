@@ -8,6 +8,9 @@
 //!   * `8000000000000180` version list and `8000000000000045` required-version list,
 //!   * `80000000000000e1` ES tickets (`ticket_list.bin` and `ticket.bin`, parallel 16000-slot arrays).
 //!
+//! An application whose records are all hollow (no content, not in the content database) is *archived*:
+//! the console keeps the entry of a game that was uninstalled (`App::is_archived`, docs/FORMATS.md).
+//!
 //! Layouts were learned from before/after snapshots of real installs (docs/FORMATS.md).
 use super::ncmdb;
 use anyhow::{Result, anyhow, bail};
@@ -100,7 +103,16 @@ pub struct Record {
     pub ticket: Option<Ticket>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+impl Record {
+    /// The console keeps this record but has nothing behind it: no content is registered and the
+    /// content database of its storage, which was read, does not list it. A record whose database
+    /// could not be read (`in_content_db` None) is never hollow: nothing can be said about it.
+    pub fn is_hollow(&self) -> bool {
+        self.contents.is_empty() && self.in_content_db == Some(false)
+    }
+}
+
+#[derive(Debug, Clone)]
 pub struct App {
     pub application_id: String,
     /// Unix time the record was last registered (header offset 0x68).
@@ -109,6 +121,33 @@ pub struct App {
     /// Latest update version in the version list (None when the app is not listed).
     pub listed_version: Option<u32>,
     pub required_version: Option<u32>,
+}
+
+impl App {
+    /// An archived game: the console still keeps the application's ns record (and usually its
+    /// ticket) but the game was uninstalled, so **every** record is hollow. The Home screen shows
+    /// such a game greyed out with a download icon. One record with content, or one that is listed
+    /// in the content database, makes the application a real installation (a game that merely lost
+    /// some files, or an update that is missing, is damaged, not archived). docs/FORMATS.md.
+    pub fn is_archived(&self) -> bool {
+        !self.records.is_empty() && self.records.iter().all(Record::is_hollow)
+    }
+}
+
+/// The JSON of an application: its fields plus `archived`, derived from the records so the two can
+/// never disagree (every face prints the same JSON).
+impl Serialize for App {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeStruct;
+        let mut out = serializer.serialize_struct("App", 6)?;
+        out.serialize_field("application_id", &self.application_id)?;
+        out.serialize_field("registered_at", &self.registered_at)?;
+        out.serialize_field("records", &self.records)?;
+        out.serialize_field("listed_version", &self.listed_version)?;
+        out.serialize_field("required_version", &self.required_version)?;
+        out.serialize_field("archived", &self.is_archived())?;
+        out.end()
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Default)]
@@ -376,6 +415,8 @@ pub fn inventory(raw: &RawTitleData) -> Result<Inventory> {
             }
         };
         let mut records = Vec::new();
+        // Findings about this application; an archived game's are dropped (see below).
+        let mut app_warnings: Vec<String> = Vec::new();
         for s in storage {
             let key = (s.title_id, s.version, s.meta_type);
             // The record's storage decides which content database must list it.
@@ -410,7 +451,7 @@ pub fn inventory(raw: &RawTitleData) -> Result<Inventory> {
             // Patches share the application's rights id in some packages; match the title id.
             let ticket = by_title.get(&s.title_id).map(|t| (*t).clone());
             if db.is_some() && value.is_none() {
-                inv.warnings.push(format!(
+                app_warnings.push(format!(
                     "{:016x} v{} ({}) is recorded for application {app_id:016x} but missing from the {} content database",
                     s.title_id,
                     s.version,
@@ -428,6 +469,7 @@ pub fn inventory(raw: &RawTitleData) -> Result<Inventory> {
                 ticket,
             });
         }
+        let archived = !records.is_empty() && records.iter().all(Record::is_hollow);
         let newest_patch = records
             .iter()
             .filter(|r| r.kind == "patch" && r.storage == "built-in user")
@@ -438,9 +480,14 @@ pub fn inventory(raw: &RawTitleData) -> Result<Inventory> {
             && listed_version != Some(patch)
             && let list = listed_version.unwrap_or(0)
         {
-            inv.warnings.push(format!(
+            app_warnings.push(format!(
                 "{app_id:016x}: newest patch is v{patch} but the version list says v{list}"
             ));
+        }
+        // An archived game has nothing in the content database on purpose, so "missing from the
+        // content database" is how it looks, not a disagreement.
+        if !archived {
+            inv.warnings.extend(app_warnings);
         }
         inv.apps.push(App {
             application_id: format!("{app_id:016x}"),
@@ -642,29 +689,139 @@ mod tests {
         assert!(tickets[0].issuer.starts_with("Root-CA"));
     }
 
+    /// A content database entry for `(title, version, meta type)` with the given contents
+    /// (`(content id byte, size)`), in the layout the inventory reads.
+    fn db_entry(
+        title: u64,
+        version: u32,
+        meta_type: u8,
+        contents: &[(u8, u64)],
+    ) -> (Vec<u8>, Vec<u8>) {
+        let mut key = vec![0u8; 16];
+        key[..8].copy_from_slice(&title.to_le_bytes());
+        key[8..12].copy_from_slice(&version.to_le_bytes());
+        key[12] = meta_type;
+        let mut value = vec![0u8; 8];
+        value[2..4].copy_from_slice(&(contents.len() as u16).to_le_bytes());
+        for (id, size) in contents {
+            let mut record = [0u8; 24];
+            record[..16].fill(*id);
+            record[16..22].copy_from_slice(&size.to_le_bytes()[..6]);
+            record[22] = 1;
+            value.extend_from_slice(&record);
+        }
+        (key, value)
+    }
+
+    fn raw_with(
+        ns: Vec<(String, Vec<u8>)>,
+        user_db: &[(Vec<u8>, Vec<u8>)],
+        sd_db: Option<&[(Vec<u8>, Vec<u8>)]>,
+    ) -> RawTitleData {
+        RawTitleData {
+            ncm_sd_db: sd_db.map(ncmdb::build_imkv_ordered),
+            ncm_user_db: ncmdb::build_imkv_ordered(user_db),
+            ns_records: ns,
+            version_list: (vmdb_header(0, 4), vec![0u8; 64]),
+            required_versions: (vmdb_header(0, 4), vec![0u8; 64]),
+            tickets: (Vec::new(), Vec::new()),
+        }
+    }
+
     #[test]
     fn the_inventory_cross_checks_records_and_flags_gaps() {
         let app = 0x01005d100807a000u64;
-        let raw = RawTitleData {
-            ncm_sd_db: None,
-            ncm_user_db: ncmdb::build_imkv_ordered(&[]),
-            ns_records: vec![(
+        // The base is installed; the update is recorded but its content meta is missing, and the
+        // empty version list disagrees with the installed patch.
+        let raw = raw_with(
+            vec![(
                 kvs_name(app),
                 ns_value(2, 1, &[(app, 0, 0x80, 4), (app + 0x800, 65536, 0x81, 4)]),
             )],
-            version_list: (vmdb_header(1, 4), vec![0u8; 64]),
-            required_versions: (vmdb_header(0, 4), vec![0u8; 64]),
-            tickets: (Vec::new(), Vec::new()),
-        };
+            &[db_entry(app, 0, 0x80, &[(1, 100)])],
+            None,
+        );
         let inv = inventory(&raw).unwrap();
         assert_eq!(inv.apps.len(), 1);
         assert_eq!(inv.apps[0].records.len(), 2);
-        // The content database is empty, so both records are reported as missing from it, and the
-        // empty version list disagrees with the installed patch.
-        assert_eq!(inv.warnings.len(), 3);
-        assert!(inv.warnings[2].contains("version list says v0"));
+        assert_eq!(inv.warnings.len(), 2);
         assert!(inv.warnings[0].contains("missing from the built-in user content database"));
-        assert_eq!(inv.apps[0].records[0].in_content_db, Some(false));
+        assert!(inv.warnings[1].contains("version list says v0"));
+        assert_eq!(inv.apps[0].records[0].in_content_db, Some(true));
+        assert_eq!(inv.apps[0].records[1].in_content_db, Some(false));
+        // A game that lost its update is damaged, not archived.
+        assert!(!inv.apps[0].is_archived());
+    }
+
+    #[test]
+    fn a_game_the_console_keeps_without_any_content_is_archived() {
+        let app = 0x0100e65002bb8000u64;
+        let sd_db: Vec<(Vec<u8>, Vec<u8>)> = Vec::new();
+        let raw = raw_with(
+            vec![(
+                kvs_name(app),
+                ns_value(2, 1, &[(app, 0, 0x80, 5), (app + 0x800, 262144, 0x81, 5)]),
+            )],
+            &[],
+            Some(&sd_db),
+        );
+        let inv = inventory(&raw).unwrap();
+        assert!(inv.apps[0].is_archived());
+        // The expected gaps of an archived game are not reported as disagreements.
+        assert!(inv.warnings.is_empty(), "{:?}", inv.warnings);
+        let json = serde_json::to_value(&inv.apps[0]).unwrap();
+        assert_eq!(json["archived"], true);
+        assert_eq!(json["application_id"], "0100e65002bb8000");
+    }
+
+    #[test]
+    fn one_record_with_content_makes_the_application_a_real_installation() {
+        let app = 0x0100853015e86000u64;
+        // Base on the NAND with content, update recorded on the SD card with no content: not archived.
+        let sd_db: Vec<(Vec<u8>, Vec<u8>)> = Vec::new();
+        let raw = raw_with(
+            vec![(
+                kvs_name(app),
+                ns_value(2, 1, &[(app, 0, 0x80, 4), (app + 0x800, 262144, 0x81, 5)]),
+            )],
+            &[db_entry(app, 0, 0x80, &[(1, 100)])],
+            Some(&sd_db),
+        );
+        let inv = inventory(&raw).unwrap();
+        assert!(!inv.apps[0].is_archived());
+        assert_eq!(inv.warnings.len(), 1); // the update missing from the SD database
+        // A listed record with no files at all is not hollow either (the console lists it).
+        let raw = raw_with(
+            vec![(kvs_name(app), ns_value(1, 1, &[(app, 0, 0x80, 4)]))],
+            &[db_entry(app, 0, 0x80, &[])],
+            None,
+        );
+        assert!(!inventory(&raw).unwrap().apps[0].is_archived());
+    }
+
+    #[test]
+    fn a_record_whose_database_could_not_be_read_is_never_called_archived() {
+        let app = 0x0100e65002bb8000u64;
+        // Stored on the SD card but the card's database was not given: nothing can be said.
+        let raw = raw_with(
+            vec![(kvs_name(app), ns_value(1, 1, &[(app, 0, 0x80, 5)]))],
+            &[],
+            None,
+        );
+        let inv = inventory(&raw).unwrap();
+        assert_eq!(inv.apps[0].records[0].in_content_db, None);
+        assert!(!inv.apps[0].is_archived());
+        // An application with no records at all is not archived either.
+        assert!(
+            !App {
+                application_id: "0100000000000000".into(),
+                registered_at: 0,
+                records: Vec::new(),
+                listed_version: None,
+                required_version: None,
+            }
+            .is_archived()
+        );
     }
 
     #[test]

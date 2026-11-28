@@ -2,7 +2,7 @@
 /** Pure search, filter and sort for the My Games screen (kept separate so it is unit tested). */
 import type { Game } from "../../api/types";
 
-export type FilterId = "console" | "card" | "update" | "extra" | "problem" | "favourite";
+export type FilterId = "console" | "card" | "update" | "extra" | "problem" | "favourite" | "archived";
 export type SortId = "name" | "size" | "recent";
 
 export function matchesFilter(game: Game, filter: FilterId, favourites: ReadonlySet<string>): boolean {
@@ -19,6 +19,8 @@ export function matchesFilter(game: Game, filter: FilterId, favourites: Readonly
       return game.problems.length > 0;
     case "favourite":
       return favourites.has(game.id);
+    case "archived":
+      return game.archived === true;
   }
 }
 
@@ -26,10 +28,15 @@ export function normalize(text: string): string {
   return text.toLowerCase().normalize("NFKD").replace(/[̀-ͯ]/g, "");
 }
 
-/** Every active filter must match (AND), the query matches name or publisher word-wise. */
+/**
+ * Every active filter must match (AND), the query matches name or publisher word-wise. Archived games are their own
+ * list: they are left out unless the "archived" filter is on, and then they are all that is shown.
+ */
 export function filterGames(games: Game[], query: string, filters: ReadonlySet<FilterId>, favourites: ReadonlySet<string>): Game[] {
   const words = normalize(query).split(/\s+/).filter(Boolean);
+  const wantArchived = filters.has("archived");
   return games.filter((game) => {
+    if ((game.archived === true) !== wantArchived) return false;
     for (const f of filters) if (!matchesFilter(game, f, favourites)) return false;
     if (words.length === 0) return true;
     const haystack = normalize(`${game.name} ${game.publisher}`);
@@ -50,7 +57,11 @@ export function sortGames(games: Game[], sort: SortId, favourites: ReadonlySet<s
   return list;
 }
 
+/** The counts next to the filters: the library's own games for every filter, the archived games for "archived". */
 export function filterCounts(games: Game[], favourites: ReadonlySet<string>): Record<FilterId, number> {
   const ids: FilterId[] = ["console", "card", "update", "extra", "problem", "favourite"];
-  return Object.fromEntries(ids.map((id) => [id, games.filter((g) => matchesFilter(g, id, favourites)).length])) as Record<FilterId, number>;
+  const library = games.filter((g) => g.archived !== true);
+  const counts = Object.fromEntries(ids.map((id) => [id, library.filter((g) => matchesFilter(g, id, favourites)).length])) as Record<FilterId, number>;
+  counts.archived = games.length - library.length;
+  return counts;
 }

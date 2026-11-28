@@ -46,6 +46,10 @@ pub struct UninstallPlan {
     pub removes: Vec<RemovedRecord>,
     /// The whole application disappears (ns record file, index entry, version lists).
     pub removes_application: bool,
+    /// The application is archived (the console keeps its entry but no content): the removal only
+    /// takes the leftover entry away (ns record file and index entry). No content, no content
+    /// database entry, no ticket and no save data is touched, and there is nothing to export.
+    pub archived: bool,
     pub steps: Vec<UninstallStep>,
     pub refusals: Vec<(UninstallRefusal, String)>,
     pub warnings: Vec<String>,
@@ -161,6 +165,28 @@ pub fn plan_for(
     }
     plan.removes_application =
         record.kind == "application" && options.cascade || app.records.len() == removing.len();
+    if plan.removes_application && app.is_archived() {
+        // One whole-entry removal, not the stepwise cascade: with no content there is nothing for
+        // the steps to do, and a game with many add-ons would need hundreds of them.
+        plan.archived = true;
+        for removed in &mut plan.removes {
+            removed.ticket_rights_id = None;
+        }
+        let step = |description: &str| UninstallStep {
+            description: description.into(),
+            lab_verified: true,
+        };
+        plan.steps.push(step(
+            "delete the application's ns record file and its index entry (header counter +3), exactly the whole-application step of the uninstall labs; this game has no files and no content-database entry, so there is nothing else to delete",
+        ));
+        plan.steps.push(step(
+            "leave the content databases, the version list (0180), the required versions (0045), the tickets and the save data untouched",
+        ));
+        plan.steps.push(step(
+            "leave the application-view cache alone (it is keyed by application, version and language)",
+        ));
+        return plan;
+    }
     if record.kind == "application" && !options.cascade && app.records.len() > 1 {
         plan.warnings.push(
             "the base game is removed but its update and add-ons stay: they will not show up without it"
@@ -457,5 +483,72 @@ mod tests {
             false,
         );
         assert_eq!(refused.refusals[0].0, UninstallRefusal::SdStorage);
+    }
+
+    fn archived_inventory() -> Inventory {
+        let mut inv = inventory();
+        for r in &mut inv.apps[0].records {
+            r.storage = "sd card".into();
+            r.contents.clear();
+            r.in_content_db = Some(false);
+        }
+        inv
+    }
+
+    #[test]
+    fn an_archived_game_is_cleaned_up_as_one_leftover_entry() {
+        let inv = archived_inventory();
+        assert!(inv.apps[0].is_archived());
+        let plan = plan_for(&inv, 0x01005d100807a000, &UninstallOptions::default(), true);
+        assert!(plan.executable(), "{:?}", plan.refusals);
+        assert!(plan.archived && plan.removes_application);
+        // Every record goes with the entry, but nothing is deleted from storage and no ticket is touched.
+        assert_eq!(plan.removes.len(), 3);
+        assert!(plan.removes.iter().all(|r| r.content_to_delete.is_empty()
+            && r.content_kept.is_empty()
+            && r.ticket_rights_id.is_none()));
+        // Tickets stay even when the caller asked to remove them: nothing proves that step.
+        let asked = plan_for(
+            &inv,
+            0x01005d100807a000,
+            &UninstallOptions {
+                keep_tickets: false,
+                cascade: true,
+            },
+            true,
+        );
+        assert!(asked.removes.iter().all(|r| r.ticket_rights_id.is_none()));
+        assert!(plan.steps.iter().all(|s| s.lab_verified));
+        assert!(
+            plan.steps
+                .iter()
+                .any(|s| s.description.contains("save data"))
+        );
+        // It still needs the memory card, because the records say the game was stored there.
+        let without_card = plan_for(
+            &inv,
+            0x01005d100807a000,
+            &UninstallOptions::default(),
+            false,
+        );
+        assert_eq!(without_card.refusals[0].0, UninstallRefusal::SdStorage);
+    }
+
+    #[test]
+    fn a_game_that_only_lost_some_files_is_not_planned_as_archived() {
+        let mut inv = archived_inventory();
+        // The base is listed again (it has content): a real installation with a missing update.
+        inv.apps[0].records[0].in_content_db = Some(true);
+        inv.apps[0].records[0].contents = vec![ContentRef {
+            content_id: "aa".into(),
+            size: 10,
+            content_type: 1,
+        }];
+        assert!(!inv.apps[0].is_archived());
+        let plan = plan_for(&inv, 0x01005d100807a000, &UninstallOptions::default(), true);
+        assert!(!plan.archived);
+        // Removing only the hollow update is the normal partial removal, never the archived one.
+        let update = plan_for(&inv, 0x01005d100807a800, &UninstallOptions::default(), true);
+        assert!(!update.archived);
     }
 }

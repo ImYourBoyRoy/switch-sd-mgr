@@ -144,6 +144,76 @@ describe("cards, games and icons", () => {
   });
 });
 
+describe("archived games (the console keeps an entry, the files are gone)", () => {
+  const ARCH = "01007bb017812000";
+  const NOMEAT = "0100ccccdddde000";
+  const hollow = (id: string, kind: string, version: number) => ({ title_id: id, version, kind, storage: "sd card", in_content_db: false, contents: [] });
+  const archivedView = {
+    ...installed,
+    inventory: {
+      apps: [
+        ...installed.inventory.apps,
+        { application_id: ARCH, archived: true, records: [hollow(ARCH, "application", 0), hollow("01007bb017812800", "patch", 196608)] },
+        { application_id: NOMEAT, archived: true, records: [hollow(NOMEAT, "application", 0)] },
+        // Lost only its update: a real installation with something missing, not archived.
+        { application_id: "0100853015e86000", archived: false, records: [{ title_id: "0100853015e86000", version: 0, kind: "application", storage: "built-in user", in_content_db: true, contents: [{ size: 50 }] }, hollow("0100853015e86800", "patch", 65536)] },
+      ],
+    },
+    meta: {
+      ...installed.meta,
+      // The console's own cache knew this one's name and picture; it has no problem.
+      [ARCH]: { name: "Portal", publisher: "Valve Corporation", display_version: "1.0.3", archived: true, name_source: "console_cache", problem: null, sizes: { total: 0 } },
+      [NOMEAT]: { archived: true, problem: null, sizes: { total: 0 } },
+    },
+  };
+
+  it("lists them as archived: no problem, no size, the cached name, else a plain stand-in from the id (never 'Unnamed game')", async () => {
+    handlers.cmd_games_installed = () => archivedView;
+    const games = await createRealApi().listGames("card:SWITCHTEST");
+    const named = games.find((g) => g.id === ARCH);
+    expect(named).toMatchObject({ name: "Portal", publisher: "Valve Corporation", archived: true, sizeBytes: 0, problems: [] });
+    const unnamed = games.find((g) => g.id === NOMEAT);
+    expect(unnamed?.name).toBe(t("games.archived.name", { id: "0100…E000" }));
+    expect(unnamed?.name).not.toContain(t("games.unnamed"));
+    expect(unnamed).toMatchObject({ archived: true, problems: [] });
+    // The installed game is untouched, and the one that only lost its update is still a real problem.
+    expect(games.find((g) => g.id === APP)?.archived).toBeUndefined();
+    const damaged = games.find((g) => g.id === "0100853015e86000");
+    expect(damaged?.archived).toBeUndefined();
+    expect(damaged?.problems.map((p) => p.code)).toEqual(["not_listed"]);
+  });
+
+  it("plans removing archived games as leftover entries: no copy is asked for, nothing is said to be freed", async () => {
+    handlers.cmd_games_installed = () => archivedView;
+    handlers.cmd_games_uninstall_bulk_plan = () => ({
+      items: [
+        { title_id: ARCH, cascade: true, plan: { refusals: [], warnings: [], archived: true }, game: { name: "Portal", storage: "sd card", on_sd: true, archived: true, sizes: { total: 0 }, frees_bytes: 0 }, covered_by: null },
+        { title_id: NOMEAT, cascade: true, plan: { refusals: [], warnings: [], archived: true }, game: { storage: "sd card", on_sd: true, archived: true, sizes: { total: 0 }, frees_bytes: 0 }, covered_by: null },
+      ],
+      executable: true,
+      refusals: [],
+      export: { planned: false, dir: null, needed_bytes: 0, free_bytes: null, over_by_bytes: 0 },
+      totals: { games: 2, archived_games: 2, records: 3, frees_bytes: 0, sd_card_titles: 0 },
+      plan_hash: "arch-1",
+    });
+    const api = createRealApi();
+    await api.listGames("card:SWITCHTEST");
+    const plan = await api.planRemoveMany("card:SWITCHTEST", [{ gameId: ARCH, parts: "everything" }, { gameId: NOMEAT, parts: "everything" }], { exportFirst: true, exportDir: "/copies" });
+    // Archived games have no files, so the "save a copy first" option is not sent to the engine.
+    expect(callOf("cmd_games_uninstall_bulk_plan")?.args).toEqual({ target: { image: "card:SWITCHTEST" }, items: [{ title_id: ARCH, cascade: true }, { title_id: NOMEAT, cascade: true }], options: { keep_tickets: true } });
+    expect(plan.removal?.games.map((g) => [g.name, g.what, g.archived, g.freesBytes])).toEqual([["Portal", t("plan.what.leftover"), true, 0], [t("games.archived.name", { id: "0100…E000" }), t("plan.what.leftover"), true, 0]]);
+    expect(plan).toMatchObject({ kind: "remove", id: "arch-1", bytesFreed: 0 });
+    // Removing then goes through the same build, apply and check as any removal, with no card-side finish step.
+    handlers.cmd_games_uninstall_bulk_build = () => ({ plan_hash: "arch-1", delta: { path: "/d/rm.delta", ranges: 1, bytes: 1, delta_id: "rm-delta" }, report: { items: [], exports: [], sd_cleanup: null }, note: null });
+    handlers.cmd_games_delta_apply = () => ({ applied: true, undo_file: "/d/undo-rm", output: "" });
+    handlers.cmd_games_delta_verify = () => ({ identity_matches: true, ready_to_apply: false, already_applied: true });
+    const result = await api.runPlan("card:SWITCHTEST", plan.id);
+    expect(names()).not.toContain("cmd_games_uninstall_finish");
+    expect(callOf("cmd_games_uninstall_bulk_build")?.args).toMatchObject({ confirm: "arch-1", items: [{ title_id: ARCH, cascade: true }, { title_id: NOMEAT, cascade: true }] });
+    expect(result.removed).toEqual(["Portal", t("games.archived.name", { id: "0100…E000" })]);
+  });
+});
+
 describe("library scan", () => {
   const scanned = {
     sources: [{ label: "Server", path: "/srv", enabled: true, readable: true, files_found: 7 }],

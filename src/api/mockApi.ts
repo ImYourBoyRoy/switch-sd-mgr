@@ -8,7 +8,7 @@ import { moveSteps } from "./realMap";
 import { mapClonePlan, toRustCloneRequest } from "./cloneMap";
 import { MockCloneRefusal, mockClonePlan } from "./cloneMock";
 import { mapCloneError } from "./errors";
-import { artwork, buildCards, buildGames, buildHealth, buildSources, MOCK_NOW } from "./mockData";
+import { artwork, buildArchivedGames, buildCards, buildGames, buildHealth, buildSources, MOCK_NOW } from "./mockData";
 import type {
   AppUpdateInfo,
   AppUpdateResult,
@@ -68,8 +68,8 @@ export function createMockApi(options: MockOptions = {}): GamesApi {
     if (test) test.freeBytes = options.freeBytes;
   }
   const gamesByCard = new Map<string, Game[]>([
-    ["card-test", buildGames().slice(0, 12)],
-    ["card-main", buildGames()],
+    ["card-test", [...buildGames().slice(0, 12), ...buildArchivedGames()]],
+    ["card-main", [...buildGames(), ...buildArchivedGames(3)]],
     ["card-rcm", []],
   ]);
   let sources = buildSources();
@@ -236,11 +236,12 @@ export function createMockApi(options: MockOptions = {}): GamesApi {
         const total = r.parts === "everything" ? game.sizeBytes : game.parts.filter((p) => (r.parts === "extras" ? p.kind === "extra" : p.kind === "update")).reduce((sum, p) => sum + p.sizeBytes, 0);
         return { game, parts: r.parts, total };
       });
-      const what = (parts: RemoveItem["parts"]) => (parts === "everything" ? t("plan.what.everything") : parts === "extras" ? t("plan.what.extra") : t("plan.what.update"));
+      const what = (parts: RemoveItem["parts"], archived?: boolean) => (archived ? t("plan.what.leftover") : parts === "everything" ? t("plan.what.everything") : parts === "extras" ? t("plan.what.extra") : t("plan.what.update"));
       const total = chosen.reduce((sum, c) => sum + c.total, 0);
-      const exporting = opts.exportFirst && Boolean(opts.exportDir);
+      // An archived game has no files, so there is nothing to copy first.
+      const exporting = opts.exportFirst && Boolean(opts.exportDir) && !chosen.every((c) => c.game.archived);
       const exportFree = options.exportFreeBytes ?? 500 * GB;
-      const plan = makePlan(cardId, "remove", chosen.map((c) => ({ gameName: c.game.name, iconUrl: c.game.iconUrl, what: what(c.parts), sizeBytes: c.total })), 0, total, () => {
+      const plan = makePlan(cardId, "remove", chosen.map((c) => ({ gameName: c.game.name, iconUrl: c.game.iconUrl, what: what(c.parts, c.game.archived), sizeBytes: c.total })), 0, total, () => {
         for (const c of chosen) {
           if (c.parts === "everything") gamesByCard.set(cardId, gamesOf(cardId).filter((g) => g.id !== c.game.id));
           else c.game.parts = c.game.parts.filter((p) => (c.parts === "extras" ? p.kind !== "extra" : p.kind !== "update"));
@@ -248,7 +249,7 @@ export function createMockApi(options: MockOptions = {}): GamesApi {
       });
       plan.freeAfterBytes = -1;
       plan.removal = {
-        games: chosen.map((c) => ({ name: c.game.name, iconUrl: c.game.iconUrl, what: what(c.parts), sizeBytes: c.total, freesBytes: c.total })),
+        games: chosen.map((c) => ({ name: c.game.name, iconUrl: c.game.iconUrl, what: what(c.parts, c.game.archived), sizeBytes: c.total, freesBytes: c.total, ...(c.game.archived ? { archived: true } : {}) })),
         export: exporting ? { planned: true, dir: opts.exportDir, neededBytes: total, freeBytes: exportFree, overByBytes: Math.max(0, total - exportFree), fits: total <= exportFree } : undefined,
       };
       if (plan.removal.export && !plan.removal.export.fits) plan.refusals.push({ code: "export_no_space" });

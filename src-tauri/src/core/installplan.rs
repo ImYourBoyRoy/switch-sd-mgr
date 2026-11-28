@@ -373,21 +373,29 @@ fn plan_title(
 
     // Existing records of this title.
     let id = id_value(title);
+    // An archived game is not installed: the console keeps an entry but no files, so a package of it
+    // is a fresh install (the writer reuses the entry and the ticket that are already there).
     let existing = ctx
         .installed
         .apps
         .iter()
+        .filter(|a| !a.is_archived())
         .flat_map(|a| a.records.iter())
         .find(|r| id_value(&r.title_id) == id);
     let base_id = match meta.meta_type {
         0x80 => id,
         _ => meta.related_id.as_deref().map(id_value).unwrap_or(0),
     };
-    let base_installed = ctx.installed.apps.iter().any(|a| {
-        a.records
-            .iter()
-            .any(|r| r.kind == "application" && (id_value(&r.title_id) == base_id))
-    });
+    let base_installed = ctx
+        .installed
+        .apps
+        .iter()
+        .filter(|a| !a.is_archived())
+        .any(|a| {
+            a.records
+                .iter()
+                .any(|r| r.kind == "application" && (id_value(&r.title_id) == base_id))
+        });
 
     let (action, replaces) = match existing {
         None => (Action::Add, None),

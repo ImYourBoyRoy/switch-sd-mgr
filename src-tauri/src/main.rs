@@ -6290,11 +6290,16 @@ async fn main() {
                     } else {
                         for app in &inventory.apps {
                             println!(
-                                "{}  {}(registered {}, listed v{}, requires v{})",
+                                "{}  {}{}(registered {}, listed v{}, requires v{})",
                                 app.application_id,
                                 names
                                     .get(app.application_id.as_str())
                                     .map_or(String::new(), |n| format!("{n}  ")),
+                                if app.is_archived() {
+                                    "[ARCHIVED]  "
+                                } else {
+                                    ""
+                                },
                                 app.registered_at,
                                 app.listed_version.map_or("-".into(), |v| v.to_string()),
                                 app.required_version.map_or("-".into(), |v| v.to_string())
@@ -6319,9 +6324,11 @@ async fn main() {
                                 );
                             }
                         }
+                        let archived = inventory.apps.iter().filter(|a| a.is_archived()).count();
                         println!(
-                            "\n{} application(s), {} ticket(s)",
+                            "\n{} application(s) ({} archived), {} ticket(s)",
                             inventory.apps.len(),
+                            archived,
                             inventory.ticket_count
                         );
                         for w in &inventory.warnings {

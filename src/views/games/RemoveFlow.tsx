@@ -4,6 +4,8 @@
  * each game first (NSP)" with its own space check, a plain "You are about to delete ..., are you sure?"
  * confirmation (a danger button, the safe button has the focus), then the removal. Removing is final: there is
  * no Undo, which is why the copy and the confirmation exist.
+ * Archived games (the console keeps an entry, the files are gone) are removed the same way, with their own
+ * words: only the leftover entry goes, there is nothing to copy, saved progress and permission to play are kept.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { FolderOpen } from "lucide-react";
@@ -12,7 +14,7 @@ import { formatBytes } from "../../api/format";
 import { chooseFolder } from "../../api/folderPicker";
 import { toUiError, useGamesApi } from "../../api/gamesApi";
 import type { ExportCheck, Plan, RemoveItem, UiError } from "../../api/types";
-import { ConfirmDialog, Drawer, ErrorPanel, JobProgress, PlanReview, Skeleton, SpaceCheckBar } from "../../components/kit";
+import { ConfirmDialog, Drawer, ErrorPanel, JobProgress, PlanReview, Skeleton, SpaceCheckBar, isArchivedRemoval } from "../../components/kit";
 import { useGames, useJob } from "./GamesContext";
 
 const asSpace = (e: ExportCheck) => ({ storage: "console" as const, neededBytes: e.neededBytes, freeBytes: e.freeBytes, overByBytes: e.overByBytes, fits: e.fits, suggestions: [] });
@@ -71,14 +73,15 @@ export function RemoveFlow({ items, onClose }: { items: RemoveItem[]; onClose: (
   };
 
   const names = plan ? nameList(plan) : "";
-  const needsFolder = exportFirst && !exportDir;
-  const title = items.length === 1 ? t("remove.flow.one") : t("remove.flow.many", { count: items.length });
+  const archivedOnly = plan !== null && isArchivedRemoval(plan);
+  const needsFolder = exportFirst && !exportDir && !archivedOnly;
+  const title = archivedOnly ? (items.length === 1 ? t("remove.archived.one") : t("remove.archived.many", { count: items.length })) : items.length === 1 ? t("remove.flow.one") : t("remove.flow.many", { count: items.length });
   const idle = job.state === "idle";
   return (
     <Drawer label={title} onClose={onClose}>
       {planError ? <ErrorPanel error={planError} onRetry={makePlan} /> : null}
       {!plan && !planError ? <Skeleton height={140} /> : null}
-      {idle ? (
+      {idle && !archivedOnly ? (
         <section className="export-box" aria-labelledby="export-title">
           <h3 id="export-title">{t("remove.export.title")}</h3>
           <label className="switch-row">
@@ -99,12 +102,12 @@ export function RemoveFlow({ items, onClose }: { items: RemoveItem[]; onClose: (
           )}
         </section>
       ) : null}
-      {plan && idle ? <PlanReview plan={plan} confirmLabel={t("remove.review")} confirmTone="danger" confirmDisabled={needsFolder} onConfirm={() => setConfirming(true)} onBack={onClose} /> : null}
+      {plan && idle ? <PlanReview plan={plan} confirmLabel={archivedOnly ? t("remove.archived.review") : t("remove.review")} confirmTone="danger" confirmDisabled={needsFolder} onConfirm={() => setConfirming(true)} onBack={onClose} /> : null}
       {job.state === "running" ? <JobProgress title={title} progress={job.progress} onCancel={job.cancel} /> : null}
       {job.state === "error" && job.error ? <ErrorPanel error={job.error} onRetry={retry} /> : null}
       {job.state === "done" ? (
         <>
-          <h3>{t("remove.done", { names: (job.result?.removed ?? []).join(", ") })}</h3>
+          <h3>{archivedOnly ? t("remove.archived.done", { count: (job.result?.removed ?? []).length }) : t("remove.done", { names: (job.result?.removed ?? []).join(", ") })}</h3>
           <p>{job.result?.summary}</p>
           {job.result?.copies && job.result.copies.length > 0 ? (
             <div>
@@ -116,20 +119,28 @@ export function RemoveFlow({ items, onClose }: { items: RemoveItem[]; onClose: (
               </ul>
             </div>
           ) : null}
-          <p className="drawer-note">{t("remove.done.final")}</p>
+          <p className="drawer-note">{archivedOnly ? t("remove.archived.done.final") : t("remove.done.final")}</p>
           <button type="button" className="btn-primary" onClick={onClose}>
             {t("common.done")}
           </button>
         </>
       ) : null}
       {confirming && plan ? (
-        <ConfirmDialog title={t("remove.confirm.title")} body={t("remove.confirm.body", { names })} confirmLabel={t("remove.delete")} cancelLabel={t("remove.keep")} danger onConfirm={() => void start()} onCancel={() => setConfirming(false)}>
+        <ConfirmDialog
+          title={archivedOnly ? t("remove.archived.confirm.title") : t("remove.confirm.title")}
+          body={archivedOnly ? t("remove.archived.confirm.body", { count: (plan.removal?.games ?? []).length }) : t("remove.confirm.body", { names })}
+          confirmLabel={archivedOnly ? t("remove.archived.delete") : t("remove.delete")}
+          cancelLabel={archivedOnly ? t("remove.archived.keep") : t("remove.keep")}
+          danger
+          onConfirm={() => void start()}
+          onCancel={() => setConfirming(false)}
+        >
           <ul className="remove-list">
             {(plan.removal?.games ?? []).map((g, i) => (
-              <li key={`${g.name}-${i}`}>{t("remove.confirm.line", { name: g.name, what: g.what, size: formatBytes(g.sizeBytes), frees: formatBytes(g.freesBytes) })}</li>
+              <li key={`${g.name}-${i}`}>{g.archived ? t("remove.archived.confirm.line", { name: g.name }) : t("remove.confirm.line", { name: g.name, what: g.what, size: formatBytes(g.sizeBytes), frees: formatBytes(g.freesBytes) })}</li>
             ))}
           </ul>
-          {plan.removal?.export?.planned ? <p>{t("remove.confirm.copy", { dir: plan.removal.export.dir ?? "" })}</p> : <p>{t("remove.confirm.nocopy")}</p>}
+          {archivedOnly ? null : plan.removal?.export?.planned ? <p>{t("remove.confirm.copy", { dir: plan.removal.export.dir ?? "" })}</p> : <p>{t("remove.confirm.nocopy")}</p>}
         </ConfirmDialog>
       ) : null}
     </Drawer>

@@ -87,6 +87,8 @@ export interface RustRecord {
 export interface RustApp {
   application_id: string;
   records: RustRecord[];
+  /** The engine's verdict: every record is hollow (no content, not in the content list). */
+  archived?: boolean;
 }
 export interface RustMeta {
   name?: string | null;
@@ -98,6 +100,9 @@ export interface RustMeta {
   dlc_count?: number;
   sizes?: { total?: number } | null;
   problem?: string | null;
+  archived?: boolean;
+  /** `control` or `console_cache` (an archived game's name, from what the console cached). */
+  name_source?: string | null;
 }
 export interface RustInstalled {
   firmware?: string | null;
@@ -110,8 +115,13 @@ export const releaseNumber = (version: number): number => Math.floor(version / 6
 
 const storageOf = (value: string): StorageKind => (value.includes("sd") ? "card" : "console");
 
+/** "0100…A000": enough to tell archived games apart when the console's cache has no name for one. */
+export const shortId = (id: string): string => `${id.slice(0, 4)}…${id.slice(-4).toUpperCase()}`;
+
 function problemsOf(app: RustApp): Problem[] {
   const out: Problem[] = [];
+  // An archived game has nothing to be wrong: the console remembers it and its files are gone on purpose.
+  if (app.archived) return out;
   const base = app.records.some((r) => r.kind === "application");
   if (app.records.some((r) => r.in_content_db === false)) out.push({ code: "not_listed" });
   if (!base && app.records.length > 0) out.push({ code: "extra_without_game" });
@@ -129,9 +139,11 @@ export function mapApp(app: RustApp, meta: RustMeta | undefined | null, iconUrl?
   }));
   const storages = new Set(parts.map((p) => p.storage));
   const partsTotal = parts.reduce((s, p) => s + p.sizeBytes, 0);
+  const archived = app.archived === true;
   return {
     id: app.application_id,
-    name: meta?.name ?? t("games.unnamed"),
+    // An archived game's name comes from the console's own cache; when that has none, a plain stand-in from its id.
+    name: meta?.name ?? (archived ? t("games.archived.name", { id: shortId(app.application_id) }) : t("games.unnamed")),
     publisher: meta?.publisher ?? "",
     displayVersion: meta?.display_version ?? "",
     iconUrl,
@@ -140,6 +152,7 @@ export function mapApp(app: RustApp, meta: RustMeta | undefined | null, iconUrl?
     parts,
     extraMissing: 0,
     problems: problemsOf(app),
+    ...(archived ? { archived: true } : {}),
   };
 }
 
@@ -217,6 +230,7 @@ export interface RustUninstallGame {
   name?: string | null;
   storage: string;
   on_sd?: boolean;
+  archived?: boolean;
   sizes: { total: number };
   frees_bytes: number;
 }
@@ -224,14 +238,14 @@ export interface RustBulkUninstallView {
   items: Array<{
     title_id: string;
     cascade: boolean;
-    plan: { refusals: Array<[string, string]>; warnings: string[] };
+    plan: { refusals: Array<[string, string]>; warnings: string[]; archived?: boolean };
     game?: RustUninstallGame | null;
     covered_by?: string | null;
   }>;
   executable: boolean;
   refusals: Array<{ title_id: string; code: string; message: string }>;
   export: { planned: boolean; dir?: string | null; needed_bytes: number; free_bytes: number | null; over_by_bytes: number };
-  totals: { games: number; frees_bytes: number; sd_card_titles: number };
+  totals: { games: number; archived_games?: number; frees_bytes: number; sd_card_titles: number };
   plan_hash: string;
 }
 export interface RustMovePlanView {
@@ -316,7 +330,15 @@ export function mapBulkUninstall(
     .filter((i) => !i.covered_by)
     .map((i) => {
       const r = byTitle.get(i.title_id.toLowerCase());
-      return { name: i.game?.name ?? r?.name ?? t("games.unnamed"), iconUrl: r?.iconUrl, what: r?.what ?? t("plan.what.everything"), sizeBytes: i.game?.sizes.total ?? r?.sizeBytes ?? 0, freesBytes: i.game?.frees_bytes ?? 0 };
+      const archived = i.plan.archived === true || i.game?.archived === true;
+      return {
+        name: i.game?.name ?? r?.name ?? t("games.unnamed"),
+        iconUrl: r?.iconUrl,
+        what: archived ? t("plan.what.leftover") : (r?.what ?? t("plan.what.everything")),
+        sizeBytes: archived ? 0 : (i.game?.sizes.total ?? r?.sizeBytes ?? 0),
+        freesBytes: i.game?.frees_bytes ?? 0,
+        ...(archived ? { archived: true } : {}),
+      };
     });
   const refusals = view.refusals.map((r) => {
     const named = r.title_id ? byTitle.get(r.title_id.toLowerCase())?.name : undefined;

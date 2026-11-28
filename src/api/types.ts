@@ -71,6 +71,11 @@ export interface Game {
   extraMissing: number;
   problems: Problem[];
   lastPlayed?: number;
+  /**
+   * Archived: the game was uninstalled on the console, which still keeps its entry (it shows greyed out with a
+   * download icon). Not a problem: it has no files, no size and no problems, and it is listed apart from the library.
+   */
+  archived?: boolean;
 }
 
 export interface GameDetail extends Game {
@@ -200,6 +205,8 @@ export interface RemovalGame {
   what: string;
   sizeBytes: number;
   freesBytes: number;
+  /** Only the console's leftover entry of an archived game goes: no files, no tickets, no saved progress. */
+  archived?: boolean;
 }
 
 export interface RemoveItem {

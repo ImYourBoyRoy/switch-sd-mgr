@@ -228,7 +228,7 @@ pub fn all_tools() -> Vec<Tool> {
         Tool {
             name: "installed_titles",
             title: "List installed games",
-            description: "Lists every application installed in an emuMMC with its update, DLC, content, tickets and storage (emuMMC or SD card), decoded from the console's own system saves and cross-checked. Includes display data (name, publisher, icon) when available.",
+            description: "Lists every application installed in an emuMMC with its update, DLC, content, tickets and storage (emuMMC or SD card), decoded from the console's own system saves and cross-checked. Includes display data (name, publisher, icon) when available. An application with `archived: true` was uninstalled on the console, which still keeps its entry: it has no files and is not a problem; its name comes from the console's own cache when it has one (`name_source`: `console_cache`). Remove the leftover entry with uninstall_plan or uninstall_bulk_plan.",
             schema: schema(
                 &[(
                     "metadata",
@@ -1480,8 +1480,13 @@ impl McpServer {
                     args["metadata"].as_bool().unwrap_or(true),
                 )?;
                 let text = format!(
-                    "{} application(s), {} ticket(s), firmware {}",
+                    "{} application(s) ({} archived), {} ticket(s), firmware {}",
                     view.inventory.apps.len(),
+                    view.inventory
+                        .apps
+                        .iter()
+                        .filter(|a| a.is_archived())
+                        .count(),
                     view.inventory.ticket_count,
                     view.firmware.as_deref().unwrap_or("unknown")
                 );

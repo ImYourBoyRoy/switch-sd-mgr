@@ -1,6 +1,6 @@
 // ./src/views/games/gameFilters.test.ts
 import { describe, expect, it } from "vitest";
-import { buildGames } from "../../api/mockData";
+import { buildArchivedGames, buildGames } from "../../api/mockData";
 import { formatBytes, percent, relativeTime } from "../../api/format";
 import { filterCounts, filterGames, sortGames } from "./gameFilters";
 import type { FilterId } from "./gameFilters";
@@ -27,6 +27,40 @@ describe("filterGames", () => {
     const fav = new Set([games[3].id]);
     expect(filterGames(games, "", new Set<FilterId>(["favourite"]), fav).map((g) => g.id)).toEqual([games[3].id]);
     expect(filterGames(games, "", new Set<FilterId>(["problem"]), none)).toHaveLength(3);
+  });
+});
+
+describe("archived games", () => {
+  const archived = buildArchivedGames();
+  const all = [...games, ...archived];
+
+  it("keeps them out of the library list and shows only them behind the archived filter", () => {
+    expect(archived.length).toBeGreaterThan(0);
+    expect(filterGames(all, "", new Set(), none)).toHaveLength(games.length);
+    const only = filterGames(all, "", new Set<FilterId>(["archived"]), none);
+    expect(only).toHaveLength(archived.length);
+    expect(only.every((g) => g.archived === true)).toBe(true);
+    // The search still works inside the archived list.
+    expect(filterGames(all, "lantern quest", new Set<FilterId>(["archived"]), none).map((g) => g.name)).toEqual(["Lantern Quest"]);
+    expect(filterGames(all, "lantern quest", new Set(), none)).toHaveLength(0);
+  });
+
+  it("never counts them as games that need attention, have updates or live on the console", () => {
+    const counts = filterCounts(all, none);
+    expect(counts.problem).toBe(3);
+    expect(counts.archived).toBe(archived.length);
+    expect(counts.card + counts.console).toBeLessThanOrEqual(2 * games.length);
+    expect(filterGames(all, "", new Set<FilterId>(["problem"]), none)).toHaveLength(3);
+  });
+
+  it("has no problems, no size and a plain name, even without a cached name", () => {
+    for (const g of archived) {
+      expect(g.problems).toEqual([]);
+      expect(g.sizeBytes).toBe(0);
+      expect(g.name).not.toBe("");
+      expect(g.name).not.toContain("Unnamed game");
+    }
+    expect(archived.some((g) => /^Game 0100…[0-9A-F]{4}$/.test(g.name))).toBe(true);
   });
 });
 

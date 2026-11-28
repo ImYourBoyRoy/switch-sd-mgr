@@ -248,7 +248,7 @@ pub const TABLE: &[Entry] = &[
     ),
     e(
         "installed-titles",
-        "List the games installed on a card (read-only)",
+        "List the games installed on a card, marking archived ones (read-only)",
         &["switch-sd-mgr installed-titles --image card:SWITCHTEST --keys prod.keys"],
     ),
     e(
