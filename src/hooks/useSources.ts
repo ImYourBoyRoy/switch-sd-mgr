@@ -40,6 +40,14 @@ export function useSources(
 
   const loadSources = async () => setSources(await invoke<SourceRecord[]>("cmd_list_sources"));
 
+  /**
+   * Refreshes the install plans in the background. Building them can start a full online check of every source, which takes a while, so a
+   * dialog or button must never wait for it: the list is already saved and shown, and the plans fill in when they are ready.
+   */
+  const refreshPlans = () => {
+    loadInstallPlans().catch((error) => addLog(`Could not refresh the install plans: ${errorText(error)}`, "warn"));
+  };
+
   const saveSource = async () => {
     const normalized: SourceRecord = {
       ...sourceDraft,
@@ -60,7 +68,7 @@ export function useSources(
       await invoke("cmd_add_source", { source: normalized });
     }
     await loadSources();
-    await loadInstallPlans();
+    refreshPlans();
     setShowSourceEditor(false);
     setEditingSourceId(null);
     setSourceDraft(emptySource());
@@ -104,7 +112,7 @@ export function useSources(
     await invoke("cmd_bulk_delete_sources", { ids: selectedSourceIds });
     setSelectedSourceIds([]);
     await loadSources();
-    await loadInstallPlans();
+    refreshPlans();
     addLog("Selected sources deleted.", "success");
   };
 
@@ -116,7 +124,7 @@ export function useSources(
     try {
       const count = await invoke<number>("cmd_restore_default_sources");
       await loadSources();
-      await loadInstallPlans();
+      refreshPlans();
       addLog(`Added ${count} starter source(s).`, "success");
       return count;
     } catch (error) {
@@ -139,7 +147,7 @@ export function useSources(
         path: selected as string,
       });
       await loadSources();
-      await loadInstallPlans();
+      refreshPlans();
       addLog(`Imported ${count} source(s) from file.`, "success");
       return count;
     } catch (error) {
