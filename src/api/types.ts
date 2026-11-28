@@ -332,6 +332,8 @@ export interface HealthFinding {
   bytes?: number;
   /** The engine knows a safe automatic fix, even if this app cannot run it yet. */
   safeFix?: boolean;
+  /** For `half_moved_game`: the games whose move was left half done (each can be repaired on its own). */
+  repairGameIds?: string[];
 }
 
 export type OverallHealth = "good" | "attention" | "problem";
@@ -378,6 +380,10 @@ export type ErrorKind =
   | "io"
   | "path_not_allowed"
   | "invalid"
+  | "update_offline"
+  | "update_refused"
+  | "update_stale"
+  | "update_failed"
   | "unknown";
 
 export interface UiError {
@@ -391,3 +397,57 @@ export interface UiError {
 }
 
 export type Unsubscribe = () => void;
+
+/** Where this copy of the app lives decides whether it can replace itself. */
+export type InstallKind = "portable" | "package" | "read_only" | "unsupported_platform";
+
+/** The app's own update (Settings, "Updates"). `unavailable` means this build has no such command. */
+export interface AppUpdateInfo {
+  state: "unavailable" | "current" | "available";
+  currentVersion: string;
+  latestVersion?: string;
+  newer: boolean;
+  notes?: string;
+  publishedAt?: string;
+  releasesUrl?: string;
+  asset?: string;
+  hasChecksums: boolean;
+  install: { kind: InstallKind; canUpdateItself: boolean; reason?: string; whatToDo?: string };
+}
+
+export interface AppUpdateResult {
+  /** False when the program was already the newest. */
+  updated: boolean;
+  from?: string;
+  to?: string;
+  restartRequired: boolean;
+  verifyHint?: string;
+  previousKeptAs?: string;
+}
+
+/** One way out of a half-done move, named by where the game ends up. */
+export interface RepairChoice {
+  /** The engine's own name: keep-on-console, finish-move-to-card, keep-on-card or finish-move-to-console. */
+  id: string;
+  /** Where the game ends up. */
+  endsOn: StorageKind;
+  /** True when the game's files are copied to finish the move; false when the extra copy is simply removed. */
+  finishes: boolean;
+  /** The engine's sentence about this choice, shown under Details. */
+  engineSummary: string;
+  /** The review shown before anything happens; its id is what `runPlan` runs. */
+  plan: Plan;
+}
+
+/** A game whose move was left half done, with the two ways out. The card cannot tell which way the move was heading. */
+export interface RepairPlan {
+  gameId: string;
+  gameName: string;
+  iconUrl?: string;
+  /** Where the console's records say the game is. */
+  recordedOn: StorageKind;
+  /** What the engine saw (shown under Details, as written). */
+  evidence: string[];
+  note?: string;
+  choices: RepairChoice[];
+}

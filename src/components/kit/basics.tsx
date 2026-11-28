@@ -18,19 +18,23 @@ export function Badge({ tone = "accent", icon, children }: { tone?: Tone; icon?:
   );
 }
 
+/** Where a game lives: a small icon and a word, no box. */
 export function StorageChip({ storage }: { storage: StorageKind | "both" }) {
   const key = `games.storage.${storage}` as StringKey;
   return (
-    <Badge tone="neutral" icon={storage === "console" ? <Smartphone size={13} aria-hidden="true" /> : <HardDrive size={13} aria-hidden="true" />}>
+    <span className="storage-label">
+      {storage === "console" ? <Smartphone size={14} aria-hidden="true" /> : <HardDrive size={14} aria-hidden="true" />}
       {t(key)}
-    </Badge>
+    </span>
   );
 }
 
-export function GameArt({ url, name, size }: { url?: string; name: string; size?: "sm" | "md" | "lg" }) {
+/** The game's own icon, or a neutral tile with one simple glyph. The name is always written next to it, so the art is decorative. */
+export function GameArt({ url, size }: { url?: string; name?: string; size?: "sm" | "md" | "lg" | "fill" }) {
+  const glyph = size === "sm" ? 18 : size === "lg" || size === "fill" ? 36 : 26;
   return (
-    <span className="kit-art" data-size={size}>
-      {url ? <img src={url} alt="" loading="lazy" draggable={false} /> : <Gamepad2 size={32} aria-label={name} />}
+    <span className="kit-art" data-size={size} aria-hidden="true">
+      {url ? <img src={url} alt="" loading="lazy" draggable={false} /> : <Gamepad2 size={glyph} strokeWidth={1.5} />}
     </span>
   );
 }

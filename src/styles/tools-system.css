@@ -1,0 +1,344 @@
+/* ./src/styles/tools-system.css */
+/* Tool screens, continued: Logs, utilities panels and the older modals. */
+
+/* ---- Logs: a plain monospace list, quiet in both themes ---- */
+.terminal-shell {
+  display: flex;
+  flex-direction: column;
+  min-height: 24rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  overflow: hidden;
+}
+
+.terminal-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-4);
+  border-bottom: 1px solid var(--border);
+  background: var(--sunken);
+  color: var(--muted);
+  font-size: var(--text-caption);
+}
+
+.terminal-dots {
+  display: none;
+}
+
+.terminal-body {
+  flex: 1;
+  max-height: calc(100vh - 16rem);
+  min-height: 16rem;
+  overflow: auto;
+  padding: var(--space-2) 0;
+}
+
+.terminal-line {
+  display: grid;
+  grid-template-columns: 3rem 4.5rem 6rem minmax(0, 1fr);
+  gap: var(--space-3);
+  padding: 2px var(--space-4);
+  font-family: var(--font-mono);
+  font-size: var(--text-caption);
+  white-space: pre-wrap;
+}
+
+.terminal-line:hover {
+  background: var(--sunken);
+}
+
+.terminal-gutter,
+.terminal-time {
+  color: var(--muted);
+}
+
+.terminal-badge {
+  font-weight: var(--weight-medium);
+}
+
+.terminal-badge.success,
+.terminal-line.success .terminal-message {
+  color: var(--good);
+}
+
+.terminal-badge.warn,
+.terminal-line.warn .terminal-message {
+  color: var(--warn);
+}
+
+.terminal-badge.error,
+.terminal-line.error .terminal-message {
+  color: var(--danger);
+}
+
+.terminal-empty-state {
+  padding: var(--space-4);
+}
+
+/* ---- Utilities panels ---- */
+.utility-panel-shell,
+.backup-actions-grid,
+.sysmodules-grid {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.sysmodules-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(17rem, 1fr));
+}
+
+.sysmodule-card,
+.backup-action-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3) 0;
+  border-top: 1px solid var(--border);
+}
+
+.sysmodule-header,
+.sysmodule-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.sysmodule-description,
+.sysmodule-author {
+  color: var(--muted);
+  font-size: var(--text-caption);
+}
+
+.drag-drop-zone,
+.canvas-wrapper,
+.canvas-placeholder {
+  display: grid;
+  place-items: center;
+  min-height: 11rem;
+  padding: var(--space-4);
+  border: 1px dashed var(--control-border);
+  border-radius: var(--radius-lg);
+  color: var(--muted);
+  text-align: center;
+}
+
+.drag-drop-zone:hover {
+  background: var(--sunken);
+}
+
+.logo-converter-layout {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(18rem, 1fr));
+  gap: var(--space-5);
+}
+
+.step-number {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 1.75rem;
+  height: 1.75rem;
+  border: 1px solid var(--control-border);
+  border-radius: var(--radius-pill);
+  font-size: var(--text-caption);
+}
+
+.step-card {
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--control-border);
+  border-radius: var(--radius);
+  cursor: pointer;
+}
+
+.step-card:hover {
+  background: var(--sunken);
+}
+
+.step-card.completed {
+  border-color: var(--good);
+  background: var(--good-tint);
+}
+
+.compat-status-banner {
+  font-size: var(--text-caption);
+  color: var(--warn);
+  background: var(--warn-tint);
+  border-left-color: var(--warn);
+}
+
+.compat-status-banner.safe {
+  color: var(--good);
+  background: var(--good-tint);
+  border-left-color: var(--good);
+}
+
+.compat-status-banner.unsafe {
+  color: var(--danger);
+  background: var(--danger-tint);
+  border-left-color: var(--danger);
+}
+
+.rcm-guide-steps,
+.walkthrough-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(18rem, 1fr));
+  gap: var(--space-3);
+}
+
+.notification {
+  display: flex;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border-left: 3px solid var(--accent);
+  background: var(--tint);
+}
+
+.alert-copy,
+.notification-content {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.theme-color {
+  color: var(--accent);
+}
+
+/* ---- The older modals share the dialog look ---- */
+.modal,
+.modal-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  width: min(40rem, 100%);
+  max-height: 90vh;
+  overflow: auto;
+  padding: var(--space-5);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  box-shadow: var(--elev);
+  --panel-bg: var(--surface);
+  --main-pad-b: 0px;
+}
+
+.modal.wide,
+.starter-modal {
+  width: min(60rem, 100%);
+}
+
+.modal-header {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.modal-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.modal-footer,
+.starter-modal-footer {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+
+.starter-modal-footer {
+  justify-content: space-between;
+}
+
+.starter-choice-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr));
+  gap: var(--space-4);
+}
+
+.starter-choice-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2);
+  padding: var(--space-4);
+  border: 1px solid var(--control-border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  color: var(--text);
+  text-align: left;
+}
+
+.starter-choice-card:hover {
+  background: var(--sunken);
+}
+
+.starter-choice-icon {
+  color: var(--accent);
+}
+
+.walkthrough-step {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.walkthrough-dots {
+  display: flex;
+  gap: var(--space-2);
+}
+
+.walkthrough-dots span {
+  width: 8px;
+  height: 8px;
+  border-radius: var(--radius-pill);
+  background: var(--border);
+}
+
+.walkthrough-dots span.active {
+  background: var(--accent);
+}
+
+.raw-diff-line {
+  display: grid;
+  grid-template-columns: 3rem minmax(0, 1fr);
+  font-family: var(--font-mono);
+  font-size: var(--text-caption);
+}
+
+.raw-diff-line.add {
+  background: var(--good-tint);
+}
+
+.raw-diff-line.remove {
+  background: var(--danger-tint);
+}
+
+.raw-diff-line.change {
+  background: var(--warn-tint);
+}
+
+.raw-diff-number {
+  color: var(--muted);
+}
+
+@media (max-width: 900px) {
+  .hero-panel,
+  .config-layout,
+  .explorer-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .update-card,
+  .homebrew-card {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

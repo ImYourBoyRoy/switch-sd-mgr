@@ -61,7 +61,7 @@ function UpdateIcon({ iconPath, id, category }: { iconPath: string | null; id: s
   }, [iconPath]);
 
   if (src) {
-    return <img src={src} alt="App Icon" className="update-icon-img" style={{ width: "32px", height: "32px", borderRadius: "6px", objectFit: "cover" }} />;
+    return <img src={src} alt="App Icon" className="update-icon-img" style={{ width: "32px", height: "32px", borderRadius: "var(--radius)", objectFit: "cover" }} />;
   }
 
   const catLower = (category || "").toLowerCase();
@@ -119,7 +119,7 @@ export function UpdatesView({
         actions={
           <div className="button-row compact-row">
             <button
-              className="btn-secondary"
+              className={installPlanUpdates?.total_count ? "btn-secondary" : "btn-primary"}
               disabled={!installPlanAll?.total_count || isUpdating}
               onClick={() => runPlannedUpdate("all")}
             >
@@ -127,7 +127,7 @@ export function UpdatesView({
               Install all
             </button>
             <button
-              className="btn-secondary"
+              className="btn-primary"
               disabled={!installPlanUpdates?.total_count || isUpdating}
               onClick={() => runPlannedUpdate("updates")}
             >
@@ -144,7 +144,7 @@ export function UpdatesView({
 
       <div className="updates-shell">
         <ProgressPanel progress={progress} isUpdating={isUpdating} isSearching={isSearching} />
-        <div className="updates-toolbar elevated-card">
+        <div className="updates-toolbar">
           <div className="search-box">
             <Search size={16} />
             <input
@@ -159,7 +159,7 @@ export function UpdatesView({
           </div>
         </div>
 
-        <div className="updates-plan-card elevated-card compact-plan-panel">
+        <div className="updates-plan-card compact-plan-panel">
           <div className="panel-header">
             <div>
               <h3>Batch install preview</h3>
@@ -252,9 +252,9 @@ export function UpdatesView({
                 }
 
                 return (
-                  <article key={item.id} className={`update-card elevated-card ${isProcessing ? "processing" : ""} ${isQueuedItem ? "queued" : ""}`}>
+                  <article key={item.id} className={`update-card ${isProcessing ? "processing" : ""} ${isQueuedItem ? "queued" : ""}`}>
                     <div className="update-card-top" style={{ display: "flex", gap: "12px", alignItems: "center" }}>
-                      <div className="homebrew-icon-container" style={{ width: "36px", height: "36px", display: "flex", alignItems: "center", justifyContent: "center", borderRadius: "6px", background: "rgba(255,255,255,0.03)", flexShrink: 0 }}>
+                      <div className="homebrew-icon-container" style={{ width: "36px", height: "36px", display: "flex", alignItems: "center", justifyContent: "center", borderRadius: "var(--radius)", background: "var(--sunken)", flexShrink: 0 }}>
                         <UpdateIcon iconPath={matchedIcon[item.id]} id={item.id} category={item.phase_label} />
                       </div>
                       <div className="card-title-stack" style={{ flexGrow: 1, minWidth: 0 }}>
@@ -289,7 +289,7 @@ export function UpdatesView({
                     )}
 
                     <div className="update-card-actions">
-                      <button className="btn-primary" disabled={isUpdating} onClick={() => runUpdate([item.id])}>
+                      <button className="btn-secondary" disabled={isUpdating} onClick={() => runUpdate([item.id])}>
                         {isProcessing ? "Installing..." : item.installed ? (item.has_update ? "Update" : "Reinstall") : "Install"}
                       </button>
                     </div>

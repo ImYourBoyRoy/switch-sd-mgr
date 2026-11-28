@@ -106,3 +106,15 @@ export function mapRustError(raw: unknown): UiError {
   }
   return { kind, detail, hint };
 }
+
+/**
+ * Errors of the app's own update (look for a new version, install it) in the app's three-part voice. Offline is `io` in the engine
+ * but is not about the card here; a failed checksum or a package manager install is `refused`; a newer release appearing between
+ * the check and the install is `confirmation_required`.
+ */
+export function mapUpdateError(raw: unknown): UiError {
+  const base = mapRustError(raw);
+  const code = typeof raw === "object" && raw !== null ? (raw as RustApiError).code : undefined;
+  const kind: ErrorKind = code === "io" ? "update_offline" : code === "confirmation_required" ? "update_stale" : code === "refused" ? "update_refused" : code === "busy" || code === "cancelled" ? base.kind : "update_failed";
+  return { ...base, kind };
+}

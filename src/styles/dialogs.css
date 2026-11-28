@@ -1,0 +1,222 @@
+/* ./src/styles/dialogs.css */
+/* Dialogs, the side panel, toasts, three-part errors and the undo bar: the only things that float or interrupt. */
+
+/* ---- Dialogs and the side panel: the only things that float ---- */
+.kit-dialog-overlay,
+.drawer-overlay,
+.modal-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 1200;
+  display: grid;
+  place-items: center;
+  padding: var(--space-5);
+  background: var(--scrim);
+  animation: fade-in var(--motion-fast) var(--ease);
+}
+
+.kit-dialog {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  width: min(32rem, 100%);
+  max-height: 90vh;
+  overflow: auto;
+  padding: var(--space-5);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  box-shadow: var(--elev);
+  --panel-bg: var(--surface);
+  --main-pad-b: 0px;
+}
+
+.kit-dialog h2 {
+  font-size: var(--text-lead);
+}
+
+.kit-dialog label {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  font-size: var(--text-caption);
+  color: var(--muted);
+}
+
+.kit-dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.drawer-overlay {
+  display: flex;
+  justify-content: flex-end;
+  padding: 0;
+  z-index: 1100;
+}
+
+.drawer {
+  display: flex;
+  flex-direction: column;
+  width: min(30rem, 100%);
+  height: 100%;
+  border-left: 1px solid var(--border);
+  background: var(--surface);
+  box-shadow: var(--elev);
+  animation: drawer-in var(--motion-base) var(--ease);
+  --panel-bg: var(--surface);
+  --main-pad-b: 0px;
+}
+
+.drawer-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-3) var(--space-3) var(--space-5);
+  border-bottom: 1px solid var(--border);
+}
+
+.drawer-bar h2 {
+  overflow-wrap: anywhere;
+}
+
+.drawer-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--space-5) var(--space-5) 0;
+}
+
+.drawer-body > .wizard-footer,
+.drawer-body .plan-review > .wizard-footer {
+  bottom: 0;
+  margin-left: calc(var(--space-5) * -1);
+  margin-right: calc(var(--space-5) * -1);
+  padding-left: var(--space-5);
+  padding-right: var(--space-5);
+}
+
+.drawer-body > :last-child {
+  margin-bottom: var(--space-5);
+}
+
+@keyframes drawer-in {
+  from {
+    transform: translateX(16px);
+    opacity: 0;
+  }
+  to {
+    transform: none;
+    opacity: 1;
+  }
+}
+
+/* ---- Toasts ---- */
+.toast-region {
+  position: fixed;
+  right: var(--space-5);
+  bottom: var(--space-5);
+  z-index: 1300;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  max-width: min(26rem, calc(100vw - 2rem));
+}
+
+.toast {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-3) var(--space-2) var(--space-4);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  box-shadow: var(--elev);
+  animation: fade-in var(--motion-base) var(--ease);
+}
+
+.toast[data-tone="good"] svg {
+  color: var(--good);
+}
+
+.toast[data-tone="danger"] {
+  border-color: var(--danger);
+}
+
+.toast-text {
+  flex: 1;
+}
+
+/* ---- Errors in three parts, and the undo bar ---- */
+.error-panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  border-left: 3px solid var(--danger);
+  border-radius: 0 var(--radius) var(--radius) 0;
+  background: var(--danger-tint);
+}
+
+.error-panel[data-tone="calm"] {
+  border-left-color: var(--control-border);
+  background: var(--sunken);
+}
+
+.error-block h3 {
+  font-size: var(--text-caption);
+  font-weight: var(--weight-medium);
+  color: var(--muted);
+}
+
+.error-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.undo-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+  padding: var(--space-3) var(--space-4);
+  border-left: 3px solid var(--good);
+  border-radius: 0 var(--radius) var(--radius) 0;
+  background: var(--good-tint);
+}
+
+.undo-bar > svg {
+  color: var(--good);
+}
+
+.undo-bar-text {
+  flex: 1;
+  min-width: 12rem;
+}
+
+@media (max-width: 800px) {
+  .kit-dialog-overlay {
+    padding: var(--space-3);
+  }
+
+  .toast-region {
+    right: var(--space-3);
+    bottom: var(--space-3);
+  }
+}
+
+/* The footer bar sits at the bottom of the panel even when the content is short. */
+.drawer-body > .plan-review {
+  flex: 1;
+}
+
+.drawer-body .wizard-footer {
+  margin-top: auto;
+}

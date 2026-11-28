@@ -1,60 +1,30 @@
 /* ./src/styles/tokens.css */
-/* Shared design tokens for the React desktop UI. Components must reference these variables. */
+/*
+ * Design tokens. The ONLY place a colour, radius, size, shadow or duration is written down.
+ * Every other stylesheet and every component refers to these variables (npm run styles:check enforces it).
+ * docs/UX.md section 8 explains the rules behind the values.
+ *
+ * The theme is always one of two complete palettes, light or dark. src/theme.ts sets data-theme on <html>
+ * before the first paint (the person's choice, or the operating system's when they have not chosen).
+ */
+
+/* ---- Shared by both themes: type, space, shape, size, motion ---- */
 :root {
-  font-family:
-    Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  --radius-sm: 14px;
-  --radius-md: 20px;
-  --radius-lg: 28px;
-  --shadow-soft: 0 14px 40px rgba(0, 0, 0, 0.18);
-  --shadow-glow: 0 0 0 1px rgba(255, 255, 255, 0.05), 0 20px 60px rgba(37, 99, 235, 0.18);
-  --transition-standard: 180ms ease;
-}
+  /* Type: the system UI font, so the app looks at home on every computer. */
+  --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-mono: ui-monospace, "Cascadia Code", "SF Mono", Menlo, Consolas, monospace;
+  --text-caption: 0.8125rem; /* 13px: metadata, column labels, hints */
+  --text-body: 0.9375rem; /* 15px: everything you read */
+  --text-lead: 1.0625rem; /* 17px: dialog titles, lead sentences */
+  --text-section: 1.125rem; /* 18px: section headings */
+  --text-title: 1.5rem; /* 24px: the page title */
+  --leading-tight: 1.25;
+  --leading-body: 1.5;
+  --weight-regular: 400;
+  --weight-medium: 500;
+  --weight-strong: 600;
 
-:root[data-theme="dark"] {
-  color-scheme: dark;
-  --bg: #07101d;
-  --bg-accent: radial-gradient(circle at top, rgba(68, 114, 255, 0.18), transparent 36%);
-  --sidebar: rgba(7, 13, 26, 0.88);
-  --surface: rgba(14, 23, 39, 0.82);
-  --surface-2: rgba(19, 30, 50, 0.84);
-  --surface-3: rgba(10, 18, 32, 0.92);
-  --text: #f4f7ff;
-  --muted: #9caecc;
-  --muted-strong: #cad7ee;
-  --border: rgba(147, 174, 220, 0.14);
-  --accent: #4f8cff;
-  --accent-strong: #7ea6ff;
-  --accent-soft: rgba(79, 140, 255, 0.14);
-  --success: #6fd6a3;
-  --warn: #ffcc74;
-  --danger: #ff8a8a;
-  --input: rgba(255, 255, 255, 0.05);
-}
-
-:root[data-theme="light"] {
-  color-scheme: light;
-  --bg: #eef4ff;
-  --bg-accent: radial-gradient(circle at top, rgba(79, 140, 255, 0.15), transparent 34%);
-  --sidebar: rgba(255, 255, 255, 0.92);
-  --surface: rgba(255, 255, 255, 0.85);
-  --surface-2: rgba(246, 250, 255, 0.95);
-  --surface-3: rgba(235, 242, 253, 0.98);
-  --text: #11203b;
-  --muted: #607291;
-  --muted-strong: #334666;
-  --border: rgba(68, 94, 138, 0.14);
-  --accent: #2f6bff;
-  --accent-strong: #1e54da;
-  --accent-soft: rgba(47, 107, 255, 0.12);
-  --success: #17885a;
-  --warn: #b77911;
-  --danger: #cf4a4a;
-  --input: rgba(16, 32, 59, 0.04);
-}
-
-/* ---- Design system v2: spacing, type, elevation, motion, status roles (kit components use only these) ---- */
-:root {
+  /* Space: a 4 px scale. */
   --space-1: 4px;
   --space-2: 8px;
   --space-3: 12px;
@@ -62,65 +32,111 @@
   --space-5: 24px;
   --space-6: 32px;
   --space-7: 48px;
-  --radius-xs: 8px;
+
+  /* Shape: 6 px for controls, 8 px for tiles and dialogs. Nothing rounder except a true toggle. */
+  --radius-sm: 4px;
+  --radius: 6px;
+  --radius-lg: 8px;
   --radius-pill: 999px;
-  --text-xs: 0.78rem;
-  --text-sm: 0.88rem;
-  --text-md: 1rem;
-  --text-lg: 1.2rem;
-  --text-xl: 1.6rem;
-  --text-hero: 2.1rem;
-  --leading-tight: 1.2;
-  --leading-body: 1.5;
-  --weight-regular: 450;
-  --weight-strong: 650;
-  --weight-heavy: 800;
-  --elev-1: 0 2px 10px rgba(0, 0, 0, 0.14);
-  --elev-2: 0 12px 34px rgba(0, 0, 0, 0.22);
-  --elev-3: 0 24px 70px rgba(0, 0, 0, 0.34);
+
+  /* Size: in rem, so everything grows with the person's text size setting (200% still fits). */
+  --sidebar-w: 15.5rem;
+  --control-h: 2.5rem;
+  --target-min: 2.75rem;
+  --row-h: 3.5rem;
+  --art-sm: 2.5rem;
+  --art-md: 3.5rem;
+  --art-lg: 6rem;
+  --measure: 46rem; /* reading width of a single-column flow */
+  --main-pad-b: 0px; /* the page padding a sticky footer must reach past; the main column sets it */
+
+  /* Motion: 120 to 200 ms, opacity and position only. Zero when the person asks for less motion. */
   --motion-fast: 120ms;
-  --motion-base: 200ms;
-  --motion-slow: 360ms;
-  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
-  --focus-ring: 0 0 0 3px color-mix(in srgb, var(--accent) 55%, transparent);
-  --target-min: 44px;
-  --art-size: 148px;
+  --motion-base: 180ms;
+  --ease: cubic-bezier(0.2, 0, 0, 1);
+}
+
+/* ---- Light: warm grey paper, near-black text, one blue ---- */
+:root,
+:root[data-theme="light"] {
+  color-scheme: light;
+  --bg: #f7f6f3; /* the page */
+  --sidebar: #eeede8;
+  --surface: #ffffff; /* tiles, dialogs, inputs: the only raised thing */
+  --sunken: #efede8; /* row hover, table head, quiet fills */
+  --tint: #e4ebf8; /* selected row */
+  --border: #dcd9d0; /* hairlines */
+  --control-border: #7d796f; /* edge of a control: 3:1 against both bg and surface */
+  --text: #1d1b16;
+  --muted: #5a564c;
+  --accent: #2556b8;
+  --accent-hover: #1c479b;
+  --accent-on: #ffffff;
+  --good: #1c6b36;
+  --good-tint: #e3f1e6;
+  --warn: #7f4b00;
+  --warn-tint: #fbefd9;
+  --danger: #b3261e;
+  --danger-hover: #971f19;
+  --danger-on: #ffffff;
+  --danger-tint: #fbe5e3;
+  --scrim: rgba(29, 27, 22, 0.45);
+  --elev: 0 8px 24px rgba(29, 27, 22, 0.16), 0 1px 3px rgba(29, 27, 22, 0.12);
+  --art-bg: #e6e3db;
+  --series-1: #3b6fd4;
+  --series-2: #7a5cc7;
+  --series-3: #c2528e;
+  --series-4: #d0752b;
+  --series-5: #3d9560;
+  --series-6: #2a9a9a;
+  --series-7: #a88a2a;
+  --series-8: #6b7a8f;
 }
 
 :root[data-theme="dark"] {
-  --surface-solid: #0d1626;
-  --surface-solid-2: #121d31;
-  --good: #6fd6a3;
-  --good-soft: rgba(111, 214, 163, 0.14);
-  --info: #7ea6ff;
-  --info-soft: rgba(126, 166, 255, 0.16);
-  --attention: #ffcc74;
-  --attention-soft: rgba(255, 204, 116, 0.15);
-  --problem: #ff8a8a;
-  --problem-soft: rgba(255, 138, 138, 0.15);
-  --art-bg: rgba(255, 255, 255, 0.05);
+  color-scheme: dark;
+  --bg: #1b1a18;
+  --sidebar: #151413;
+  --surface: #242320;
+  --sunken: #2d2b27;
+  --tint: #26334f;
+  --border: #37352f;
+  --control-border: #8a867b;
+  --text: #ece9e1;
+  --muted: #a9a498;
+  --accent: #8fb0f5;
+  --accent-hover: #a8c2f8;
+  --accent-on: #0f1d3a;
+  --good: #7cc68f;
+  --good-tint: #233326;
+  --warn: #e0b45c;
+  --warn-tint: #38301d;
+  --danger: #f2958c;
+  --danger-hover: #f6aea7;
+  --danger-on: #3a0f0b;
+  --danger-tint: #3b2523;
+  --scrim: rgba(0, 0, 0, 0.6);
+  --elev: 0 8px 24px rgba(0, 0, 0, 0.5), 0 1px 3px rgba(0, 0, 0, 0.4);
+  --art-bg: #2f2d29;
+  --series-1: #7ea3ef;
+  --series-2: #a690e6;
+  --series-3: #e285b3;
+  --series-4: #e8a05e;
+  --series-5: #6fc48f;
+  --series-6: #5fc7c7;
+  --series-7: #d4bb5e;
+  --series-8: #9aa8bb;
 }
 
-:root[data-theme="light"] {
-  --surface-solid: #ffffff;
-  --surface-solid-2: #f3f7ff;
-  --good: #17885a;
-  --good-soft: rgba(23, 136, 90, 0.12);
-  --info: #1e54da;
-  --info-soft: rgba(47, 107, 255, 0.12);
-  --attention: #8a5a00;
-  --attention-soft: rgba(183, 121, 17, 0.14);
-  --problem: #b83a3a;
-  --problem-soft: rgba(207, 74, 74, 0.12);
-  --art-bg: rgba(16, 32, 59, 0.05);
+/* The focus ring: always visible, 3:1 against every surface in both themes. */
+:root {
+  --focus-ring: 0 0 0 2px var(--bg), 0 0 0 4px var(--accent);
 }
 
 @media (prefers-reduced-motion: reduce) {
   :root {
     --motion-fast: 0ms;
     --motion-base: 0ms;
-    --motion-slow: 0ms;
-    --transition-standard: 0ms;
   }
 
   *,
@@ -128,11 +144,7 @@
   *::after {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
   }
-}
-
-:focus-visible {
-  outline: none;
-  box-shadow: var(--focus-ring);
 }

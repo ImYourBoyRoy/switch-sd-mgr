@@ -1,0 +1,381 @@
+/* ./src/styles/library.css */
+/* My Games: the list (default), the picture grid, status marks, the filter menu, the bulk bar and the detail panel. */
+
+/* ---- Art: a real icon, or a neutral tile with one simple glyph ---- */
+.kit-art {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: var(--art-md);
+  aspect-ratio: 1;
+  overflow: hidden;
+  border-radius: var(--radius);
+  background: var(--art-bg);
+  border: 1px solid var(--border);
+  color: var(--muted);
+}
+
+.kit-art img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.kit-art[data-size="sm"] {
+  width: var(--art-sm);
+  border-radius: var(--radius-sm);
+}
+
+.kit-art[data-size="lg"] {
+  width: var(--art-lg);
+}
+
+.kit-art[data-size="fill"] {
+  width: 100%;
+  border-radius: var(--radius);
+}
+
+/* ---- The scrolling region: only what is on screen is drawn, so 1000 games stay smooth ---- */
+.game-scroll {
+  position: relative;
+  flex: 1;
+  min-height: 12rem;
+  overflow-x: hidden;
+  overflow-y: auto;
+  border-top: 1px solid var(--border);
+  container: games / inline-size;
+}
+
+/* ---- List: name, version, where, size, status. One hairline between rows. ---- */
+.game-head,
+.game-row {
+  display: grid;
+  align-items: center;
+  column-gap: var(--space-4);
+  padding: 0 var(--space-3);
+  grid-template-columns: var(--art-sm) minmax(8rem, 1fr) 6rem 9.5rem 5.5rem minmax(8rem, 11rem) 2.5rem;
+}
+
+.game-head[data-selecting="true"],
+.game-row[data-selecting="true"] {
+  grid-template-columns: 1.5rem var(--art-sm) minmax(8rem, 1fr) 6rem 9.5rem 5.5rem minmax(8rem, 11rem) 2.5rem;
+}
+
+.game-head {
+  min-height: 2rem;
+  color: var(--muted);
+  font-size: var(--text-caption);
+  font-weight: var(--weight-medium);
+}
+
+.game-head .num,
+.game-row .num {
+  text-align: right;
+}
+
+.game-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.game-row {
+  position: relative;
+  height: var(--row-h);
+  border-bottom: 1px solid var(--border);
+}
+
+.game-row:hover {
+  background: var(--sunken);
+}
+
+.game-row[data-selected="true"] {
+  background: var(--tint);
+}
+
+.game-row-main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  text-align: left;
+}
+
+/* The whole row is the target of the one "open" button. */
+.game-row-main::after,
+.game-tile-open::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+
+.game-row-main:focus-visible,
+.game-tile-open:focus-visible {
+  box-shadow: none;
+}
+
+.game-row-main:focus-visible::after,
+.game-tile-open:focus-visible::after {
+  box-shadow: inset 0 0 0 2px var(--accent);
+  border-radius: var(--radius);
+}
+
+.game-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: var(--weight-medium);
+}
+
+.game-sub {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-caption);
+  color: var(--muted);
+}
+
+.game-sub .game-ver,
+.game-sub .game-where {
+  display: none;
+}
+
+.game-cell {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+  font-size: var(--text-caption);
+}
+
+.game-cell.num,
+.num {
+  font-variant-numeric: tabular-nums;
+}
+
+.game-cell.num {
+  color: var(--text);
+  font-size: var(--text-body);
+}
+
+.game-row .select-box,
+.game-tile .select-box {
+  position: relative;
+  z-index: 1;
+}
+
+/* Where it lives: a small icon and a word. */
+.storage-label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+/* Status: a small mark and a word. Never colour alone. */
+.status-list {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 var(--space-3);
+}
+
+.status-item {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  font-size: var(--text-caption);
+  font-weight: var(--weight-medium);
+}
+
+.status-item[data-kind="update"] {
+  color: var(--accent);
+}
+
+.status-item[data-kind="problem"] {
+  color: var(--warn);
+}
+
+.status-item[data-kind="extra"] {
+  color: var(--muted);
+}
+
+.fav-button {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: 2.25rem;
+  height: 2.25rem;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--muted);
+}
+
+.fav-button:hover {
+  background: var(--sunken);
+  color: var(--text);
+}
+
+.fav-button[aria-pressed="true"] {
+  color: var(--warn);
+}
+
+/* ---- Pictures: the art first, the name under it ---- */
+.game-grid {
+  display: grid;
+  column-gap: var(--space-4);
+  row-gap: var(--space-4);
+  padding-top: var(--space-4);
+}
+
+.game-tile {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.game-tile-art {
+  position: relative;
+  border-radius: var(--radius);
+}
+
+.game-tile-open {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  min-width: 0;
+}
+
+.game-tile-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  height: 4.75rem;
+  overflow: hidden;
+}
+
+.game-tile-name {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  font-weight: var(--weight-medium);
+  line-height: var(--leading-tight);
+}
+
+.game-tile-meta {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-caption);
+  color: var(--muted);
+}
+
+.game-tile:hover .kit-art {
+  border-color: var(--control-border);
+}
+
+.game-tile[data-selected="true"] .kit-art {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent);
+}
+
+.tile-marks,
+.tile-corner {
+  position: absolute;
+  z-index: 1;
+  display: flex;
+  gap: var(--space-1);
+}
+
+.tile-marks {
+  left: var(--space-2);
+  bottom: var(--space-2);
+}
+
+.tile-corner.top-right {
+  right: var(--space-1);
+  top: var(--space-1);
+}
+
+.tile-corner.top-left {
+  left: var(--space-2);
+  top: var(--space-2);
+}
+
+.tile-mark {
+  display: grid;
+  place-items: center;
+  width: 1.5rem;
+  height: 1.5rem;
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--muted);
+}
+
+.tile-mark[data-kind="update"] {
+  color: var(--accent);
+}
+
+.tile-mark[data-kind="problem"] {
+  color: var(--warn);
+}
+
+.game-tile .fav-button {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  width: 2rem;
+  height: 2rem;
+}
+
+/* The star shows on hover or focus, and always once chosen. */
+.game-tile .fav-button:not([aria-pressed="true"]) {
+  opacity: 0;
+}
+
+.game-tile:hover .fav-button,
+.game-tile:focus-within .fav-button,
+.game-tile .fav-button:focus-visible {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .game-tile .fav-button {
+    opacity: 1 !important;
+  }
+}
+
+.status-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-4);
+  color: var(--muted);
+  font-size: var(--text-caption);
+}
+
+.status-legend .tile-mark {
+  display: inline-grid;
+  width: 1.25rem;
+  height: 1.25rem;
+  margin-right: var(--space-1);
+  vertical-align: middle;
+}
+
+.game-cell.game-col-status {
+  overflow: visible;
+  white-space: normal;
+}

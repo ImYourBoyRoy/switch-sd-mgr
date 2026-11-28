@@ -1,12 +1,16 @@
 /* ./src/App.css */
-/** Global style entrypoint; ordered segments live under src/styles and remain under the stylesheet size limit. */
-@import "./styles/global-01.css";
-@import "./styles/global-02.css";
-@import "./styles/global-03.css";
-@import "./styles/global-04.css";
-@import "./styles/global-05.css";
-@import "./styles/global-06.css";
-@import "./styles/global-07.css";
-@import "./styles/kit-01.css";
-@import "./styles/kit-02.css";
-@import "./styles/kit-03.css";
+/** Global style entrypoint. Order matters: tokens, base, controls, the frame, then the screens. */
+@import "./styles/tokens.css";
+@import "./styles/base.css";
+@import "./styles/controls.css";
+@import "./styles/shell.css";
+@import "./styles/library.css";
+@import "./styles/library-panels.css";
+@import "./styles/flows.css";
+@import "./styles/dialogs.css";
+@import "./styles/screens.css";
+@import "./styles/utilities.css";
+@import "./styles/tools.css";
+@import "./styles/tools-lists.css";
+@import "./styles/tools-more.css";
+@import "./styles/tools-system.css";

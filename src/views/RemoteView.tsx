@@ -275,7 +275,7 @@ export function RemoteView({
 
       <div className="panel-grid remote-grid">
         {/* Connection Setup Pane */}
-        <div className="panel elevated-card">
+        <div className="panel">
           <div className="panel-header">
             <div>
               <h3>SSH Server Connection</h3>
@@ -361,7 +361,7 @@ export function RemoteView({
         </div>
 
         {/* Remote Config Editor Panel */}
-        <div className="panel elevated-card">
+        <div className="panel">
           <div className="panel-header">
             <div>
               <h3>Remote Config Quick-Editor</h3>
@@ -376,7 +376,7 @@ export function RemoteView({
             <button className="btn-secondary" disabled={!isSshConnected} onClick={readRemote}>
               Read File
             </button>
-            <button className="btn-primary" disabled={!isSshConnected} onClick={writeRemote}>
+            <button className="btn-secondary" disabled={!isSshConnected} onClick={writeRemote}>
               Save Overwrite
             </button>
           </div>
@@ -390,7 +390,7 @@ export function RemoteView({
       </div>
 
       {/* Dual Explorer Workspace (Visible when connected) */}
-      <div className="explorer-layout mt-4 elevated-card">
+      <div className="explorer-layout mt-4">
         <div className="explorer-grid">
 
           {/* Local Directory Explorer Pane */}

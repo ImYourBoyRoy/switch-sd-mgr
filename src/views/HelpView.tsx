@@ -11,13 +11,13 @@ interface HelpViewProps {
 
 export function HelpView({ openWalkthrough, openSettings, openExternal }: HelpViewProps) {
   return (
-    <section className="view fade-in">
+    <section className="view view-narrow fade-in">
       <PageHeader
         title="Help & About"
         subtitle="A quick refresher for first-time setup, install flow, payload mirroring, and SSH workflows."
       />
-      <div className="panel-grid dashboard-grid">
-        <section className="panel elevated-card">
+      <div className="view">
+        <section className="section">
           <div className="panel-header">
             <div>
               <h3>Recommended flow</h3>
@@ -44,7 +44,7 @@ export function HelpView({ openWalkthrough, openSettings, openExternal }: HelpVi
           </div>
         </section>
 
-        <section className="panel elevated-card">
+        <section className="section">
           <div className="panel-header">
             <div>
               <h3>Concepts</h3>
@@ -60,7 +60,7 @@ export function HelpView({ openWalkthrough, openSettings, openExternal }: HelpVi
           </ul>
         </section>
 
-        <section className="panel elevated-card">
+        <section className="section">
           <div className="panel-header">
             <div>
               <h3>Support this project</h3>
@@ -70,7 +70,7 @@ export function HelpView({ openWalkthrough, openSettings, openExternal }: HelpVi
           <div className="support-panel">
             <p>Buy me a hot cocoa</p>
             <strong>Venmo: @ItsYourBoyRoy</strong>
-            <button className="btn-primary" onClick={() => openExternal("https://venmo.com/ItsYourBoyRoy")}>
+            <button className="btn-secondary" onClick={() => openExternal("https://venmo.com/ItsYourBoyRoy")}>
               <Coffee size={16} />
               Open Venmo
             </button>

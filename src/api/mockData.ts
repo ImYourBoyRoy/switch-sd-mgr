@@ -118,7 +118,7 @@ export function buildGames(): Game[] {
       name,
       publisher,
       displayVersion: hasUpdate ? (parts[1].displayVersion ?? "1.0.0") : "1.0.0",
-      iconUrl: artwork(name, index),
+      iconUrl: index % 7 === 3 ? undefined : artwork(name, index), // a few games have no picture yet, to show the neutral tile
       sizeBytes: size,
       storage,
       parts,

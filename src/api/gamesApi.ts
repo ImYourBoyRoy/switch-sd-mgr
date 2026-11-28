@@ -8,6 +8,8 @@
 import { createContext, createElement, useContext, useMemo } from "react";
 import type { ReactNode } from "react";
 import type {
+  AppUpdateInfo,
+  AppUpdateResult,
   CardInfo,
   FoundGame,
   Game,
@@ -19,6 +21,7 @@ import type {
   RunResult,
   QueueEntry,
   QueueOutcome,
+  RepairPlan,
   RemoveItem,
   RemoveOptions,
   SpaceCheck,
@@ -77,6 +80,8 @@ export interface GamesApi {
   /** One plan, one confirmation, one change for many games; optionally saves an NSP copy of each first. Removing is final. */
   planRemoveMany(cardId: string, items: RemoveItem[], options: RemoveOptions): Promise<Plan>;
   planMove(cardId: string, gameId: string, to: StorageKind): Promise<Plan>;
+  /** For a game whose move was left half done: the two ways out, each with its own review (read-only). Run one with `runPlan`. */
+  planMoveRepair(cardId: string, gameId: string): Promise<RepairPlan>;
 
   /** Builds the change, applies it with the platform's permission step, and checks the result. */
   runPlan(cardId: string, planId: string, onProgress?: ProgressListener): Promise<RunResult>;
@@ -103,6 +108,15 @@ export interface GamesApi {
   undo(cardId: string, undoId: string, onProgress?: ProgressListener): Promise<RunResult>;
 
   helperStatus(): Promise<HelperStatus>;
+
+  /** This copy's own version (empty when the platform cannot tell). */
+  appVersion(): Promise<string>;
+  /** Looks for a newer version of the app (reads release information only; nothing is downloaded). `state: "unavailable"` when this build has no such command. */
+  checkAppUpdate(): Promise<AppUpdateInfo>;
+  /** Installs the newer version. `latest` must be the version the person was shown. Never called without a click. */
+  applyAppUpdate(latest: string, onProgress?: ProgressListener): Promise<AppUpdateResult>;
+  /** The quiet "Update available" notice: the start-up check found a newer version. Returns an unsubscribe. */
+  subscribeAppUpdate(listener: (info: AppUpdateInfo) => void): Unsubscribe;
   /** Pushes card plug/unplug and background progress; returns an unsubscribe. */
   subscribeCards(listener: (cards: CardInfo[]) => void): Unsubscribe;
 }

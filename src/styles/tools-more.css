@@ -1,0 +1,252 @@
+/* ./src/styles/tools-more.css */
+/* Tool screens, continued: Config, System software, SSH, Logs, utilities panels and the older modals. */
+
+/* ---- Config: a list of files on the left, the editor on the right ---- */
+.config-layout {
+  display: grid;
+  grid-template-columns: 14rem minmax(0, 1fr);
+  gap: var(--space-6);
+  align-items: start;
+}
+
+.config-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.config-tab {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  min-height: var(--control-h);
+  padding: var(--space-2) var(--space-3);
+  border: 0;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+}
+
+.config-tab:hover {
+  background: var(--sunken);
+}
+
+.config-tab.active {
+  background: var(--tint);
+  color: var(--accent);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
+.config-panel,
+.settings-list,
+.section-block,
+.missing-config-state,
+.hekate-visual-container,
+.hekate-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.section-block,
+.hekate-section {
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--border);
+}
+
+.hekate-form-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+  gap: var(--space-4);
+}
+
+.form-stack-inline {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+}
+
+.form-input,
+.input-field {
+  width: 100%;
+}
+
+.settings-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.loading-copy,
+.empty-explorer-message,
+.terminal-empty-state {
+  color: var(--muted);
+}
+
+.profile-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-3) 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.profile-icon-circle {
+  display: grid;
+  place-items: center;
+  width: 2.25rem;
+  height: 2.25rem;
+  border-radius: var(--radius-pill);
+  background: var(--tint);
+  color: var(--accent);
+}
+
+/* The one real toggle switch: a track and a knob. */
+.toggle-switch {
+  position: relative;
+  display: inline-block;
+  flex: none;
+  width: 2.5rem;
+  height: 1.5rem;
+}
+
+.toggle-switch input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+  z-index: 1;
+}
+
+.toggle-slider {
+  position: absolute;
+  inset: 0;
+  border: 1px solid var(--control-border);
+  border-radius: var(--radius-pill);
+  background: var(--surface);
+  transition: background-color var(--motion-fast) var(--ease);
+}
+
+.toggle-slider::before {
+  content: "";
+  position: absolute;
+  left: 3px;
+  top: 3px;
+  width: calc(1.5rem - 8px);
+  height: calc(1.5rem - 8px);
+  border-radius: 50%;
+  background: var(--control-border);
+  transition: transform var(--motion-fast) var(--ease);
+}
+
+.toggle-switch input:checked + .toggle-slider {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.toggle-switch input:checked + .toggle-slider::before {
+  background: var(--accent-on);
+  transform: translateX(1rem);
+}
+
+.toggle-switch input:focus-visible + .toggle-slider {
+  box-shadow: var(--focus-ring);
+}
+
+/* ---- Remote files ---- */
+.remote-grid {
+  grid-template-columns: repeat(auto-fit, minmax(20rem, 1fr));
+}
+
+.explorer-layout {
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--border);
+}
+
+.explorer-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-5);
+}
+
+.explorer-pane {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.file-list-container {
+  max-height: 22rem;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.explorer-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.explorer-table th,
+.explorer-table td {
+  padding: var(--space-2) var(--space-3);
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+}
+
+.explorer-table th {
+  position: sticky;
+  top: 0;
+  background: var(--sunken);
+  font-size: var(--text-caption);
+  color: var(--muted);
+}
+
+.row-dir {
+  cursor: pointer;
+}
+
+.row-dir:hover,
+.row-file:hover {
+  background: var(--sunken);
+}
+
+.file-icon-cell {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.file-name-text {
+  overflow-wrap: anywhere;
+}
+
+.color-folder {
+  color: var(--warn);
+}
+
+.color-config {
+  color: var(--accent);
+}
+
+.color-file {
+  color: var(--muted);
+}
+
+.row-actions {
+  display: flex;
+  gap: var(--space-1);
+  justify-content: flex-end;
+}
+
+.error-copy {
+  color: var(--danger);
+}

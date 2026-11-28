@@ -119,7 +119,7 @@ export function DashboardView({
     <section className="view fade-in">
       <ProgressPanel progress={progress} isUpdating={isUpdating} isSearching={isSearching} />
       {!!storageTargets.length && (
-        <section className="detected-targets-card elevated-card">
+        <section className="detected-targets-card">
           <div className="panel-header">
             <div>
               <h3>Detected storage targets</h3>
@@ -159,15 +159,16 @@ export function DashboardView({
                       )}
                     </div>
                     <small style={{ marginTop: "4px", display: "block", color: "var(--muted)" }}>
-                      {target.reason} · <code style={{ color: "var(--accent-strong)", background: "rgba(255,255,255,0.03)", padding: "2px 4px", borderRadius: "4px" }}>{target.path}</code>
+                      {target.reason} · <code style={{ color: "var(--accent)", background: "var(--sunken)", padding: "2px 4px", borderRadius: "var(--radius)" }}>{target.path}</code>
                     </small>
                   </div>
                   <div className="button-row compact-row">
                     <button
-                      className={isSd ? "btn-primary" : "btn-secondary"}
+                      className="btn-secondary compact-btn"
+                      aria-pressed={isSd}
                       onClick={() => selectDetectedTarget(target.path)}
                       title="Use as your Switch SD card target path"
-                      style={{ padding: "8px 12px", borderRadius: "12px", fontSize: "13px" }}
+                     
                     >
                       {isSd ? (
                         <>
@@ -179,10 +180,11 @@ export function DashboardView({
                       )}
                     </button>
                     <button
-                      className={isRcm ? "btn-success" : "btn-secondary"}
+                      className="btn-secondary compact-btn"
+                      aria-pressed={isRcm}
                       onClick={() => selectDetectedRcmTarget(target.path)}
                       title="Use as your Boot Bin / RCMLoader target path"
-                      style={{ padding: "8px 12px", borderRadius: "12px", fontSize: "13px" }}
+                     
                     >
                       {isRcm ? (
                         <>
@@ -193,11 +195,11 @@ export function DashboardView({
                         "Use as Boot Bin target"
                       )}
                     </button>
-                    <button className="btn-ghost" onClick={() => openDetectedTarget(target.path)} style={{ padding: "8px 12px", borderRadius: "12px", fontSize: "13px" }}>
+                    <button className="btn-ghost compact-btn" onClick={() => openDetectedTarget(target.path)}>
                       Open
                     </button>
                     {target.can_eject && (
-                      <button className="btn-ghost" onClick={() => ejectDetectedTarget(target.path)} style={{ padding: "8px 12px", borderRadius: "12px", fontSize: "13px" }}>
+                      <button className="btn-ghost compact-btn" onClick={() => ejectDetectedTarget(target.path)}>
                         Eject
                       </button>
                     )}
@@ -210,7 +212,7 @@ export function DashboardView({
       )}
 
       {showSafeEjectReminder && (
-        <div className="reminder-banner elevated-card">
+        <div className="reminder-banner">
           <ShieldCheck size={16} />
           <span>Remember to safely eject your SD card after installs or post-install actions.</span>
           <button className="btn-ghost" onClick={dismissSafeEjectReminder}>
@@ -219,7 +221,7 @@ export function DashboardView({
         </div>
       )}
 
-      <section className="hero-panel elevated-card compact-hero">
+      <section className="hero-panel compact-hero">
         <div className="hero-copy">
           <span className="eyebrow">
             <Sparkles size={15} />
@@ -246,7 +248,7 @@ export function DashboardView({
           </div>
         </div>
         <div className="hero-action-stack">
-          <div className="hero-action-group elevated-subcard">
+          <div className="hero-action-group">
             <div className="hero-action-head">
               <strong>Setup + refresh</strong>
               <small>
@@ -292,7 +294,7 @@ export function DashboardView({
               <small className="inline-helper">Core packages still queue first: Atmosphere before Hekate, then everything else.</small>
             )}
           </div>
-          <div className="hero-action-group elevated-subcard">
+          <div className="hero-action-group">
             <div className="hero-action-head">
               <strong>Finish + personalize</strong>
               <small>Run these after Atmosphere and Hekate are in place so defaults and custom files land last.</small>
@@ -320,7 +322,7 @@ export function DashboardView({
 
       <div className="summary-grid compact-summary-grid">
         {summaryCards.map(({ label, value, description, icon: Icon, action, actionLabel, isPath }) => (
-          <div key={label} className="summary-card elevated-card">
+          <div key={label} className="summary-card">
             <div className="summary-card-top">
               <div className="summary-card-label">
                 <Icon size={16} />
@@ -367,7 +369,7 @@ export function DashboardView({
         />
       ) : (
         <div className="panel-grid dashboard-grid compact-dashboard-grid">
-          <section className="panel elevated-card">
+          <section className="panel">
             <div className="panel-header">
               <div>
                 <h3>Workspace health</h3>
@@ -392,7 +394,7 @@ export function DashboardView({
             </div>
           </section>
 
-          <section className="panel elevated-card">
+          <section className="panel">
             <div className="panel-header">
               <div>
                 <h3>Next steps</h3>
@@ -416,7 +418,7 @@ export function DashboardView({
             </div>
           </section>
 
-          <section className="panel elevated-card compact-plan-panel">
+          <section className="panel compact-plan-panel">
             <div className="panel-header">
               <div>
                 <h3>Install plan</h3>
@@ -445,7 +447,7 @@ export function DashboardView({
             </div>
             <div className="plan-preview-list compact compact-plan-list">
               {isSearching ? (
-                <div style={{ padding: "16px 0", textAlign: "center", color: "var(--muted-strong)", fontSize: "0.85rem" }}>
+                <div style={{ padding: "16px 0", textAlign: "center", color: "var(--muted)", fontSize: "0.85rem" }}>
                   Determining recommended install sequence...
                 </div>
               ) : (
@@ -465,7 +467,7 @@ export function DashboardView({
             {lastPostInstallSummary && (
               <div className="post-install-summary" style={{ marginTop: "1rem" }}>
                 <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-                  <CheckCircle2 size={16} style={{ color: "#2ecc71" }} />
+                  <CheckCircle2 size={16} style={{ color: "var(--good)" }} />
                   <strong style={{ fontSize: "0.9rem" }}>Post-install actions complete!</strong>
                 </div>
                 <small style={{ color: "var(--muted)", display: "block", marginTop: "2px" }}>
@@ -480,7 +482,7 @@ export function DashboardView({
                     </summary>
                     <div style={{ maxHeight: "150px", overflowY: "auto", marginTop: "6px", display: "flex", flexDirection: "column", gap: "4px" }}>
                       {lastPostInstallSummary.applied_files.map((file, idx) => (
-                        <div key={idx} style={{ fontSize: "0.72rem", fontFamily: "var(--font-mono)", color: "var(--text-strong)", padding: "4px 8px", background: "rgba(255,255,255,0.03)", borderRadius: "6px", border: "1px solid rgba(255,255,255,0.04)" }}>
+                        <div key={idx} style={{ fontSize: "0.72rem", fontFamily: "var(--font-mono)", color: "var(--text)", padding: "4px 8px", background: "var(--sunken)", borderRadius: "var(--radius)", border: "1px solid var(--sunken)" }}>
                           {file}
                         </div>
                       ))}

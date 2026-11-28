@@ -1,13 +1,19 @@
 // ./src/views/SettingsView.tsx
-/** Workspace, theme, payload, and backup preference settings view. */
+/** Settings: appearance, the app's own updates, payload output, safety, folders, and the advanced controls. */
+import { useEffect, useState } from "react";
 import type { Dispatch, SetStateAction } from "react";
 import { Copy, FolderOpen, LifeBuoy, Save, Wrench } from "lucide-react";
-import { PageHeader, PathValue, ThemeToggle } from "../components/ui";
+import { t } from "../i18n";
+import { PageHeader, PathValue, ThemeChoiceControl } from "../components/ui";
+import { toUiError, useGamesApi } from "../api/gamesApi";
+import type { AppUpdateInfo, AppUpdateResult, UiError } from "../api/types";
+import { Disclosure, ErrorPanel } from "../components/kit";
+import type { ThemeChoice } from "../theme";
 import type { PathConfig, UiSettings, WorkspaceValidation } from "../app-types";
 
 interface SettingsViewProps {
-  theme: "dark" | "light";
-  saveTheme: (theme: "dark" | "light") => void;
+  themeChoice: ThemeChoice;
+  setThemeChoice: (choice: ThemeChoice) => void;
   setShowWalkthrough: (value: boolean) => void;
   uiSettings: UiSettings;
   setUiSettings: Dispatch<SetStateAction<UiSettings>>;
@@ -23,11 +29,155 @@ interface SettingsViewProps {
   saveGlobalBlacklist: () => void;
   copyToClipboard: (value: string, label: string) => void;
   openPathInManager: (value: string) => void;
+  /** The start-up check found a newer version (quiet notice); null when nothing was found. */
+  availableUpdate?: AppUpdateInfo | null;
+}
+
+const OLD_POLICY_KEY = "ssm.updatePolicy";
+
+/**
+ * The old "check for updates automatically" switch lived in this browser's local storage (inside the game update policy) and nothing
+ * read it. Its value moves once into the engine's `update_check` setting, then it is removed from the stored policy.
+ */
+function takeOldAutoCheck(): boolean | undefined {
+  try {
+    const raw = window.localStorage.getItem(OLD_POLICY_KEY);
+    window.localStorage.removeItem("ssm.updateCheck");
+    if (!raw) return undefined;
+    const policy = JSON.parse(raw) as Record<string, unknown>;
+    if (typeof policy.auto !== "boolean") return undefined;
+    const value = policy.auto;
+    delete policy.auto;
+    window.localStorage.setItem(OLD_POLICY_KEY, JSON.stringify(policy));
+    return value;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The app's own updates. A check only reads release information; an install needs a click and the version the person was shown.
+ * Where the app cannot replace itself (a package, a read-only folder, an unsupported system) the engine's own words say why and
+ * what to do instead of an Install button. "Check automatically" is the one `update_check` setting (default on).
+ */
+function UpdatesSection({ uiSettings, saveUiSettings, notice }: Pick<SettingsViewProps, "uiSettings" | "saveUiSettings"> & { notice: AppUpdateInfo | null }) {
+  const api = useGamesApi();
+  const [version, setVersion] = useState("");
+  const [found, setFound] = useState<AppUpdateInfo | null>(null);
+  const [checking, setChecking] = useState(false);
+  const [installing, setInstalling] = useState(false);
+  const [progress, setProgress] = useState<string | null>(null);
+  const [result, setResult] = useState<AppUpdateResult | null>(null);
+  const [error, setError] = useState<UiError | null>(null);
+  const info = found ?? notice;
+  const auto = uiSettings.update_check ?? true;
+
+  useEffect(() => {
+    let live = true;
+    api.appVersion().then((v) => live && setVersion(v), () => undefined);
+    const old = takeOldAutoCheck();
+    if (old !== undefined) void saveUiSettings({ update_check: old }).catch(() => undefined);
+    return () => {
+      live = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [api]);
+
+  const check = async () => {
+    setChecking(true);
+    setError(null);
+    setResult(null);
+    try {
+      setFound(await api.checkAppUpdate());
+    } catch (raw) {
+      setError(toUiError(raw));
+    } finally {
+      setChecking(false);
+    }
+  };
+
+  const install = async () => {
+    if (!info?.latestVersion) return;
+    setInstalling(true);
+    setError(null);
+    setProgress(t("settings.updates.progress"));
+    try {
+      setResult(await api.applyAppUpdate(info.latestVersion, (p) => setProgress(p.message)));
+    } catch (raw) {
+      setError(toUiError(raw));
+    } finally {
+      setInstalling(false);
+      setProgress(null);
+    }
+  };
+
+  const canInstall = Boolean(info?.newer && info.install.kind === "portable" && info.install.canUpdateItself && info.hasChecksums);
+  const status = result
+    ? result.updated
+      ? t(result.restartRequired ? "settings.updates.installed" : "settings.updates.installedNoRestart", { from: result.from ?? version, to: result.to ?? "" })
+      : t("settings.updates.nothing")
+    : progress
+      ? progress
+      : checking
+        ? t("settings.updates.checking")
+        : info === null
+          ? ""
+          : info.state === "unavailable"
+            ? t("settings.updates.unavailable")
+            : info.newer
+              ? t("settings.updates.available", { version: info.latestVersion ?? "" })
+              : t("settings.updates.current");
+
+  return (
+    <section className="section" aria-labelledby="settings-updates">
+      <h2 id="settings-updates">{t("settings.updates.title")}</h2>
+      <p>{version || info?.currentVersion ? t("settings.updates.version", { version: version || info?.currentVersion || "" }) : t("settings.updates.versionUnknown")}</p>
+      <p aria-live="polite" className="muted-color">
+        {status}
+      </p>
+      {info?.newer && !result ? (
+        <>
+          {info.notes ? (
+            <div className="drawer-note">
+              <strong>{t("settings.updates.notes")}</strong>
+              <pre className="details-box">{info.notes}</pre>
+            </div>
+          ) : null}
+          {!canInstall ? (
+            <div className="plan-notes" data-tone="warn">
+              <p>{info.install.reason ?? (info.hasChecksums ? t("settings.updates.cannot") : t("settings.updates.noChecksums"))}</p>
+              {info.install.whatToDo ? <p>{info.install.whatToDo}</p> : null}
+            </div>
+          ) : null}
+        </>
+      ) : null}
+      {result?.verifyHint ? (
+        <Disclosure label={t("settings.updates.verify")}>
+          <pre className="details-box">{result.verifyHint}</pre>
+        </Disclosure>
+      ) : null}
+      {error ? <ErrorPanel error={error} onRetry={() => void check()} /> : null}
+      <div className="button-row">
+        <button type="button" className="btn-secondary" onClick={() => void check()} disabled={checking || installing}>
+          {t("settings.updates.check")}
+        </button>
+        {canInstall && !result ? (
+          <button type="button" className="btn-primary" onClick={() => void install()} disabled={installing}>
+            {t("settings.updates.install")}
+          </button>
+        ) : null}
+      </div>
+      <label className="switch-row">
+        <input type="checkbox" checked={auto} onChange={(e) => void saveUiSettings({ update_check: e.target.checked }).catch(() => undefined)} /> {t("settings.updates.auto")}
+      </label>
+      <p className="drawer-note">{t("settings.updates.autoHint")}</p>
+    </section>
+  );
 }
 
 export function SettingsView({
-  theme,
-  saveTheme,
+  themeChoice,
+  setThemeChoice,
   setShowWalkthrough,
   uiSettings,
   setUiSettings,
@@ -43,175 +193,151 @@ export function SettingsView({
   saveGlobalBlacklist,
   copyToClipboard,
   openPathInManager,
+  availableUpdate = null,
 }: SettingsViewProps) {
   const pathCards = pathConfig
-    ? [
-        ["SD target", "sd_root", "Used by active install and update operations."],
-        ["Boot Bin path", "rcm_root", "Used when optional payload mirroring is enabled."],
-        ["Data root", "data_root", "Stores sources, manifests, backups, and caches."],
-        ["Advanced override folder", "custom_stuff_root", "Used for optional post-install file overrides."],
-      ]
+    ? ([
+        ["sd_root", "settings.path.sd", "settings.path.sd.help"],
+        ["rcm_root", "settings.path.boot", "settings.path.boot.help"],
+        ["data_root", "settings.path.data", "settings.path.data.help"],
+        ["custom_stuff_root", "settings.path.custom", "settings.path.custom.help"],
+      ] as const)
     : [];
 
   return (
-    <section className="view fade-in">
-      <PageHeader
-        title="Workspace Settings"
-        subtitle="Targets, payload output, safety preferences, desktop appearance, and advanced workspace controls."
-      />
+    <section className="view view-narrow fade-in">
+      <PageHeader title={t("settings.title")} subtitle={t("settings.subtitle")} />
 
-      <div className="panel-grid settings-grid">
-        <div className="panel elevated-card">
-          <div className="panel-header">
-            <div>
-              <h3>Appearance</h3>
-              <small>Dark mode is the default. Changes are written to portable settings immediately.</small>
-            </div>
-          </div>
-          <ThemeToggle theme={theme} onChange={saveTheme} />
-          <div className="button-row compact-row">
-            <button className="btn-secondary" onClick={() => setShowWalkthrough(true)}>
-              <LifeBuoy size={16} />
-              Open walkthrough
-            </button>
-          </div>
+      <section className="section" aria-labelledby="settings-appearance">
+        <h2 id="settings-appearance">{t("settings.appearance.title")}</h2>
+        <p className="muted-color">{t("settings.appearance.help")}</p>
+        <ThemeChoiceControl choice={themeChoice} onChange={setThemeChoice} />
+        <div className="button-row">
+          <button className="btn-secondary" onClick={() => setShowWalkthrough(true)}>
+            <LifeBuoy size={16} aria-hidden="true" />
+            {t("settings.walkthrough")}
+          </button>
         </div>
+      </section>
 
-        <div className="panel elevated-card">
-          <div className="panel-header">
-            <div>
-              <h3>Payload output</h3>
-              <small>Optional payload mirroring for RCMLoader-style layouts or any other folder template you prefer.</small>
-            </div>
-          </div>
-          <label className="toggle-row">
-            <input
-              type="checkbox"
-              checked={uiSettings.payload_output_enabled}
-              onChange={(e) =>
-                void saveUiSettings(
-                  { payload_output_enabled: e.target.checked },
-                  e.target.checked ? "Boot Bin output enabled." : "Boot Bin output disabled.",
-                )
-              }
-            />
-            <span>Enable Boot Bin output</span>
-          </label>
+      <UpdatesSection uiSettings={uiSettings} saveUiSettings={saveUiSettings} notice={availableUpdate} />
+
+      <section className="section" aria-labelledby="settings-payload">
+        <h2 id="settings-payload">{t("settings.payload.title")}</h2>
+        <p className="muted-color">{t("settings.payload.help")}</p>
+        <label className="toggle-row">
           <input
-            value={uiSettings.payload_naming_template}
+            type="checkbox"
+            checked={uiSettings.payload_output_enabled}
             onChange={(e) =>
-              setUiSettings((draft) => ({ ...draft, payload_naming_template: e.target.value }))
-            }
-            onBlur={() =>
               void saveUiSettings(
-                { payload_naming_template: uiSettings.payload_naming_template },
-                "Boot Bin naming template saved.",
+                { payload_output_enabled: e.target.checked },
+                e.target.checked ? "Boot Bin output enabled." : "Boot Bin output disabled.",
               )
             }
+          />
+          <span>{t("settings.payload.enable")}</span>
+        </label>
+        <div>
+          <label className="form-label" htmlFor="payload-template">
+            {t("settings.payload.template")}
+          </label>
+          <input
+            id="payload-template"
+            value={uiSettings.payload_naming_template}
+            onChange={(e) => setUiSettings((draft) => ({ ...draft, payload_naming_template: e.target.value }))}
+            onBlur={() => void saveUiSettings({ payload_naming_template: uiSettings.payload_naming_template }, "Boot Bin naming template saved.")}
             placeholder="{folder}/payload.bin"
           />
-          <small className="inline-helper">Template placeholders: {"{folder}"}, {"{file_name}"}, {"{file_stem}"}.</small>
         </div>
+        <small className="inline-helper">{t("settings.payload.placeholders")}</small>
+      </section>
 
-        <div className="panel elevated-card">
-          <div className="panel-header">
-            <div>
-              <h3>Safety</h3>
-              <small>Preview config changes first and optionally make quick backups before writes.</small>
-            </div>
-          </div>
-          <label className="toggle-row">
-            <input
-              type="checkbox"
-              checked={uiSettings.backup_before_config_apply}
-              onChange={(e) =>
-                void saveUiSettings(
-                  { backup_before_config_apply: e.target.checked },
-                  e.target.checked ? "Config backups enabled." : "Config backups disabled.",
-                )
-              }
-            />
-            <span>Backup managed config files before saving</span>
-          </label>
-          <small className="inline-helper">
-            Backups land in the data/backups folder inside your workspace when the target file already exists.
-          </small>
-        </div>
+      <section className="section" aria-labelledby="settings-safety">
+        <h2 id="settings-safety">{t("settings.safety.title")}</h2>
+        <label className="toggle-row">
+          <input
+            type="checkbox"
+            checked={uiSettings.backup_before_config_apply}
+            onChange={(e) =>
+              void saveUiSettings(
+                { backup_before_config_apply: e.target.checked },
+                e.target.checked ? "Config backups enabled." : "Config backups disabled.",
+              )
+            }
+          />
+          <span>{t("settings.safety.backup")}</span>
+        </label>
+        <small className="inline-helper">{t("settings.safety.backup.help")}</small>
+      </section>
 
-        <div className="panel elevated-card">
-          <div className="panel-header">
-            <div>
-              <h3>Advanced</h3>
-              <small>Workspace validation, manifest reset, target cleanup, and direct folder access.</small>
-            </div>
-          </div>
-          <ul className="detail-list">
-            <li>Target mode: {pathConfig?.target_mode}</li>
-            <li>Missing tracked files: {workspaceValidation?.missing_tracked_files ?? 0}</li>
-          </ul>
-          <div className="button-row compact-row">
-            <button className="btn-secondary" onClick={loadWorkspaceValidation}>
-              <Wrench size={16} />
-              Revalidate
-            </button>
-            {pathConfig?.data_root && (
-              <button className="btn-secondary" onClick={() => openPathInManager(pathConfig.data_root)}>
-                <FolderOpen size={16} />
-                Open data folder
-              </button>
-            )}
-            <button className="btn-danger" onClick={wipeTargets}>
-              Wipe targets
-            </button>
-            <button className="btn-danger" onClick={resetManifest}>
-              Reset manifest
-            </button>
-          </div>
-        </div>
-      </div>
-
-      <div className="settings-path-grid refined-settings-path-grid">
-        {pathCards.map(([label, key, helper]) => (
-          <article key={key} className="path-card elevated-card">
-            <div className="path-card-header">
+      <section className="section" aria-labelledby="settings-folders">
+        <h2 id="settings-folders">{t("settings.folders.title")}</h2>
+        {pathCards.map(([key, label, helper]) => (
+          <div key={key} className="path-row">
+            <div className="path-row-head">
               <div>
-                <h3>{label}</h3>
-                <small>{helper}</small>
+                <h3>{t(label)}</h3>
+                <small>{t(helper)}</small>
               </div>
-              <div className="button-row compact-row end-row tighter-actions">
-                <button className="btn-ghost icon-only" onClick={() => copyToClipboard(pathConfig?.[key as keyof PathConfig] as string, label)} title={`Copy ${label}`}>
-                  <Copy size={15} />
+              <div className="button-row">
+                <button className="btn-ghost icon-only" onClick={() => copyToClipboard(pathConfig?.[key as keyof PathConfig] as string, t(label))} title={t("settings.copy")} aria-label={`${t("settings.copy")}: ${t(label)}`}>
+                  <Copy size={16} aria-hidden="true" />
                 </button>
-                <button className="btn-ghost icon-only" onClick={() => openPathInManager(pathConfig?.[key as keyof PathConfig] as string)} title={`Open ${label}`}>
-                  <FolderOpen size={15} />
+                <button className="btn-ghost icon-only" onClick={() => openPathInManager(pathConfig?.[key as keyof PathConfig] as string)} title={t("settings.open")} aria-label={`${t("settings.open")}: ${t(label)}`}>
+                  <FolderOpen size={16} aria-hidden="true" />
                 </button>
                 <button className="btn-secondary" onClick={() => choosePath(key as keyof PathConfig)}>
-                  Browse
+                  {t("settings.browse")}
                 </button>
               </div>
             </div>
             <PathValue path={pathConfig?.[key as keyof PathConfig] as string} />
-          </article>
+          </div>
         ))}
-      </div>
+      </section>
 
-      <section className="panel elevated-card">
+      <section className="section" aria-labelledby="settings-blacklist">
         <div className="panel-header">
           <div>
-            <h3>Global blacklist</h3>
-            <small>Patterns here are ignored for every source. Keep noisy readmes, assets, and junk out globally.</small>
+            <h2 id="settings-blacklist">{t("settings.blacklist.title")}</h2>
+            <p className="muted-color">{t("settings.blacklist.help")}</p>
           </div>
           <button className="btn-secondary" onClick={saveGlobalBlacklist}>
-            <Save size={16} />
-            Save blacklist
+            <Save size={16} aria-hidden="true" />
+            {t("settings.blacklist.save")}
           </button>
         </div>
-        <textarea
-          className="editor-area compact"
-          value={globalBlacklist}
-          onChange={(e) => setGlobalBlacklist(e.target.value)}
-          placeholder="One wildcard pattern per line"
-        />
+        <textarea className="editor-area compact" aria-label={t("settings.blacklist.title")} value={globalBlacklist} onChange={(e) => setGlobalBlacklist(e.target.value)} placeholder={t("settings.blacklist.placeholder")} />
+      </section>
+
+      <section className="section" aria-labelledby="settings-advanced">
+        <h2 id="settings-advanced">{t("settings.advanced.title")}</h2>
+        <p className="muted-color">{t("settings.advanced.help")}</p>
+        <ul className="detail-list">
+          <li>{t("settings.advanced.mode", { mode: pathConfig?.target_mode ?? "" })}</li>
+          <li>{t("settings.advanced.missing", { count: workspaceValidation?.missing_tracked_files ?? 0 })}</li>
+        </ul>
+        <div className="button-row">
+          <button className="btn-secondary" onClick={loadWorkspaceValidation}>
+            <Wrench size={16} aria-hidden="true" />
+            {t("settings.advanced.revalidate")}
+          </button>
+          {pathConfig?.data_root ? (
+            <button className="btn-secondary" onClick={() => openPathInManager(pathConfig.data_root)}>
+              <FolderOpen size={16} aria-hidden="true" />
+              {t("settings.advanced.openData")}
+            </button>
+          ) : null}
+        </div>
+        <div className="button-row">
+          <button className="btn-danger" onClick={wipeTargets}>
+            {t("settings.advanced.wipe")}
+          </button>
+          <button className="btn-danger" onClick={resetManifest}>
+            {t("settings.advanced.reset")}
+          </button>
+        </div>
       </section>
     </section>
   );

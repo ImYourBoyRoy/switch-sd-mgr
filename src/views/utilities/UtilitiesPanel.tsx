@@ -108,7 +108,7 @@ export function UtilitiesPanel({
 
       {/* Global message banner */}
       {message && (
-        <div className={`notification elevated-card border-left-${message.type === "success" ? "success" : message.type === "error" ? "error" : "accent"} animate-slide-up`} style={{ marginBottom: "1rem" }}>
+        <div className={`notification border-left-${message.type === "success" ? "success" : message.type === "error" ? "error" : "accent"} animate-slide-up`} style={{ marginBottom: "1rem" }}>
           <div className="notification-content flex-row items-center gap-2">
             {message.type === "success" ? (
               <CheckCircle2 size={18} className="text-success" />
@@ -122,7 +122,7 @@ export function UtilitiesPanel({
         </div>
       )}
 
-      <div className="glass-panel elevated-card p-6">
+      <div className=" p-6">
         {/* TAB 1: LOGO CUSTOMIZER */}
         {activeSubTab === "logo" && (
           <div className="flex-col gap-4">
@@ -154,8 +154,8 @@ export function UtilitiesPanel({
                   role="button"
                   tabIndex={0}
                   aria-label="Choose a bootlogo image"
-                  className="drag-drop-zone elevated-card"
-                  style={{ minHeight: "180px", cursor: "pointer", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", border: "2px dashed var(--border)", borderRadius: "18px", padding: "20px", background: "rgba(255,255,255,0.01)" }}
+                  className="drag-drop-zone"
+                  style={{ minHeight: "180px", cursor: "pointer", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", border: "2px dashed var(--border)", borderRadius: "var(--radius)", padding: "20px", background: "var(--sunken)" }}
                 >
                   <ImageIcon size={36} className="text-accent opacity-65 mb-2 animate-pulse" />
                   <strong>Drag & drop custom image</strong>
@@ -170,7 +170,7 @@ export function UtilitiesPanel({
                   />
                 </div>
 
-                <div className="alert-box alert-info elevated-card mt-2" style={{ display: "flex", gap: "12px", background: "rgba(255,255,255,0.02)", border: "1px solid var(--border)", borderRadius: "12px", padding: "12px" }}>
+                <div className="alert-box alert-info mt-2" style={{ display: "flex", gap: "12px", background: "var(--sunken)", border: "1px solid var(--border)", borderRadius: "var(--radius)", padding: "12px" }}>
                   <Info size={16} className="text-accent" style={{ flexShrink: 0, marginTop: "2px" }} />
                   <div className="alert-copy">
                     <strong>Formatting Details</strong>
@@ -205,7 +205,7 @@ export function UtilitiesPanel({
               {/* Right Column: Canvas Live Preview */}
               <div className="logo-preview-column flex-col items-center">
                 <span className="text-xs font-semibold mb-2 opacity-85">720x1280 Target Preview</span>
-                <div className="canvas-wrapper elevated-card" style={{ border: "4px solid #101114", borderRadius: "20px", overflow: "hidden", display: "flex", background: "#000" }}>
+                <div className="canvas-wrapper" style={{ border: "1px solid var(--control-border)", borderRadius: "var(--radius)", overflow: "hidden", display: "flex", background: "var(--art-bg)" }}>
                   <canvas
                     ref={canvasRef}
                     className={`logo-canvas-preview ${imageLoaded ? "active" : ""}`}
@@ -254,15 +254,15 @@ export function UtilitiesPanel({
             ) : dnsStatus ? (
               <div className="flex-col gap-4">
                 {/* Overall Summary Banner */}
-                <div className={`banner elevated-card flex-row gap-4 p-4 items-center ${
+                <div className={`banner flex-row gap-4 p-4 items-center ${
                   dnsStatus.static_default_blocked && dnsStatus.live_pc_blocked
                     ? "border-left-success bg-success-dim"
                     : "border-left-error bg-error-dim"
                 }`} style={{
                   borderLeft: "4px solid",
-                  borderColor: dnsStatus.static_default_blocked && dnsStatus.live_pc_blocked ? "#2ecc71" : "#e74c3c",
-                  background: dnsStatus.static_default_blocked && dnsStatus.live_pc_blocked ? "rgba(46, 204, 113, 0.05)" : "rgba(231, 76, 60, 0.05)",
-                  borderRadius: "12px",
+                  borderColor: dnsStatus.static_default_blocked && dnsStatus.live_pc_blocked ? "var(--good)" : "var(--danger)",
+                  background: dnsStatus.static_default_blocked && dnsStatus.live_pc_blocked ? "var(--good-tint)" : "var(--danger-tint)",
+                  borderRadius: "var(--radius)",
                   display: "flex",
                   padding: "16px",
                   gap: "16px"
@@ -293,7 +293,7 @@ export function UtilitiesPanel({
                 {/* Shield Status Cards */}
                 <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))", gap: "16px", marginTop: "8px" }}>
                   {/* Card 1: Default.txt */}
-                  <div className="summary-card glass-panel elevated-card flex-col" style={{ padding: "16px", borderRadius: "16px" }}>
+                  <div className="summary-card flex-col" style={{ padding: "16px", borderRadius: "var(--radius)" }}>
                     <div className="flex-row items-center justify-between" style={{ display: "flex", justifyContent: "space-between" }}>
                       <span className="text-xs opacity-75">Default hosts Configuration</span>
                       {dnsStatus.static_default_blocked ? (
@@ -313,7 +313,7 @@ export function UtilitiesPanel({
                   </div>
 
                   {/* Card 2: emummc.txt */}
-                  <div className="summary-card glass-panel elevated-card flex-col" style={{ padding: "16px", borderRadius: "16px" }}>
+                  <div className="summary-card flex-col" style={{ padding: "16px", borderRadius: "var(--radius)" }}>
                     <div className="flex-row items-center justify-between" style={{ display: "flex", justifyContent: "space-between" }}>
                       <span className="text-xs opacity-75">emuMMC hosts Configuration</span>
                       {dnsStatus.static_emummc_blocked ? (
@@ -333,13 +333,13 @@ export function UtilitiesPanel({
                   </div>
 
                   {/* Card 3: PC DNS Test */}
-                  <div className="summary-card glass-panel elevated-card flex-col" style={{ padding: "16px", borderRadius: "16px" }}>
+                  <div className="summary-card flex-col" style={{ padding: "16px", borderRadius: "var(--radius)" }}>
                     <div className="flex-row items-center justify-between" style={{ display: "flex", justifyContent: "space-between" }}>
                       <span className="text-xs opacity-75">Local PC network Resolution</span>
                       {dnsStatus.live_pc_blocked ? (
                         <CheckCircle2 size={16} className="text-success" />
                       ) : (
-                        <XCircle size={16} className="text-warn" style={{ color: "#f1c40f" }} />
+                        <XCircle size={16} className="text-warn" style={{ color: "var(--warn)" }} />
                       )}
                     </div>
                     <div className="metric-wrap mt-2">
@@ -347,13 +347,13 @@ export function UtilitiesPanel({
                     </div>
                     <span className={`text-xxs font-semibold mt-1 ${
                       dnsStatus.live_pc_blocked ? "text-success" : "text-warn"
-                    }`} style={{ display: "block", fontSize: "0.76rem", color: dnsStatus.live_pc_blocked ? "#2ecc71" : "#f1c40f" }}>
+                    }`} style={{ display: "block", fontSize: "0.76rem", color: dnsStatus.live_pc_blocked ? "var(--good)" : "var(--warn)" }}>
                       {dnsStatus.live_pc_status}
                     </span>
                   </div>
                 </div>
 
-                <div className="alert-box alert-info elevated-card mt-2" style={{ display: "flex", gap: "12px", background: "rgba(255,255,255,0.02)", border: "1px solid var(--border)", borderRadius: "12px", padding: "12px" }}>
+                <div className="alert-box alert-info mt-2" style={{ display: "flex", gap: "12px", background: "var(--sunken)", border: "1px solid var(--border)", borderRadius: "var(--radius)", padding: "12px" }}>
                   <Info size={16} className="text-accent" style={{ flexShrink: 0, marginTop: "2px" }} />
                   <div className="alert-copy">
                     <strong>Telemetry Shielding Guide</strong>
@@ -364,11 +364,11 @@ export function UtilitiesPanel({
                 </div>
 
                 {/* Audited domains list */}
-                <div className="glass-panel p-4 mt-2" style={{ border: "1px solid var(--border)", borderRadius: "16px", padding: "16px" }}>
+                <div className=" p-4 mt-2" style={{ border: "1px solid var(--border)", borderRadius: "var(--radius)", padding: "16px" }}>
                   <span className="text-xs font-semibold block mb-2 opacity-85" style={{ display: "block", marginBottom: "8px" }}>Nintendo Endpoints Checked:</span>
                   <div className="flex-col gap-1" style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
                     {dnsStatus.checked_domains.map((domain) => (
-                      <div key={domain} className="flex-row justify-between items-center text-xs border-bottom py-1 font-mono" style={{ display: "flex", justifyContent: "space-between", borderBottom: "1px solid rgba(255,255,255,0.03)", padding: "4px 0" }}>
+                      <div key={domain} className="flex-row justify-between items-center text-xs border-bottom py-1 font-mono" style={{ display: "flex", justifyContent: "space-between", borderBottom: "1px solid var(--sunken)", padding: "4px 0" }}>
                         <span>{domain}</span>
                         <span className="badge badge-accent" style={{ fontSize: "0.72rem" }}>127.0.0.1 / Sinkholed</span>
                       </div>
@@ -417,7 +417,7 @@ export function UtilitiesPanel({
               </button>
             </div>
 
-            <div className="alert-box alert-warn elevated-card mt-2" style={{ display: "flex", gap: "12px", background: "rgba(241,196,15,0.02)", border: "1px solid rgba(241,196,15,0.2)", borderRadius: "12px", padding: "12px", color: "#f1c40f" }}>
+            <div className="alert-box alert-warn mt-2" style={{ display: "flex", gap: "12px", background: "var(--warn-tint)", border: "1px solid var(--warn-tint)", borderRadius: "var(--radius)", padding: "12px", color: "var(--warn)" }}>
               <AlertCircle size={16} className="text-warn" style={{ flexShrink: 0, marginTop: "2px" }} />
               <div className="alert-copy">
                 <strong>Storage Audit Operation Notice</strong>
@@ -439,7 +439,7 @@ export function UtilitiesPanel({
               <div className="flex-col gap-4 mt-2">
                 {/* Authenticity banner */}
                 {benchResult.error ? (
-                  <div className="banner border-left-error bg-error-dim flex-row gap-3 p-4 items-center" style={{ borderLeft: "4px solid #e74c3c", background: "rgba(231,76,60,0.05)", borderRadius: "12px", padding: "16px", display: "flex", gap: "12px" }}>
+                  <div className="banner border-left-error bg-error-dim flex-row gap-3 p-4 items-center" style={{ borderLeft: "3px solid var(--danger)", background: "var(--danger-tint)", borderRadius: "var(--radius)", padding: "16px", display: "flex", gap: "12px" }}>
                     <ShieldAlert size={28} className="text-error" />
                     <div>
                       <strong className="text-sm text-error">Benchmark Failure</strong>
@@ -447,7 +447,7 @@ export function UtilitiesPanel({
                     </div>
                   </div>
                 ) : benchResult.integrity_passed ? (
-                  <div className="banner border-left-success bg-success-dim flex-row gap-3 p-4 items-center" style={{ borderLeft: "4px solid #2ecc71", background: "rgba(46,204,113,0.05)", borderRadius: "12px", padding: "16px", display: "flex", gap: "12px" }}>
+                  <div className="banner border-left-success bg-success-dim flex-row gap-3 p-4 items-center" style={{ borderLeft: "3px solid var(--good)", background: "var(--good-tint)", borderRadius: "var(--radius)", padding: "16px", display: "flex", gap: "12px" }}>
                     <ShieldCheck size={28} className="text-success" />
                     <div>
                       <strong className="text-sm text-success">Read-back integrity passed</strong>
@@ -457,7 +457,7 @@ export function UtilitiesPanel({
                     </div>
                   </div>
                 ) : (
-                  <div className="banner border-left-error bg-error-dim flex-row gap-3 p-4 items-center" style={{ borderLeft: "4px solid #e74c3c", background: "rgba(231,76,60,0.05)", borderRadius: "12px", padding: "16px", display: "flex", gap: "12px" }}>
+                  <div className="banner border-left-error bg-error-dim flex-row gap-3 p-4 items-center" style={{ borderLeft: "3px solid var(--danger)", background: "var(--danger-tint)", borderRadius: "var(--radius)", padding: "16px", display: "flex", gap: "12px" }}>
                     <ShieldAlert size={28} className="text-error" />
                     <div>
                       <strong className="text-sm text-error">Read-back integrity failed</strong>
@@ -471,7 +471,7 @@ export function UtilitiesPanel({
                 {/* Gauges/Cards metrics */}
                 <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "16px" }}>
                   {/* Write speed metric */}
-                  <div className="summary-card glass-panel elevated-card flex-col items-center justify-center p-6 gap-2" style={{ padding: "24px", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", borderRadius: "16px" }}>
+                  <div className="summary-card flex-col items-center justify-center p-6 gap-2" style={{ padding: "24px", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", borderRadius: "var(--radius)" }}>
                     <span className="text-xs opacity-75">Write Speed Thruput</span>
                     <div className="flex-row items-baseline gap-1 text-accent" style={{ display: "flex", alignItems: "baseline", gap: "4px" }}>
                       <span className="text-3xl font-extrabold font-mono" style={{ fontSize: "2rem" }}>
@@ -483,7 +483,7 @@ export function UtilitiesPanel({
                   </div>
 
                   {/* Read speed metric */}
-                  <div className="summary-card glass-panel elevated-card flex-col items-center justify-center p-6 gap-2" style={{ padding: "24px", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", borderRadius: "16px" }}>
+                  <div className="summary-card flex-col items-center justify-center p-6 gap-2" style={{ padding: "24px", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", borderRadius: "var(--radius)" }}>
                     <span className="text-xs opacity-75">Read Speed Thruput</span>
                     <div className="flex-row items-baseline gap-1 text-accent" style={{ display: "flex", alignItems: "baseline", gap: "4px" }}>
                       <span className="text-3xl font-extrabold font-mono" style={{ fontSize: "2rem" }}>
@@ -498,7 +498,7 @@ export function UtilitiesPanel({
 
                 {/* Drive Classification */}
                 {!benchResult.error && (
-                  <div className="glass-panel p-4 flex-row items-center gap-3" style={{ border: "1px solid var(--border)", borderRadius: "12px", display: "flex", padding: "16px", gap: "12px" }}>
+                  <div className=" p-4 flex-row items-center gap-3" style={{ border: "1px solid var(--border)", borderRadius: "var(--radius)", display: "flex", padding: "16px", gap: "12px" }}>
                     <Flame size={20} className="text-accent" />
                     <div>
                     <strong className="text-xs block" style={{ display: "block", fontSize: "0.85rem" }}>Throughput reference (not certification)</strong>
@@ -554,14 +554,14 @@ export function UtilitiesPanel({
             ) : biosList.length > 0 ? (
               <div className="flex-col gap-4">
                 {/* Statistics header */}
-                <div className="flex-row justify-between items-center p-3 rounded-lg border" style={{ display: "flex", justifyContent: "space-between", background: "rgba(255,255,255,0.01)", padding: "12px", border: "1px solid var(--border)", borderRadius: "12px" }}>
+                <div className="flex-row justify-between items-center p-3 rounded-lg border" style={{ display: "flex", justifyContent: "space-between", background: "var(--sunken)", padding: "12px", border: "1px solid var(--border)", borderRadius: "var(--radius)" }}>
                   <span className="text-xs font-semibold opacity-90">Scan results:</span>
                   <div className="flex-row gap-4 text-xs" style={{ display: "flex", gap: "16px" }}>
-                    <span className="text-success flex-row items-center gap-1 font-semibold" style={{ display: "flex", alignItems: "center", gap: "4px", color: "#2ecc71" }}>
+                    <span className="text-success flex-row items-center gap-1 font-semibold" style={{ display: "flex", alignItems: "center", gap: "4px", color: "var(--good)" }}>
                       <CheckCircle2 size={14} />
                       {biosList.filter((b) => b.found && b.hash_valid).length} Verified
                     </span>
-                    <span className="text-error flex-row items-center gap-1 font-semibold" style={{ display: "flex", alignItems: "center", gap: "4px", color: "#e74c3c" }}>
+                    <span className="text-error flex-row items-center gap-1 font-semibold" style={{ display: "flex", alignItems: "center", gap: "4px", color: "var(--danger)" }}>
                       <AlertCircle size={14} />
                       {biosList.filter((b) => b.found && !b.hash_valid).length} Mismatched
                     </span>
@@ -574,11 +574,11 @@ export function UtilitiesPanel({
                 {/* BIOS Cards */}
                 <div className="flex-col gap-3" style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
                   {biosList.map((bios) => (
-                    <div key={bios.name} className={`glass-panel elevated-card flex-col p-4`} style={{
+                    <div key={bios.name} className={` flex-col p-4`} style={{
                       padding: "16px",
-                      borderRadius: "16px",
+                      borderRadius: "var(--radius)",
                       borderLeft: "4px solid",
-                      borderColor: !bios.found ? "var(--muted)" : bios.hash_valid ? "#2ecc71" : "#e74c3c"
+                      borderColor: !bios.found ? "var(--muted)" : bios.hash_valid ? "var(--good)" : "var(--danger)"
                     }}>
                       <div className="flex-row justify-between items-center" style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
                         <div className="flex-col">
@@ -588,9 +588,9 @@ export function UtilitiesPanel({
                         <span className={`badge`} style={{
                           fontSize: "0.72rem",
                           padding: "4px 8px",
-                          borderRadius: "6px",
-                          background: !bios.found ? "rgba(255,255,255,0.05)" : bios.hash_valid ? "rgba(46,204,113,0.1)" : "rgba(231,76,60,0.1)",
-                          color: !bios.found ? "var(--text)" : bios.hash_valid ? "#2ecc71" : "#e74c3c"
+                          borderRadius: "var(--radius)",
+                          background: !bios.found ? "var(--sunken)" : bios.hash_valid ? "var(--good-tint)" : "var(--danger-tint)",
+                          color: !bios.found ? "var(--text)" : bios.hash_valid ? "var(--good)" : "var(--danger)"
                         }}>
                           {!bios.found
                             ? "Missing File"
@@ -601,7 +601,7 @@ export function UtilitiesPanel({
                         </span>
                       </div>
 
-                      <div className="mt-3 text-xxs font-mono opacity-70 flex-col gap-1 border-top pt-2" style={{ display: "flex", flexDirection: "column", gap: "4px", marginTop: "12px", borderTop: "1px solid rgba(255,255,255,0.03)", paddingTop: "8px" }}>
+                      <div className="mt-3 text-xxs font-mono opacity-70 flex-col gap-1 border-top pt-2" style={{ display: "flex", flexDirection: "column", gap: "4px", marginTop: "12px", borderTop: "1px solid var(--sunken)", paddingTop: "8px" }}>
                         <div className="flex-row justify-between" style={{ display: "flex", justifyContent: "space-between" }}>
                           <span>Path:</span>
                           <span className="text-accent truncate">/retroarch/cores/system/{bios.name}</span>
@@ -613,7 +613,7 @@ export function UtilitiesPanel({
                         {bios.found && (
                           <div className="flex-row justify-between" style={{ display: "flex", justifyContent: "space-between" }}>
                             <span>Actual MD5:</span>
-                            <span className={bios.hash_valid ? "text-success" : "text-error"} style={{ color: bios.hash_valid ? "#2ecc71" : "#e74c3c" }}>
+                            <span className={bios.hash_valid ? "text-success" : "text-error"} style={{ color: bios.hash_valid ? "var(--good)" : "var(--danger)" }}>
                               {bios.actual_hash}
                             </span>
                           </div>
@@ -623,7 +623,7 @@ export function UtilitiesPanel({
                   ))}
                 </div>
 
-                  <div className="alert-box alert-info elevated-card mt-2" style={{ display: "flex", gap: "12px", background: "rgba(255,255,255,0.02)", border: "1px solid var(--border)", borderRadius: "12px", padding: "12px" }}>
+                  <div className="alert-box alert-info mt-2" style={{ display: "flex", gap: "12px", background: "var(--sunken)", border: "1px solid var(--border)", borderRadius: "var(--radius)", padding: "12px" }}>
                   <Info size={16} className="text-accent" style={{ flexShrink: 0, marginTop: "2px" }} />
                   <div className="alert-copy">
                     <strong>BIOS Directory Structuring</strong>
@@ -665,7 +665,7 @@ export function UtilitiesPanel({
             <div className="rcm-guide-steps flex-col gap-4 mt-2" style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
               {/* Step 1 */}
               <div className="flex-row gap-4 items-start" style={{ display: "flex", gap: "16px", alignItems: "flex-start" }}>
-                <div className="step-number elevated-card" style={{ width: "28px", height: "28px", borderRadius: "50%", background: "var(--accent)", color: "#fff", display: "flex", alignItems: "center", justifyContent: "center", fontWeight: "bold", fontSize: "0.85rem", flexShrink: 0 }}>1</div>
+                <div className="step-number" style={{ width: "28px", height: "28px", borderRadius: "50%", background: "var(--accent)", color: "var(--text)", display: "flex", alignItems: "center", justifyContent: "center", fontWeight: "bold", fontSize: "0.85rem", flexShrink: 0 }}>1</div>
                 <div className="flex-col flex-1">
                   <strong className="text-sm font-semibold" style={{ fontSize: "0.95rem" }}>Power down Switch</strong>
                   <p className="text-xs opacity-75" style={{ margin: "4px 0 0 0" }}>
@@ -676,7 +676,7 @@ export function UtilitiesPanel({
 
               {/* Step 2 */}
               <div className="flex-row gap-4 items-start" style={{ display: "flex", gap: "16px", alignItems: "flex-start" }}>
-                <div className="step-number elevated-card" style={{ width: "28px", height: "28px", borderRadius: "50%", background: "var(--accent)", color: "#fff", display: "flex", alignItems: "center", justifyContent: "center", fontWeight: "bold", fontSize: "0.85rem", flexShrink: 0 }}>2</div>
+                <div className="step-number" style={{ width: "28px", height: "28px", borderRadius: "50%", background: "var(--accent)", color: "var(--text)", display: "flex", alignItems: "center", justifyContent: "center", fontWeight: "bold", fontSize: "0.85rem", flexShrink: 0 }}>2</div>
                 <div className="flex-col flex-1">
                   <strong className="text-sm font-semibold" style={{ fontSize: "0.95rem" }}>Insert Joy-Con RCM Jig</strong>
                   <p className="text-xs opacity-75" style={{ margin: "4px 0 0 0" }}>
@@ -687,7 +687,7 @@ export function UtilitiesPanel({
 
               {/* Step 3 */}
               <div className="flex-row gap-4 items-start" style={{ display: "flex", gap: "16px", alignItems: "flex-start" }}>
-                <div className="step-number elevated-card" style={{ width: "28px", height: "28px", borderRadius: "50%", background: "var(--accent)", color: "#fff", display: "flex", alignItems: "center", justifyContent: "center", fontWeight: "bold", fontSize: "0.85rem", flexShrink: 0 }}>3</div>
+                <div className="step-number" style={{ width: "28px", height: "28px", borderRadius: "50%", background: "var(--accent)", color: "var(--text)", display: "flex", alignItems: "center", justifyContent: "center", fontWeight: "bold", fontSize: "0.85rem", flexShrink: 0 }}>3</div>
                 <div className="flex-col flex-1">
                   <strong className="text-sm font-semibold" style={{ fontSize: "0.95rem" }}>Boot into Recovery (RCM)</strong>
                   <p className="text-xs opacity-75" style={{ margin: "4px 0 0 0" }}>
@@ -698,7 +698,7 @@ export function UtilitiesPanel({
 
               {/* Step 4 */}
               <div className="flex-row gap-4 items-start" style={{ display: "flex", gap: "16px", alignItems: "flex-start" }}>
-                <div className="step-number elevated-card" style={{ width: "28px", height: "28px", borderRadius: "50%", background: "var(--accent)", color: "#fff", display: "flex", alignItems: "center", justifyContent: "center", fontWeight: "bold", fontSize: "0.85rem", flexShrink: 0 }}>4</div>
+                <div className="step-number" style={{ width: "28px", height: "28px", borderRadius: "50%", background: "var(--accent)", color: "var(--text)", display: "flex", alignItems: "center", justifyContent: "center", fontWeight: "bold", fontSize: "0.85rem", flexShrink: 0 }}>4</div>
                 <div className="flex-col flex-1">
                   <strong className="text-sm font-semibold" style={{ fontSize: "0.95rem" }}>Connect to PC or Injector</strong>
                   <p className="text-xs opacity-75" style={{ margin: "4px 0 0 0" }}>
@@ -709,7 +709,7 @@ export function UtilitiesPanel({
 
               {/* Step 5 */}
               <div className="flex-row gap-4 items-start" style={{ display: "flex", gap: "16px", alignItems: "flex-start" }}>
-                <div className="step-number elevated-card" style={{ width: "28px", height: "28px", borderRadius: "50%", background: "var(--accent)", color: "#fff", display: "flex", alignItems: "center", justifyContent: "center", fontWeight: "bold", fontSize: "0.85rem", flexShrink: 0 }}>5</div>
+                <div className="step-number" style={{ width: "28px", height: "28px", borderRadius: "50%", background: "var(--accent)", color: "var(--text)", display: "flex", alignItems: "center", justifyContent: "center", fontWeight: "bold", fontSize: "0.85rem", flexShrink: 0 }}>5</div>
                 <div className="flex-col flex-1">
                   <strong className="text-sm font-semibold" style={{ fontSize: "0.95rem" }}>Inject Hekate / Payload.bin</strong>
                   <p className="text-xs opacity-75" style={{ margin: "4px 0 0 0" }}>
@@ -777,7 +777,7 @@ export function UtilitiesPanel({
             ) : (
               <div className="sysmodules-grid mt-2">
                 {sysmodulesList.map((mod) => (
-                  <article key={mod.title_id} className="sysmodule-card elevated-card">
+                  <article key={mod.title_id} className="sysmodule-card">
                     <div className="sysmodule-header">
                       <div>
                         <h4>{mod.name}</h4>
@@ -848,7 +848,7 @@ export function UtilitiesPanel({
 
                 <ul className="flex-col gap-2">
                   {preflightReport.findings.map((finding) => (
-                    <li key={finding.id} className="flex-row gap-3 items-center elevated-card p-3">
+                    <li key={finding.id} className="flex-row gap-3 items-center p-3">
                       {finding.severity === "pass" ? (
                         <CheckCircle2 size={18} className="text-success" />
                       ) : finding.severity === "fail" ? (
@@ -901,7 +901,7 @@ export function UtilitiesPanel({
             </div>
 
             <div className="backup-actions-grid mt-2">
-              <article className="backup-action-card elevated-card p-4">
+              <article className="backup-action-card p-4">
                 <h4>Create Core Backup</h4>
                 <p className="text-xs opacity-75 mt-1">
                   Zips <code>atmosphere</code>, <code>bootloader</code>, <code>switch</code>, and <code>retroarch</code> directories. Excludes heavy game installs (Nintendo folder) for rapid, space-saving archiving.
@@ -915,7 +915,7 @@ export function UtilitiesPanel({
                 </button>
               </article>
 
-              <article className="backup-action-card elevated-card p-4">
+              <article className="backup-action-card p-4">
                 <h4>Restore Core Workspace</h4>
                 <p className="text-xs opacity-75 mt-1">
                   Restores custom firmware and settings by extracting a previously created backup ZIP. Existing folders are automatically backed up as `.bak` during restoration.
@@ -931,11 +931,11 @@ export function UtilitiesPanel({
             </div>
 
             {backupLoading && (
-              <div className="backup-progress-container mt-4 elevated-card p-4 flex-col gap-2">
+              <div className="backup-progress-container mt-4 p-4 flex-col gap-2">
                 <strong className="text-sm">Processing SD Archive Operations...</strong>
                 {backupProgress !== null && (
                   <>
-                    <div className="progress-bar-bg w-full" style={{ height: "8px", borderRadius: "4px", background: "rgba(255,255,255,0.05)", overflow: "hidden" }}>
+                    <div className="progress-bar-bg w-full" style={{ height: "8px", borderRadius: "var(--radius)", background: "var(--sunken)", overflow: "hidden" }}>
                       <div
                         className="progress-bar-fill"
                         style={{

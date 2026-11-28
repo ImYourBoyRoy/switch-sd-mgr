@@ -76,11 +76,10 @@ export function RemoveFlow({ items, onClose }: { items: RemoveItem[]; onClose: (
   const idle = job.state === "idle";
   return (
     <Drawer label={title} onClose={onClose}>
-      <h2>{title}</h2>
       {planError ? <ErrorPanel error={planError} onRetry={makePlan} /> : null}
       {!plan && !planError ? <Skeleton height={140} /> : null}
       {idle ? (
-        <section className="export-box elevated-card" aria-labelledby="export-title">
+        <section className="export-box" aria-labelledby="export-title">
           <h3 id="export-title">{t("remove.export.title")}</h3>
           <label className="switch-row">
             <input type="checkbox" checked={exportFirst} onChange={(e) => setExportFirst(e.target.checked)} /> {t("remove.export.label")}

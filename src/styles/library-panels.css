@@ -1,0 +1,188 @@
+/* ./src/styles/library-panels.css */
+/* My Games, continued: the filter menu, the bulk bar, the detail panel and narrow-window rules. */
+
+/* ---- Filter menu ---- */
+.filter-menu {
+  position: relative;
+}
+
+.filter-panel {
+  position: absolute;
+  top: calc(100% + var(--space-1));
+  left: 0;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 16rem;
+  padding: var(--space-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  box-shadow: var(--elev);
+  animation: fade-in var(--motion-fast) var(--ease);
+}
+
+.filter-option {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: var(--control-h);
+  padding: 0 var(--space-2);
+  border-radius: var(--radius);
+  cursor: pointer;
+}
+
+.filter-option:hover {
+  background: var(--sunken);
+}
+
+.filter-option .count {
+  margin-left: auto;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.filter-clear {
+  align-self: flex-start;
+}
+
+/* ---- The bulk bar: replaces the toolbar while choosing games ---- */
+.select-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-4);
+  padding: var(--space-1) var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--sunken);
+}
+
+.select-bar .select-count {
+  font-weight: var(--weight-medium);
+}
+
+.select-bar .toolbar-end {
+  display: flex;
+  gap: var(--space-2);
+}
+
+/* ---- Detail panel (a drawer) ---- */
+.drawer-head {
+  display: flex;
+  gap: var(--space-4);
+  align-items: flex-start;
+}
+
+.drawer-head > div {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.drawer-sub {
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.drawer-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--border);
+}
+
+.drawer-actions {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.drawer-actions > button {
+  justify-content: flex-start;
+}
+
+.drawer-note {
+  color: var(--muted);
+  font-size: var(--text-caption);
+}
+
+.part-list,
+.remove-list {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  list-style: none;
+}
+
+.part-item {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: 2.25rem;
+  border-bottom: 1px solid var(--border);
+}
+
+.part-item:last-child {
+  border-bottom: 0;
+}
+
+.part-item > :last-child {
+  font-variant-numeric: tabular-nums;
+}
+
+.remove-list li {
+  padding: var(--space-1) 0;
+  overflow-wrap: anywhere;
+}
+
+/* ---- Narrower lists: fewer columns, the same information in the name line. Measured on the list itself, not the window. ---- */
+@container games (max-width: 760px) {
+  .game-head,
+  .game-row {
+    grid-template-columns: var(--art-sm) minmax(8rem, 1fr) 9.5rem 5rem minmax(7rem, 9rem) 2.25rem;
+  }
+
+  .game-head[data-selecting="true"],
+  .game-row[data-selecting="true"] {
+    grid-template-columns: 1.5rem var(--art-sm) minmax(8rem, 1fr) 9.5rem 5rem minmax(7rem, 9rem) 2.25rem;
+  }
+
+  .game-col-version {
+    display: none;
+  }
+
+  .game-sub .game-ver {
+    display: inline;
+  }
+}
+
+@container games (max-width: 600px) {
+  .game-head,
+  .game-row {
+    grid-template-columns: var(--art-sm) minmax(6rem, 1fr) 5rem minmax(6.5rem, 8rem) 2.25rem;
+    column-gap: var(--space-3);
+  }
+
+  .game-head[data-selecting="true"],
+  .game-row[data-selecting="true"] {
+    grid-template-columns: 1.5rem var(--art-sm) minmax(6rem, 1fr) 5rem minmax(6.5rem, 8rem) 2.25rem;
+  }
+
+  .game-col-storage {
+    display: none;
+  }
+
+  .game-sub .game-where {
+    display: inline;
+  }
+
+  .status-list {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+}

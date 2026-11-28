@@ -55,7 +55,7 @@ function CatalogIcon({ iconPath, id, category }: { iconPath: string | null; id: 
   }, [iconPath]);
 
   if (src) {
-    return <img src={src} alt="App Icon" className="catalog-icon-img" style={{ width: "36px", height: "36px", borderRadius: "6px", objectFit: "cover" }} />;
+    return <img src={src} alt="App Icon" className="catalog-icon-img" style={{ width: "36px", height: "36px", borderRadius: "var(--radius)", objectFit: "cover" }} />;
   }
 
   const catLower = (category || "").toLowerCase();
@@ -154,7 +154,7 @@ export function CatalogView({
         <ProgressPanel progress={progress} isUpdating={isUpdating} isSearching={isSearching} />
 
         {/* Toolbar */}
-        <div className="updates-toolbar elevated-card">
+        <div className="updates-toolbar">
           <div className="search-box">
             <Search size={16} />
             <input
@@ -167,9 +167,10 @@ export function CatalogView({
             {categories.map((cat) => (
               <button
                 key={cat}
-                className={`btn btn-xs ${activeCategory === cat ? "btn-primary" : "btn-secondary"}`}
+                aria-pressed={activeCategory === cat}
+                className="btn-secondary btn-xs"
                 onClick={() => setActiveCategory(cat)}
-                style={{ textTransform: "capitalize", padding: "4px 10px", fontSize: "0.75rem", borderRadius: "12px" }}
+               
               >
                 {cat === "all" ? "All Apps" : cat}
               </button>
@@ -192,11 +193,11 @@ export function CatalogView({
               const hasUpdate = item.status === "update_available";
 
               return (
-                <article key={item.id} className="utility-dashboard-card elevated-card p-4" style={{ display: "flex", flexDirection: "column", height: "100%", justifyContent: "space-between" }}>
+                <article key={item.id} className="utility-dashboard-card p-4" style={{ display: "flex", flexDirection: "column", height: "100%", justifyContent: "space-between" }}>
                   <div>
                     <div className="flex-row justify-between items-start" style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", width: "100%", gap: "12px" }}>
                       <div style={{ display: "flex", gap: "10px", alignItems: "center", minWidth: 0, flexGrow: 1 }}>
-                        <div className="homebrew-icon-container" style={{ width: "36px", height: "36px", display: "flex", alignItems: "center", justifyContent: "center", borderRadius: "6px", background: "rgba(255,255,255,0.03)", flexShrink: 0 }}>
+                        <div className="homebrew-icon-container" style={{ width: "36px", height: "36px", display: "flex", alignItems: "center", justifyContent: "center", borderRadius: "var(--radius)", background: "var(--sunken)", flexShrink: 0 }}>
                           <CatalogIcon iconPath={matchedIcon[item.id]} id={item.id} category={meta?.category || item.install_phase} />
                         </div>
                         <div className="flex-col" style={{ minWidth: 0 }}>
@@ -222,7 +223,7 @@ export function CatalogView({
 
                     {!isInstalled ? (
                       <button
-                        className="btn-primary w-full flex-row items-center justify-center gap-2"
+                        className="btn-secondary w-full flex-row items-center justify-center gap-2"
                         style={{ display: "flex", width: "100%" }}
                         onClick={() => runUpdate([item.id])}
                         disabled={isUpdating}
@@ -232,7 +233,7 @@ export function CatalogView({
                       </button>
                     ) : hasUpdate ? (
                       <button
-                        className="btn-primary w-full flex-row items-center justify-center gap-2"
+                        className="btn-secondary w-full flex-row items-center justify-center gap-2"
                         style={{ display: "flex", width: "100%" }}
                         onClick={() => runUpdate([item.id])}
                         disabled={isUpdating}

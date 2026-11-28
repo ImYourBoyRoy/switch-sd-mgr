@@ -160,6 +160,8 @@ export interface UiSettings {
   payload_output_enabled: boolean;
   payload_naming_template: string;
   backup_before_config_apply: boolean;
+  /** The one setting for "check for updates automatically at start" (engine default: on). Optional so an older engine still loads. */
+  update_check?: boolean;
 }
 
 export interface InstallPlanEntry {

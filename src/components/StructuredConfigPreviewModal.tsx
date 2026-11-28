@@ -2,6 +2,8 @@
 /** Structured configuration preview and diff confirmation modal. */
 import { Save } from "lucide-react";
 import type { StructuredConfigChange } from "../app-types";
+import { t } from "../i18n";
+import { Modal } from "./kit";
 
 interface StructuredConfigPreviewModalProps {
   open: boolean;
@@ -21,8 +23,7 @@ export function StructuredConfigPreviewModal({
   }
 
   return (
-    <div className="modal-overlay">
-      <div className="modal wide elevated-card">
+    <Modal label={t("modal.structuredconfigpreviewmodal")} onClose={close} className="wide">
         <div className="panel-header">
           <div>
             <h2>Structured config preview</h2>
@@ -54,7 +55,6 @@ export function StructuredConfigPreviewModal({
             Save changes
           </button>
         </div>
-      </div>
-    </div>
+    </Modal>
   );
 }

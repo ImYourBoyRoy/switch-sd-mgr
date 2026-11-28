@@ -1,0 +1,444 @@
+/* ./src/styles/tools.css */
+/* The tool screens (Dashboard, Updates): same flat language as the game screens. */
+
+/* ---- Dashboard ---- */
+.hero-panel {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(18rem, 26rem);
+  gap: var(--space-6);
+  padding-bottom: var(--space-5);
+  border-bottom: 1px solid var(--border);
+}
+
+.hero-copy {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  font-size: var(--text-caption);
+  font-weight: var(--weight-medium);
+  color: var(--muted);
+}
+
+.hero-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-5);
+}
+
+.hero-meta-item {
+  display: flex;
+  flex-direction: column;
+}
+
+.hero-meta-item span {
+  font-size: var(--text-caption);
+  color: var(--muted);
+}
+
+.hero-action-stack,
+.hero-action-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.hero-action-head {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.hero-actions {
+  flex-direction: column;
+  align-items: stretch;
+}
+
+.hero-actions button {
+  justify-content: flex-start;
+}
+
+.stats-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr));
+  gap: var(--space-4);
+}
+
+.stats-grid .stat-item,
+.homebrew-stats-bar .stat-item {
+  padding-left: var(--space-4);
+  border-left: 1px solid var(--border);
+}
+
+.summary-grid {
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--border);
+}
+
+.summary-card {
+  padding: var(--space-3) 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.summary-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}
+
+.summary-card-label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-weight: var(--weight-medium);
+}
+
+.summary-card-note,
+.summary-copy {
+  color: var(--muted);
+  font-size: var(--text-caption);
+}
+
+.panel-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(22rem, 1fr));
+  gap: var(--space-6);
+}
+
+.dashboard-grid {
+  align-items: start;
+}
+
+.detail-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0;
+  padding-left: var(--space-5);
+}
+
+.detail-list.ordered {
+  list-style: decimal;
+}
+
+.reminder-banner,
+.action-banner,
+.compat-status-banner,
+.post-install-summary,
+.alert-box,
+.info-alert,
+.banner {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border-left: 3px solid var(--control-border);
+  border-radius: 0 var(--radius) var(--radius) 0;
+  background: var(--sunken);
+}
+
+.action-banner.success,
+.alert-info,
+.border-left-success,
+.post-install-summary {
+  border-left-color: var(--good);
+  background: var(--good-tint);
+}
+
+.action-banner.error,
+.border-left-error {
+  border-left-color: var(--danger);
+  background: var(--danger-tint);
+}
+
+.alert-warn {
+  border-left-color: var(--warn);
+  background: var(--warn-tint);
+}
+
+.bg-success-dim {
+  background: var(--good-tint);
+}
+
+.bg-error-dim {
+  background: var(--danger-tint);
+}
+
+.bg-accent-dim {
+  background: var(--tint);
+}
+
+.phase-plan {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.phase-chip {
+  display: inline-flex;
+  gap: var(--space-2);
+  padding: 2px var(--space-3);
+  border-radius: var(--radius-sm);
+  background: var(--sunken);
+  font-size: var(--text-caption);
+}
+
+.plan-preview-list {
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--border);
+}
+
+.plan-preview-item {
+  display: grid;
+  grid-template-columns: 2rem minmax(0, 1fr);
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-2) 0;
+  border-bottom: 1px solid var(--border);
+  font-variant-numeric: tabular-nums;
+}
+
+.plan-preview-item small,
+.node-subtitle,
+.node-status {
+  display: block;
+  color: var(--muted);
+  font-size: var(--text-caption);
+}
+
+/* Cards found on a drive (Dashboard) */
+.detected-target-list,
+.diff-list {
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--border);
+}
+
+.detected-target-item,
+.diff-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+  padding: var(--space-3) 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.detected-target-item.selected-sd,
+.detected-target-item.selected-rcm,
+.detected-target-item.selected-both {
+  box-shadow: inset 3px 0 0 var(--accent);
+  padding-left: var(--space-3);
+}
+
+.diff-columns {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-3);
+}
+
+/* ---- Updates: the queue as a timeline, packages as rows ---- */
+.updates-shell {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+}
+
+.updates-plan-card {
+  gap: var(--space-4);
+}
+
+.progress-panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4);
+  border-left: 3px solid var(--accent);
+  border-radius: 0 var(--radius) var(--radius) 0;
+  background: var(--tint);
+}
+
+.progress-panel-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.plan-preview-timeline-container {
+  overflow-x: auto;
+}
+
+.plan-preview-timeline {
+  display: flex;
+  gap: var(--space-5);
+  padding-bottom: var(--space-2);
+}
+
+.timeline-node {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  min-width: 9rem;
+}
+
+.node-badge {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 1.5rem;
+  height: 1.5rem;
+  border: 1px solid var(--control-border);
+  border-radius: var(--radius-pill);
+  font-size: var(--text-caption);
+}
+
+.timeline-node.done .node-badge {
+  border-color: var(--good);
+  color: var(--good);
+}
+
+.timeline-node.processing .node-badge,
+.timeline-node.next .node-badge {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--accent-on);
+}
+
+.node-content {
+  display: flex;
+  flex-direction: column;
+}
+
+.node-title {
+  font-weight: var(--weight-medium);
+}
+
+.node-connector {
+  display: none;
+}
+
+.update-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.update-section-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.update-section-header > div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.update-section-grid,
+.card-grid,
+.updates-grid,
+.sources-grid,
+.homebrew-grid {
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--border);
+}
+
+.update-card,
+.homebrew-card,
+.utility-dashboard-card[role="listitem"] {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1.2fr) auto;
+  align-items: center;
+  gap: var(--space-4);
+  padding: var(--space-3) 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.update-card-top {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.update-card-badges {
+  display: flex;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+
+.update-card-details {
+  display: flex;
+  gap: var(--space-5);
+}
+
+.update-card-details p {
+  font-variant-numeric: tabular-nums;
+}
+
+.card-progress-overlay {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--muted);
+}
+
+.homebrew-icon-container,
+.homebrew-icon-img,
+.update-icon-img,
+.catalog-icon-img {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 2.25rem;
+  height: 2.25rem;
+  border-radius: var(--radius-sm);
+  background: var(--art-bg);
+  object-fit: cover;
+}
+
+.card-title-stack strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.update-card-actions,
+.homebrew-card-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-2);
+}
+
+.utilities-active-target {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-3) 0;
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+}
+
+.utilities-active-target-path {
+  font-family: var(--font-mono);
+  font-size: var(--text-caption);
+  overflow-wrap: anywhere;
+}

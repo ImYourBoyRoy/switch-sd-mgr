@@ -2,8 +2,10 @@
 /** Homebrew application inventory and safe uninstall view. */
 import { useState, useEffect } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { RefreshCcw, Search, Trash2, CheckSquare, Square, AlertCircle, Gamepad2, Layers } from "lucide-react";
+import { RefreshCcw, Search, Trash2, CheckSquare, AlertCircle, Gamepad2, Layers } from "lucide-react";
 import { EmptyStateCard, PageHeader } from "../components/ui";
+import { Modal } from "../components/kit";
+import { t } from "../i18n";
 import type { HomebrewMeta } from "../app-types";
 
 interface AppsViewProps {
@@ -139,7 +141,7 @@ export function AppsView({ homebrew, rescan, openSettings, openUpdates }: AppsVi
       {entries.length ? (
         <div className="homebrew-manager-shell">
           {/* Stats Bar */}
-          <div className="homebrew-stats-bar elevated-card">
+          <div className="homebrew-stats-bar">
             <div className="stat-item">
               <Layers size={18} className="theme-color" />
               <div>
@@ -156,7 +158,7 @@ export function AppsView({ homebrew, rescan, openSettings, openUpdates }: AppsVi
             </div>
           </div>
 
-          <div className="toolbar elevated-card">
+          <div className="toolbar">
             <div className="search-box">
               <Search size={16} />
               <input
@@ -187,15 +189,14 @@ export function AppsView({ homebrew, rescan, openSettings, openUpdates }: AppsVi
           </div>
 
           {actionMessage && (
-            <div className={`action-banner ${actionMessage.startsWith("Error") ? "error" : "success"} elevated-card fade-in`}>
+            <div className={`action-banner ${actionMessage.startsWith("Error") ? "error" : "success"} fade-in`}>
               <span>{actionMessage}</span>
             </div>
           )}
 
           {/* Confirm Single Delete Modal */}
           {confirmUninstallPath && (
-            <div className="modal-overlay fade-in">
-              <div className="modal-card elevated-card warning-card">
+            <Modal label={t("apps.confirm.one")} onClose={() => setConfirmUninstallPath(null)} className="modal-card">
                 <div className="modal-header">
                   <AlertCircle size={24} className="error-color" />
                   <h3>Confirm Uninstall</h3>
@@ -213,14 +214,12 @@ export function AppsView({ homebrew, rescan, openSettings, openUpdates }: AppsVi
                     {isDeleting ? "Uninstalling..." : "Confirm Delete"}
                   </button>
                 </div>
-              </div>
-            </div>
+            </Modal>
           )}
 
           {/* Confirm Bulk Delete Modal */}
           {confirmBulk && (
-            <div className="modal-overlay fade-in">
-              <div className="modal-card elevated-card warning-card">
+            <Modal label={t("apps.confirm.many")} onClose={() => setConfirmBulk(false)} className="modal-card">
                 <div className="modal-header">
                   <AlertCircle size={24} className="error-color" />
                   <h3>Bulk Uninstall</h3>
@@ -237,8 +236,7 @@ export function AppsView({ homebrew, rescan, openSettings, openUpdates }: AppsVi
                     {isDeleting ? "Uninstalling..." : "Confirm Delete"}
                   </button>
                 </div>
-              </div>
-            </div>
+            </Modal>
           )}
 
           {filteredEntries.length ? (
@@ -246,28 +244,9 @@ export function AppsView({ homebrew, rescan, openSettings, openUpdates }: AppsVi
               {filteredEntries.map(([path, meta]) => {
                 const isSelected = selectedPaths.includes(path);
                 return (
-                  <article
-                    key={path}
-                    className={`homebrew-card elevated-card clickable ${isSelected ? "selected" : ""}`}
-                    onClick={() => handleToggleSelect(path)}
-                    onKeyDown={(event) => {
-                      if (event.key === "Enter" || event.key === " ") {
-                        event.preventDefault();
-                        handleToggleSelect(path);
-                      }
-                    }}
-                    role="checkbox"
-                    aria-checked={isSelected}
-                    tabIndex={0}
-                  >
+                  <article key={path} className={`homebrew-card ${isSelected ? "selected" : ""}`}>
                     <div className="homebrew-card-header">
-                      <div className="select-indicator">
-                        {isSelected ? (
-                          <CheckSquare size={18} className="theme-color" />
-                        ) : (
-                          <Square size={18} className="muted-color" />
-                        )}
-                      </div>
+                      <input type="checkbox" checked={isSelected} onChange={() => handleToggleSelect(path)} aria-label={t("apps.select", { name: meta.title })} />
                       <div className="homebrew-icon-container">
                         <HomebrewIcon iconPath={meta.icon_path} />
                       </div>
@@ -286,10 +265,7 @@ export function AppsView({ homebrew, rescan, openSettings, openUpdates }: AppsVi
                     <div className="homebrew-card-actions">
                       <button
                         className="btn-danger compact-btn"
-                        onClick={(event) => {
-                          event.stopPropagation();
-                          setConfirmUninstallPath(path);
-                        }}
+                        onClick={() => setConfirmUninstallPath(path)}
                       >
                         Uninstall
                       </button>

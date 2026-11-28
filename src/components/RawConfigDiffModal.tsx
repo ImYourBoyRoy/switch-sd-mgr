@@ -1,6 +1,8 @@
 // ./src/components/RawConfigDiffModal.tsx
 import { Save } from "lucide-react";
 import type { RawDiffLine } from "../app-types";
+import { t } from "../i18n";
+import { Modal } from "./kit";
 
 interface RawConfigDiffModalProps {
   open: boolean;
@@ -15,8 +17,7 @@ export function RawConfigDiffModal({ open, diff, close, save }: RawConfigDiffMod
   }
 
   return (
-    <div className="modal-overlay">
-      <div className="modal wide elevated-card">
+    <Modal label={t("modal.rawconfigdiffmodal")} onClose={close} className="wide">
         <div className="panel-header">
           <div>
             <h2>Raw config diff</h2>
@@ -48,7 +49,6 @@ export function RawConfigDiffModal({ open, diff, close, save }: RawConfigDiffMod
             Save file
           </button>
         </div>
-      </div>
-    </div>
+    </Modal>
   );
 }

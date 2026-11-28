@@ -1,31 +1,64 @@
-// ./src/components/kit/GameViews.tsx
-/** GameCard, GameRow and the hand-windowed GameGrid (renders only what is on screen, so 1000+ games stay smooth). */
+/**
+ * The game library: a list (name, version, where, size, status) or a grid of pictures, both hand-windowed so only what is on
+ * screen is drawn (1000+ games stay smooth). Status is a small mark and a word, never colour alone, at most two per tile.
+ */
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, ArrowUpCircle, Package, Star } from "lucide-react";
 import { t } from "../../i18n";
+import type { StringKey } from "../../i18n";
 import { formatBytes, relativeTime } from "../../api/format";
 import type { Game } from "../../api/types";
-import { Badge, GameArt, StorageChip } from "./basics";
+import { GameArt, StorageChip } from "./basics";
 
-export function GameBadges({ game }: { game: Game }) {
+export type StatusKind = "problem" | "update" | "extra";
+
+/** What is worth saying about a game, most important first. */
+export function gameStatuses(game: Game): StatusKind[] {
+  const out: StatusKind[] = [];
+  if (game.problems.length > 0) out.push("problem");
+  if (game.update) out.push("update");
+  if (game.extraMissing > 0 || game.parts.some((p) => p.kind === "extra")) out.push("extra");
+  return out;
+}
+
+const STATUS_KEY: Record<StatusKind, StringKey> = { problem: "games.badge.problem", update: "games.badge.update", extra: "games.badge.extra" };
+
+export function StatusIcon({ kind, size = 14 }: { kind: StatusKind; size?: number }) {
+  if (kind === "problem") return <AlertTriangle size={size} aria-hidden="true" />;
+  if (kind === "update") return <ArrowUpCircle size={size} aria-hidden="true" />;
+  return <Package size={size} aria-hidden="true" />;
+}
+
+/** Status as small text with a mark (the list). */
+export function GameStatus({ game, max = 2, id }: { game: Game; max?: number; id?: string }) {
+  const kinds = gameStatuses(game).slice(0, max);
+  if (kinds.length === 0) return null;
   return (
-    <>
-      {game.update ? (
-        <Badge tone="info" icon={<ArrowUpCircle size={13} aria-hidden="true" />}>
-          {t("games.badge.update")}
-        </Badge>
-      ) : null}
-      {game.extraMissing > 0 || game.parts.some((p) => p.kind === "extra") ? (
-        <Badge tone="neutral" icon={<Package size={13} aria-hidden="true" />}>
-          {t("games.badge.extra")}
-        </Badge>
-      ) : null}
-      {game.problems.length > 0 ? (
-        <Badge tone="warn" icon={<AlertTriangle size={13} aria-hidden="true" />}>
-          {t("games.badge.problem")}
-        </Badge>
-      ) : null}
-    </>
+    <span className="status-list" id={id}>
+      {kinds.map((kind) => (
+        <span className="status-item" data-kind={kind} key={kind}>
+          <StatusIcon kind={kind} />
+          {t(STATUS_KEY[kind])}
+        </span>
+      ))}
+    </span>
+  );
+}
+
+/** What the symbols on the pictures mean. */
+export function StatusLegend() {
+  const kinds: StatusKind[] = ["update", "problem", "extra"];
+  return (
+    <p className="status-legend" aria-label={t("games.legend.label")}>
+      {kinds.map((kind) => (
+        <span key={kind}>
+          <span className="tile-mark" data-kind={kind}>
+            <StatusIcon kind={kind} size={13} />
+          </span>
+          {t(STATUS_KEY[kind])}
+        </span>
+      ))}
+    </p>
   );
 }
 
@@ -52,52 +85,82 @@ function FavButton({ game, favourite, onToggleFavourite }: Pick<ItemProps, "game
   );
 }
 
+/** A picture tile: art first, the name under it, at most two marks on the art. */
 export function GameCard({ game, favourite, onOpen, onToggleFavourite, selecting, selected, onToggleSelect }: ItemProps) {
+  const kinds = gameStatuses(game).slice(0, 2);
+  const noteId = `note-${game.id}`;
   return (
-    <div className="game-card" role="listitem" data-selected={selected ? "true" : undefined}>
-      {selecting ? <SelectBox game={game} selected={selected} onToggleSelect={onToggleSelect} /> : null}
-      <button type="button" className="game-card-open" aria-label={t("games.open", { name: game.name })} onClick={() => (selecting ? onToggleSelect?.(game) : onOpen(game))}>
-        <GameArt url={game.iconUrl} name={game.name} />
-        <span className="game-card-name">{game.name}</span>
-        <span className="game-card-meta">
-          {formatBytes(game.sizeBytes)}
-          {game.displayVersion ? ` · ${t("games.version", { version: game.displayVersion })}` : ""}
+    <div className="game-tile" role="listitem" data-selected={selected ? "true" : undefined}>
+      <div className="game-tile-art">
+        <GameArt url={game.iconUrl} name={game.name} size="fill" />
+        {kinds.length > 0 ? (
+          <span className="tile-marks">
+            {kinds.map((kind) => (
+              <span className="tile-mark" data-kind={kind} key={kind}>
+                <StatusIcon kind={kind} size={14} />
+              </span>
+            ))}
+          </span>
+        ) : null}
+        {selecting ? (
+          <span className="tile-corner top-left">
+            <SelectBox game={game} selected={selected} onToggleSelect={onToggleSelect} />
+          </span>
+        ) : null}
+        <span className="tile-corner top-right">
+          <FavButton game={game} favourite={favourite} onToggleFavourite={onToggleFavourite} />
         </span>
-        <span className="game-card-badges">
-          <StorageChip storage={game.storage} />
-          <GameBadges game={game} />
+      </div>
+      <button type="button" className="game-tile-open" aria-label={t("games.open", { name: game.name })} aria-describedby={kinds.length > 0 ? noteId : undefined} onClick={() => (selecting ? onToggleSelect?.(game) : onOpen(game))}>
+        <span className="game-tile-text">
+          <span className="game-tile-name">{game.name}</span>
+          <span className="game-tile-meta">
+            {formatBytes(game.sizeBytes)} · {t(`games.storage.${game.storage}` as StringKey)}
+          </span>
         </span>
       </button>
+      {kinds.length > 0 ? (
+        <span className="sr-only" id={noteId}>
+          {kinds.map((k) => t(STATUS_KEY[k])).join(", ")}
+        </span>
+      ) : null}
+    </div>
+  );
+}
+
+/** A list row: icon, name, version, where it lives, size, status. The whole row opens the game. */
+export function GameRow({ game, favourite, onOpen, onToggleFavourite, selecting, selected, onToggleSelect }: ItemProps) {
+  const sub = [game.publisher, game.lastPlayed ? t("games.lastPlayed", { when: relativeTime(game.lastPlayed) }) : ""].filter(Boolean).join(" · ");
+  return (
+    <div className="game-row" role="listitem" data-selected={selected ? "true" : undefined} data-selecting={selecting ? "true" : undefined}>
+      {selecting ? <SelectBox game={game} selected={selected} onToggleSelect={onToggleSelect} /> : null}
+      <GameArt url={game.iconUrl} name={game.name} size="sm" />
+      <button type="button" className="game-row-main" aria-label={t("games.open", { name: game.name })} onClick={() => (selecting ? onToggleSelect?.(game) : onOpen(game))}>
+        <span className="game-name">{game.name}</span>
+        <span className="game-sub">
+          <span className="game-where">{t(`games.storage.${game.storage}` as StringKey)} · </span>
+          {game.displayVersion ? <span className="game-ver">{t("games.version", { version: game.displayVersion })} · </span> : null}
+          {sub}
+        </span>
+      </button>
+      <span className="game-cell game-col-version">{game.displayVersion}</span>
+      <span className="game-cell game-col-storage">
+        <StorageChip storage={game.storage} />
+      </span>
+      <span className="game-cell num">{formatBytes(game.sizeBytes)}</span>
+      <span className="game-cell game-col-status">
+        <GameStatus game={game} />
+      </span>
       <FavButton game={game} favourite={favourite} onToggleFavourite={onToggleFavourite} />
     </div>
   );
 }
 
-export function GameRow({ game, favourite, onOpen, onToggleFavourite, selecting, selected, onToggleSelect }: ItemProps) {
-  return (
-    <div className="game-row-wrap" role="listitem" data-selected={selected ? "true" : undefined}>
-      {selecting ? <SelectBox game={game} selected={selected} onToggleSelect={onToggleSelect} /> : null}
-      <div className="game-row" data-selecting={selecting ? "true" : undefined}>
-        <GameArt url={game.iconUrl} name={game.name} size="sm" />
-        <button type="button" className="game-row-open" aria-label={t("games.open", { name: game.name })} onClick={() => (selecting ? onToggleSelect?.(game) : onOpen(game))}>
-          <span className="game-row-name">{game.name}</span>
-          <span className="game-row-sub">{game.lastPlayed ? t("games.lastPlayed", { when: relativeTime(game.lastPlayed) }) : t("games.neverPlayed")}</span>
-        </button>
-        <span className="game-row-badges">
-          <StorageChip storage={game.storage} />
-          <GameBadges game={game} />
-        </span>
-        <span className="game-row-size">{formatBytes(game.sizeBytes)}</span>
-        <FavButton game={game} favourite={favourite} onToggleFavourite={onToggleFavourite} />
-      </div>
-    </div>
-  );
-}
-
-const GRID_MIN = 184;
-const GAP = 16;
-const CARD_H = 268;
-const ROW_H = 76;
+const GRID_MIN_REM = 10.5;
+const GAP_PX = 16;
+const TILE_TEXT_REM = 4.75;
+const TILE_GAP_PX = 8;
+const ROW_REM = 3.5;
 
 export interface GameGridProps {
   games: Game[];
@@ -118,28 +181,50 @@ export function windowRange(count: number, perRow: number, rowHeight: number, sc
   return { rows, first, last, start: first * perRow, end: Math.min(count, last * perRow), offset: first * rowHeight, total: rows * rowHeight };
 }
 
+function rootFontPx(): number {
+  if (typeof window === "undefined") return 16;
+  const value = parseFloat(window.getComputedStyle(document.documentElement).fontSize);
+  return Number.isFinite(value) && value > 0 ? value : 16;
+}
+
 export function GameGrid({ games, mode, favourites, onOpen, onToggleFavourite, selecting, selectedIds, onToggleSelect }: GameGridProps) {
   const ref = useRef<HTMLDivElement>(null);
-  const [size, setSize] = useState({ width: 1000, height: 640 });
+  const [size, setSize] = useState({ width: 1000, height: 640, rem: 16 });
   const [scrollTop, setScrollTop] = useState(0);
 
   useEffect(() => {
     const node = ref.current;
     if (!node || typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(() => {
-      if (node.clientWidth > 0) setSize({ width: node.clientWidth, height: node.clientHeight || 640 });
-    });
+    const measure = () => {
+      if (node.clientWidth > 0) setSize({ width: node.clientWidth, height: node.clientHeight || 640, rem: rootFontPx() });
+    };
+    const observer = new ResizeObserver(measure);
     observer.observe(node);
     return () => observer.disconnect();
   }, []);
 
-  const perRow = mode === "grid" ? Math.max(1, Math.floor((size.width + GAP) / (GRID_MIN + GAP))) : 1;
-  const rowHeight = mode === "grid" ? CARD_H + GAP : ROW_H;
+  // Everything is measured in rem, so the rows still fit when the person makes the text larger.
+  const minTile = GRID_MIN_REM * size.rem;
+  const perRow = mode === "grid" ? Math.max(1, Math.floor((size.width + GAP_PX) / (minTile + GAP_PX))) : 1;
+  const tileWidth = (size.width - GAP_PX * (perRow - 1)) / perRow;
+  const rowHeight = mode === "grid" ? tileWidth + TILE_GAP_PX + TILE_TEXT_REM * size.rem + GAP_PX : ROW_REM * size.rem;
   const range = useMemo(() => windowRange(games.length, perRow, rowHeight, scrollTop, size.height), [games.length, perRow, rowHeight, scrollTop, size.height]);
   const slice = games.slice(range.start, range.end);
 
   return (
-    <div ref={ref} className="game-scroll" onScroll={(e) => setScrollTop(e.currentTarget.scrollTop)} tabIndex={-1} data-testid="game-scroll">
+    <div ref={ref} className="game-scroll" data-mode={mode} onScroll={(e) => setScrollTop(e.currentTarget.scrollTop)} tabIndex={-1} data-testid="game-scroll">
+      {mode === "list" ? (
+        <div className="game-head" aria-hidden="true" data-selecting={selecting ? "true" : undefined}>
+          {selecting ? <span /> : null}
+          <span />
+          <span>{t("games.col.name")}</span>
+          <span className="game-col-version">{t("games.col.version")}</span>
+          <span className="game-col-storage">{t("games.col.where")}</span>
+          <span className="num">{t("games.col.size")}</span>
+          <span className="game-col-status">{t("games.col.status")}</span>
+          <span />
+        </div>
+      ) : null}
       <div style={{ height: range.total, position: "relative" }}>
         <div role="list" aria-label={t("games.listLabel")} className={mode === "grid" ? "game-grid" : "game-list"} style={{ position: "absolute", top: range.offset, left: 0, right: 0, gridTemplateColumns: mode === "grid" ? `repeat(${perRow}, minmax(0, 1fr))` : undefined }}>
           {slice.map((game) =>

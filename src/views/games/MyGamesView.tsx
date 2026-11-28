@@ -1,20 +1,31 @@
 // ./src/views/games/MyGamesView.tsx
 /** My Games: pictures or a list of everything on the selected card, with search, filters, favourites and a detail panel. */
 import { useMemo, useState } from "react";
-import { CheckSquare, Plus } from "lucide-react";
+import { Plus } from "lucide-react";
 import { t } from "../../i18n";
 import type { StringKey } from "../../i18n";
 import { formatBytes } from "../../api/format";
 import { useGamesApi } from "../../api/gamesApi";
 import type { Game, GamePart, RemoveItem } from "../../api/types";
 import { PageHeader } from "../../components/ui";
-import { Badge, Drawer, EmptyState, ErrorPanel, FilterChips, GameArt, GameGrid, SearchBox, Skeleton, SortSelect, StorageChip, ViewToggle } from "../../components/kit";
+import { Drawer, EmptyState, ErrorPanel, FilterMenu, GameArt, GameGrid, SearchBox, Skeleton, SortSelect, StatusLegend, StorageChip, ViewToggle } from "../../components/kit";
 import { ActionFlow } from "./ActionFlow";
 import { RemoveFlow } from "./RemoveFlow";
 import type { ActionRequest } from "./ActionFlow";
 import { useCardData, useGames, usePersistentSet } from "./GamesContext";
 import { filterCounts, filterGames, sortGames } from "./gameFilters";
 import type { FilterId, SortId } from "./gameFilters";
+
+const VIEW_KEY = "ssm.gamesView";
+
+/** The list is the default: it shows the most at a glance. The choice is remembered. */
+function readMode(): "grid" | "list" {
+  try {
+    return window.localStorage.getItem(VIEW_KEY) === "grid" ? "grid" : "list";
+  } catch {
+    return "list";
+  }
+}
 
 const FILTER_IDS: FilterId[] = ["console", "card", "update", "extra", "problem", "favourite"];
 
@@ -33,7 +44,6 @@ function GameDrawer({ game, writable, onClose, onAction, onRemove }: { game: Gam
       <div className="drawer-head">
         <GameArt url={game.iconUrl} name={game.name} size="lg" />
         <div>
-          <h2>{game.name}</h2>
           <p className="drawer-sub">{t("drawer.publisher", { name: game.publisher })}</p>
           <p className="drawer-sub">{t("games.version", { version: game.displayVersion })}</p>
           <StorageChip storage={game.storage} />
@@ -46,6 +56,11 @@ function GameDrawer({ game, writable, onClose, onAction, onRemove }: { game: Gam
           ))}
         </div>
       ) : null}
+      {writable && game.update ? (
+        <button type="button" className="btn-primary" onClick={() => onAction({ kind: "update", game })}>
+          {t("drawer.action.update")} ({game.update.toVersion})
+        </button>
+      ) : null}
       <section className="drawer-section">
         <h3>{t("drawer.what")}</h3>
         <ul className="part-list">
@@ -57,17 +72,11 @@ function GameDrawer({ game, writable, onClose, onAction, onRemove }: { game: Gam
           ))}
           {game.parts.length === 0 ? <li className="part-item">{t("drawer.size", { size: formatBytes(game.sizeBytes) })}</li> : null}
         </ul>
-        {extras.length > 0 ? <Badge tone="neutral">{t("drawer.extra.count", { count: extras.length })}</Badge> : null}
       </section>
       {writable ? (
         <section className="drawer-section">
           <h3>{t("drawer.actions")}</h3>
           <div className="drawer-actions">
-            {game.update ? (
-              <button type="button" className="btn-primary" onClick={() => onAction({ kind: "update", game })}>
-                {t("drawer.action.update")} ({game.update.toVersion})
-              </button>
-            ) : null}
             <button type="button" className="btn-secondary" onClick={() => onAction({ kind: "move", game, to: onCard ? "console" : "card" })}>
               {onCard ? t("drawer.action.moveToConsole") : t("drawer.action.moveToCard")}
             </button>
@@ -100,7 +109,15 @@ export function MyGamesView({ openAdd }: { openAdd: () => void }) {
   const [query, setQuery] = useState("");
   const [filters, setFilters] = useState<ReadonlySet<FilterId>>(new Set());
   const [sort, setSort] = useState<SortId>("name");
-  const [mode, setMode] = useState<"grid" | "list">("grid");
+  const [mode, setModeState] = useState<"grid" | "list">(readMode);
+  const setMode = (next: "grid" | "list") => {
+    setModeState(next);
+    try {
+      window.localStorage.setItem(VIEW_KEY, next);
+    } catch {
+      /* not remembered */
+    }
+  };
   const [favourites, toggleFavourite] = usePersistentSet("ssm.favourites");
   const [open, setOpen] = useState<Game | null>(null);
   const [action, setAction] = useState<ActionRequest | null>(null);
@@ -132,8 +149,10 @@ export function MyGamesView({ openAdd }: { openAdd: () => void }) {
       return next;
     });
 
+  const sortOptions = [{ id: "name" as SortId, label: t("games.sort.name") }, { id: "size" as SortId, label: t("games.sort.size") }, { id: "recent" as SortId, label: t("games.sort.recent") }];
+  const filtered = query.trim() !== "" || filters.size > 0;
   return (
-    <div className="view games-view">
+    <div className="view view-fill games-view">
       <PageHeader
         title={t("games.title")}
         subtitle={t("games.subtitle")}
@@ -141,7 +160,7 @@ export function MyGamesView({ openAdd }: { openAdd: () => void }) {
           <>
             {games.length > 0 ? (
               <button type="button" className="btn-secondary" aria-pressed={selecting} onClick={() => (selecting ? stopSelecting() : setSelecting(true))} disabled={!writable}>
-                <CheckSquare size={18} aria-hidden="true" /> {t("select.toggle")}
+                {t("select.toggle")}
               </button>
             ) : null}
             <button type="button" className="btn-primary" onClick={openAdd} disabled={!writable}>
@@ -155,34 +174,36 @@ export function MyGamesView({ openAdd }: { openAdd: () => void }) {
       {data && games.length === 0 ? <EmptyState title={t("games.empty.title")} body={t("games.empty.body")} action={<button type="button" className="btn-primary" onClick={openAdd}>{t("games.empty.action")}</button>} /> : null}
       {games.length > 0 ? (
         <>
-          <div className="search-row">
-            <SearchBox value={query} onChange={setQuery} />
-            <SortSelect<SortId> label={t("games.sort.label")} value={sort} onChange={setSort} options={[{ id: "name", label: t("games.sort.name") }, { id: "size", label: t("games.sort.size") }, { id: "recent", label: t("games.sort.recent") }]} />
-            <ViewToggle mode={mode} onChange={setMode} />
-          </div>
-          <FilterChips<FilterId> label={t("games.filter.label")} active={filters} onToggle={toggleFilter} options={FILTER_IDS.filter((id) => counts[id] > 0 || filters.has(id)).map((id) => ({ id, label: t(`games.filter.${id}` as StringKey), count: counts[id] }))} />
+          <div className="toolbar">
+              <SearchBox value={query} onChange={setQuery} />
+              <FilterMenu<FilterId> label={t("games.filter.button")} active={filters} onToggle={toggleFilter} onClear={() => setFilters(new Set())} options={FILTER_IDS.filter((id) => counts[id] > 0 || filters.has(id)).map((id) => ({ id, label: t(`games.filter.${id}` as StringKey), count: counts[id] }))} />
+              <SortSelect<SortId> label={t("games.sort.label")} value={sort} onChange={setSort} options={sortOptions} />
+              <span className="toolbar-end">
+                <ViewToggle mode={mode} onChange={setMode} />
+              </span>
+            </div>
           {selecting ? (
-            <div className="select-bar elevated-card" role="group" aria-label={t("select.bar")}>
+            <div className="select-bar" role="group" aria-label={t("select.bar")}>
               <label className="switch-row">
                 <input type="checkbox" checked={allShownSelected} onChange={() => setSelected(allShownSelected ? new Set() : new Set(shown.map((g) => g.id)))} /> {t("select.all")}
               </label>
-              <span aria-live="polite">{t("select.count", { count: selected.size })}</span>
-              <button
-                type="button"
-                className="btn-danger"
-                disabled={selected.size === 0}
-                onClick={() => setRemoving([...selected].map((gameId) => ({ gameId, parts: "everything" as const })))}
-              >
-                {t("select.remove")}
-              </button>
-              <button type="button" className="btn-ghost" onClick={stopSelecting}>
-                {t("common.cancel")}
-              </button>
+              <span className="select-count" aria-live="polite">
+                {t("select.count", { count: selected.size })}
+              </span>
+              <span className="toolbar-end">
+                <button type="button" className="btn-danger" disabled={selected.size === 0} onClick={() => setRemoving([...selected].map((gameId) => ({ gameId, parts: "everything" as const })))}>
+                  {t("select.remove")}
+                </button>
+                <button type="button" className="btn-ghost" onClick={stopSelecting}>
+                  {t("common.cancel")}
+                </button>
+              </span>
             </div>
           ) : null}
-          <p className="subtitle" aria-live="polite">
-            {t("games.count", { count: shown.length })}
-          </p>
+          <div className="toolbar-meta">
+            <span aria-live="polite">{filtered ? t("games.count.filtered", { shown: shown.length, total: games.length }) : t("games.count", { count: shown.length })}</span>
+            {mode === "grid" ? <StatusLegend /> : null}
+          </div>
           {shown.length === 0 ? (
             <EmptyState title={t("games.noMatch.title")} body={t("games.noMatch.body")} action={<button type="button" className="btn-secondary" onClick={() => { setQuery(""); setFilters(new Set()); }}>{t("games.noMatch.action")}</button>} />
           ) : (

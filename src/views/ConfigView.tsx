@@ -59,7 +59,7 @@ export function ConfigView({
         subtitle="Edit structured config targets cleanly, create missing files with clear intent, and preview changes before saving."
       />
       <div className="config-layout">
-        <aside className="config-nav elevated-card">
+        <aside className="config-nav">
           {Object.entries(manageableConfigs).map(([id, schema]) => (
             <button
               key={id}
@@ -72,7 +72,7 @@ export function ConfigView({
           ))}
         </aside>
 
-        <div className="panel elevated-card config-panel">
+        <div className="panel config-panel">
           {selectedConfigId == null && (
             <EmptyStateCard
               title="Choose a config target"
@@ -114,7 +114,7 @@ export function ConfigView({
                 }
               />
 
-              <div className="missing-config-meta elevated-subcard">
+              <div className="missing-config-meta">
                 <div className="field-stack">
                   <span className="form-label">Destination path</span>
                   <PathValue path={missingConfig.path} />
@@ -145,7 +145,7 @@ export function ConfigView({
               ) : (
                 <>
                   {currentConfig.sections_order.map((section) => (
-                    <div key={section} className="section-block elevated-subcard">
+                    <div key={section} className="section-block">
                       <h3>{section}</h3>
                       {Object.entries(currentConfig.sections[section] || {}).map(([key, entry]) => (
                         <div key={key} className="form-stack form-stack-inline">
@@ -260,7 +260,7 @@ function HekateVisualConfigurator({
   return (
     <div className="hekate-visual-container flex-col gap-6" style={{ display: "flex", flexDirection: "column", gap: "24px" }}>
       {/* 1. Global config parameters */}
-      <div className="hekate-section elevated-subcard p-4" style={{ padding: "16px", borderRadius: "8px", background: "rgba(255, 255, 255, 0.01)" }}>
+      <div className="hekate-section p-4" style={{ padding: "16px", borderRadius: "var(--radius)", background: "var(--sunken)" }}>
         <h3 className="text-md font-bold mb-3 border-bottom pb-2 flex-row items-center gap-2" style={{ display: "flex", alignItems: "center", gap: "8px", borderBottom: "1px solid var(--border)", paddingBottom: "8px", marginBottom: "16px" }}>
           <Sparkles size={16} className="text-accent" />
           Global Boot Settings
@@ -275,7 +275,7 @@ function HekateVisualConfigurator({
               className="form-input"
               value={getAutobootValue()}
               onChange={(e) => updateHekateValue("config", "autoboot", e.target.value)}
-              style={{ padding: "8px", borderRadius: "6px", background: "var(--input-bg)", border: "1px solid var(--border)", color: "#fff" }}
+              style={{ padding: "8px", borderRadius: "var(--radius)", background: "var(--surface)", border: "1px solid var(--border)", color: "var(--text)" }}
             >
               <option value="0">Disabled (Show Hekate Menu)</option>
               {launchProfiles.map((p) => (
@@ -356,7 +356,7 @@ function HekateVisualConfigurator({
       </div>
 
       {/* 2. Boot Profiles List */}
-      <div className="hekate-section elevated-subcard p-4" style={{ padding: "16px", borderRadius: "8px", background: "rgba(255, 255, 255, 0.01)" }}>
+      <div className="hekate-section p-4" style={{ padding: "16px", borderRadius: "var(--radius)", background: "var(--sunken)" }}>
         <h3 className="text-md font-bold mb-3 border-bottom pb-2" style={{ borderBottom: "1px solid var(--border)", paddingBottom: "8px", marginBottom: "16px" }}>
           Launch Profiles ({launchProfiles.length})
         </h3>
@@ -367,9 +367,9 @@ function HekateVisualConfigurator({
             const isAtmosphere = prof.fss0?.value?.includes("atmosphere") || prof.atmosphere?.value || false;
 
             return (
-              <div key={p} className="profile-row p-3 border rounded flex-row justify-between items-center" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "12px", background: "rgba(255,255,255,0.02)", border: "1px solid var(--border)", borderRadius: "6px" }}>
+              <div key={p} className="profile-row p-3 border rounded flex-row justify-between items-center" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "12px", background: "var(--sunken)", border: "1px solid var(--border)", borderRadius: "var(--radius)" }}>
                 <div className="flex-row gap-3 items-center" style={{ display: "flex", alignItems: "center", gap: "12px" }}>
-                  <div className="profile-icon-circle bg-accent-dim" style={{ width: "36px", height: "36px", borderRadius: "50%", display: "flex", alignItems: "center", justifyContent: "center", background: "rgba(var(--accent-rgb), 0.15)" }}>
+                  <div className="profile-icon-circle bg-accent-dim" style={{ width: "36px", height: "36px", borderRadius: "50%", display: "flex", alignItems: "center", justifyContent: "center", background: "var(--tint)" }}>
                     {isAtmosphere ? (
                       <Flame size={18} className="text-accent animate-pulse" />
                     ) : (

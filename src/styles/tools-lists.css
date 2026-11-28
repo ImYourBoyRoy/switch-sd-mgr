@@ -1,0 +1,162 @@
+/* ./src/styles/tools-lists.css */
+/* Tool screens, continued: Sources, Apps, App Store, utilities and the Settings path rows. */
+
+/* ---- Sources ---- */
+.source-table {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-top: 1px solid var(--border);
+}
+
+.source-row {
+  display: grid;
+  grid-template-columns: 1.5rem 1.5rem minmax(10rem, 1.4fr) minmax(10rem, 1fr) auto;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-3) 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.source-row.dragging {
+  opacity: 0.6;
+}
+
+.source-row.drop-target {
+  box-shadow: 0 -2px 0 var(--accent);
+}
+
+.source-handle {
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+  cursor: grab;
+}
+
+.source-handle.disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+.source-card-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.missing-config-meta {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+/* ---- Apps and App Store ---- */
+.homebrew-manager-shell {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.homebrew-stats-bar {
+  display: flex;
+  gap: var(--space-6);
+}
+
+.homebrew-card {
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1.5fr) auto;
+}
+
+.homebrew-card.selected {
+  background: var(--tint);
+}
+
+.homebrew-card-header {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.homebrew-card-body .path-display {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.category-filters {
+  display: flex;
+  gap: var(--space-2);
+  overflow-x: auto;
+}
+
+.utilities-dashboard {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(17rem, 1fr));
+  gap: var(--space-5);
+}
+
+.utility-dashboard-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--border);
+}
+
+.utility-dashboard-card .utility-card-icon {
+  color: var(--muted);
+}
+
+.utility-dashboard-card p {
+  color: var(--muted);
+  flex: 1;
+}
+
+.utility-back-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+/* ---- Path rows (Settings) ---- */
+.path-row {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding-bottom: var(--space-3);
+}
+
+.path-row-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}
+
+.status-stack {
+  align-items: flex-start;
+}
+
+/* Remove sits quietly in a row until you reach for it; the confirmation does the shouting. */
+.source-row .btn-danger {
+  border-color: transparent;
+  background: transparent;
+}
+
+.source-row .btn-danger:hover:not(:disabled) {
+  border-color: var(--danger);
+}
+
+.support-panel {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2);
+}

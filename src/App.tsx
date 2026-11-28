@@ -7,31 +7,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import {
-  CircleHelp,
-  Coffee,
-  ChevronDown,
-  ChevronRight,
-  Cpu,
-  Database,
-  Download,
-  ExternalLink,
-  FileCode,
-  Folder,
-  Gamepad2,
-  HardDrive,
-  LayoutDashboard,
-  Palette,
-  Settings,
-  ShieldCheck,
-  ShoppingBag,
-  Terminal,
-  Wifi,
-} from "lucide-react";
-import { ThemeToggle } from "./components/ui";
-import { GAME_NAV, GamesCardHeader, GamesRoutes, isGameTab } from "./views/games/GamesShell";
+import { ChevronDown, ChevronRight, Folder, HardDrive, Palette } from "lucide-react";
+import { GAME_NAV, GamesRoutes, isGameTab } from "./views/games/GamesShell";
+import { CardSwitcher } from "./views/games/CardSwitcher";
+import { ConfirmDialog } from "./components/kit";
 import { t } from "./i18n";
-import { shouldUseMock } from "./api/gamesApi";
+import { shouldUseMock, useGamesApi } from "./api/gamesApi";
+import type { AppUpdateInfo } from "./api/types";
 import { SourceEditorModal } from "./components/SourceEditorModal";
 import { StarterSourcesModal } from "./components/StarterSourcesModal";
 import { WalkthroughModal } from "./components/WalkthroughModal";
@@ -72,24 +54,32 @@ import { useSsh } from "./hooks/useSsh";
 
 import "./App.css";
 
-/** Existing power tools, kept intact and reachable under "Homebrew and tools". */
+/** Existing power tools, kept intact and reachable under "Homebrew and tools". Plain text rows, no icons. */
 const toolNavItems = [
-  { id: "dashboard", icon: LayoutDashboard, label: "Dashboard" },
-  { id: "updates", icon: Download, label: "Updates" },
-  { id: "sources", icon: Database, label: "Sources" },
-  { id: "config", icon: FileCode, label: "Config" },
-  { id: "apps", icon: Gamepad2, label: "Apps" },
-  { id: "catalog", icon: ShoppingBag, label: "App Store" },
-  { id: "remote", icon: Wifi, label: "SSH" },
-  { id: "utilities", icon: ShieldCheck, label: "Utilities" },
-  { id: "settings", icon: Settings, label: "Settings" },
-  { id: "logs", icon: Terminal, label: "Logs" },
+  { id: "dashboard", label: "tools.dashboard" },
+  { id: "updates", label: "tools.updates" },
+  { id: "sources", label: "tools.sources" },
+  { id: "config", label: "tools.config" },
+  { id: "apps", label: "tools.apps" },
+  { id: "catalog", label: "tools.catalog" },
+  { id: "remote", label: "tools.ssh" },
+  { id: "utilities", label: "tools.utilities" },
+  { id: "logs", label: "tools.logs" },
 ] as const;
 
 function App() {
   const [activeTab, setActiveTab] = useState<ActiveTab>("mygames");
   const [logs, setLogs] = useState<LogEntry[]>([]);
   const [toolsOpen, setToolsOpen] = useState(false);
+  const [navOpen, setNavOpen] = useState(false);
+  const [confirmingReset, setConfirmingReset] = useState(false);
+  const gamesApi = useGamesApi();
+  const [availableUpdate, setAvailableUpdate] = useState<AppUpdateInfo | null>(null);
+  const toolsShown = toolsOpen || toolNavItems.some((i) => i.id === activeTab);
+  const goTo = (tab: ActiveTab) => {
+    setActiveTab(tab);
+    setNavOpen(false);
+  };
   const [globalBlacklist, setGlobalBlacklist] = useState("");
   const [initComplete, setInitComplete] = useState(false);
   const [progress, setProgress] = useState<ProgressPayload | null>(null);
@@ -104,7 +94,7 @@ function App() {
 
   // 1. Core Domain Custom Hooks
   const uiSettingsHook = useUiSettings(addLog);
-  const { theme, uiSettings, setUiSettings, saveUiSettings, saveTheme, showWalkthrough, setShowWalkthrough, walkthroughStep, setWalkthroughStep, loadUiSettings } = uiSettingsHook;
+  const { theme, uiSettings, setUiSettings, saveUiSettings, themeChoice, setThemeChoice, showWalkthrough, setShowWalkthrough, walkthroughStep, setWalkthroughStep, loadUiSettings } = uiSettingsHook;
 
   const workspaceHook = useWorkspace(addLog);
   const { pathConfig, workspaceValidation, storageTargets, loadPaths, loadWorkspaceValidation, loadStorageTargets, choosePath, savePaths, wipeTargets } = workspaceHook;
@@ -314,6 +304,9 @@ function App() {
     void init();
   }, [init]);
 
+  // The start-up check found a newer version: a quiet notice on Settings, never a popup and never an install.
+  useEffect(() => gamesApi.subscribeAppUpdate((info) => info.newer && setAvailableUpdate(info)), [gamesApi]);
+
   useEffect(() => {
     const handleContextMenu = (event: MouseEvent) => {
       const target = event.target as HTMLElement | null;
@@ -522,94 +515,66 @@ function App() {
   ];
 
   return (
+    <>
+    <a className="skip-link" href="#main-view">
+      {t("a11y.skip")}
+    </a>
     <div className="app-shell">
-      <aside className="sidebar">
+      <aside className="sidebar" data-open={navOpen}>
         <div className="sidebar-top">
-          <div className="brand elevated-card">
-            <img src="/icon.svg" alt="Switch SD Manager icon" className="brand-logo" />
-            <div>
-              <strong>Switch SD Manager</strong>
-              <span>Switch SD card environment manager</span>
-            </div>
+          <div className="brand">
+            <img src="/icon.svg" alt="" className="brand-logo" />
+            <span className="brand-name">{t("app.name")}</span>
           </div>
-          <ThemeToggle theme={theme} onChange={saveTheme} />
+          <button type="button" className="btn-secondary nav-toggle" aria-expanded={navOpen} aria-controls="sidebar-body" onClick={() => setNavOpen(!navOpen)}>
+            {t("nav.menu")}
+          </button>
         </div>
 
-        <nav className="nav-list" aria-label={t("nav.main")}>
-          {GAME_NAV.map(({ id, icon: Icon, label }) => (
-            <button
-              key={id}
-              className={`nav-item ${activeTab === id ? "active" : ""}`}
-              aria-current={activeTab === id ? "page" : undefined}
-              onClick={() => setActiveTab(id)}
-            >
-              <Icon size={18} />
-              <span>{id === "updategames" && stats.updateCount ? `${t(label)} (${stats.updateCount})` : t(label)}</span>
-            </button>
-          ))}
-          <button
-            className={`nav-item ${activeTab === "firmware" ? "active" : ""}`}
-            aria-current={activeTab === "firmware" ? "page" : undefined}
-            onClick={() => setActiveTab("firmware")}
-          >
-            <Cpu size={18} />
-            <span>{t("nav.system")}</span>
-          </button>
-          <button
-            className={`nav-item nav-group-toggle ${toolsOpen || toolNavItems.some((i) => i.id === activeTab) ? "open" : ""}`}
-            aria-expanded={toolsOpen || toolNavItems.some((i) => i.id === activeTab)}
-            aria-controls="nav-tools-group"
-            onClick={() => setToolsOpen(!toolsOpen)}
-          >
-            {toolsOpen || toolNavItems.some((i) => i.id === activeTab) ? <ChevronDown size={18} /> : <ChevronRight size={18} />}
-            <span>{t("nav.tools")}</span>
-          </button>
-          {toolsOpen || toolNavItems.some((i) => i.id === activeTab) ? (
-            <div id="nav-tools-group" className="nav-subgroup" role="group" aria-label={t("nav.toolsGroup")}>
-              {toolNavItems.map(({ id, icon: Icon, label }) => (
-                <button
-                  key={id}
-                  className={`nav-item nav-sub ${activeTab === id ? "active" : ""}`}
-                  aria-current={activeTab === id ? "page" : undefined}
-                  onClick={() => setActiveTab(id)}
-                >
-                  <Icon size={16} />
-                  <span>{id === "updates" && stats.updateCount ? `${label} (${stats.updateCount})` : label}</span>
+        <div className="sidebar-body" id="sidebar-body">
+          <CardSwitcher />
+          <nav className="sidebar-nav" aria-label={t("nav.main")}>
+            <div className="nav-list">
+              {GAME_NAV.map(({ id, label }) => (
+                <button key={id} type="button" className="nav-item" aria-current={activeTab === id ? "page" : undefined} onClick={() => goTo(id)}>
+                  <span>{t(label)}</span>
+                  {id === "updategames" && stats.updateCount ? <span className="count-badge">{stats.updateCount}</span> : null}
                 </button>
               ))}
+              <div className="nav-divider" role="separator" />
+              <button type="button" className="nav-item" aria-current={activeTab === "firmware" ? "page" : undefined} onClick={() => goTo("firmware")}>
+                <span>{t("nav.system")}</span>
+              </button>
+              <button type="button" className="nav-item nav-group-toggle" aria-expanded={toolsShown} aria-controls="nav-tools-group" onClick={() => setToolsOpen(!toolsShown)}>
+                <span>{t("nav.tools")}</span>
+                {toolsShown ? <ChevronDown size={16} aria-hidden="true" /> : <ChevronRight size={16} aria-hidden="true" />}
+              </button>
+              {toolsShown ? (
+                <div id="nav-tools-group" className="nav-subgroup" role="group" aria-label={t("nav.toolsGroup")}>
+                  {toolNavItems.map(({ id, label }) => (
+                    <button key={id} type="button" className="nav-item nav-sub" aria-current={activeTab === id ? "page" : undefined} onClick={() => goTo(id)}>
+                      <span>{t(label)}</span>
+                      {id === "updates" && stats.updateCount ? <span className="count-badge">{stats.updateCount}</span> : null}
+                    </button>
+                  ))}
+                </div>
+              ) : null}
             </div>
-          ) : null}
-          <button
-            className={`nav-item ${activeTab === "help" ? "active" : ""}`}
-            aria-current={activeTab === "help" ? "page" : undefined}
-            onClick={() => setActiveTab("help")}
-          >
-            <CircleHelp size={18} />
-            <span>{t("nav.help")}</span>
-          </button>
-        </nav>
-
-        <div className="sidebar-footer">
-          <button className="support-card elevated-card" onClick={() => openExternal("https://venmo.com/ItsYourBoyRoy")}>
-            <div className="support-copy">
-              <span className="support-kicker">Support</span>
-              <strong>Buy me a hot cocoa</strong>
-              <small>Venmo: @ItsYourBoyRoy</small>
+            <div className="sidebar-foot">
+              <button type="button" className="nav-item" aria-current={activeTab === "settings" ? "page" : undefined} onClick={() => goTo("settings")}>
+                <span>{t("nav.settings")}</span>
+                {availableUpdate ? <span className="kit-badge" data-tone="accent" title={t("settings.updates.noticeFor", { version: availableUpdate.latestVersion ?? "" })}>{t("settings.updates.notice")}</span> : null}
+              </button>
+              <button type="button" className="nav-item" aria-current={activeTab === "help" ? "page" : undefined} onClick={() => goTo("help")}>
+                <span>{t("nav.help")}</span>
+              </button>
             </div>
-            <span className="support-icon-wrap">
-              <Coffee size={18} />
-              <ExternalLink size={14} />
-            </span>
-          </button>
+          </nav>
         </div>
       </aside>
 
       <main className="main-content">
         <div className="content-frame">
-          <a className="skip-link" href="#main-view">
-            {t("a11y.skip")}
-          </a>
-          {isGameTab(activeTab) ? <GamesCardHeader /> : null}
           <div id="main-view" tabIndex={-1} />
           {isGameTab(activeTab) ? <GamesRoutes tab={activeTab} setTab={setActiveTab} /> : null}
           {activeTab === "dashboard" && (
@@ -635,7 +600,7 @@ function App() {
               applyPostInstallActions={applyPostInstallActions}
               workspaceValidation={workspaceValidation}
               loadWorkspaceValidation={loadWorkspaceValidation}
-              resetManifest={resetManifest}
+              resetManifest={() => setConfirmingReset(true)}
               setActiveTab={setActiveTab}
               openStarterSources={() => setShowStarterSourcesModal(true)}
               installPlanAll={installPlanAll}
@@ -773,8 +738,8 @@ function App() {
 
           {activeTab === "settings" && (
             <SettingsView
-              theme={theme}
-              saveTheme={saveTheme}
+              themeChoice={themeChoice}
+              setThemeChoice={(choice) => void setThemeChoice(choice)}
               setShowWalkthrough={setShowWalkthrough}
               uiSettings={uiSettings}
               setUiSettings={setUiSettings}
@@ -784,12 +749,13 @@ function App() {
               choosePath={choosePath}
               loadWorkspaceValidation={loadWorkspaceValidation}
               wipeTargets={wipeTargets}
-              resetManifest={resetManifest}
+              resetManifest={() => setConfirmingReset(true)}
               globalBlacklist={globalBlacklist}
               setGlobalBlacklist={setGlobalBlacklist}
               saveGlobalBlacklist={saveGlobalBlacklist}
               copyToClipboard={copyToClipboard}
               openPathInManager={openPathInManager}
+              availableUpdate={availableUpdate}
             />
           )}
 
@@ -811,6 +777,20 @@ function App() {
           )}
         </div>
       </main>
+
+      {confirmingReset ? (
+        <ConfirmDialog
+          title={t("manifest.reset.title")}
+          body={t("manifest.reset.body")}
+          confirmLabel={t("manifest.reset.confirm")}
+          danger
+          onConfirm={() => {
+            setConfirmingReset(false);
+            void resetManifest();
+          }}
+          onCancel={() => setConfirmingReset(false)}
+        />
+      ) : null}
 
       <SourceEditorModal
         open={showSourceEditor}
@@ -862,6 +842,7 @@ function App() {
         save={() => void saveRawSources()}
       />
     </div>
+    </>
   );
 }
 

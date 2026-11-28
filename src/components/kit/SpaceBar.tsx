@@ -10,10 +10,9 @@ export interface SpaceSegment {
   kind: "game" | "other" | "free";
 }
 
-const COLOURS = ["#4f8cff", "#8e5bff", "#ff7ad9", "#ff9f43", "#2fbf71", "#00b3a4", "#f9844a", "#577590"];
-
+/** The space map needs to tell games apart, so it uses eight quiet series colours from the tokens (never the status colours). */
 export function colourFor(index: number): string {
-  return COLOURS[index % COLOURS.length];
+  return `var(--series-${(index % 8) + 1})`;
 }
 
 export function SpaceBar({ segments, total, onSelect, maxLegend = 6 }: { segments: SpaceSegment[]; total: number; onSelect?: (id: string) => void; maxLegend?: number }) {
@@ -25,7 +24,7 @@ export function SpaceBar({ segments, total, onSelect, maxLegend = 6 }: { segment
         {segments.map((seg, index) => {
           const width = total > 0 ? (seg.bytes / total) * 100 : 0;
           if (width <= 0) return null;
-          const background = seg.kind === "free" ? "transparent" : seg.kind === "other" ? "var(--muted)" : colourFor(index);
+          const background = seg.kind === "free" ? "transparent" : seg.kind === "other" ? "var(--control-border)" : colourFor(index);
           const common = { className: "space-bar-seg", "data-free": seg.kind === "free", style: { width: `${width}%`, background }, title: `${seg.label}: ${formatBytes(seg.bytes)}` };
           return seg.kind === "game" && onSelect ? (
             <button key={seg.id} type="button" aria-label={`${seg.label}, ${formatBytes(seg.bytes)}`} onClick={() => onSelect(seg.id)} {...common} />
@@ -37,13 +36,13 @@ export function SpaceBar({ segments, total, onSelect, maxLegend = 6 }: { segment
       <div className="space-bar-legend">
         {legend.map((seg, index) => (
           <span className="space-bar-key" key={seg.id}>
-            <span className="space-bar-dot" style={{ background: seg.kind === "other" ? "var(--muted)" : colourFor(index) }} />
+            <span className="space-bar-dot" style={{ background: seg.kind === "other" ? "var(--control-border)" : colourFor(index) }} />
             {seg.label} · {formatBytes(seg.bytes)}
           </span>
         ))}
         {segments.filter((s) => s.kind === "free").map((seg) => (
           <span className="space-bar-key" key={seg.id}>
-            <span className="space-bar-dot" style={{ background: "var(--input)", border: "1px solid var(--border)" }} />
+            <span className="space-bar-dot" style={{ background: "var(--sunken)", border: "1px solid var(--control-border)" }} />
             {t("room.space.free")} · {formatBytes(seg.bytes)}
           </span>
         ))}

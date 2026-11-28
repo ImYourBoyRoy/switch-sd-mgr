@@ -36,18 +36,21 @@ beforeEach(() => window.localStorage.clear());
 afterEach(cleanup);
 
 describe("card switcher", () => {
-  it("shows the cards, picks a writable one first and marks the main card look-only", async () => {
+  it("is one compact selector: picks a writable card first, lists every card and says the main card is look-only", async () => {
     render(
       <Providers api={mock()}>
         <CardSwitcher />
       </Providers>,
     );
-    const group = await screen.findByRole("radiogroup", { name: t("card.switcher.label") });
-    const radios = within(group).getAllByRole("radio");
-    expect(radios).toHaveLength(3);
-    expect(radios.find((r) => r.getAttribute("aria-checked") === "true")?.textContent).toContain("SWITCHTEST");
-    const main = radios.find((r) => r.textContent?.includes("SWITCH SD"));
-    expect(main?.textContent).toContain(t("card.switcher.lookOnly"));
+    const select = (await screen.findByRole("combobox", { name: t("card.switcher.label") })) as HTMLSelectElement;
+    const options = within(select).getAllByRole("option");
+    expect(options).toHaveLength(3);
+    expect(options.find((o) => (o as HTMLOptionElement).selected)?.textContent).toContain("SWITCHTEST");
+    expect(options.find((o) => o.textContent?.includes("SWITCH SD"))?.textContent).toContain(t("card.switcher.lookOnly"));
+    // One quiet line about the chosen card: space and health in words.
+    expect(screen.getByText(t(`card.health.ok`))).toBeTruthy();
+    fireEvent.change(select, { target: { value: "card-main" } });
+    expect(await screen.findByText(t("card.switcher.lookOnly"))).toBeTruthy();
   });
 });
 
@@ -404,6 +407,30 @@ describe("Update, room, health and backups", () => {
     await within(flow).findByText(t("plan.summary.fix"));
     fireEvent.click(within(flow).getByRole("button", { name: t("plan.confirm") }));
     expect(await within(await screen.findByRole("dialog", { name: t("fix.title") })).findByText(t("undo.bar.action"), undefined, { timeout: 3000 })).toBeTruthy();
+  });
+
+  it("offers the two plain choices for a half-done move, chooses nothing for you, and clears the finding once repaired", async () => {
+    render(
+      <Providers api={mock()}>
+        <CardHealthView />
+      </Providers>,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: t("repair.button") }));
+    const flow = await screen.findByRole("dialog", { name: t("repair.title") });
+    const keep = await within(flow).findByRole("radio", { name: new RegExp(t("repair.choice.keep-on-card")) });
+    expect(within(flow).getByRole("radio", { name: new RegExp(t("repair.choice.finish-move-to-console")) })).toBeTruthy();
+    // Nothing is pre-selected and Continue waits for a choice.
+    expect((keep as HTMLInputElement).checked).toBe(false);
+    const next = within(flow).getByRole("button", { name: t("repair.continue") }) as HTMLButtonElement;
+    expect(next.disabled).toBe(true);
+    fireEvent.click(keep);
+    expect(next.disabled).toBe(false);
+    fireEvent.click(next);
+    await within(flow).findByText(t("plan.steps.title"));
+    fireEvent.click(within(flow).getByRole("button", { name: t("repair.confirm") }));
+    expect(await within(await screen.findByRole("dialog", { name: t("repair.title") })).findByText(/is in one place again/, undefined, { timeout: 3000 })).toBeTruthy();
+    fireEvent.click(within(screen.getByRole("dialog", { name: t("repair.title") })).getByRole("button", { name: t("common.done") }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: t("repair.button") })).toBeNull());
   });
 
   it("starts empty, then shows an undo entry after a change and puts it back", async () => {

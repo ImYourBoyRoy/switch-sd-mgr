@@ -1,0 +1,91 @@
+/* ./src/styles/utilities.css */
+/* Small layout and text helpers used by the older tool screens. Values come from the tokens. */
+.flex-col { display: flex; flex-direction: column; }
+.flex-row { display: flex; flex-direction: row; }
+.flex-1 { flex: 1; min-width: 0; }
+.flex-shrink-0 { flex-shrink: 0; }
+.items-center { align-items: center; }
+.items-start { align-items: flex-start; }
+.items-baseline { align-items: baseline; }
+.justify-center { justify-content: center; }
+.justify-between { justify-content: space-between; }
+.justify-end { justify-content: flex-end; }
+.grid { display: grid; }
+.block { display: block; }
+
+.gap-1 { gap: var(--space-1); }
+.gap-2 { gap: var(--space-2); }
+.gap-3 { gap: var(--space-3); }
+.gap-4 { gap: var(--space-4); }
+.gap-6 { gap: var(--space-5); }
+
+.p-2 { padding: var(--space-2); }
+.p-3 { padding: var(--space-3); }
+.p-4 { padding: var(--space-4); }
+.p-6 { padding: var(--space-5); }
+.py-1 { padding-block: var(--space-1); }
+.py-4 { padding-block: var(--space-4); }
+.py-8 { padding-block: var(--space-6); }
+.py-12 { padding-block: var(--space-7); }
+.pb-2 { padding-bottom: var(--space-2); }
+.pb-4 { padding-bottom: var(--space-4); }
+.pt-2 { padding-top: var(--space-2); }
+.pt-3 { padding-top: var(--space-3); }
+.pt-4 { padding-top: var(--space-4); }
+
+.mt-1 { margin-top: var(--space-1); }
+.mt-2 { margin-top: var(--space-2); }
+.mt-3 { margin-top: var(--space-3); }
+.mt-4 { margin-top: var(--space-4); }
+.mb-1 { margin-bottom: var(--space-1); }
+.mb-2 { margin-bottom: var(--space-2); }
+.mb-3 { margin-bottom: var(--space-3); }
+.my-2 { margin-block: var(--space-2); }
+
+.w-full { width: 100%; }
+.wide { grid-column: 1 / -1; }
+
+.font-medium { font-weight: var(--weight-medium); }
+.font-semibold,
+.font-bold,
+.font-extrabold { font-weight: var(--weight-strong); }
+.font-mono { font-family: var(--font-mono); }
+
+.text-xxs,
+.text-xs,
+.text-small { font-size: var(--text-caption); }
+.text-sm,
+.text-md { font-size: var(--text-body); }
+.text-lg { font-size: var(--text-lead); }
+.text-3xl { font-size: var(--text-title); }
+.text-center { text-align: center; }
+
+.text-accent { color: var(--accent); }
+.text-success { color: var(--good); }
+.text-warn { color: var(--warn); }
+.text-error,
+.text-danger,
+.error-color { color: var(--danger); }
+.text-muted,
+.muted-color { color: var(--muted); }
+
+/* "Dimmed" text stays readable: it is muted, never see-through. */
+.opacity-30,
+.opacity-40,
+.opacity-60,
+.opacity-65,
+.opacity-70,
+.opacity-75,
+.opacity-80,
+.opacity-85,
+.opacity-90 { color: var(--muted); }
+
+.border { border: 1px solid var(--border); }
+.border-bottom { border-bottom: 1px solid var(--border); }
+.border-top { border-top: 1px solid var(--border); }
+.rounded,
+.rounded-lg { border-radius: var(--radius); }
+
+.truncate { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hidden { display: none !important; }
+.selectable { user-select: text; }

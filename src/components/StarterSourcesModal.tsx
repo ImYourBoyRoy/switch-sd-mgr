@@ -1,6 +1,8 @@
 // ./src/components/StarterSourcesModal.tsx
 /** First-run source catalog choices: empty, local import, or bundled defaults. */
 import { Download, FileUp, PlusCircle, Sparkles } from "lucide-react";
+import { t } from "../i18n";
+import { Modal } from "./kit";
 
 interface StarterSourcesModalProps {
   open: boolean;
@@ -22,8 +24,7 @@ export function StarterSourcesModal({
   }
 
   return (
-    <div className="modal-overlay">
-      <div className="modal elevated-card starter-modal">
+    <Modal label={t("modal.startersourcesmodal")} onClose={close} className="starter-modal">
         <div className="panel-header">
           <div>
             <h2>Choose how to begin</h2>
@@ -35,7 +36,7 @@ export function StarterSourcesModal({
         </div>
 
         <div className="starter-choice-grid">
-          <button className="starter-choice-card elevated-subcard" onClick={useBundledDefaults}>
+          <button className="starter-choice-card" onClick={useBundledDefaults}>
             <span className="starter-choice-icon">
               <Sparkles size={18} />
             </span>
@@ -44,7 +45,7 @@ export function StarterSourcesModal({
             <small>Best for first-time setup and fast recovery.</small>
           </button>
 
-          <button className="starter-choice-card elevated-subcard" onClick={importLocal}>
+          <button className="starter-choice-card" onClick={importLocal}>
             <span className="starter-choice-icon">
               <FileUp size={18} />
             </span>
@@ -53,7 +54,7 @@ export function StarterSourcesModal({
             <small>Best for experienced users and backup restores.</small>
           </button>
 
-          <button className="starter-choice-card elevated-subcard" onClick={startFresh}>
+          <button className="starter-choice-card" onClick={startFresh}>
             <span className="starter-choice-icon">
               <PlusCircle size={18} />
             </span>
@@ -73,7 +74,6 @@ export function StarterSourcesModal({
             Use starter sources
           </button>
         </div>
-      </div>
-    </div>
+    </Modal>
   );
 }

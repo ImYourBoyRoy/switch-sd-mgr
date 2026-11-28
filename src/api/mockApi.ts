@@ -3,9 +3,14 @@
 import type { AddSelection, GamesApi, ProgressListener } from "./gamesApi";
 import { UiErrorException } from "./gamesApi";
 import { t } from "../i18n";
+import type { StringKey } from "../i18n";
 import { moveSteps } from "./realMap";
 import { artwork, buildCards, buildGames, buildHealth, buildSources, MOCK_NOW } from "./mockData";
 import type {
+  AppUpdateInfo,
+  AppUpdateResult,
+  RepairChoice,
+  RepairPlan,
   CardInfo,
   FoundGame,
   Game,
@@ -38,6 +43,8 @@ export interface MockOptions {
   freeBytes?: number;
   /** Free space where NSP copies go (to test the export check). */
   exportFreeBytes?: number;
+  /** What the app's own update check answers (default: up to date). */
+  appUpdate?: Partial<AppUpdateInfo>;
 }
 
 const LIBRARY_ONLY: Array<[string, string, number]> = [
@@ -66,6 +73,8 @@ export function createMockApi(options: MockOptions = {}): GamesApi {
   const reverts = new Map<string, () => void>();
   const exportDirs = new Map<string, string[]>();
   let tidy = true;
+  const repaired = new Set<string>();
+  const updateListeners = new Set<(info: AppUpdateInfo) => void>();
   let queue: QueueEntry[] = [
     { id: 1, what: t("queue.what.install", { name: "Hero Hall" }), cardLabel: "SWITCHTEST", state: "waiting", attempts: 0 },
     { id: 2, what: t("queue.what.move.card", { name: "Pocket Quest Heroes" }), cardLabel: "SWITCHTEST", state: "finishing", attempts: 1, note: "needs attention: tidying the old storage failed" },
@@ -256,6 +265,31 @@ export function createMockApi(options: MockOptions = {}): GamesApi {
         game.storage = to;
       }, { warnings: [{ code: "space_unchecked", gameName: game.name }], steps: moveSteps(to) });
     },
+    async planMoveRepair(cardId, gameId): Promise<RepairPlan> {
+      await sleep(delay / 2);
+      protect(cardId);
+      const game = gamesOf(cardId).find((g) => g.id === gameId);
+      if (!game) throw new UiErrorException({ kind: "not_found", detail: "not found" });
+      const recordedOn: StorageKind = game.storage === "card" ? "card" : "console";
+      const make = (id: string, endsOn: StorageKind, finishes: boolean): RepairChoice => ({
+        id,
+        endsOn,
+        finishes,
+        engineSummary: finishes ? "Copies the missing files, then removes the old copy." : "Removes the extra copy after checking the one that stays.",
+        plan: makePlan(cardId, "move", [{ gameName: game.name, iconUrl: game.iconUrl, what: t(`repair.choice.${id}` as StringKey), sizeBytes: finishes ? game.sizeBytes : 0 }], 0, 0, () => {
+          game.storage = endsOn;
+          repaired.add(game.id);
+        }, { steps: finishes ? moveSteps(endsOn) : [t("repair.step.keep"), t("move.step.permission"), t("move.step.tidy"), t("move.step.check")] }),
+      });
+      return {
+        gameId: game.id,
+        gameName: game.name,
+        iconUrl: game.iconUrl,
+        recordedOn,
+        evidence: ["Files of this game are on both storages."],
+        choices: recordedOn === "console" ? [make("keep-on-console", "console", false), make("finish-move-to-card", "card", true)] : [make("keep-on-card", "card", false), make("finish-move-to-console", "console", true)],
+      };
+    },
     async runPlan(cardId, planId, onProgress): Promise<RunResult> {
       cancelled = false;
       const entry = plans.get(planId);
@@ -278,7 +312,7 @@ export function createMockApi(options: MockOptions = {}): GamesApi {
       plans.delete(planId);
       // A finished removal or move has no undo (going back from a move is moving the game back).
       if (entry.plan.kind === "remove") return { summary: t("run.done"), removed: [...new Set(entry.plan.items.map((i) => i.gameName))], copies: exportDirs.get(planId)?.length ? exportDirs.get(planId) : undefined };
-      if (entry.plan.kind === "move") return { summary: t("run.done") };
+      if (entry.plan.kind === "move") return { summary: entry.plan.items[0] && repaired.has(gamesOf(cardId).find((g) => g.name === entry.plan.items[0].gameName)?.id ?? "") ? t("repair.done", { name: entry.plan.items[0].gameName }) : t("run.done") };
       const undo: UndoEntry = { id: nextId("undo"), createdAt: MOCK_NOW, description: entry.plan.items.map((i) => i.gameName).join(", "), sizeBytes: entry.plan.bytesAdded + entry.plan.bytesFreed, canUndo: true, status: "ready" };
       if (entry.revert) reverts.set(undo.id, entry.revert);
       undoByCard.set(cardId, [undo, ...(undoByCard.get(cardId) ?? [])]);
@@ -318,6 +352,11 @@ export function createMockApi(options: MockOptions = {}): GamesApi {
         };
       }
       const report = buildHealth();
+      // One game with a move left half done, so the repair screen can be looked at (and cleared once repaired).
+      const stuck = gamesOf(cardId).find((g) => g.name === "Garden Friends");
+      if (stuck && !repaired.has(stuck.id)) {
+        report.findings.push({ id: "f5", code: "half_moved_game", severity: "problem", repairGameIds: [stuck.id], title: "A game move was left half done", whatHappened: "1 game is stored in two places at once, probably because a move was interrupted.", stillSafe: "Your save data and the game files that are still in their original place were not touched.", whatToDo: "Pick where the game should end up." });
+      }
       if (!tidy) {
         report.findings = report.findings.filter((f) => !f.fixId);
       }
@@ -368,6 +407,26 @@ export function createMockApi(options: MockOptions = {}): GamesApi {
     async helperStatus() {
       return { platformSupported: true, installed: helperInstalled, setupCommand: helperInstalled ? undefined : "sudo bash tools/card/install-sudo-helpers.sh" };
     },
+    async appVersion() {
+      return "7.0.0";
+    },
+    async checkAppUpdate(): Promise<AppUpdateInfo> {
+      await sleep(delay);
+      const base: AppUpdateInfo = { state: "current", currentVersion: "7.0.0", newer: false, hasChecksums: true, install: { kind: "portable", canUpdateItself: true } };
+      const merged = { ...base, ...(options.appUpdate ?? {}) };
+      return { ...merged, state: merged.state === "unavailable" ? "unavailable" : merged.newer ? "available" : "current" };
+    },
+    async applyAppUpdate(latest, onProgress): Promise<AppUpdateResult> {
+      onProgress?.({ stage: "download", message: t("settings.updates.progress"), done: 1, total: 2 });
+      await sleep(delay);
+      return { updated: true, from: "7.0.0", to: latest, restartRequired: true };
+    },
+    subscribeAppUpdate(listener) {
+      updateListeners.add(listener);
+      return () => {
+        updateListeners.delete(listener);
+      };
+    },
     subscribeCards(listener) {
       listeners.add(listener);
       return () => {
@@ -375,5 +434,7 @@ export function createMockApi(options: MockOptions = {}): GamesApi {
       };
     },
   };
+  // The start-up check finding a newer version (the quiet "Update available" notice).
+  if (options.appUpdate?.newer) void sleep(delay * 2).then(() => api.checkAppUpdate().then((info) => updateListeners.forEach((l) => l(info))));
   return api;
 }

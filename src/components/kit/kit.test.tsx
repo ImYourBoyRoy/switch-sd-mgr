@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { t } from "../../i18n";
 import type { Plan, UiError } from "../../api/types";
-import { ConfirmDialog, ErrorPanel, GameCard, GameGrid, PlanReview, SpaceBar, SpaceCheckBar, Stepper, Term, windowRange } from "./index";
+import { ConfirmDialog, ErrorPanel, FilterMenu, GameCard, GameGrid, Modal, PlanReview, SpaceBar, SpaceCheckBar, Stepper, Term, gameStatuses, windowRange } from "./index";
 import { buildGames } from "../../api/mockData";
 
 afterEach(cleanup);
@@ -110,7 +110,7 @@ describe("ErrorPanel", () => {
   });
 
   it("has all three parts for every error kind", () => {
-    const kinds: UiError["kind"][] = ["card_removed", "no_space", "damaged", "needs_newer_system", "personal_ticket", "helper_missing", "busy", "cancelled", "protected", "unsupported", "card_changed", "move_back", "removal_final", "export_failed", "not_found", "keys_missing", "refused", "io", "path_not_allowed", "invalid", "unknown"];
+    const kinds: UiError["kind"][] = ["card_removed", "no_space", "damaged", "needs_newer_system", "personal_ticket", "helper_missing", "busy", "cancelled", "protected", "unsupported", "card_changed", "move_back", "removal_final", "export_failed", "not_found", "keys_missing", "refused", "io", "path_not_allowed", "invalid", "update_offline", "update_refused", "update_stale", "update_failed", "unknown"];
     for (const kind of kinds) {
       for (const part of ["what", "safe", "next"]) {
         const key = `error.${kind}.${part}` as Parameters<typeof t>[0];
@@ -247,5 +247,75 @@ describe("small pieces", () => {
     expect(t("games.count", { count: 1 })).toBe("1 game");
     expect(t("games.count", { count: 3 })).toBe("3 games");
     expect(t("no.such.key" as Parameters<typeof t>[0])).toBe("no.such.key");
+  });
+});
+
+describe("My Games list and marks", () => {
+  it("shows at most two marks on a picture and says them in words for screen readers", () => {
+    const base = buildGames()[0];
+    const game = { ...base, problems: [{ code: "content_missing" as const }], update: { toVersion: "2.0.0", sizeBytes: 1, sourceLabel: "x" }, parts: [...base.parts, { titleId: "e1", kind: "extra" as const, version: 0, storage: "card" as const, sizeBytes: 1 }] };
+    expect(gameStatuses(game)).toEqual(["problem", "update", "extra"]);
+    render(<GameCard game={game} favourite={false} onOpen={() => undefined} onToggleFavourite={() => undefined} />);
+    expect(document.querySelectorAll(".tile-mark")).toHaveLength(2);
+    const open = screen.getByRole("button", { name: t("games.open", { name: game.name }) });
+    const described = document.getElementById(open.getAttribute("aria-describedby") ?? "");
+    expect(described?.textContent).toBe(`${t("games.badge.problem")}, ${t("games.badge.update")}`);
+  });
+
+  it("shows the list with a column heading row and a neutral tile when there is no picture", () => {
+    const game = { ...buildGames()[0], iconUrl: undefined };
+    render(<GameGrid games={[game]} mode="list" favourites={new Set()} onOpen={() => undefined} onToggleFavourite={() => undefined} />);
+    expect(screen.getByText(t("games.col.size"))).toBeTruthy();
+    expect(document.querySelector(".kit-art img")).toBeNull();
+    expect(document.querySelector(".kit-art svg")).toBeTruthy();
+  });
+});
+
+describe("FilterMenu", () => {
+  const options = [
+    { id: "a", label: "Has an update", count: 2 },
+    { id: "b", label: "On the card", count: 5 },
+  ];
+
+  it("opens a list of checkboxes with counts, toggles one, and closes on Escape with focus back on the button", () => {
+    const onToggle = vi.fn();
+    render(<FilterMenu options={options} active={new Set(["a"])} onToggle={onToggle} onClear={() => undefined} label="Filter" />);
+    const button = screen.getByRole("button", { name: /Filter/ });
+    expect(button.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(button);
+    expect(button.getAttribute("aria-expanded")).toBe("true");
+    const box = screen.getByRole("checkbox", { name: /On the card/ });
+    fireEvent.click(box);
+    expect(onToggle).toHaveBeenCalledWith("b");
+    expect((screen.getByRole("checkbox", { name: /Has an update/ }) as HTMLInputElement).checked).toBe(true);
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.queryByRole("checkbox", { name: /On the card/ })).toBeNull();
+    expect(document.activeElement).toBe(button);
+  });
+
+  it("offers Clear filters only while something is chosen", () => {
+    const onClear = vi.fn();
+    const { rerender } = render(<FilterMenu options={options} active={new Set<string>()} onToggle={() => undefined} onClear={onClear} label="Filter" />);
+    fireEvent.click(screen.getByRole("button", { name: /Filter/ }));
+    expect(screen.queryByRole("button", { name: t("games.filter.clear") })).toBeNull();
+    rerender(<FilterMenu options={options} active={new Set(["b"])} onToggle={() => undefined} onClear={onClear} label="Filter" />);
+    fireEvent.click(screen.getByRole("button", { name: t("games.filter.clear") }));
+    expect(onClear).toHaveBeenCalled();
+  });
+});
+
+describe("Modal (the older tool dialogs)", () => {
+  it("is a real dialog: named, focus goes inside, Escape closes it", () => {
+    const onClose = vi.fn();
+    render(
+      <Modal label="Edit the sources file" onClose={onClose}>
+        <button type="button">First</button>
+      </Modal>,
+    );
+    const dialog = screen.getByRole("dialog", { name: "Edit the sources file" });
+    expect(dialog.getAttribute("aria-modal")).toBe("true");
+    expect(document.activeElement).toBe(within(dialog).getByRole("button", { name: "First" }));
+    fireEvent.keyDown(dialog, { key: "Escape" });
+    expect(onClose).toHaveBeenCalled();
   });
 });

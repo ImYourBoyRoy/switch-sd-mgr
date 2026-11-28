@@ -375,7 +375,7 @@ export function FirmwareView({ openSettings, openUpdates, sdRoot, allSources }: 
 
       <div className="panel-grid dashboard-grid">
         {/* Mirror & Selection Panel */}
-        <section className="panel elevated-card">
+        <section className="panel">
           <div className="panel-header">
             <div>
               <h3>1. Select Firmware Version</h3>
@@ -428,7 +428,7 @@ export function FirmwareView({ openSettings, openUpdates, sdRoot, allSources }: 
               </div>
             )}
 
-            <div className="info-alert" style={{ background: "rgba(255, 255, 255, 0.03)", padding: "1rem", borderRadius: "8px", border: "1px solid rgba(255, 255, 255, 0.05)" }}>
+            <div className="info-alert" style={{ background: "var(--sunken)", padding: "1rem", borderRadius: "var(--radius)", border: "1px solid var(--sunken)" }}>
               <div style={{ display: "flex", gap: "0.75rem", alignItems: "flex-start" }}>
                 <Info size={20} className="theme-color" style={{ marginTop: "2px", flexShrink: 0 }} />
                 <div>
@@ -443,23 +443,23 @@ export function FirmwareView({ openSettings, openUpdates, sdRoot, allSources }: 
         </section>
 
         {/* Safety Guard Panel */}
-        <section className="panel elevated-card">
+        <section className="panel">
           <div className="panel-header" style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
             <div>
               <h3>2. Environment Safety Guard</h3>
               <small>Validates compatibility with installed custom firmware and bootloaders.</small>
             </div>
             <div style={{ flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "center" }}>
-              {isSafe && <CheckCircle size={22} style={{ color: "#2ecc71" }} />}
-              {isUnsafe && <ShieldAlert size={22} style={{ color: "#e74c3c" }} />}
-              {isWarning && <AlertTriangle size={22} style={{ color: "#f1c40f" }} />}
+              {isSafe && <CheckCircle size={22} style={{ color: "var(--good)" }} />}
+              {isUnsafe && <ShieldAlert size={22} style={{ color: "var(--danger)" }} />}
+              {isWarning && <AlertTriangle size={22} style={{ color: "var(--warn)" }} />}
             </div>
           </div>
 
           <div style={{ display: "flex", flexDirection: "column", gap: "1.2rem", marginTop: "1.25rem" }}>
             {/* Atmosphere Row */}
             <div style={{ display: "flex", flexDirection: "column", gap: "0.5rem" }}>
-              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "0.75rem 1rem", background: "rgba(255, 255, 255, 0.02)", borderRadius: "12px", border: "1px solid rgba(255, 255, 255, 0.04)" }}>
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "0.75rem 1rem", background: "var(--sunken)", borderRadius: "var(--radius)", border: "1px solid var(--sunken)" }}>
                 <div style={{ display: "flex", gap: "0.75rem", alignItems: "center" }}>
                   <Cpu size={18} className="theme-color" />
                   <span style={{ fontWeight: 500, fontSize: "0.9rem" }}>Active Atmosphere:</span>
@@ -469,18 +469,7 @@ export function FirmwareView({ openSettings, openUpdates, sdRoot, allSources }: 
                 </strong>
               </div>
 
-              <div className={`compat-status-banner ${atsCompat.status}`} style={{
-                padding: "8px 12px",
-                borderRadius: "8px",
-                fontSize: "0.82rem",
-                display: "flex",
-                alignItems: "center",
-                gap: "8px",
-                background: atsCompat.status === "safe" ? "rgba(46, 204, 113, 0.06)" : atsCompat.status === "unsafe" ? "rgba(231, 76, 60, 0.06)" : "rgba(241, 196, 15, 0.06)",
-                border: "1px solid",
-                borderColor: atsCompat.status === "safe" ? "rgba(46, 204, 113, 0.2)" : atsCompat.status === "unsafe" ? "rgba(231, 76, 60, 0.2)" : "rgba(241, 196, 15, 0.2)",
-                color: atsCompat.status === "safe" ? "#2ecc71" : atsCompat.status === "unsafe" ? "#e74c3c" : "#f1c40f"
-              }}>
+              <div className={`compat-status-banner ${atsCompat.status}`}>
                 {atsCompat.status === "safe" ? <CheckCircle size={14} /> : <ShieldAlert size={14} />}
                 <span>{atsCompat.message}</span>
               </div>
@@ -488,7 +477,7 @@ export function FirmwareView({ openSettings, openUpdates, sdRoot, allSources }: 
 
             {/* Hekate Row */}
             <div style={{ display: "flex", flexDirection: "column", gap: "0.5rem" }}>
-              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "0.75rem 1rem", background: "rgba(255, 255, 255, 0.02)", borderRadius: "12px", border: "1px solid rgba(255, 255, 255, 0.04)" }}>
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "0.75rem 1rem", background: "var(--sunken)", borderRadius: "var(--radius)", border: "1px solid var(--sunken)" }}>
                 <div style={{ display: "flex", gap: "0.75rem", alignItems: "center" }}>
                   <Cpu size={18} className="theme-color" />
                   <span style={{ fontWeight: 500, fontSize: "0.9rem" }}>Active Hekate:</span>
@@ -498,18 +487,7 @@ export function FirmwareView({ openSettings, openUpdates, sdRoot, allSources }: 
                 </strong>
               </div>
 
-              <div className={`compat-status-banner ${hekCompat.status}`} style={{
-                padding: "8px 12px",
-                borderRadius: "8px",
-                fontSize: "0.82rem",
-                display: "flex",
-                alignItems: "center",
-                gap: "8px",
-                background: hekCompat.status === "safe" ? "rgba(46, 204, 113, 0.06)" : hekCompat.status === "unsafe" ? "rgba(231, 76, 60, 0.06)" : "rgba(241, 196, 15, 0.06)",
-                border: "1px solid",
-                borderColor: hekCompat.status === "safe" ? "rgba(46, 204, 113, 0.2)" : hekCompat.status === "unsafe" ? "rgba(231, 76, 60, 0.2)" : "rgba(241, 196, 15, 0.2)",
-                color: hekCompat.status === "safe" ? "#2ecc71" : hekCompat.status === "unsafe" ? "#e74c3c" : "#f1c40f"
-              }}>
+              <div className={`compat-status-banner ${hekCompat.status}`}>
                 {hekCompat.status === "safe" ? <CheckCircle size={14} /> : <ShieldAlert size={14} />}
                 <span>{hekCompat.message}</span>
               </div>
@@ -538,10 +516,10 @@ export function FirmwareView({ openSettings, openUpdates, sdRoot, allSources }: 
 
               <div className="settings-field" style={{ margin: 0 }}>
                 <small className="help-text">
-                  Downloads directly and extracts cleanly to <code style={{ color: "var(--theme-color-primary)" }}>{sdRoot ? `${sdRoot}/firmware/` : "SD/firmware/"}</code>.{" "}
+                  Downloads directly and extracts cleanly to <code style={{ color: "var(--accent)" }}>{sdRoot ? `${sdRoot}/firmware/` : "SD/firmware/"}</code>.{" "}
                   <button
                     onClick={openSettings}
-                    style={{ background: "none", border: "none", padding: 0, color: "var(--theme-color-primary)", textDecoration: "underline", cursor: "pointer", fontSize: "inherit" }}
+                    style={{ background: "none", border: "none", padding: 0, color: "var(--accent)", textDecoration: "underline", cursor: "pointer", fontSize: "inherit" }}
                   >
                     Configure path in Settings
                   </button>
@@ -554,7 +532,7 @@ export function FirmwareView({ openSettings, openUpdates, sdRoot, allSources }: 
 
       {/* Progress & Output State panel */}
       {isDownloading && (
-        <section className="panel elevated-card fade-in" style={{ marginTop: "1.5rem" }}>
+        <section className="panel fade-in" style={{ marginTop: "1.5rem" }}>
           <div style={{ display: "flex", alignItems: "center", gap: "1rem" }}>
             <div className="spinner theme-color" />
             <div style={{ flex: 1 }}>
@@ -566,13 +544,13 @@ export function FirmwareView({ openSettings, openUpdates, sdRoot, allSources }: 
       )}
 
       {downloadSuccess && (
-        <section className="panel elevated-card fade-in" style={{ marginTop: "1.5rem", borderColor: "rgba(46, 204, 113, 0.2)" }}>
+        <section className="panel fade-in" style={{ marginTop: "1.5rem", borderColor: "var(--good-tint)" }}>
           <div style={{ display: "flex", gap: "0.75rem", alignItems: "flex-start" }}>
-            <CheckCircle size={24} style={{ color: "#2ecc71", flexShrink: 0, marginTop: "2px" }} />
+            <CheckCircle size={24} style={{ color: "var(--good)", flexShrink: 0, marginTop: "2px" }} />
             <div>
-              <h4 style={{ margin: 0, color: "#2ecc71" }}>Download & Extraction Complete!</h4>
+              <h4 style={{ margin: 0, color: "var(--good)" }}>Download & Extraction Complete!</h4>
               <p style={{ margin: "0.25rem 0 0", opacity: 0.9, fontSize: "0.9rem" }}>
-                Firmware {selectedFirmware.version} update files have been successfully flat-extracted to your SD Card's <code style={{ color: "#2ecc71" }}>/firmware</code> directory.
+                Firmware {selectedFirmware.version} update files have been successfully flat-extracted to your SD Card's <code style={{ color: "var(--good)" }}>/firmware</code> directory.
               </p>
               <p style={{ margin: "0.5rem 0 0", opacity: 0.8, fontSize: "0.85rem", fontStyle: "italic" }}>
                 You can now follow the Daybreak installation guide below to complete the update on your Switch!
@@ -583,11 +561,11 @@ export function FirmwareView({ openSettings, openUpdates, sdRoot, allSources }: 
       )}
 
       {downloadError && (
-        <section className="panel elevated-card fade-in" style={{ marginTop: "1.5rem", borderColor: "rgba(231, 76, 60, 0.2)" }}>
+        <section className="panel fade-in" style={{ marginTop: "1.5rem", borderColor: "var(--danger-tint)" }}>
           <div style={{ display: "flex", gap: "0.75rem", alignItems: "flex-start" }}>
-            <AlertTriangle size={24} style={{ color: "#e74c3c", flexShrink: 0, marginTop: "2px" }} />
+            <AlertTriangle size={24} style={{ color: "var(--danger)", flexShrink: 0, marginTop: "2px" }} />
             <div>
-              <h4 style={{ margin: 0, color: "#e74c3c" }}>Download Failed</h4>
+              <h4 style={{ margin: 0, color: "var(--danger)" }}>Download Failed</h4>
               <p style={{ margin: "0.25rem 0 0", opacity: 0.9, fontSize: "0.9rem", fontFamily: "monospace" }}>
                 {downloadError}
               </p>
@@ -600,7 +578,7 @@ export function FirmwareView({ openSettings, openUpdates, sdRoot, allSources }: 
       )}
 
       {/* Daybreak Tutorial Guide Panel */}
-      <section className="panel elevated-card" style={{ marginTop: "1.5rem" }}>
+      <section className="panel" style={{ marginTop: "1.5rem" }}>
         <div className="panel-header">
           <div style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
             <BookOpen size={20} className="theme-color" />
@@ -622,33 +600,25 @@ export function FirmwareView({ openSettings, openUpdates, sdRoot, allSources }: 
               }}
               role="button"
               tabIndex={0}
-              className={`step-card elevated-card ${completedSteps[idx] ? "completed" : ""}`}
-              style={{
-                padding: "1rem",
-                borderRadius: "8px",
-                background: completedSteps[idx] ? "rgba(46, 204, 113, 0.05)" : "rgba(255, 255, 255, 0.02)",
-                border: completedSteps[idx] ? "1px solid rgba(46, 204, 113, 0.2)" : "1px solid rgba(255, 255, 255, 0.04)",
-                cursor: "pointer",
-                transition: "all 0.2s ease"
-              }}
+              className={`step-card ${completedSteps[idx] ? "completed" : ""}`}
             >
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "0.5rem" }}>
                 <span style={{
                   fontSize: "0.75rem",
                   fontWeight: "bold",
                   textTransform: "uppercase",
-                  color: completedSteps[idx] ? "#2ecc71" : "var(--theme-color-primary)",
+                  color: completedSteps[idx] ? "var(--good)" : "var(--accent)",
                   letterSpacing: "0.05em"
                 }}>
                   Step {idx + 1}
                 </span>
                 {completedSteps[idx] ? (
-                  <CheckCircle size={16} style={{ color: "#2ecc71" }} />
+                  <CheckCircle size={16} style={{ color: "var(--good)" }} />
                 ) : (
                   <ChevronRight size={16} style={{ opacity: 0.5 }} />
                 )}
               </div>
-              <h4 style={{ margin: "0 0 0.25rem", fontSize: "0.95rem", fontWeight: 600, color: completedSteps[idx] ? "#2ecc71" : "#ffffff" }}>
+              <h4 style={{ margin: "0 0 0.25rem", fontSize: "0.95rem", fontWeight: 600, color: completedSteps[idx] ? "var(--good)" : "var(--text)" }}>
                 {step.title}
               </h4>
               <p style={{ margin: 0, fontSize: "0.85rem", opacity: completedSteps[idx] ? 0.7 : 0.8, lineHeight: 1.4 }}>

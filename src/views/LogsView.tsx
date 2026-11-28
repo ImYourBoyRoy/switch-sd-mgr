@@ -18,7 +18,7 @@ export function LogsView({ logs, logRef, openUpdates, openSources }: LogsViewPro
         title="Live Logs"
         subtitle="Progress events, installs, scans, and runtime diagnostics in a terminal-style console."
       />
-      <section className="terminal-shell elevated-card">
+      <section className="terminal-shell">
         <div className="terminal-toolbar">
           <div className="terminal-dots" aria-hidden="true">
             <span />

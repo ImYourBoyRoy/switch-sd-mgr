@@ -1,7 +1,6 @@
 // ./src/views/games/MakeRoomView.tsx
 /** Make room: the space map, friendly ideas, leftovers and one-click tidy. */
 import { useMemo, useState } from "react";
-import { Sparkles } from "lucide-react";
 import { t } from "../../i18n";
 import type { StringKey } from "../../i18n";
 import { formatBytes } from "../../api/format";
@@ -18,7 +17,7 @@ import { useCardData, useGames } from "./GamesContext";
 export function MakeRoomView() {
   const api = useGamesApi();
   const { card } = useGames();
-      const { data, loading, error, reload } = useCardData((id) => api.spaceReport(id));
+  const { data, loading, error, reload } = useCardData((id) => api.spaceReport(id));
   const games = useCardData((id) => api.listGames(id));
   const [action, setAction] = useState<ActionRequest | null>(null);
   const [removing, setRemoving] = useState<RemoveItem[] | null>(null);
@@ -43,18 +42,19 @@ export function MakeRoomView() {
   return (
     <div className="view room-view">
       <PageHeader title={t("room.title")} subtitle={t("room.subtitle")} />
+      <div className="flow-column">
       {error ? <ErrorPanel error={error} onRetry={reload} /> : null}
       {loading && !data ? <Skeleton height={260} /> : null}
       {data ? (
         <>
-          <section className="elevated-card add-body" aria-labelledby="room-space">
+          <section className="section" aria-labelledby="room-space">
             <h2 id="room-space">{t("room.space.title")}</h2>
             <SpaceBar segments={segments} total={data.totalBytes} />
             <p className="drawer-note">{t("room.legend")}</p>
           </section>
-          <section className="elevated-card add-body" aria-labelledby="room-advice">
+          <section className="section" aria-labelledby="room-advice">
             <h2 id="room-advice">{t("room.advice.title")}</h2>
-            {data.advice.length === 0 ? <EmptyState icon={<Sparkles size={28} />} title={t("room.advice.none")} /> : null}
+            {data.advice.length === 0 ? <EmptyState title={t("room.advice.none")} /> : null}
             <ul className="advice-list">
               {data.advice.map((a) => (
                 <li key={a.id} className="advice-item">
@@ -85,7 +85,7 @@ export function MakeRoomView() {
               ))}
             </ul>
           </section>
-          <section className="elevated-card add-body" aria-labelledby="room-left">
+          <section className="section" aria-labelledby="room-left">
             <h2 id="room-left">{t("room.left.title")}</h2>
             {data.leftovers.length === 0 ? <p>{t("room.left.none")}</p> : null}
             <ul className="part-list">
@@ -101,6 +101,7 @@ export function MakeRoomView() {
           </section>
         </>
       ) : null}
+      </div>
       {removing ? <RemoveFlow items={removing} onClose={() => { setRemoving(null); reload(); }} /> : null}
       {action ? <ActionFlow request={action} onClose={() => { setAction(null); reload(); }} /> : null}
     </div>

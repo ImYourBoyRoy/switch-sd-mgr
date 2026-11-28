@@ -4,6 +4,8 @@ import { useState } from "react";
 import type { Dispatch, SetStateAction } from "react";
 import { ArrowDown, ArrowUp, ExternalLink, FileCode, GripVertical, Plus, Search, Sparkles, Trash2 } from "lucide-react";
 import { EmptyStateCard, PageHeader } from "../components/ui";
+import { ConfirmDialog } from "../components/kit";
+import { t } from "../i18n";
 import type { SourceRecord } from "../app-types";
 import { repoUrlForSource } from "../source-utils";
 
@@ -44,6 +46,7 @@ export function SourcesView({
 }: SourcesViewProps) {
   const [draggedId, setDraggedId] = useState<string | null>(null);
   const [dropTargetId, setDropTargetId] = useState<string | null>(null);
+  const [confirm, setConfirm] = useState<{ kind: "one"; id: string; name: string } | { kind: "many" } | null>(null);
   const noSources = filteredSources.length === 0 && !filteredSourceQuery.trim();
   const dragEnabled = !filteredSourceQuery.trim() && allSources.length > 1;
 
@@ -69,7 +72,7 @@ export function SourcesView({
           </div>
         }
       />
-      <div className="toolbar elevated-card">
+      <div className="toolbar">
         <div className="search-box">
           <Search size={16} />
           <input
@@ -83,7 +86,7 @@ export function SourcesView({
         ) : dragEnabled ? (
           <small className="inline-helper">Drag the grip handle to reorder sources. Core install phases still stay pinned first.</small>
         ) : null}
-        <button className="btn-danger" disabled={!selectedSourceIds.length} onClick={bulkDeleteSources}>
+        <button className="btn-danger" disabled={!selectedSourceIds.length} onClick={() => setConfirm({ kind: "many" })}>
           <Trash2 size={16} />
           Delete selected
         </button>
@@ -105,168 +108,103 @@ export function SourcesView({
           }
         />
       ) : (
-        <div className="card-grid sources-grid">
+        <ul className="source-table" aria-label={t("sources.list")}>
           {filteredSources.map((source) => {
             const repoUrl = repoUrlForSource(source);
+            const blacklisted = (source.blacklist || []).length;
             return (
-              <label
+              // Drag and drop is a pointer extra; keyboard and screen reader users reorder with the "Move earlier / later" buttons in the row.
+              // eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions
+              <li
                 key={source.id}
-                className="list-card selectable elevated-card source-card"
-                aria-label={`Select ${source.name}`}
+                className={`source-row ${draggedId === source.id ? "dragging" : ""} ${dropTargetId === source.id ? "drop-target" : ""}`}
+                draggable={dragEnabled}
+                onDragStart={() => {
+                  if (dragEnabled) setDraggedId(source.id);
+                }}
+                onDragEnd={() => {
+                  setDraggedId(null);
+                  setDropTargetId(null);
+                }}
+                onDragOver={(event) => {
+                  if (!dragEnabled || draggedId === source.id) return;
+                  event.preventDefault();
+                  setDropTargetId(source.id);
+                }}
+                onDragLeave={() => {
+                  if (dropTargetId === source.id) setDropTargetId(null);
+                }}
+                onDrop={async (event) => {
+                  event.preventDefault();
+                  if (!dragEnabled || !draggedId || draggedId === source.id) {
+                    setDropTargetId(null);
+                    return;
+                  }
+                  await reorderSources(draggedId, source.id);
+                  setDraggedId(null);
+                  setDropTargetId(null);
+                }}
               >
                 <input
                   type="checkbox"
+                  aria-label={t("sources.select", { name: source.name })}
                   checked={selectedSourceIds.includes(source.id)}
-                  onChange={(e) =>
-                    setSelectedSourceIds((prev) =>
-                      e.target.checked ? [...prev, source.id] : prev.filter((item) => item !== source.id),
-                    )
-                  }
+                  onChange={(e) => setSelectedSourceIds((prev) => (e.target.checked ? [...prev, source.id] : prev.filter((item) => item !== source.id)))}
                 />
-                <div
-                  className={`source-card-main ${draggedId === source.id ? "dragging" : ""} ${dropTargetId === source.id ? "drop-target" : ""}`}
-                  draggable={dragEnabled}
-                  role="button"
-                  tabIndex={0}
-                  aria-label={`Reorder ${source.name}`}
-                  onKeyDown={(event) => {
-                    if (event.key === "Enter" || event.key === " ") {
-                      event.preventDefault();
-                      setSelectedSourceIds((prev) =>
-                        prev.includes(source.id)
-                          ? prev.filter((item) => item !== source.id)
-                          : [...prev, source.id],
-                      );
-                    }
-                  }}
-                  onDragStart={() => {
-                    if (!dragEnabled) {
-                      return;
-                    }
-                    setDraggedId(source.id);
-                  }}
-                  onDragEnd={() => {
-                    setDraggedId(null);
-                    setDropTargetId(null);
-                  }}
-                  onDragOver={(event) => {
-                    if (!dragEnabled || draggedId === source.id) {
-                      return;
-                    }
-                    event.preventDefault();
-                    setDropTargetId(source.id);
-                  }}
-                  onDragLeave={() => {
-                    if (dropTargetId === source.id) {
-                      setDropTargetId(null);
-                    }
-                  }}
-                  onDrop={async (event) => {
-                    event.preventDefault();
-                    if (!dragEnabled || !draggedId || draggedId === source.id) {
-                      setDropTargetId(null);
-                      return;
-                    }
-                    await reorderSources(draggedId, source.id);
-                    setDraggedId(null);
-                    setDropTargetId(null);
-                  }}
-                >
-                  <div className="source-card-head">
-                    <span
-                      className={`source-handle ${dragEnabled ? "draggable" : "disabled"}`}
-                      title={
-                        dragEnabled
-                          ? "Drag to reorder source priority"
-                          : "Drag-and-drop is available when the full list is visible"
-                      }
-                    >
-                      <GripVertical size={16} />
-                    </span>
-                    <div className="card-title-stack">
-                      <strong>{source.name}</strong>
-                      <small>{source.source?.repo || source.id}</small>
-                    </div>
-                    <div className="status-stack">
-                      <span className={`status-pill ${source._installed ? "up_to_date" : "not_installed"}`}>
-                        {source._installed ? `Installed ${source._installed_version || ""}` : "Not installed"}
-                      </span>
-                      <small>
-                        {source.install_dir || "Default smart path"} · {source.install_phase || "standard"} · #
-                        {source.install_priority ?? 1000}
-                      </small>
-                    </div>
-                  </div>
-
-                  <div className="source-card-preview elevated-subcard">
-                    <div className="source-preview-copy">
-                      <strong>{repoUrl || "Paste a repository URL to auto-fill this source."}</strong>
-                      <small>
-                        {(source.blacklist || []).length
-                          ? `${source.blacklist?.length || 0} source blacklist pattern(s)`
-                          : "No source-specific blacklist patterns yet."}
-                      </small>
-                    </div>
-                    {repoUrl ? (
-                      <button
-                        className="btn-ghost"
-                        onClick={(event) => {
-                          event.preventDefault();
-                          openExternal(repoUrl);
-                        }}
-                      >
-                        <ExternalLink size={16} />
-                        Open repo
-                      </button>
-                    ) : null}
-                  </div>
+                <span className={`source-handle ${dragEnabled ? "draggable" : "disabled"}`} title={dragEnabled ? "Drag to reorder source priority" : "Drag-and-drop is available when the full list is visible"} aria-hidden="true">
+                  <GripVertical size={16} />
+                </span>
+                <div className="card-title-stack">
+                  <strong>{source.name}</strong>
+                  <small>{repoUrl || source.source?.repo || source.id}</small>
+                  {blacklisted ? <small>{t("sources.blacklist", { count: blacklisted })}</small> : null}
                 </div>
-
-                <div className="button-row compact-row end-row source-card-actions">
-                  <button
-                    className="btn-ghost icon-only"
-                    onClick={(event) => {
-                      event.preventDefault();
-                      moveSourcePriority(source, "up");
-                    }}
-                    title="Move earlier in the install order"
-                  >
-                    <ArrowUp size={16} />
+                <div className="status-stack">
+                  <span className={`status-pill ${source._installed ? "up_to_date" : "not_installed"}`}>{source._installed ? t("sources.installed", { version: source._installed_version || "" }) : t("sources.notInstalled")}</span>
+                  <small>
+                    {source.install_dir || "Default smart path"} · {source.install_phase || "standard"} · #{source.install_priority ?? 1000}
+                  </small>
+                </div>
+                <div className="source-card-actions">
+                  <button type="button" className="btn-ghost icon-only" onClick={() => moveSourcePriority(source, "up")} title="Move earlier in the install order" aria-label={t("sources.up", { name: source.name })}>
+                    <ArrowUp size={16} aria-hidden="true" />
                   </button>
-                  <button
-                    className="btn-ghost icon-only"
-                    onClick={(event) => {
-                      event.preventDefault();
-                      moveSourcePriority(source, "down");
-                    }}
-                    title="Move later in the install order"
-                  >
-                    <ArrowDown size={16} />
+                  <button type="button" className="btn-ghost icon-only" onClick={() => moveSourcePriority(source, "down")} title="Move later in the install order" aria-label={t("sources.down", { name: source.name })}>
+                    <ArrowDown size={16} aria-hidden="true" />
                   </button>
-                  <button
-                    className="btn-secondary"
-                    onClick={(event) => {
-                      event.preventDefault();
-                      openEditSource(source);
-                    }}
-                  >
-                    Edit
+                  {repoUrl ? (
+                    <button type="button" className="btn-ghost icon-only" onClick={() => openExternal(repoUrl)} title={t("sources.openRepo")} aria-label={t("sources.openRepoFor", { name: source.name })}>
+                      <ExternalLink size={16} aria-hidden="true" />
+                    </button>
+                  ) : null}
+                  <button type="button" className="btn-secondary" onClick={() => openEditSource(source)}>
+                    {t("common.edit")}
                   </button>
-                  <button
-                    className="btn-danger"
-                    onClick={async (event) => {
-                      event.preventDefault();
-                      await deleteSource(source.id);
-                    }}
-                  >
-                    Delete
+                  <button type="button" className="btn-danger" onClick={() => setConfirm({ kind: "one", id: source.id, name: source.name })}>
+                    {t("common.delete")}
                   </button>
                 </div>
-              </label>
+              </li>
             );
           })}
-        </div>
+        </ul>
       )}
+      {confirm ? (
+        <ConfirmDialog
+          title={confirm.kind === "one" ? t("sources.confirm.one", { name: confirm.name }) : t("sources.confirm.many", { count: selectedSourceIds.length })}
+          body={t("sources.confirm.body")}
+          confirmLabel={t("common.delete")}
+          cancelLabel={t("sources.keep")}
+          danger
+          onCancel={() => setConfirm(null)}
+          onConfirm={() => {
+            const asked = confirm;
+            setConfirm(null);
+            if (asked.kind === "one") void deleteSource(asked.id);
+            else bulkDeleteSources();
+          }}
+        />
+      ) : null}
     </section>
   );
 }

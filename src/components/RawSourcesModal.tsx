@@ -1,6 +1,8 @@
 // ./src/components/RawSourcesModal.tsx
 import { Save } from "lucide-react";
 import type { Dispatch, SetStateAction } from "react";
+import { t } from "../i18n";
+import { Modal } from "./kit";
 
 interface RawSourcesModalProps {
   open: boolean;
@@ -22,8 +24,7 @@ export function RawSourcesModal({
   }
 
   return (
-    <div className="modal-overlay">
-      <div className="modal wide elevated-card">
+    <Modal label={t("modal.rawsourcesmodal")} onClose={close} className="wide">
         <div className="panel-header">
           <div>
             <h2>Raw sources.json</h2>
@@ -44,7 +45,6 @@ export function RawSourcesModal({
             Save JSON
           </button>
         </div>
-      </div>
-    </div>
+    </Modal>
   );
 }

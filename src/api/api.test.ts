@@ -135,11 +135,12 @@ describe("real adapter mapping", () => {
 });
 
 describe("mock data", () => {
-  it("has 40 games with art, three problems and stable ids", () => {
+  it("has 40 games, art for most (a few have none, to show the neutral tile), three problems and stable ids", () => {
     const games = buildGames();
     expect(games).toHaveLength(40);
     expect(new Set(games.map((g) => g.id)).size).toBe(40);
-    expect(games.every((g) => g.iconUrl?.startsWith("data:image/svg+xml"))).toBe(true);
+    expect(games.filter((g) => g.iconUrl?.startsWith("data:image/svg+xml"))).toHaveLength(games.filter((_, i) => i % 7 !== 3).length);
+    expect(games.some((g) => g.iconUrl === undefined)).toBe(true);
     expect(games.filter((g) => g.problems.length > 0)).toHaveLength(3);
     expect(buildGames()[5].sizeBytes).toBe(games[5].sizeBytes);
   });

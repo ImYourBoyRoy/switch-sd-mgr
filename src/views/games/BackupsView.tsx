@@ -5,7 +5,6 @@
  * button to My Games), and a removal is final.
  */
 import { useState } from "react";
-import { History } from "lucide-react";
 import { t } from "../../i18n";
 import { formatBytes, relativeTime } from "../../api/format";
 import { useGamesApi } from "../../api/gamesApi";
@@ -42,6 +41,7 @@ export function BackupsView({ openGames }: { openGames: () => void }) {
   return (
     <div className="view backups-view">
       <PageHeader title={t("backups.title")} subtitle={t("backups.subtitle")} />
+      <div className="flow-column">
       {error ? <ErrorPanel error={error} onRetry={reload} /> : null}
       {loading && !data ? <Skeleton height={160} /> : null}
       {job.state === "running" ? <JobProgress title={t("backups.undo")} progress={job.progress} /> : null}
@@ -58,12 +58,11 @@ export function BackupsView({ openGames }: { openGames: () => void }) {
           }}
         />
       ) : null}
-      {data && data.length === 0 ? <EmptyState icon={<History size={30} />} title={t("backups.empty.title")} body={t("backups.empty.body")} /> : null}
+      {data && data.length === 0 ? <EmptyState title={t("backups.empty.title")} body={t("backups.empty.body")} /> : null}
       {data && data.length > 0 ? (
         <ul className="finding-list">
           {data.map((u) => (
-            <li key={u.id} className="finding-item elevated-card">
-              <History size={22} aria-hidden="true" />
+            <li key={u.id} className="finding-item">
               <span className="finding-text">
                 {u.description}
                 <small>
@@ -84,6 +83,7 @@ export function BackupsView({ openGames }: { openGames: () => void }) {
       ) : null}
 
       {pending ? <ConfirmDialog title={t("backups.confirm.title")} body={t("backups.confirm.body", { what: pending.description })} confirmLabel={t("backups.undo")} cancelLabel={t("common.cancel")} onConfirm={() => void putBack()} onCancel={() => setPending(null)} /> : null}
+      </div>
     </div>
   );
 }

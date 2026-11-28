@@ -92,17 +92,34 @@ export function ConfirmDialog({ title, body, confirmLabel, cancelLabel, requireT
   );
 }
 
+/** The side panel: a header bar with the title and a close button, a scrolling body, and room for a footer bar that stays in view. */
 export function Drawer({ label, onClose, children }: { label: string; onClose: () => void; children: ReactNode }) {
   const ref = useRef<HTMLElement>(null);
   useFocusTrap(ref, onClose);
   return (
     <div className="drawer-overlay" role="presentation" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <aside className="drawer" role="dialog" aria-modal="true" aria-label={label} ref={ref}>
-        <button type="button" className="btn-ghost drawer-close" onClick={onClose} aria-label={t("drawer.close")}>
-          <X size={18} aria-hidden="true" />
-        </button>
-        {children}
+        <header className="drawer-bar">
+          <h2>{label}</h2>
+          <button type="button" className="btn-ghost icon-only" onClick={onClose} aria-label={t("drawer.close")}>
+            <X size={18} aria-hidden="true" />
+          </button>
+        </header>
+        <div className="drawer-body">{children}</div>
       </aside>
+    </div>
+  );
+}
+
+/** A dialog for the older tool screens: same look and the same keyboard rules (focus kept inside, Escape closes, focus returns). */
+export function Modal({ label, onClose, className, children }: { label: string; onClose: () => void; className?: string; children: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useFocusTrap(ref, onClose);
+  return (
+    <div className="modal-overlay">
+      <div className={className ? `modal ${className}` : "modal"} role="dialog" aria-modal="true" aria-label={label} ref={ref}>
+        {children}
+      </div>
     </div>
   );
 }

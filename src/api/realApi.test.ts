@@ -379,6 +379,70 @@ describe("move", () => {
   });
 });
 
+describe("a move left half done (repair)", () => {
+  const view = {
+    application_id: APP,
+    evidence: ["files are on both storages"],
+    recorded_on: "console storage",
+    choices: [
+      { choice: "keep-on-console", ends_on: "console storage", to: "nand", summary: "Removes the extra copy.", plan_hash: "rh-keep", repair: { steps: [{ description: "check", lab_verified: true }], notes: [], bytes_involved: 0, safe: true } },
+      { choice: "finish-move-to-card", ends_on: "memory card", to: "sd", summary: "Copies the missing files.", plan_hash: "rh-finish", repair: { steps: [{ description: "copy", lab_verified: true }], notes: ["could not check the free space"], bytes_involved: 1000, safe: true } },
+    ],
+  };
+
+  it("offers both outcomes by name, each with its own review, and chooses nothing", async () => {
+    handlers.cmd_games_move_repair_plan = () => view;
+    const api = createRealApi();
+    await api.listGames("card:SWITCHTEST");
+    const repair = await api.planMoveRepair("card:SWITCHTEST", APP);
+    expect(callOf("cmd_games_move_repair_plan")?.args).toEqual({ target: { image: "card:SWITCHTEST" }, titleId: APP });
+    expect(repair.recordedOn).toBe("console");
+    expect(repair.choices.map((c) => [c.id, c.endsOn, c.finishes])).toEqual([
+      ["keep-on-console", "console", false],
+      ["finish-move-to-card", "card", true],
+    ]);
+    expect(repair.choices[1].plan).toMatchObject({ id: "rh-finish", kind: "move" });
+    expect(repair.choices[1].plan.items[0].what).toBe(t("repair.choice.finish-move-to-card"));
+    expect(repair.choices[1].plan.warnings[0].code).toBe("space_unchecked");
+  });
+
+  it("runs the chosen outcome: build with its plan hash and name, apply once, finish with where the game ends up", async () => {
+    handlers.cmd_games_move_repair_plan = () => view;
+    handlers.cmd_games_move_repair_build = () => ({ plan_hash: "rh-finish", delta: { path: "/d/repair.delta", ranges: 1, bytes: 10, delta_id: "repair-delta" }, report: {}, note: null });
+    handlers.cmd_games_delta_apply = () => ({ applied: true, undo_file: "/d/undo-repair", output: "" });
+    handlers.cmd_games_delta_verify = () => ({ identity_matches: true, ready_to_apply: false, already_applied: true });
+    handlers.cmd_games_move_finish = () => ({ application: APP, pending: [], report: null, already_complete: false });
+    const api = createRealApi();
+    await api.listGames("card:SWITCHTEST");
+    const repair = await api.planMoveRepair("card:SWITCHTEST", APP);
+    const result = await api.runPlan("card:SWITCHTEST", repair.choices[1].plan.id);
+    const order = names().filter((n) => ["cmd_games_move_repair_build", "cmd_games_delta_apply", "cmd_games_move_finish"].includes(n));
+    expect(order).toEqual(["cmd_games_move_repair_build", "cmd_games_delta_apply", "cmd_games_move_finish"]);
+    expect(callOf("cmd_games_move_repair_build")?.args).toMatchObject({ titleId: APP, choice: "finish-move-to-card", confirm: "rh-finish" });
+    expect(callOf("cmd_games_move_finish")?.args).toMatchObject({ titleId: APP, to: "sd", confirm: APP });
+    expect(result.summary).toContain("Treasure Tides");
+    expect(result.undoId).toBeUndefined();
+  });
+
+  it("takes the games of the half-done-move finding from the engine's repairs list, not from the words", async () => {
+    const { mapHealth } = await import("./realMap");
+    const finding = { code: "half_moved_game", severity: "problem", title: "", what_happened: "", still_safe: "", what_to_do: "", details: ["some words that are not an id"] };
+    const report = mapHealth({ overall: "problem", headline: "", findings: [finding, { ...finding, code: "other" }], repairs: [{ application_id: APP }, { application_id: APP }] });
+    expect(report.findings[0].repairGameIds).toEqual([APP]);
+    expect(report.findings[1].repairGameIds).toBeUndefined();
+  });
+
+  it("shows the engine's own sentence and evidence for each choice", async () => {
+    handlers.cmd_games_move_repair_plan = () => ({ ...view, note: "Nothing is deleted before the copy that stays is checked." });
+    const api = createRealApi();
+    await api.listGames("card:SWITCHTEST");
+    const repair = await api.planMoveRepair("card:SWITCHTEST", APP);
+    expect(repair.choices[0].engineSummary).toBe("Removes the extra copy.");
+    expect(repair.evidence).toEqual(["files are on both storages"]);
+    expect(repair.note).toContain("Nothing is deleted");
+  });
+});
+
 describe("undo list", () => {
   it("lists the engine's undo files for this card, checks each against the card and puts one back", async () => {
     handlers.cmd_games_undo_files = () => [
@@ -728,5 +792,50 @@ describe("misc", () => {
   it("throws UiErrorException instances", async () => {
     handlers.cmd_games_cards = () => reject("busy", "another operation is running");
     await expect(createRealApi().listCards()).rejects.toBeInstanceOf(UiErrorException);
+  });
+});
+
+describe("the app's own update", () => {
+  const info = { current: "7.0.0", latest: "7.1.0", newer: true, notes: "Fixes.", published_at: "2026-11-20", asset: "a.tar.gz", has_checksums: true, releases_url: "https://example.invalid/r", install: { kind: "portable", can_update_itself: true, reason: null, what_to_do: null } };
+
+  it("reads the engine's UpdateInfo, including where the app cannot replace itself", async () => {
+    handlers.cmd_app_update_check = () => info;
+    const api = createRealApi();
+    expect(await api.checkAppUpdate()).toMatchObject({ state: "available", currentVersion: "7.0.0", latestVersion: "7.1.0", newer: true, hasChecksums: true, install: { kind: "portable", canUpdateItself: true } });
+    handlers.cmd_app_update_check = () => ({ ...info, install: { kind: "package", can_update_itself: false, reason: "Installed by your package manager.", what_to_do: "Update it with the package manager." } });
+    const pkg = await api.checkAppUpdate();
+    expect(pkg.install).toMatchObject({ kind: "package", canUpdateItself: false, reason: "Installed by your package manager.", whatToDo: "Update it with the package manager." });
+    handlers.cmd_app_update_check = () => ({ ...info, newer: false });
+    expect((await api.checkAppUpdate()).state).toBe("current");
+  });
+
+  it("says 'unavailable' for a build without the command, and a three-part error for a failed check", async () => {
+    handlers.cmd_app_update_check = () => ({ __reject: "Command cmd_app_update_check not found" });
+    const api = createRealApi();
+    expect((await api.checkAppUpdate()).state).toBe("unavailable");
+    handlers.cmd_app_update_check = () => reject("io", "Could not look for a new version. Nothing was changed.");
+    await expect(api.checkAppUpdate()).rejects.toMatchObject({ error: { kind: "update_offline" } });
+  });
+
+  it("installs only with the version that was shown, and reports a restart", async () => {
+    handlers.cmd_app_update_apply = () => ({ updated: true, from: "7.0.0", to: "7.1.0", asset: "a", sha256: "x", replaced: "p", previous_kept_as: "p.old", restart_required: true, verify_hint: "gh attestation verify" });
+    const api = createRealApi();
+    const result = await api.applyAppUpdate("7.1.0");
+    expect(callOf("cmd_app_update_apply")?.args).toEqual({ confirm: "7.1.0" });
+    expect(result).toMatchObject({ updated: true, from: "7.0.0", to: "7.1.0", restartRequired: true, verifyHint: "gh attestation verify" });
+    handlers.cmd_app_update_apply = () => reject("refused", "The checksum does not match.");
+    await expect(api.applyAppUpdate("7.1.0")).rejects.toMatchObject({ error: { kind: "update_refused" } });
+    handlers.cmd_app_update_apply = () => reject("confirmation_required", "A newer release appeared.");
+    await expect(api.applyAppUpdate("7.1.0")).rejects.toMatchObject({ error: { kind: "update_stale" } });
+  });
+
+  it("passes the start-up check's finding on as a quiet notice", async () => {
+    const api = createRealApi();
+    const seen: string[] = [];
+    const stop = api.subscribeAppUpdate((i) => seen.push(i.latestVersion ?? ""));
+    await new Promise((r) => setTimeout(r, 0));
+    progressHandler?.({ payload: info });
+    expect(seen).toEqual(["7.1.0"]);
+    stop();
   });
 });

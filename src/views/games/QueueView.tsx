@@ -4,7 +4,6 @@
  * all after the person has read the list; a job that stopped (or only needs its old copy tidied) is retried by
  * running the list again, which carries on where it stopped.
  */
-import { ListChecks } from "lucide-react";
 import { t } from "../../i18n";
 import type { StringKey } from "../../i18n";
 import { useGamesApi } from "../../api/gamesApi";
@@ -49,17 +48,17 @@ export function QueueView() {
   return (
     <div className="view queue-view">
       <PageHeader title={t("queue.title")} subtitle={t("queue.subtitle")} />
+      <div className="flow-column">
       {error ? <ErrorPanel error={error} onRetry={reload} /> : null}
       {loading && !data ? <Skeleton height={160} /> : null}
       {job.state === "running" ? <JobProgress title={t("queue.running.title")} progress={job.progress} onCancel={job.cancel} /> : null}
       {job.state === "error" && job.error ? <ErrorPanel error={job.error} onRetry={() => { job.reset(); void run(); }} /> : null}
-      {data && data.length === 0 ? <EmptyState icon={<ListChecks size={30} />} title={t("queue.empty.title")} body={t("queue.empty.body")} /> : null}
+      {data && data.length === 0 ? <EmptyState title={t("queue.empty.title")} body={t("queue.empty.body")} /> : null}
       {data && data.length > 0 ? (
         <>
           <ul className="finding-list" aria-label={t("queue.title")}>
             {data.map((i) => (
-              <li key={i.id} className="finding-item elevated-card">
-                <ListChecks size={22} aria-hidden="true" />
+              <li key={i.id} className="finding-item">
                 <div className="finding-body">
                   <h3>{i.what}</h3>
                   <Badge tone={TONES[i.state]}>{t(`queue.state.${i.state}` as StringKey)}</Badge>
@@ -83,7 +82,7 @@ export function QueueView() {
               <span />
             )}
             {open.length > 0 ? (
-              <div>
+              <div className="footer-group">
                 <p className="job-note">{t("queue.summary", { count: open.length })}</p>
                 <button type="button" className="btn-primary" onClick={() => void run()} disabled={!writable || job.state === "running"}>
                   {needsRetry ? t("queue.retry") : t("queue.run")}
@@ -93,6 +92,7 @@ export function QueueView() {
           </div>
         </>
       ) : null}
+      </div>
     </div>
   );
 }

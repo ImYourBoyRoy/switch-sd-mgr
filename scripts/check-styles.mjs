@@ -2,7 +2,9 @@
 /**
  * Check the project's segregated CSS files for manageable size and a single global entrypoint.
  * Run with `npm run styles:check`; it reads `src/App.css` and `src/styles/*.css` and emits a
- * stable JSON report. It has no side effects and exits nonzero when a stylesheet exceeds 500 lines.
+ * stable JSON report. It has no side effects and exits nonzero when a stylesheet exceeds 500 lines, when a
+ * colour literal (#hex, rgb(), hsl()) appears outside src/styles/tokens.css, or when a stylesheet or a component
+ * uses a CSS variable that tokens.css does not define ("design tokens only, no stray colours").
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -64,6 +66,32 @@ function main() {
   if (oversized.length > 0) {
     throw new Error(`Stylesheets exceed the 500-line limit: ${oversized.map(({ file }) => file).join(", ")}`);
   }
+  const tokens = fs.readFileSync(path.join(stylesRoot, "tokens.css"), "utf8");
+  const defined = new Set([...tokens.matchAll(/(--[a-z0-9-]+)\s*:/g)].map((m) => m[1]));
+  const problems = [];
+  const stripComments = (text) => text.replace(/\/\*[\s\S]*?\*\//g, "");
+  for (const file of files) {
+    const rel = path.relative(root, file).replaceAll(path.sep, "/");
+    const text = stripComments(fs.readFileSync(file, "utf8"));
+    if (!rel.endsWith("tokens.css") && /#[0-9a-fA-F]{3,8}\b|\b(?:rgba?|hsla?)\(/.test(text)) problems.push(`${rel}: colour literal outside tokens.css`);
+    for (const m of text.matchAll(/var\((--[a-z0-9-]+)[,)]/g)) if (!defined.has(m[1]) && !text.includes(`${m[1]}:`)) problems.push(`${rel}: ${m[1]} is not defined`);
+  }
+  const sources = [];
+  const walk = (dir) => {
+    for (const item of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, item.name);
+      if (item.isDirectory()) walk(full);
+      else if (/\.tsx$/.test(item.name) && !/\.test\./.test(item.name)) sources.push(full);
+    }
+  };
+  walk(path.join(root, "src"));
+  for (const file of sources) {
+    const rel = path.relative(root, file).replaceAll(path.sep, "/");
+    const text = fs.readFileSync(file, "utf8");
+    if (/#[0-9a-fA-F]{6}\b|\b(?:rgba?|hsla?)\(/.test(text)) problems.push(`${rel}: colour literal in a component (use a token)`);
+    for (const m of text.matchAll(/var\((--[a-z0-9-]+)[,)]/g)) if (!defined.has(m[1])) problems.push(`${rel}: ${m[1]} is not defined`);
+  }
+  if (problems.length > 0) throw new Error(`Stylesheet token rules broken:\n  ${[...new Set(problems)].join("\n  ")}`);
   console.log(JSON.stringify({ status: "ok", entry: "src/App.css", files: details }));
 }
 

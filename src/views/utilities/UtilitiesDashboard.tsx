@@ -89,18 +89,18 @@ export function UtilitiesDashboard({ sdRoot, onSelect }: UtilitiesDashboardProps
   return (
     <>
       {sdRoot && (
-        <div className="glass-panel mt-2 p-3 flex-row items-center justify-between utilities-active-target">
+        <div className=" mt-2 p-3 flex-row items-center justify-between utilities-active-target">
           <span className="text-xs opacity-75">Active SD Target:</span>
           <span className="text-xs font-mono text-accent truncate utilities-active-target-path">{sdRoot}</span>
         </div>
       )}
       <div className="utilities-dashboard">
         {cards.map(({ tab, title, description, action, icon: Icon }) => (
-          <article className="utility-dashboard-card elevated-card" key={tab}>
+          <article className="utility-dashboard-card" key={tab}>
             <div className="utility-card-icon"><Icon size={22} /></div>
             <h3>{title}</h3>
             <p>{description}</p>
-            <button className="btn-primary" onClick={() => onSelect(tab)}>{action}</button>
+            <button className="btn-secondary" onClick={() => onSelect(tab)}>{action}</button>
           </article>
         ))}
       </div>

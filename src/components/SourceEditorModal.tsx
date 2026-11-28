@@ -4,6 +4,8 @@ import { ExternalLink, Save } from "lucide-react";
 import type { Dispatch, SetStateAction } from "react";
 import type { SourceRecord } from "../app-types";
 import { repoUrlForSource } from "../source-utils";
+import { t } from "../i18n";
+import { Modal } from "./kit";
 
 interface SourceEditorModalProps {
   open: boolean;
@@ -33,8 +35,7 @@ export function SourceEditorModal({
   const repoUrl = repoUrlForSource(sourceDraft);
 
   return (
-    <div className="modal-overlay">
-      <div className="modal wide elevated-card">
+    <Modal label={t("modal.sourceeditormodal")} onClose={close} className="wide">
         <div className="panel-header">
           <div>
             <h2>{editingSourceId ? "Edit source" : "Add source"}</h2>
@@ -42,7 +43,7 @@ export function SourceEditorModal({
           </div>
         </div>
 
-        <section className="elevated-subcard">
+        <section className="">
           <div className="panel-header">
             <div>
               <h3>Basic setup</h3>
@@ -85,7 +86,7 @@ export function SourceEditorModal({
               <option value="codeberg_release">Codeberg</option>
             </select>
           </div>
-          <div className="source-editor-preview elevated-subcard">
+          <div className="source-editor-preview">
             <div className="source-preview-copy">
               <strong>{repoUrl || "Paste a repository URL to auto-fill source details."}</strong>
               <small>{repoUrl ? "Resolved repository preview" : "Repo preview will appear here after autofill or manual entry."}</small>
@@ -99,7 +100,7 @@ export function SourceEditorModal({
           </div>
         </section>
 
-        <section className="elevated-subcard">
+        <section className="">
           <div className="panel-header">
             <div>
               <h3>Install behavior</h3>
@@ -172,7 +173,7 @@ export function SourceEditorModal({
           </div>
         </section>
 
-        <section className="elevated-subcard">
+        <section className="">
           <div className="panel-header">
             <div>
               <h3>Asset filters</h3>
@@ -204,7 +205,6 @@ export function SourceEditorModal({
             Save source
           </button>
         </div>
-      </div>
-    </div>
+    </Modal>
   );
 }

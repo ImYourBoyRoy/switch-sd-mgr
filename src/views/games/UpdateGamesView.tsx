@@ -14,17 +14,16 @@ const POLICY_KEY = "ssm.updatePolicy";
 interface Policy {
   extras: boolean;
   skipBig: boolean;
-  auto: boolean;
 }
 
 function loadPolicy(): Policy {
   try {
     const raw = window.localStorage.getItem(POLICY_KEY);
-    if (raw) return { extras: true, skipBig: true, auto: false, ...(JSON.parse(raw) as Partial<Policy>) };
+    if (raw) return { extras: true, skipBig: true, ...(JSON.parse(raw) as Partial<Policy>) };
   } catch {
     /* default policy */
   }
-  return { extras: true, skipBig: true, auto: false };
+  return { extras: true, skipBig: true };
 }
 
 export function UpdateGamesView() {
@@ -93,6 +92,7 @@ export function UpdateGamesView() {
           </button>
         }
       />
+      <div className="flow-column">
       {error ? <ErrorPanel error={error} onRetry={reload} /> : null}
       {loading && !data ? <Skeleton height={220} /> : null}
       {job.state === "running" ? <JobProgress title={t("update.running")} progress={job.progress} onCancel={job.cancel} /> : null}
@@ -105,7 +105,7 @@ export function UpdateGamesView() {
       ) : null}
       {data && job.state === "idle" ? (
         plan && plan.items.length > 0 ? (
-          <div className="elevated-card add-body">
+          <div className="flow-body">
             <p className="subtitle">{t("update.found", { count: plan.items.length })}</p>
             <PlanReview
               plan={plan}
@@ -125,7 +125,7 @@ export function UpdateGamesView() {
           </>
         )
       ) : null}
-      <section className="elevated-card add-body">
+      <section className="section">
         <h2>{t("update.policy.title")}</h2>
         <label className="switch-row">
           <input type="checkbox" checked={policy.extras} onChange={() => setFlag("extras")} /> {t("update.policy.extras")}
@@ -133,11 +133,8 @@ export function UpdateGamesView() {
         <label className="switch-row">
           <input type="checkbox" checked={policy.skipBig} onChange={() => setFlag("skipBig")} /> {t("update.policy.skipBig")}
         </label>
-        <label className="switch-row">
-          <input type="checkbox" checked={policy.auto} onChange={() => setFlag("auto")} /> {t("update.policy.auto")}
-        </label>
-        <p className="drawer-note">{t("update.policy.autoHint")}</p>
       </section>
+      </div>
     </div>
   );
 }

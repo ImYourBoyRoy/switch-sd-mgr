@@ -1,7 +1,6 @@
 // ./src/views/games/GamesShell.tsx
 /** Wires the game-management screens into the app: nav model, card header, onboarding and the routed views. */
-import { Gamepad2, HeartPulse, History, ListChecks, PlusCircle, RefreshCw, Sparkles, Usb } from "lucide-react";
-import type { ComponentType } from "react";
+import { RefreshCw, Usb } from "lucide-react";
 import { t } from "../../i18n";
 import type { StringKey } from "../../i18n";
 import type { ActiveTab } from "../../app-types";
@@ -9,7 +8,6 @@ import { EmptyState } from "../../components/kit";
 import { AddGamesView } from "./AddGamesView";
 import { BackupsView } from "./BackupsView";
 import { CardHealthView } from "./CardHealthView";
-import { CardSwitcher } from "./CardSwitcher";
 import { useGames } from "./GamesContext";
 import { MakeRoomView } from "./MakeRoomView";
 import { MyGamesView } from "./MyGamesView";
@@ -26,25 +24,24 @@ export function isGameTab(tab: ActiveTab): tab is GameTab {
 export interface NavEntry {
   id: ActiveTab;
   label: StringKey;
-  icon: ComponentType<{ size?: number }>;
 }
 
 /** The friendly front door: what a person actually wants to do. */
 export const GAME_NAV: NavEntry[] = [
-  { id: "mygames", label: "nav.games", icon: Gamepad2 },
-  { id: "addgames", label: "nav.add", icon: PlusCircle },
-  { id: "updategames", label: "nav.update", icon: RefreshCw },
-  { id: "makeroom", label: "nav.room", icon: Sparkles },
-  { id: "cardhealth", label: "nav.health", icon: HeartPulse },
-  { id: "backups", label: "nav.backups", icon: History },
-  { id: "queue", label: "nav.queue", icon: ListChecks },
+  { id: "mygames", label: "nav.games" },
+  { id: "addgames", label: "nav.add" },
+  { id: "updategames", label: "nav.update" },
+  { id: "makeroom", label: "nav.room" },
+  { id: "cardhealth", label: "nav.health" },
+  { id: "backups", label: "nav.backups" },
+  { id: "queue", label: "nav.queue" },
 ];
 
 function Onboarding({ onRefresh }: { onRefresh: () => void }) {
   return (
-    <div className="view onboarding">
+    <div className="view view-narrow onboarding">
       <EmptyState
-        icon={<Usb size={44} />}
+        icon={<Usb size={36} strokeWidth={1.5} />}
         title={t("onboarding.title")}
         body={t("onboarding.body")}
         action={
@@ -61,14 +58,6 @@ function Onboarding({ onRefresh }: { onRefresh: () => void }) {
           </div>
         }
       />
-    </div>
-  );
-}
-
-export function GamesCardHeader() {
-  return (
-    <div className="games-card-header">
-      <CardSwitcher />
     </div>
   );
 }

@@ -1,0 +1,274 @@
+/* ./src/styles/screens.css */
+/* The game screens: add wizard lists, card health findings, make room, waiting list, undo list, onboarding. */
+.flow-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.footer-group {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.footer-group .job-note {
+  max-width: 24rem;
+}
+
+/* ---- Lists: hairlines between rows, no boxes ---- */
+.source-list,
+.found-list,
+.finding-list,
+.advice-list {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-top: 1px solid var(--border);
+}
+
+.source-item,
+.found-item,
+.finding-item,
+.advice-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-3) 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.advice-item {
+  flex-direction: column;
+  align-items: stretch;
+}
+
+.advice-item > button {
+  align-self: flex-start;
+}
+
+.found-item[data-disabled="true"] {
+  color: var(--muted);
+}
+
+.source-label,
+.found-label {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  flex: 1;
+  min-width: 0;
+}
+
+.found-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.found-text strong {
+  font-weight: var(--weight-medium);
+  overflow-wrap: anywhere;
+}
+
+.found-size {
+  min-width: 4.5rem;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.where-fieldset {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-5);
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.where-fieldset legend {
+  padding: 0;
+  margin-bottom: var(--space-1);
+  font-weight: var(--weight-medium);
+}
+
+.where-fieldset label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--target-min);
+}
+
+/* ---- Card health and the other "things to look at" lists ---- */
+.health-summary {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+}
+
+.health-summary > svg {
+  flex: none;
+  margin-top: 2px;
+}
+
+.health-summary[data-state="good"] > svg {
+  color: var(--good);
+}
+
+.health-summary[data-state="problem"] > svg {
+  color: var(--danger);
+}
+
+.health-summary:not([data-state="good"]):not([data-state="problem"]) > svg {
+  color: var(--warn);
+}
+
+.health-summary > div {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.finding-item {
+  align-items: flex-start;
+}
+
+.finding-item > svg {
+  flex: none;
+  margin-top: 2px;
+}
+
+.finding-body,
+.finding-text {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-1);
+  flex: 1;
+  min-width: 0;
+}
+
+.finding-text small {
+  display: block;
+}
+
+.finding-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.finding-part {
+  display: grid;
+  grid-template-columns: 8.5rem minmax(0, 1fr);
+  gap: var(--space-3);
+  width: 100%;
+}
+
+.finding-part small {
+  font-weight: var(--weight-medium);
+}
+
+@media (max-width: 600px) {
+  .finding-part {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+  }
+}
+
+.finding-item > button {
+  flex: none;
+}
+
+/* ---- Welcome (no card yet) ---- */
+.onboarding-steps {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  align-items: flex-start;
+}
+
+.onboarding-steps ol {
+  margin: 0;
+  padding-left: var(--space-5);
+}
+
+/* ---- Counters under a heading (health, space) ---- */
+.stat-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.stat-value {
+  font-size: var(--text-title);
+  font-weight: var(--weight-strong);
+  font-variant-numeric: tabular-nums;
+  line-height: var(--leading-tight);
+}
+
+.stat-label {
+  font-size: var(--text-caption);
+  color: var(--muted);
+}
+
+/* ---- A choice between outcomes (half-done move): plain radio rows, nothing pre-selected ---- */
+.choice-set {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.choice-set legend {
+  padding: 0;
+  margin-bottom: var(--space-2);
+  font-weight: var(--weight-strong);
+}
+
+.choice {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  column-gap: var(--space-3);
+  row-gap: var(--space-1);
+  padding: var(--space-3);
+  border: 1px solid var(--control-border);
+  border-radius: var(--radius);
+  cursor: pointer;
+}
+
+.choice:hover {
+  background: var(--sunken);
+}
+
+.choice[data-picked="true"] {
+  border-color: var(--accent);
+  background: var(--tint);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
+.choice input {
+  grid-row: 1 / span 2;
+  margin-top: 2px;
+}
+
+.choice .caption {
+  grid-column: 2;
+  color: var(--muted);
+}
+
+.finding-repairs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-top: var(--space-1);
+}

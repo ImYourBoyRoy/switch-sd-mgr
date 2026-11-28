@@ -3,6 +3,8 @@
 import type { Dispatch, SetStateAction } from "react";
 import { CheckCircle2 } from "lucide-react";
 import type { ActiveTab } from "../app-types";
+import { t } from "../i18n";
+import { Modal } from "./kit";
 
 interface WalkthroughStep {
   title: string;
@@ -32,8 +34,7 @@ export function WalkthroughModal({
   }
 
   return (
-    <div className="modal-overlay">
-      <div className="modal elevated-card walkthrough-modal">
+    <Modal label={t("modal.walkthroughmodal")} onClose={completeWalkthrough} className="walkthrough-modal">
         <div className="panel-header">
           <div>
             <h2>Quick setup walkthrough</h2>
@@ -78,7 +79,6 @@ export function WalkthroughModal({
             </button>
           )}
         </div>
-      </div>
-    </div>
+    </Modal>
   );
 }

@@ -7,6 +7,7 @@
  * lines under Details.
  */
 import { t } from "../i18n";
+import type { StringKey } from "../i18n";
 import type {
   Advice,
   CardInfo,
@@ -27,6 +28,8 @@ import type {
   QueueState,
   RefusalCode,
   RemovalGame,
+  RepairChoice,
+  RepairPlan,
   ExportCheck,
   SpaceCheck,
   Severity,
@@ -366,6 +369,55 @@ export function mapMovePlan(view: RustMovePlanView, game: { name: string; iconUr
   };
 }
 
+/** The engine's answer for a half-done move (`cmd_games_move_repair_plan`): the two ways out, each with its own plan hash. */
+export interface RustRepairView {
+  application_id: string;
+  evidence?: string[];
+  recorded_on: string;
+  choices: Array<{
+    choice: string;
+    ends_on: string;
+    to: string;
+    summary: string;
+    plan_hash: string;
+    repair?: { steps?: Array<{ kind?: string; description?: string; lab_verified?: boolean }>; notes?: string[]; bytes_involved?: number; safe?: boolean };
+  }>;
+  note?: string;
+}
+
+const STORAGE_OF: Record<string, StorageKind> = { "console storage": "console", "memory card": "card" };
+
+/** Each choice becomes an ordinary review (so the usual PlanReview, progress and verify steps apply); the person picks one first. */
+export function mapRepair(view: RustRepairView, game: { id: string; name: string; iconUrl?: string }, cardFreeBytes: number | null): RepairPlan {
+  const choices: RepairChoice[] = view.choices.map((c) => {
+    const endsOn: StorageKind = STORAGE_OF[c.ends_on] ?? (c.to === "sd" ? "card" : "console");
+    const finishes = c.choice.startsWith("finish");
+    const bytes = c.repair?.bytes_involved ?? 0;
+    const label = t(`repair.choice.${c.choice}` as StringKey);
+    return {
+      id: c.choice,
+      endsOn,
+      finishes,
+      engineSummary: c.summary,
+      plan: {
+        id: c.plan_hash,
+        kind: "move",
+        items: [{ gameName: game.name, iconUrl: game.iconUrl, what: label, sizeBytes: bytes }],
+        bytesAdded: 0,
+        bytesFreed: 0,
+        freeAfterBytes: freeAfter(cardFreeBytes, 0),
+        refusals: [],
+        warnings: (c.repair?.notes ?? []).map((n) => mapWarning(n, game.name)),
+        changesCard: true,
+        needsHelper: false,
+        details: [c.summary, ...(c.repair?.steps ?? []).map((st) => `${st.kind ?? "step"}: ${st.description ?? ""}${st.lab_verified === false ? " (not lab verified)" : ""}`), ...(view.evidence ?? [])],
+        steps: finishes ? moveSteps(endsOn) : [t("repair.step.keep"), t("move.step.permission"), t("move.step.tidy"), t("move.step.check")],
+      },
+    };
+  });
+  return { gameId: game.id, gameName: game.name, iconUrl: game.iconUrl, recordedOn: STORAGE_OF[view.recorded_on] ?? "console", evidence: view.evidence ?? [], note: view.note ?? undefined, choices };
+}
+
 /** What a move does, in four plain steps (shown before it starts and used as the progress sentences). */
 export function moveSteps(to: StorageKind): string[] {
   return [
@@ -398,6 +450,8 @@ export interface RustHealth {
   space_map?: Array<{ application_id: string; storage: string; total_bytes: number; last_played?: number }>;
   suggestions?: Array<{ kind: string; bytes_freed: number; application_id?: string | null; title_ids?: string[] }>;
   not_checked?: string[];
+  /** One entry per game whose move was left half done (the engine's own list: no parsing of detail lines). */
+  repairs?: Array<{ application_id: string }>;
 }
 
 export const SAFE_FIX_ID = "safe-fixes";
@@ -405,8 +459,9 @@ export const SAFE_FIX_ID = "safe-fixes";
 const SEVERITIES: Record<string, Severity> = { good: "ok", info: "info", advice: "advice", warning: "warning", problem: "problem" };
 const OVERALL: Record<string, OverallHealth> = { good: "good", needs_attention: "attention", problem: "problem" };
 
-export function mapFinding(f: RustFinding, index: number): HealthFinding {
+export function mapFinding(f: RustFinding, index: number, repairs: Array<{ application_id: string }> = []): HealthFinding {
   return {
+    repairGameIds: f.code === "half_moved_game" ? [...new Set(repairs.map((r) => r.application_id))] : undefined,
     id: `${f.code}:${index}`,
     code: f.code,
     severity: SEVERITIES[f.severity] ?? "info",
@@ -427,7 +482,7 @@ export function mapHealth(report: RustHealth): HealthReport {
   return {
     overall: OVERALL[report.overall] ?? "attention",
     headline: report.headline,
-    findings: report.findings.map(mapFinding),
+    findings: report.findings.map((f, i) => mapFinding(f, i, report.repairs)),
     notChecked: report.not_checked ?? [],
   };
 }

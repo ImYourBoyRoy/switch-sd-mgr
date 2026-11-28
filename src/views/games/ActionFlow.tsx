@@ -74,7 +74,6 @@ export function ActionFlow({ request, onClose, onFollowUp }: { request: ActionRe
   const isMove = request.kind === "move";
   return (
     <Drawer label={labelFor(request)} onClose={onClose}>
-      <h2>{labelFor(request)}</h2>
       {planError ? <ErrorPanel error={planError} onRetry={makePlan} /> : null}
       {!plan && !planError ? <Skeleton height={140} /> : null}
       {plan && job.state === "idle" ? <PlanReview plan={plan} onConfirm={() => void start()} onBack={onClose} /> : null}

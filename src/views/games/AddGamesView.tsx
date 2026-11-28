@@ -151,12 +151,13 @@ export function AddGamesView({ openGames }: { openGames: () => void }) {
     });
 
   return (
-    <div className="view add-view">
+    <div className="view view-flow add-view">
       <PageHeader title={t("add.title")} subtitle={t("add.subtitle")} />
+      <div className="flow-column">
       <Stepper steps={steps} current={step} label={t("add.title")} />
       {error ? <ErrorPanel error={error} onRetry={() => setError(null)} /> : null}
       {card && !card.writable ? <ErrorPanel error={{ kind: "protected", subject: card.label }} /> : null}
-      <div className="wizard-body elevated-card add-body">
+      <div className="flow-body">
         {step === "where" ? (
           <>
             <h2>{t("add.where.title")}</h2>
@@ -194,11 +195,11 @@ export function AddGamesView({ openGames }: { openGames: () => void }) {
           <>
             <h2>{t("add.pick.title")}</h2>
             <p>{t("add.pick.body")}</p>
-            <div className="chip-row">
-              <button type="button" className="chip" onClick={() => setChosen(new Set(found.filter((f) => f.state === "new" || f.state === "update" || f.state === "extra").map((f) => f.id)))}>
+            <div className="button-row">
+              <button type="button" className="btn-ghost" onClick={() => setChosen(new Set(found.filter((f) => f.state === "new" || f.state === "update" || f.state === "extra").map((f) => f.id)))}>
                 {t("add.pick.selectAll")}
               </button>
-              <button type="button" className="chip" onClick={() => setChosen(new Set())}>
+              <button type="button" className="btn-ghost" onClick={() => setChosen(new Set())}>
                 {t("add.pick.clear")}
               </button>
             </div>
@@ -290,6 +291,7 @@ export function AddGamesView({ openGames }: { openGames: () => void }) {
             </div>
           </>
         ) : null}
+      </div>
       </div>
     </div>
   );

@@ -12,7 +12,7 @@
  *   librarySources/save  -> cmd_games_library_config / cmd_games_library_set_config
  *   scanLibrary          -> cmd_keys_status, cmd_games_library_scan { keys, request }, cmd_games_library_plan
  *   planAdd/planUpdates  -> cmd_games_install_plan { target, packages, options }
- *   planRemove           -> cmd_games_uninstall_plan { target, titleId, options }
+ *   planRemove           -> the bulk commands below with one item (there is no single-game uninstall plan call)
  *   planMove             -> cmd_games_move_plan { target, titleId, to }
  *   runPlan (add, remove)-> cmd_games_*_build (confirm = plan_hash) -> cmd_games_delta_apply (confirm = delta_id)
  *                           -> cmd_games_delta_verify (the "checked afterwards" step)
@@ -32,10 +32,11 @@
  * Not provided by Rust: per-game play statistics other than the health space map; adding to the queue from this app.
  */
 import { invoke } from "@tauri-apps/api/core";
+import { getVersion } from "@tauri-apps/api/app";
 import { listen } from "@tauri-apps/api/event";
 import { t } from "../i18n";
 import type { StringKey } from "../i18n";
-import { mapRustError } from "./errors";
+import { mapRustError, mapUpdateError } from "./errors";
 import type { AddSelection, GamesApi, ProgressListener } from "./gamesApi";
 import { UiErrorException } from "./gamesApi";
 import {
@@ -50,13 +51,18 @@ import {
   mapInstalled,
   mapMovePlan,
   mapQueue,
+  mapRepair,
   mapSpaceReport,
   releaseNumber,
   targetOf,
   undoEntryOf,
 } from "./realMap";
-import type { RustApp, RustBulkUninstallView, RustCard, RustFirmwarePlan, RustFixPlanView, RustHealth, RustInstallPlanView, RustInstalled, RustMeta, RustMovePlanView, RustQueueView, RustUndoFile } from "./realMap";
+import type { RustRepairView, RustApp, RustBulkUninstallView, RustCard, RustFirmwarePlan, RustFixPlanView, RustHealth, RustInstallPlanView, RustInstalled, RustMeta, RustMovePlanView, RustQueueView, RustUndoFile } from "./realMap";
 import type {
+  AppUpdateInfo,
+  AppUpdateResult,
+  InstallKind,
+  RepairPlan,
   CardInfo,
   FoundGame,
   Game,
@@ -83,6 +89,54 @@ export { mapCard, mapInstalled, mapWarning } from "./realMap";
 const PROGRESS_EVENT = "games://progress";
 const HEALTH_TTL_MS = 30_000;
 const JOURNAL_KEY = "ssm.undoJournal";
+
+/** The version of this app, or an empty string when the platform cannot tell. */
+async function appVersion(): Promise<string> {
+  try {
+    return await getVersion();
+  } catch {
+    return "";
+  }
+}
+
+const UPDATE_EVENT = "app://update-available";
+const UPDATE_PROGRESS_EVENT = "app://update-progress";
+
+interface RustUpdateInfo {
+  current?: string;
+  latest?: string;
+  newer?: boolean;
+  notes?: string | null;
+  published_at?: string | null;
+  asset?: string | null;
+  has_checksums?: boolean;
+  releases_url?: string | null;
+  install?: { kind?: string; can_update_itself?: boolean; reason?: string | null; what_to_do?: string | null };
+}
+
+const INSTALL_KINDS: InstallKind[] = ["portable", "package", "read_only", "unsupported_platform"];
+
+/** `UpdateInfo` of the engine (docs/API_SURFACE.md, "Updating the program") as the Settings screen needs it. */
+export function mapAppUpdate(raw: RustUpdateInfo | null | undefined): AppUpdateInfo {
+  const r = raw ?? {};
+  const kind = INSTALL_KINDS.find((k) => k === r.install?.kind) ?? "portable";
+  const newer = r.newer === true;
+  return {
+    state: newer ? "available" : "current",
+    currentVersion: r.current ?? "",
+    latestVersion: r.latest ?? undefined,
+    newer,
+    notes: r.notes ?? undefined,
+    publishedAt: r.published_at ?? undefined,
+    releasesUrl: r.releases_url ?? undefined,
+    asset: r.asset ?? undefined,
+    hasChecksums: r.has_checksums !== false,
+    install: { kind, canUpdateItself: r.install?.can_update_itself !== false && kind === "portable", reason: r.install?.reason ?? undefined, whatToDo: r.install?.what_to_do ?? undefined },
+  };
+}
+
+/** True when the engine has no such command (an older build), as opposed to a check that failed. */
+const commandMissing = (raw: unknown): boolean => /not found|unknown command|not allowed/i.test(typeof raw === "string" ? raw : raw instanceof Error ? raw.message : JSON.stringify(raw ?? ""));
 
 export async function call<T>(command: string, args?: Record<string, unknown>): Promise<T> {
   try {
@@ -167,6 +221,7 @@ type Registered =
   | { kind: "install"; planKind: "add" | "update"; groups: Array<{ hash: string; packages: string[]; toSd: boolean }>; description: string; bytes: number }
   | { kind: "uninstall"; hash: string; items: Array<{ title_id: string; cascade: boolean }>; options: Record<string, unknown>; names: string[]; description: string; bytes: number }
   | { kind: "move"; hash: string; titleId: string; to: "nand" | "sd"; name: string; bytes: number }
+  | { kind: "repair"; hash: string; titleId: string; choice: string; to: "nand" | "sd"; name: string }
   | { kind: "fix"; hash: string; description: string };
 
 interface FoundEntry {
@@ -454,6 +509,28 @@ export function createRealApi(): GamesApi & { setKeysPath: (path: string) => voi
     return { summary: doneSummary(verified) };
   }
 
+  /** Finishing or undoing a half-done move: the same four steps as a move, with the choice the person made. */
+  async function runRepair(cardId: string, planId: string, entry: Extract<Registered, { kind: "repair" }>, step: Step): Promise<RunResult> {
+    const target = targetOf(cardId);
+    const undoFiles: string[] = [];
+    let verified = true;
+    step(0, 4, t(entry.to === "sd" ? "move.step.copy.card" : "move.step.copy.console"));
+    const built = await call<Built>("cmd_games_move_repair_build", { target, titleId: entry.titleId, choice: entry.choice, options: { fast: false }, output: {}, confirm: entry.hash });
+    if (built.delta) {
+      step(1, 4, t("move.step.permission"));
+      const applied = await applyDelta(built.delta);
+      if (applied.undo) undoFiles.push(applied.undo);
+      verified = await checked(cardId, built.delta);
+    }
+    step(2, 4, t("move.step.tidy"));
+    await call<Finished>("cmd_games_move_finish", { target, titleId: entry.titleId, to: entry.to, options: { fast: false }, confirm: entry.titleId });
+    step(3, 4, t("move.step.check"));
+    registry.delete(planId);
+    forgetCard(cardId);
+    hideUndoFiles(cardId, undoFiles);
+    return { summary: verified ? t("repair.done", { name: entry.name }) : `${t("repair.done", { name: entry.name })} ${t("run.done.unchecked")}` };
+  }
+
   /** Undo of a change made by deltas (an install, an update, a fix): apply the undo files newest first. */
   async function undoDeltas(cardId: string, entry: JournalEntry | undefined, undoId: string, step: Step): Promise<RunResult> {
     const files = entry?.undoFiles ? [...entry.undoFiles].reverse() : [undoId];
@@ -659,12 +736,25 @@ export function createRealApi(): GamesApi & { setKeysPath: (path: string) => voi
       return plan;
     },
 
+    async planMoveRepair(cardId, gameId): Promise<RepairPlan> {
+      const game = (await gamesOf(cardId)).find((g) => g.id === gameId);
+      const view = await call<RustRepairView>("cmd_games_move_repair_plan", { target: targetOf(cardId), titleId: gameId });
+      const card = await cardOf(cardId);
+      const repair = mapRepair(view, { id: gameId, name: game?.name ?? t("games.unnamed"), iconUrl: game?.iconUrl }, card?.freeBytes ?? null);
+      for (const [i, choice] of repair.choices.entries()) {
+        const raw = view.choices[i];
+        registry.set(choice.plan.id, { kind: "repair", hash: raw.plan_hash, titleId: gameId, choice: raw.choice, to: toNand(choice.endsOn), name: repair.gameName });
+      }
+      return repair;
+    },
+
     async runPlan(cardId, planId, onProgress): Promise<RunResult> {
       const entry = registry.get(planId);
       if (!entry) return fail("card_changed", "this plan is no longer current");
       return withProgress(onProgress, async (step) => {
         await requireHelper();
         if (entry.kind === "move") return runMove(cardId, planId, entry, step);
+        if (entry.kind === "repair") return runRepair(cardId, planId, entry, step);
         if (entry.kind === "uninstall") return runRemoval(cardId, planId, entry, step);
         return runInstallLike(cardId, planId, entry, step);
       });
@@ -765,6 +855,52 @@ export function createRealApi(): GamesApi & { setKeysPath: (path: string) => voi
     async helperStatus(): Promise<HelperStatus> {
       const s = await helperRaw();
       return { platformSupported: s.platform_supported ?? true, installed: helperReady(s), setupCommand: s.setup_command ?? undefined };
+    },
+
+    appVersion,
+
+    async checkAppUpdate(): Promise<AppUpdateInfo> {
+      try {
+        return mapAppUpdate(await invoke<RustUpdateInfo>("cmd_app_update_check"));
+      } catch (raw) {
+        // An older build has no such command: say so plainly. Any other failure (offline...) is a three-part message.
+        if (commandMissing(raw)) return { state: "unavailable", currentVersion: await appVersion(), newer: false, hasChecksums: false, install: { kind: "portable", canUpdateItself: false } };
+        throw new UiErrorException(mapUpdateError(raw));
+      }
+    },
+
+    async applyAppUpdate(latest, onProgress): Promise<AppUpdateResult> {
+      let stop: (() => void) | undefined;
+      if (onProgress) {
+        stop = await listen<{ stage?: string; message?: string; done?: number; total?: number }>(UPDATE_PROGRESS_EVENT, (event) => {
+          const p = event.payload ?? {};
+          onProgress({ stage: p.stage ?? "update", message: p.message ?? t("settings.updates.progress"), done: p.done ?? 0, total: p.total ?? 0 });
+        }).catch(() => undefined);
+      }
+      try {
+        const raw = await invoke<{ updated?: boolean; from?: string; to?: string; restart_required?: boolean; verify_hint?: string | null; previous_kept_as?: string | null }>("cmd_app_update_apply", { confirm: latest }).catch((e: unknown) => {
+          throw new UiErrorException(mapUpdateError(e));
+        });
+        return { updated: raw.updated !== false, from: raw.from, to: raw.to, restartRequired: raw.restart_required !== false, verifyHint: raw.verify_hint ?? undefined, previousKeptAs: raw.previous_kept_as ?? undefined };
+      } finally {
+        stop?.();
+      }
+    },
+
+    subscribeAppUpdate(listener) {
+      let stop: (() => void) | undefined;
+      let live = true;
+      listen<RustUpdateInfo>(UPDATE_EVENT, (event) => listener(mapAppUpdate(event.payload))).then(
+        (fn) => {
+          if (live) stop = fn;
+          else fn();
+        },
+        () => undefined,
+      );
+      return () => {
+        live = false;
+        stop?.();
+      };
     },
 
     subscribeCards(listener) {

@@ -1,8 +1,9 @@
 // ./src/components/ui.tsx
 /** Shared visual primitives used by the desktop dashboard and feature views. */
 import type { ReactNode } from "react";
-import { Moon, Sun } from "lucide-react";
-import type { ThemeMode } from "../app-types";
+import { Monitor, Moon, Sun } from "lucide-react";
+import { t } from "../i18n";
+import type { ThemeChoice } from "../theme";
 
 export function StatCard({
   label,
@@ -14,41 +15,34 @@ export function StatCard({
   hint: string;
 }) {
   return (
-    <article className="stat-card elevated-card">
-      <span>{label}</span>
-      <strong>{value}</strong>
+    <div className="stat-item">
+      <span className="stat-label">{label}</span>
+      <strong className="stat-value">{value}</strong>
       <small>{hint}</small>
-    </article>
-  );
-}
-
-export function ThemeToggle({
-  theme,
-  onChange,
-}: {
-  theme: ThemeMode;
-  onChange: (theme: ThemeMode) => void;
-}) {
-  return (
-    <div className="theme-toggle" role="tablist" aria-label="Theme selector">
-      <button
-        className={`theme-option ${theme === "dark" ? "active" : ""}`}
-        onClick={() => onChange("dark")}
-      >
-        <Moon size={16} />
-        Dark
-      </button>
-      <button
-        className={`theme-option ${theme === "light" ? "active" : ""}`}
-        onClick={() => onChange("light")}
-      >
-        <Sun size={16} />
-        Light
-      </button>
     </div>
   );
 }
 
+/** Light, dark, or follow the computer (the default): three choices that share one edge. */
+export function ThemeChoiceControl({ choice, onChange }: { choice: ThemeChoice; onChange: (choice: ThemeChoice) => void }) {
+  const options: Array<{ id: ThemeChoice; label: string; icon: ReactNode }> = [
+    { id: "system", label: t("theme.system"), icon: <Monitor size={16} aria-hidden="true" /> },
+    { id: "light", label: t("theme.light"), icon: <Sun size={16} aria-hidden="true" /> },
+    { id: "dark", label: t("theme.dark"), icon: <Moon size={16} aria-hidden="true" /> },
+  ];
+  return (
+    <div className="segmented" role="radiogroup" aria-label={t("a11y.themeToggle")}>
+      {options.map((o) => (
+        <button key={o.id} type="button" role="radio" aria-checked={choice === o.id} onClick={() => onChange(o.id)}>
+          {o.icon}
+          {o.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** Title, one muted line, and the primary action on the right. A heading is text, not a box. */
 export function PageHeader({
   title,
   subtitle,
@@ -59,7 +53,7 @@ export function PageHeader({
   actions?: ReactNode;
 }) {
   return (
-    <header className="page-header elevated-card">
+    <header className="page-header">
       <div className="page-header-copy">
         <h1>{title}</h1>
         <p className="subtitle">{subtitle}</p>
@@ -79,9 +73,9 @@ export function EmptyStateCard({
   actions?: ReactNode;
 }) {
   return (
-    <div className="empty-state-card elevated-card">
+    <div className="empty-state-card">
       <div className="empty-state-copy">
-        <strong>{title}</strong>
+        <h2>{title}</h2>
         <p>{description}</p>
       </div>
       {actions ? <div className="empty-state-actions">{actions}</div> : null}
@@ -143,35 +137,25 @@ export function ProgressPanel({
   const current = progress?.current ?? 0;
   const total = progress?.total ?? 0;
   const percent = total > 0 ? Math.round((current / total) * 100) : 0;
-  const stageLabel = progress?.stage === "post_install"
-    ? "Running Post-Install Customizations"
-    : isUpdating
-    ? "Installing & Updating SD Packages"
-    : "Scanning Sources & Feeds";
-  const statusMessage = progress?.message || (isUpdating ? "Preparing installation queue..." : "Initializing scan...");
+  const stageLabel = progress?.stage === "post_install" ? t("progress.panel.post") : isUpdating ? t("progress.panel.install") : t("progress.panel.scan");
+  const statusMessage = progress?.message || (isUpdating ? t("progress.panel.preparing") : t("progress.panel.starting"));
 
   return (
-    <div className="progress-panel-card elevated-card shadow-glow-premium bounce-in">
+    <section className="progress-panel" aria-live="polite" aria-busy="true">
       <div className="progress-panel-header">
-        <div className="progress-panel-title-stack">
-          <div className="progress-panel-indicator-row">
-            <span className="spinner-glow" />
-            <h3>{stageLabel}</h3>
-          </div>
-          <small>{statusMessage}</small>
-        </div>
-        {total > 0 && (
-          <div className="progress-panel-counter">
-            <span>{current} / {total}</span>
-            <strong>{percent}%</strong>
-          </div>
-        )}
+        <h2 className="job-title">{stageLabel}</h2>
+        {total > 0 ? (
+          <span className="num">
+            {current} / {total} · {percent}%
+          </span>
+        ) : null}
       </div>
-      {total > 0 && (
-        <div className="progress-bar-container">
+      {total > 0 ? (
+        <div className="progress-bar-container" role="progressbar" aria-label={stageLabel} aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}>
           <div className="progress-bar-fill" style={{ width: `${percent}%` }} />
         </div>
-      )}
-    </div>
+      ) : null}
+      <small>{statusMessage}</small>
+    </section>
   );
 }
