@@ -158,3 +158,13 @@ First real run of `care-plan` -> `care-build` -> `care-apply` -> `care-verify` -
 - `care-undo` removed the two added files and the empty `switch/switch-sd-mgr/` folder: the card's tree and every file hash were identical to the capture taken before the apply.
 - Found and fixed before the apply by read-only runs on the same card: false 'behind' claims (identity and currency now come from the package's files), a plan that would have replaced the person's theme files and a boot-time sysmodule build (`different_build` rule), and a build that could never download an install.
 - Not yet proven: replacing an existing file on real FAT (rename over an existing file), a larger install (Atmosphere is about a thousand files, so the per-file flush speed), Hekate/Atmosphere updates, the theme quarantine on a console, and booting the console after an update. Next lab: an update that replaces a file, then an Atmosphere/Hekate update with the owner checking the console.
+
+### Care writer lab 2: an update that replaces an existing file (2026-11-29, SWITCHTEST)
+
+Set-up: the install of lab 1 was applied again, then a stand-in 'older build' (same file, 16 bytes changed) was written to the card by hand together with a record saying that version 4.1.0 was installed by this app (the engine can only replace a program file when the record proves the bytes are its own earlier install, so this is how an older install is simulated; real older packages do not exist in the store).
+
+- Plan: 'update Tegra Explorer 4.1.0 -> 4.2.0', one replace (`TegraExplorer.bin`) plus the record. Build staged both. Apply took 1.6 s: `TegraExplorer.bin` replaced over the existing file on vfat (hash equal to the staged package), old bytes saved to `~/switch-sd-backups/care/<run>/blobs/`, everything else on the card unchanged (hash diff showed only the two files).
+- `care-verify`: 2 of 2 ok. `care-undo`: 2 files restored; every file hash equal to the fixture state before the apply.
+- Safety rule on the real card: with one extra byte appended to the card's file (so it no longer matched the record) the plan said 'Nothing to change': `different_build`, the file kept, with the three-part note.
+- Cleanup: the fixture files were removed; the card's tree and all 404 file hashes equal the first capture of lab 1.
+- Proven now on real FAT: create, replace over an existing file, exact undo of both, refusal for a changed file. Still unproven: many-file installs (speed of the per-file flush), Atmosphere/Hekate updates, themes quarantine, the console booting.
