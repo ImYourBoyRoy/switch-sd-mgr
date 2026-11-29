@@ -393,6 +393,8 @@ pub struct PlanContext<'a> {
 
 /// The most a package may weigh for the plan to fetch it just to compare its files (a bigger one is compared only when it is already here).
 const PROBE_LIMIT_BYTES: u64 = 64 * 1024 * 1024;
+/// A new install is staged while planning only when the host says it is small (an install may be many apps at once).
+const INSTALL_PROBE_LIMIT_BYTES: u64 = 20 * 1024 * 1024;
 /// The most changed files listed per step in the plan (the count is always exact).
 const CHANGES_SHOWN: usize = 80;
 
@@ -1024,16 +1026,14 @@ pub fn make_plan(
         let mut files = cache
             .get(&item.id, &item.to)
             .filter(|p| !p.download_sizes.is_empty())
-            .map(|p| (p.files.clone(), p.download_sizes.clone()))
-            .filter(|_| present);
+            .map(|p| (p.files.clone(), p.download_sizes.clone()));
         let mut trouble: Option<String> = None;
-        if files.is_none()
-            && present
-            && item
-                .main
-                .shown_bytes()
-                .is_none_or(|b| b <= PROBE_LIMIT_BYTES)
-        {
+        let limit = if present {
+            PROBE_LIMIT_BYTES
+        } else {
+            INSTALL_PROBE_LIMIT_BYTES
+        };
+        if files.is_none() && item.main.shown_bytes().is_none_or(|b| b <= limit) {
             match carestage::probe_item(
                 &item,
                 &identity,
@@ -1163,6 +1163,24 @@ pub fn make_plan(
         }
     }
     items = kept_items;
+    let unmeasured: Vec<&str> = items
+        .iter()
+        .filter(|i| !sizes_of.contains_key(&i.id))
+        .map(|i| i.name.as_str())
+        .collect();
+    if !unmeasured.is_empty() {
+        warnings.push(note(
+            "size_not_measured",
+            None,
+            None,
+            format!(
+                "The size of {} was not measured before downloading, so the room needed is a first guess from what the host says.",
+                unmeasured.join(", ")
+            ),
+            "Nothing was changed. The room is measured exactly before anything is written to the card.",
+            "Nothing to do.",
+        ));
+    }
     if cache_changed && let Some(path) = ctx.packages_path {
         cache.save(path);
     }
@@ -1994,13 +2012,13 @@ mod tests {
         serde_json::from_value(serde_json::json!({"id": id, "name": id, "source": {"type": "github_release", "repo": repo}})).unwrap()
     }
 
-    fn app_plan(
+    fn app_plan_saved(
         root: &Path,
         card: &Card,
         sources: &FakeSources,
         apps: Vec<crate::core::careapps::AppItem>,
         ids: &[&str],
-    ) -> CarePlan {
+    ) -> (CarePlan, SavedPlan) {
         let latest = latest((1, 12, 2), (6, 5, 5));
         let mut status = status_of(card, &latest);
         status.apps.items = apps;
@@ -2009,7 +2027,7 @@ mod tests {
             source_of("ezremote", "o/ezremote"),
         ];
         let dirs = dirs_in(root.parent().unwrap());
-        let (plan, _) = make_plan(
+        let (plan, saved) = make_plan(
             &PlanContext {
                 status: &status,
                 starters: &[],
@@ -2028,7 +2046,17 @@ mod tests {
             },
         )
         .unwrap();
-        plan
+        (plan, saved)
+    }
+
+    fn app_plan(
+        root: &Path,
+        card: &Card,
+        sources: &FakeSources,
+        apps: Vec<crate::core::careapps::AppItem>,
+        ids: &[&str],
+    ) -> CarePlan {
+        app_plan_saved(root, card, sources, apps, ids).0
     }
 
     fn release_of(sources: &FakeSources, repo: &str, tag: &str, name: &str, zip: &[u8]) {
@@ -2407,6 +2435,150 @@ mod tests {
         );
         carecontent::refine_apps(&mut status, &root, &cache);
         assert_eq!(status.apps.items[0].status, "different");
+        let _ = fs::remove_dir_all(base);
+    }
+
+    fn not_installed(id: &str, name: &str, newest: &str) -> crate::core::careapps::AppItem {
+        let mut app = fake_app(id, name, "not_installed", "", newest);
+        app.installed = None;
+        app
+    }
+
+    fn build_on(
+        root: &Path,
+        card: &Card,
+        saved: &SavedPlan,
+        sources: &FakeSources,
+    ) -> Result<(carewrite::StageManifest, carestage::BuildReport), BuildFailure> {
+        let handle = carewrite::CardHandle {
+            identity: saved.card.clone(),
+            mount: root.to_path_buf(),
+            is_main: false,
+            kind: "switch_card".into(),
+            free_bytes: card.free_bytes,
+        };
+        let wc = WritableCard::open(&handle).unwrap();
+        build_plan(
+            &wc,
+            saved,
+            &dirs_in(root.parent().unwrap()),
+            sources,
+            "2026-11-28T10:00:00Z",
+            &|| false,
+            &mut |_| {},
+        )
+    }
+
+    #[test]
+    fn a_fresh_install_is_staged_while_planning_so_it_lists_its_files_and_the_real_size() {
+        let base = temp("plan-install");
+        let root = fake_card(&base);
+        let card = card_of(&root, "SWITCHTEST", false);
+        let zip = zip_of(&[
+            ("switch/TegraExplorer.nro", b"explorer"),
+            ("switch/TegraExplorer/scripts/readme.te", b"script"),
+        ]);
+        let sources = FakeSources::default();
+        release_of(&sources, "o/padmacro", "5.1.1", "padmacro.zip", &zip);
+        for release in sources.releases.borrow_mut().values_mut() {
+            for asset in &mut release.assets {
+                // The host reports no size (or a wrong one): only the staged download can tell.
+                asset.size = None;
+            }
+        }
+        let apps = vec![not_installed("padmacro", "TegraExplorer", "5.1.1")];
+        let (plan, saved) = app_plan_saved(&root, &card, &sources, apps, &["padmacro"]);
+        assert!(plan.executable);
+        let step = plan.steps.iter().find(|s| s.id == "padmacro").unwrap();
+        assert_eq!(step.action, "install");
+        let changes: Vec<(&str, &str)> = step
+            .changes
+            .iter()
+            .map(|c| (c.path.as_str(), c.action))
+            .collect();
+        assert_eq!(
+            changes,
+            vec![
+                ("switch/TegraExplorer.nro", "create"),
+                ("switch/TegraExplorer/scripts/readme.te", "create")
+            ]
+        );
+        assert_eq!(
+            step.bytes,
+            Some(zip.len() as u64),
+            "the staged zip's real size, not the hint"
+        );
+        assert!(!plan.space.estimate);
+        assert!(!plan.warnings.iter().any(|n| n.code == "size_not_measured"));
+        // The build uses what the plan staged: it works with no network at all.
+        let offline = FakeSources {
+            offline: true,
+            ..Default::default()
+        };
+        let (manifest, _) = build_on(&root, &card, &saved, &offline).unwrap();
+        let created: Vec<&str> = manifest
+            .ops
+            .iter()
+            .filter_map(|o| match o {
+                carewrite::Op::Put {
+                    path, old: None, ..
+                } => Some(path.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert!(
+            created.contains(&"switch/TegraExplorer.nro")
+                && created.contains(&"switch/switch-sd-mgr/installed.json")
+        );
+        let _ = fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn a_plan_that_did_not_stage_an_install_still_builds_because_the_build_downloads_what_the_plan_names()
+     {
+        let base = temp("plan-install-unstaged");
+        let root = fake_card(&base);
+        let card = card_of(&root, "SWITCHTEST", false);
+        let zip = zip_of(&[("switch/TegraExplorer.nro", b"explorer")]);
+        // The plan was made without downloading anything (the files were not on this computer, and nothing could be fetched then).
+        let planning = FakeSources {
+            offline: true,
+            ..Default::default()
+        };
+        release_of(&planning, "o/padmacro", "5.1.1", "padmacro.zip", &zip);
+        let apps = vec![not_installed("padmacro", "TegraExplorer", "5.1.1")];
+        let (plan, saved) = app_plan_saved(&root, &card, &planning, apps, &["padmacro"]);
+        assert!(plan.executable, "{:?}", plan.refusals);
+        assert!(plan.space.estimate && plan.warnings.iter().any(|n| n.code == "size_not_measured"));
+        assert!(
+            plan.steps[0].changes.is_empty(),
+            "nothing was staged, so no file list yet"
+        );
+        // Offline, the build says plainly that the file is not here.
+        let error = build_on(&root, &card, &saved, &planning).unwrap_err();
+        assert!(
+            matches!(&error, BuildFailure::Stage(e) if e.code == "not_downloaded"),
+            "{error:?}"
+        );
+        // Online (the default), it downloads, proves and stages it and produces the create operations.
+        let online = FakeSources::default();
+        online
+            .files
+            .borrow_mut()
+            .insert("https://github.com/x/padmacro.zip".into(), zip.clone());
+        let (manifest, report) = build_on(&root, &card, &saved, &online).unwrap();
+        assert_eq!(online.downloads.borrow().len(), 1);
+        assert!(manifest.ops.iter().any(|o| matches!(o, carewrite::Op::Put { path, old: None, .. } if path == "switch/TegraExplorer.nro")));
+        assert_eq!(report.items[0].files_new, 1);
+        // A download that does not match the plan's proof is refused.
+        let tampered = FakeSources::default();
+        tampered.files.borrow_mut().insert(
+            "https://github.com/x/padmacro.zip".into(),
+            zip_of(&[("switch/Evil.nro", b"evil")]),
+        );
+        let _ = fs::remove_dir_all(base.join("downloads"));
+        let error = build_on(&root, &card, &saved, &tampered).unwrap_err();
+        assert!(matches!(&error, BuildFailure::Stage(_)), "{error:?}");
         let _ = fs::remove_dir_all(base);
     }
 }

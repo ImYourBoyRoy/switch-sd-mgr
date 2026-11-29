@@ -421,7 +421,7 @@ pub fn all_tools() -> Vec<Tool> {
         Tool {
             name: "care_build",
             title: "Prepare the plan's files (writes only on this computer)",
-            description: "WRITES a staging folder and the downloads folder on THIS COMPUTER; never the card. Downloads from the approved hosts, proves every file (the size the host reported, the SHA-256 it published or the store's MD5, and the whole archive: a download with no published checksum, a wrong checksum, a damaged or truncated zip, or an entry that would leave the card folder is refused), unpacks with the safe archive code, merges the person's settings into config files, keeps the person's own settings files, and lists every file with its final hash, the old file it replaces, and the files the install record proves old. Re-reads the card and refuses (`confirm_required`) when it changed since the plan. `confirm` is the plan's `plan_hash`. Returns the exact operations and the space the card needs.",
+            description: "WRITES a staging folder and the downloads folder on THIS COMPUTER; never the card. Downloads from the approved hosts (unless `offline`: then every file must already be here), proves every file (the size the host reported, the SHA-256 it published or the store's MD5, and the whole archive: a download with no published checksum, a wrong checksum, a damaged or truncated zip, or an entry that would leave the card folder is refused), unpacks with the safe archive code, merges the person's settings into config files, keeps the person's own settings files, and lists every file with its final hash, the old file it replaces, and the files the install record proves old. Re-reads the card and refuses (`confirm_required`) when it changed since the plan. `confirm` is the plan's `plan_hash`. Returns the exact operations and the space the card needs.",
             schema: schema(
                 &[
                     (
@@ -429,6 +429,12 @@ pub fn all_tools() -> Vec<Tool> {
                         s("`card:LABEL` of the card (a card this app may change)."),
                     ),
                     ("confirm", s("The plan_hash returned by care_plan.")),
+                    (
+                        "offline",
+                        b(
+                            "Do not use the network: every file must already be on this computer. Without it the files the plan names are downloaded (and proven) first.",
+                        ),
+                    ),
                 ],
                 &["card", "confirm"],
                 false,
@@ -2048,6 +2054,7 @@ impl McpServer {
                     &api::CareConfirmRequest {
                         card: args["card"].as_str().unwrap_or("").to_string(),
                         confirm: args["confirm"].as_str().unwrap_or("").to_string(),
+                        offline: args["offline"].as_bool().unwrap_or(false),
                     },
                     &self.options.main_label,
                     progress,
@@ -2066,6 +2073,7 @@ impl McpServer {
                     &api::CareConfirmRequest {
                         card: args["card"].as_str().unwrap_or("").to_string(),
                         confirm: args["confirm"].as_str().unwrap_or("").to_string(),
+                        offline: false,
                     },
                     &self.options.main_label,
                     progress,
@@ -2081,6 +2089,7 @@ impl McpServer {
                     &api::CareConfirmRequest {
                         card: args["card"].as_str().unwrap_or("").to_string(),
                         confirm: args["confirm"].as_str().unwrap_or("").to_string(),
+                        offline: false,
                     },
                     &self.options.main_label,
                     progress,

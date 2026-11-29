@@ -588,6 +588,43 @@ fn the_care_writing_commands_refuse_in_three_parts_and_write_nothing_without_a_s
     );
     let json: serde_json::Value = serde_json::from_slice(&out.stdout).expect("JSON error");
     assert_eq!(json["error"]["code"], "confirmation_required", "{json}");
+    // The build downloads by default and takes `--offline` (a flag the engine knows, not a usage error); apply and undo have no such flag.
+    let out = care(
+        &dir,
+        &[
+            "--json",
+            "care-build",
+            "--card",
+            "card:NO-SUCH-CARD-ZZ9",
+            "--confirm",
+            "nope",
+            "--offline",
+        ],
+    );
+    let json: serde_json::Value = serde_json::from_slice(&out.stdout).expect("JSON error");
+    assert_eq!(json["error"]["code"], "confirmation_required", "{json}");
+    let help = care(&dir, &["care-build", "--help"]);
+    assert!(
+        text(&help.stdout).contains("--offline"),
+        "{}",
+        text(&help.stdout)
+    );
+    assert_eq!(
+        care(
+            &dir,
+            &[
+                "care-apply",
+                "--card",
+                "card:X",
+                "--confirm",
+                "x",
+                "--offline"
+            ]
+        )
+        .status
+        .code(),
+        Some(2)
+    );
     // Wrong arguments are usage errors, and the confirmation is required.
     assert_eq!(
         care(&dir, &["care-apply", "--card", "card:X"])

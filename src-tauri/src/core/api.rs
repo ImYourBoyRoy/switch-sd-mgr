@@ -4869,6 +4869,10 @@ pub struct CareConfirmRequest {
     pub card: String,
     #[serde(default)]
     pub confirm: String,
+    /// `care_build` only: do not use the network (every file must already be on this computer from an earlier look). Off by default:
+    /// the build downloads what the plan names, from the approved hosts, and refuses anything that does not match the plan's proof.
+    #[serde(default)]
+    pub offline: bool,
 }
 
 /// What `care_verify` is asked.
@@ -5101,6 +5105,10 @@ fn care_stage_error(error: carestage::StageError) -> ApiError {
         "network" | "not_looked_up" => {
             (ErrorCode::Io, "check the internet connection and try again")
         }
+        "not_downloaded" => (
+            ErrorCode::Io,
+            "build again without offline, so the files can be downloaded and checked",
+        ),
         "unproven" => (
             ErrorCode::Refused,
             "leave this one out, or plan again accepting downloads without a checksum if you trust the source",
@@ -5144,13 +5152,17 @@ pub fn care_build_with(
     let handle = care_handle(&card, &label)?;
     let wc = open_writable(&handle)?;
     let _guard = OperationGuard::acquire("care_build")?;
-    let sources = carestage::NetSources::new(care_releases_path(), false).map_err(|message| {
-        ApiError::new(
-            ErrorCode::Io,
-            format!("the download could not start: {message}"),
-        )
-        .safe("Your card was not changed.")
-    })?;
+    // The files are fetched here when the plan did not already stage them (an install, or a package too big to stage while planning).
+    // Only the card write is guarded by the confirmation; every download is checked against the proof saved in the plan.
+    let sources = carestage::NetSources::new(care_releases_path(), false)
+        .map(|s| s.allow_downloads(!request.offline))
+        .map_err(|message| {
+            ApiError::new(
+                ErrorCode::Io,
+                format!("the download could not start: {message}"),
+            )
+            .safe("Your card was not changed.")
+        })?;
     let (manifest, report) = carecurrent::build_plan(
         &wc,
         &saved,

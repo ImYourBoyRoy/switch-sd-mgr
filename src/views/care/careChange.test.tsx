@@ -267,3 +267,34 @@ describe("plain words for a version that cannot be read", () => {
     expect(versionText("1.0.0", "1.0.7", true)).toBe(t("care.version.change", { from: "1.0.0", to: "1.0.7" }));
   });
 });
+
+describe("a fresh install from a row", () => {
+  it("Install plans exactly that app, lists the files it would add, builds, applies and shows the result", async () => {
+    choose("card-test");
+    const api = mock();
+    const asked: CarePlanRequest[] = [];
+    const original = api.carePlan.bind(api);
+    api.carePlan = (request, onProgress) => {
+      asked.push(request);
+      return original(request, onProgress);
+    };
+    const applied: string[] = [];
+    const make = api.careMakeCurrent.bind(api);
+    api.careMakeCurrent = (card, hash, onProgress) => {
+      applied.push(hash);
+      return make(card, hash, onProgress);
+    };
+    view(api);
+    const row = (await screen.findByText("sphaira")).closest("li") as HTMLElement;
+    fireEvent.click(within(row).getByRole("button", { name: `${t("care.action.install")} sphaira` }));
+    const dialog = await screen.findByRole("dialog", { name: t("care.change.install", { name: "sphaira" }) });
+    expect(asked[0].items).toEqual(["sphaira"]);
+    fireEvent.click(await within(dialog).findByText(t("care.review.files", { count: 1 })));
+    expect(within(dialog).getByText("switch/sphaira/sphaira.nro")).toBeTruthy();
+    expect(within(dialog).getByText(t("care.review.file.create"))).toBeTruthy();
+    expect(applied).toEqual([]);
+    fireEvent.click(await within(dialog).findByRole("button", { name: t("care.change.install", { name: "sphaira" }) }));
+    expect(await screen.findByRole("heading", { name: t("care.done.headline") })).toBeTruthy();
+    expect(applied.length).toBe(1);
+  });
+});

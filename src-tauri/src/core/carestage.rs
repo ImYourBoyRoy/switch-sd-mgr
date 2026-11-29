@@ -195,6 +195,8 @@ pub struct NetSources {
     cache_path: PathBuf,
     /// Ask GitHub (and Codeberg) for the latest release; without it only the cache is read.
     refresh: bool,
+    /// A file that is not in the downloads folder yet may be fetched (through the approved-host downloader).
+    downloads: bool,
 }
 
 impl NetSources {
@@ -211,7 +213,15 @@ impl NetSources {
             runtime: Some(runtime),
             cache_path,
             refresh,
+            downloads: refresh,
         })
+    }
+
+    /// Whether files not yet on this computer may be downloaded (the plan's addresses and proofs decide what is accepted). The build
+    /// allows it unless the person asked for `offline`; looking at the newest releases stays a separate say-so (`refresh`).
+    pub fn allow_downloads(mut self, on: bool) -> Self {
+        self.downloads = on;
+        self
     }
 }
 
@@ -225,7 +235,7 @@ impl Drop for NetSources {
 
 impl Sources for NetSources {
     fn can_download(&self) -> bool {
-        self.refresh
+        self.downloads
     }
 
     fn release(&self, query: &ReleaseQuery) -> Result<ReleaseInfo, SourceError> {
@@ -1002,6 +1012,12 @@ pub fn build_stage(
             },
         )?;
         item_report.download_reused = main.reused;
+        if matches!(item.main.proof, Proof::Md5 { .. }) {
+            item_report.notes.push(format!(
+                "{} is proven by the store's MD5 only (the store publishes no stronger checksum), plus the size and a full read of the archive.",
+                item.main.name
+            ));
+        }
         item_report
             .download_sizes
             .push(fs::metadata(&main.path).map_or(0, |m| m.len()));
@@ -2665,5 +2681,43 @@ mod tests {
         for name in ["a.nro", "b.ovl", "c.kip", "d.nsp", "e.bin", "f.nso"] {
             assert!(!is_config_like(name), "{name}");
         }
+    }
+
+    /// Real store packages unpacked by the staging code, to see their layout (file lists only; nothing is written to any card).
+    /// Needs the network: `cargo test real_store_zips -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "needs the network: downloads three small store packages into a temporary folder"]
+    fn real_store_zips_unpack_into_the_expected_card_paths() {
+        let base = temp("real-store");
+        let card = base.join("card");
+        fs::create_dir_all(&card).unwrap();
+        let sources = NetSources::new(base.join("releases.json"), true).unwrap();
+        let id = identity();
+        let dirs = dirs_in(&base);
+        for name in ["TegraExplorer", "FuseCheck", "LockSmith-RCM"] {
+            let url = catalog::zip_url(name).expect("a safe store name");
+            let mut it = item(name, &[], &url, Proof::None);
+            it.action = "install".to_string();
+            it.main.name = format!("{name}.zip");
+            it.main.bytes = None;
+            let report = probe_item(&it, &id, &card, &sources, &dirs, true)
+                .unwrap_or_else(|e| panic!("{name}: {}", e.message));
+            println!("{name}: {} files", report.files.len());
+            for file in &report.files {
+                println!("  {} {} ({} bytes)", file.action, file.path, file.size);
+            }
+            assert!(
+                report.files.iter().any(|f| f.action == "create"),
+                "{name} adds files to a fresh card"
+            );
+            assert!(
+                report
+                    .files
+                    .iter()
+                    .all(|f| !f.path.starts_with('/') && !f.path.contains("..")),
+                "{name}: only paths inside the card"
+            );
+        }
+        let _ = fs::remove_dir_all(base);
     }
 }
