@@ -1117,7 +1117,16 @@ The lead's read-only run on `SWITCHTEST` found two kinds of wrong claim, and the
    claims; the files decide. The comparer says `different` (not "behind") when two version strings cannot be ordered (different segment counts, shared prefix differs).
 3. *The person's files are theirs.* `decide()` in `core/carestage.rs` is the one per-file rule: new file, identical (skip), differing settings (`config/**`, `*.ini`, `*.json`, `*.cfg`, `*.conf`, `*.txt`, `G` mode) are
    kept unless the install record proves they are byte-for-byte what the previous install wrote; programs are replaced. The old merge of `.ini` files is gone (it replaced `config/ultrahand/themes/ultra*.ini`).
-4. *Say before, in files.* Each step lists its exact net files (collapsed), an "already current" note names what was left out for being identical, "Update all" counts what really changes (the page reads the status again
+4. *Safe by default for programs (second lab finding).* The plan wanted to "update" Overlay Loader by replacing `atmosphere/contents/420000000007E51A/exefs.nsp` and adding `example.ovl`. The card runs ppkantorski's
+   nx-ovlloader+ (needed by Ultrahand 2.5.4), the store's Overlay Loader is WerWolv's stock build of the **same title id folder**: a file path cannot tell them apart, and replacing it could break the overlays or the boot.
+   `decide()` now replaces a differing program file only when (a) the install record proves the card's bytes are what this app installed, or (b) a trusted comparable version proves the card's is older (a readable version of the same
+   scheme: the file's own label, the record, the Homebrew App Store's record; Atmosphere's `package3` and Hekate's `ICTC` for those two), or (c) there is no such file (an install). Otherwise it is kept and the plan says
+   `different_build` ("Your card has a different build of X ... so it is kept", three parts). Boot files (`atmosphere/contents/**`, `bootloader/**`, `sept/**`, `atmosphere/*.bin|*.kip|package3`, root `*.bin`) are replaced only
+   for Atmosphere or Hekate themselves with a proven older version, or when the record proves the bytes are the app's own. A sysmodule's own title or version is never trusted. On an **update**, a file the card lacks is added only when
+   the install record shows the package newly introduced it (a path the record lists and the card lacks was removed by the person); with no record nothing missing is added (sample files such as `example.ovl` are never re-created);
+   a fresh install adds everything. The numbers shown come from the staged package: the real size of each download (measured while staging, cached with the file list) replaces the host's or the store's hint, and a plan
+   says "estimate" only when some item was not staged. A card version that cannot be read reads "version not readable, newest X".
+5. *Say before, in files.* Each step lists its exact net files (collapsed), an "already current" note names what was left out for being identical, "Update all" counts what really changes (the page reads the status again
    after a plan that found nothing to change), and a plan with nothing to change has no confirm button.
 
 ### Lab plan for `SWITCHTEST` (follow `.claude/skills/card-lab/SKILL.md`; the lead runs it, with the owner's go; never the main card)

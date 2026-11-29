@@ -13,6 +13,7 @@ use super::archive::ArchiveHandler;
 use super::cardfacts;
 use super::cardrecord::{self, InstalledRecord, Origin, RecordFile, RecordItem};
 use super::carewrite::{self, Blob, CardIdentity, CareDirs, Op, StageDir, StageManifest};
+use super::catalog;
 use super::downloader::{Asset, Downloader};
 use super::fwverdict::Hos;
 use super::utils;
@@ -695,30 +696,92 @@ pub enum Decision {
     Same,
     /// The card's file differs and stays (the person's settings).
     Keep,
+    /// The card's program file differs and nothing proves the card's copy is older (another build of the same thing, maybe newer): it stays.
+    KeepBuild,
+    /// The card has no such file and an update does not add it (a sample or optional file the person's card never had, or one they removed).
+    Absent,
     /// The card has no such file: it is added.
     Create,
-    /// The card's file differs and is replaced (a program file, or settings the person never changed).
+    /// The card's file differs and is replaced (a program file proven older, or settings the person never changed).
     Replace,
 }
 
+/// What is known about the package and the card around one file.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Facts {
+    /// Atmosphere or Hekate themselves (their installed versions are proven by `package3` and the payload's own block).
+    pub startup: bool,
+    /// A trusted version of the same scheme proves the card's copy is older than the package.
+    pub older_proven: bool,
+    /// An update of something already on the card (not a fresh install).
+    pub update: bool,
+    /// The install record has an entry listing files for this item.
+    pub record_has_item: bool,
+    /// ... and this path is one of them.
+    pub in_record: bool,
+}
+
+/// Files whose replacement by another build can stop the console from starting: only Atmosphere and Hekate themselves replace them, with proven versions.
+pub fn boot_critical(rel_lower: &str) -> bool {
+    rel_lower.starts_with("atmosphere/contents/")
+        || rel_lower.starts_with("bootloader/")
+        || rel_lower.starts_with("sept/")
+        || (rel_lower.starts_with("atmosphere/")
+            && [".bin", ".kip"].iter().any(|e| rel_lower.ends_with(e)))
+        || rel_lower == "atmosphere/package3"
+        || (!rel_lower.contains('/') && rel_lower.ends_with(".bin"))
+}
+
+/// The version facts of one item: whether the card's version is proven older, and whether it is Atmosphere or Hekate.
+pub fn facts_of(kind: &str, from: Option<&str>, to: &str, update: bool) -> Facts {
+    Facts {
+        startup: kind == "startup",
+        older_proven: from
+            .is_some_and(|f| catalog::compare_versions(f, to) == catalog::VersionOrder::Older),
+        update,
+        record_has_item: false,
+        in_record: false,
+    }
+}
+
 /// The one rule for a file of a package against the card: `mode` is `G` for what is written once and kept, `recorded_sha` is what the install
-/// record says this app put there before.
+/// record says this app put there before. Safe by default: a file the card has that differs is replaced only when the record proves the card's
+/// bytes are what this app installed, or a trusted version proves the card's is older (and for boot files, only Atmosphere and Hekate themselves).
 pub fn decide(
     rel_lower: &str,
     mode: &str,
     new_sha: &str,
     old_sha: Option<&str>,
     recorded_sha: Option<&str>,
+    facts: &Facts,
 ) -> Decision {
     match old_sha {
-        None => Decision::Create,
+        None => {
+            // A fresh install adds everything; an update of Atmosphere or Hekate adds what the release introduced; any other update adds only
+            // what the install record shows the package newly introduced (a file the record lists and the card lacks was removed by the person).
+            if !facts.update || facts.startup || (facts.record_has_item && !facts.in_record) {
+                Decision::Create
+            } else {
+                Decision::Absent
+            }
+        }
         Some(old) if old.eq_ignore_ascii_case(new_sha) => Decision::Same,
         Some(old) => {
             let untouched = recorded_sha.is_some_and(|r| r.eq_ignore_ascii_case(old));
-            if mode == "G" || (is_config_like(rel_lower) && !untouched) {
+            if mode == "G" {
                 Decision::Keep
-            } else {
+            } else if is_config_like(rel_lower) {
+                if untouched {
+                    Decision::Replace
+                } else {
+                    Decision::Keep
+                }
+            } else if untouched
+                || (facts.older_proven && (facts.startup || !boot_critical(rel_lower)))
+            {
                 Decision::Replace
+            } else {
+                Decision::KeepBuild
             }
         }
     }
@@ -787,6 +850,8 @@ pub struct ItemReport {
     pub files_removed: usize,
     pub bytes: u64,
     pub download_reused: bool,
+    /// The real sizes of what was downloaded (the main file, then each extra), measured on this computer.
+    pub download_sizes: Vec<u64>,
     pub notes: Vec<String>,
     /// Every file of the package with what the card needs for it (the exact net list of changes is the `create`, `replace` and `remove` ones).
     #[serde(skip_serializing)]
@@ -937,6 +1002,9 @@ pub fn build_stage(
             },
         )?;
         item_report.download_reused = main.reused;
+        item_report
+            .download_sizes
+            .push(fs::metadata(&main.path).map_or(0, |m| m.len()));
         let mut extra_paths: Vec<(PathBuf, String)> = Vec::new();
         for extra in &item.extras {
             let got = fetch_verified(
@@ -955,6 +1023,9 @@ pub fn build_stage(
                     )
                 },
             )?;
+            item_report
+                .download_sizes
+                .push(fs::metadata(&got.path).map_or(0, |m| m.len()));
             extra_paths.push((got.path, extra.name.clone()));
         }
         say("unpack", 0, None, files_listed, progress);
@@ -1104,12 +1175,28 @@ pub fn build_stage(
             .and_then(|r| r.items.get(&item.id))
             .and_then(|e| e.files.iter().find(|f| f.path.eq_ignore_ascii_case(&rel)))
             .and_then(|f| f.sha256.clone());
+        let mut facts = facts_of(
+            &item.kind,
+            item.from.as_deref(),
+            &item.to,
+            item.action == "update",
+        );
+        if let Some(entry) = full.record.as_ref().and_then(|r| r.items.get(&item.id))
+            && !entry.files.is_empty()
+        {
+            facts.record_has_item = true;
+            facts.in_record = entry
+                .files
+                .iter()
+                .any(|f| f.path.eq_ignore_ascii_case(&rel));
+        }
         let decision = decide(
             &rel_lower,
             mode,
             &new.sha256,
             old.as_ref().map(|o| o.sha256.as_str()),
             recorded_sha.as_deref(),
+            &facts,
         );
         let entry = report
             .items
@@ -1123,6 +1210,8 @@ pub fn build_stage(
             action: match decision {
                 Decision::Same => "same",
                 Decision::Keep => "kept",
+                Decision::KeepBuild => "kept_build",
+                Decision::Absent => "absent",
                 Decision::Create => "create",
                 Decision::Replace => "replace",
             }
@@ -1147,6 +1236,14 @@ pub fn build_stage(
                 }
                 continue;
             }
+            Decision::KeepBuild => {
+                entry.files_kept += 1;
+                entry.notes.push(format!(
+                    "kept: {rel} (your card has a different build of it, and nothing proves it is older)"
+                ));
+                continue;
+            }
+            Decision::Absent => continue,
             Decision::Replace => entry.files_replaced += 1,
             Decision::Create => entry.files_new += 1,
         }
@@ -1684,8 +1781,9 @@ mod tests {
         )
         .unwrap();
         // The app file replaces the old one; the record is one more file; nothing was written to the card.
+        // An update does not add the readme the card never had (nothing says the package newly introduced it).
         let puts: Vec<&Op> = manifest.ops.iter().collect();
-        assert_eq!(puts.len(), 3, "{puts:?}");
+        assert_eq!(puts.len(), 2, "{puts:?}");
         assert!(manifest.ops.iter().any(
             |o| matches!(o, Op::Put { path, old: Some(_), .. } if path == "switch/App/App.nro")
         ));
@@ -1701,7 +1799,7 @@ mod tests {
         );
         assert!(!card.join(carewrite::RECORD_REL).exists());
         assert_eq!(report.items[0].files_replaced, 1);
-        assert_eq!(report.items[0].files_new, 1);
+        assert_eq!(report.items[0].files_new, 0);
         // The manifest on disk loads and checks out.
         let stage = StageDir::new(dirs.stage_dir("abc123"));
         assert_eq!(stage.load().unwrap(), manifest);
@@ -2244,11 +2342,6 @@ mod tests {
             "atmosphere/contents/420000000000000B/flags/boot2.flag.disabled",
             b"",
         );
-        put(
-            &card,
-            "atmosphere/contents/420000000000000B/exefs.nsp",
-            b"old",
-        );
         let zip = zip_of(&[
             ("atmosphere/contents/420000000000000B/flags/boot2.flag", b""),
             ("atmosphere/contents/420000000000000B/exefs.nsp", b"new"),
@@ -2258,14 +2351,16 @@ mod tests {
             .files
             .borrow_mut()
             .insert("https://x/s.zip".into(), zip.clone());
-        let items = [item(
+        let mut module = item(
             "sys_patch",
             &zip,
             "https://x/s.zip",
             Proof::Sha256 {
                 value: sha256_hex(&zip),
             },
-        )];
+        );
+        module.action = "install".to_string();
+        let items = [module];
         let id = identity();
         let dirs = dirs_in(&base);
         let (manifest, _) = build_stage(
@@ -2383,7 +2478,7 @@ mod tests {
         );
         assert_eq!(
             action("config/ultrahand/lang/en.json").as_deref(),
-            Some("create")
+            Some("absent")
         );
         assert!(report.notes.iter().any(|n| n.contains("ultra.ini")));
         // Probing writes nothing to the card and leaves no staging folder behind.
@@ -2477,13 +2572,93 @@ mod tests {
     #[test]
     fn the_rule_for_one_file_is_the_same_everywhere() {
         use Decision::*;
-        assert_eq!(decide("a/x.nro", "U", "n", None, None), Create);
-        assert_eq!(decide("a/x.nro", "U", "n", Some("N"), None), Same);
-        assert_eq!(decide("a/x.nro", "U", "n", Some("o"), None), Replace);
-        assert_eq!(decide("a/x.ini", "U", "n", Some("o"), None), Keep);
-        assert_eq!(decide("a/x.ini", "U", "n", Some("o"), Some("o")), Replace);
-        assert_eq!(decide("config/x/y.bin", "U", "n", Some("o"), None), Keep);
-        assert_eq!(decide("a/x.nro", "G", "n", Some("o"), Some("o")), Keep);
+        let fresh = Facts::default();
+        let proven = Facts {
+            update: true,
+            older_proven: true,
+            ..Default::default()
+        };
+        let unproven = Facts {
+            update: true,
+            ..Default::default()
+        };
+        assert_eq!(decide("a/x.nro", "U", "n", None, None, &fresh), Create);
+        assert_eq!(decide("a/x.nro", "U", "n", Some("N"), None, &fresh), Same);
+        // A program that differs is replaced only when something proves the card's is older, or the record proves the bytes are the app's own.
+        assert_eq!(
+            decide("a/x.nro", "U", "n", Some("o"), None, &proven),
+            Replace
+        );
+        assert_eq!(
+            decide("a/x.nro", "U", "n", Some("o"), None, &unproven),
+            KeepBuild
+        );
+        assert_eq!(
+            decide("a/x.nro", "U", "n", Some("o"), Some("o"), &unproven),
+            Replace
+        );
+        assert_eq!(decide("a/x.ini", "U", "n", Some("o"), None, &proven), Keep);
+        assert_eq!(
+            decide("a/x.ini", "U", "n", Some("o"), Some("o"), &proven),
+            Replace
+        );
+        assert_eq!(
+            decide("config/x/y.bin", "U", "n", Some("o"), None, &proven),
+            Keep
+        );
+        assert_eq!(
+            decide("a/x.nro", "G", "n", Some("o"), Some("o"), &proven),
+            Keep
+        );
+        // Boot files: only Atmosphere and Hekate themselves, with a proven version (or the record's proof).
+        let nsp = "atmosphere/contents/420000000007e51a/exefs.nsp";
+        assert_eq!(decide(nsp, "U", "n", Some("o"), None, &proven), KeepBuild);
+        assert_eq!(
+            decide(nsp, "U", "n", Some("o"), Some("o"), &proven),
+            Replace
+        );
+        let startup = Facts {
+            startup: true,
+            ..proven
+        };
+        assert_eq!(decide(nsp, "U", "n", Some("o"), None, &startup), Replace);
+        let startup_unknown = Facts {
+            older_proven: false,
+            ..startup
+        };
+        assert_eq!(
+            decide(nsp, "U", "n", Some("o"), None, &startup_unknown),
+            KeepBuild
+        );
+        assert_eq!(
+            decide("bootloader/update.bin", "U", "n", Some("o"), None, &proven),
+            KeepBuild
+        );
+        assert!(boot_critical("sept/payload.bin") && boot_critical("hekate_ctcaer_6.5.5.bin"));
+        assert!(!boot_critical("switch/.overlays/x.ovl"));
+        // An update adds a missing file only when the record shows the package newly introduced it; a fresh install adds all.
+        assert_eq!(
+            decide("a/example.ovl", "U", "n", None, None, &unproven),
+            Absent
+        );
+        let introduced = Facts {
+            record_has_item: true,
+            in_record: false,
+            ..unproven
+        };
+        assert_eq!(
+            decide("a/new.ovl", "U", "n", None, None, &introduced),
+            Create
+        );
+        let removed_by_person = Facts {
+            in_record: true,
+            ..introduced
+        };
+        assert_eq!(
+            decide("a/old.ovl", "U", "n", None, None, &removed_by_person),
+            Absent
+        );
+        assert_eq!(decide("a/x.ovl", "U", "n", None, None, &startup), Create);
         for name in ["a.INI", "b.json", "c.cfg", "d.conf", "e.txt"] {
             assert!(is_config_like(&name.to_ascii_lowercase()), "{name}");
         }

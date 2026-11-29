@@ -404,6 +404,32 @@ pub struct PlanChange {
     pub action: &'static str,
 }
 
+/// Up to three of the kept files, in words.
+fn kept_builds_text(paths: &[String]) -> String {
+    let shown: Vec<&str> = paths.iter().take(3).map(String::as_str).collect();
+    let more = paths.len().saturating_sub(shown.len());
+    if more > 0 {
+        format!("{} and {more} more", shown.join(", "))
+    } else {
+        shown.join(", ")
+    }
+}
+
+/// "A different build is on your card": the card's program file differs from the package's and nothing proves it is older.
+fn different_build_note(item: &StageItem, files: &str) -> PlanNote {
+    note(
+        "different_build",
+        Some(item.id.as_str()),
+        Some(item.name.as_str()),
+        format!(
+            "Your card has a different build of {} ({files}) than the newest package, and nothing proves yours is older, so it is kept: a build made for something else could stop it working.",
+            item.name
+        ),
+        "Nothing was changed, and what you have keeps working.",
+        "Leave it as it is. To use the store's build instead, remove yours by hand first and install it.",
+    )
+}
+
 fn plan_error(code: &str, want: &Want, what: String, safe: &str, todo: &str) -> Box<PlanNote> {
     Box::new(note(
         code,
@@ -990,13 +1016,15 @@ pub fn make_plan(
         .unwrap_or_default();
     let record_for_content = cardrecord::read_full_record(ctx.root);
     let mut changes_of: BTreeMap<String, Vec<PlanChange>> = BTreeMap::new();
+    let mut sizes_of: BTreeMap<String, Vec<u64>> = BTreeMap::new();
     let mut cache_changed = false;
     let mut kept_items: Vec<StageItem> = Vec::new();
-    for item in std::mem::take(&mut items) {
+    for mut item in std::mem::take(&mut items) {
         let present = item.action == "update";
         let mut files = cache
             .get(&item.id, &item.to)
-            .map(|p| p.files.clone())
+            .filter(|p| !p.download_sizes.is_empty())
+            .map(|p| (p.files.clone(), p.download_sizes.clone()))
             .filter(|_| present);
         let mut trouble: Option<String> = None;
         if files.is_none()
@@ -1016,30 +1044,23 @@ pub fn make_plan(
             ) {
                 Ok(report) => {
                     let found = carecontent::files_of(&report.files);
-                    cache.put(&item.id, &item.to, found.clone());
+                    cache.put(
+                        &item.id,
+                        &item.to,
+                        found.clone(),
+                        report.download_sizes.clone(),
+                    );
                     cache_changed = true;
-                    files = Some(found);
+                    files = Some((found, report.download_sizes));
                 }
                 Err(e) if e.code == "not_downloaded" => {}
                 Err(e) => trouble = Some(e.message),
             }
         }
-        if let Some(found) = files {
-            let verdict = carecontent::verdict(ctx.root, &item.id, &found, &record_for_content);
-            if verdict.identical() {
-                left_out.push(note(
-                    "files_identical",
-                    Some(item.id.as_str()),
-                    Some(item.name.as_str()),
-                    format!(
-                        "{} is already current: its files are identical to the newest version.",
-                        item.name
-                    ),
-                    "Nothing was changed.",
-                    "Nothing to do.",
-                ));
-                continue;
-            }
+        if let Some((found, sizes)) = files {
+            let facts = carestage::facts_of(&item.kind, item.from.as_deref(), &item.to, present);
+            let verdict =
+                carecontent::verdict(ctx.root, &item.id, &found, &record_for_content, &facts);
             if present && verdict.overlap == 0 {
                 // None of the package's files is on the card: the installed app lives somewhere else, and updating would only add a second copy.
                 left_out.push(note(
@@ -1054,6 +1075,43 @@ pub fn make_plan(
                     "Leave it as it is, or remove it by hand and install the newest version.",
                 ));
                 continue;
+            }
+            let others = kept_builds_text(&verdict.kept_builds);
+            if verdict.identical() {
+                if verdict.kept_builds.is_empty() {
+                    left_out.push(note(
+                        "files_identical",
+                        Some(item.id.as_str()),
+                        Some(item.name.as_str()),
+                        format!(
+                            "{} is already current: its files are identical to the newest version.",
+                            item.name
+                        ),
+                        "Nothing was changed.",
+                        "Nothing to do.",
+                    ));
+                } else {
+                    left_out.push(different_build_note(&item, &others));
+                }
+                continue;
+            }
+            if !verdict.kept_builds.is_empty() {
+                let mut kept_note = different_build_note(&item, &others);
+                kept_note.what_to_do =
+                    "The rest of the update goes ahead; those files stay as they are.".to_string();
+                warnings.push(kept_note);
+            }
+            if !sizes.is_empty() {
+                sizes_of.insert(item.id.clone(), sizes.clone());
+                // The real size of the download, measured here, replaces the store's hint.
+                if item.main.bytes.is_none() {
+                    item.main.size_hint = sizes.first().copied();
+                }
+                for (extra, size) in item.extras.iter_mut().zip(sizes.iter().skip(1)) {
+                    if extra.bytes.is_none() {
+                        extra.size_hint = Some(*size);
+                    }
+                }
             }
             changes_of.insert(
                 item.id.clone(),
@@ -1371,7 +1429,7 @@ pub fn make_plan(
             free_bytes: free,
             over_by_bytes: free.map_or(0, |f| needed.saturating_sub(f)),
             fits,
-            estimate: true,
+            estimate: items.iter().any(|i| !sizes_of.contains_key(&i.id)),
         },
         left_out,
         kept,
@@ -2076,14 +2134,9 @@ mod tests {
             .iter()
             .map(|c| (c.path.as_str(), c.action))
             .collect();
-        assert_eq!(
-            changes,
-            vec![
-                ("switch/.overlays/lang/pad-macro/en.properties", "create"),
-                ("switch/.overlays/pad-macro.ovl", "replace")
-            ]
-        );
-        assert_eq!(step.changes_total, 2);
+        // An update never re-creates a file the card lacks (a sample or optional file): nothing says the package newly introduced it.
+        assert_eq!(changes, vec![("switch/.overlays/pad-macro.ovl", "replace")]);
+        assert_eq!(step.changes_total, 1);
         assert_eq!(plan.sentence.updates, 1);
         let _ = fs::remove_dir_all(base);
     }
@@ -2171,6 +2224,7 @@ mod tests {
                 file("switch/.overlays/ovlmenu.ovl", b"overlay"),
                 file("switch/Ultrahand-Reload/Ultrahand-Reload.nro", b"launcher"),
             ],
+            vec![],
         );
         carecontent::refine_apps(&mut status, &root, &cache);
         assert_eq!(
@@ -2227,6 +2281,132 @@ mod tests {
         let plan = app_plan(&root, &card, &sources, apps, &["padmacro"]);
         assert!(plan.steps.is_empty(), "{:?}", plan.steps);
         assert!(plan.left_out.iter().any(|n| n.code == "files_elsewhere"));
+        let _ = fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn another_build_of_a_boot_module_with_the_same_title_id_is_kept_not_replaced() {
+        let base = temp("plan-other-build");
+        let root = fake_card(&base);
+        let card = card_of(&root, "SWITCHTEST", false);
+        // The card runs ppkantorski's nx-ovlloader+ (same title id folder); the store's Overlay Loader is WerWolv's stock build.
+        put(
+            &root,
+            "atmosphere/contents/420000000007E51A/exefs.nsp",
+            b"nx-ovlloader+ by ppkantorski",
+        );
+        put(
+            &root,
+            "atmosphere/contents/420000000007E51A/flags/boot2.flag",
+            b"",
+        );
+        let zip = zip_of(&[
+            (
+                "atmosphere/contents/420000000007E51A/exefs.nsp",
+                b"nx-ovlloader 1.0.7 stock",
+            ),
+            ("atmosphere/contents/420000000007E51A/flags/boot2.flag", b""),
+            ("switch/.overlays/example.ovl", b"sample overlay"),
+        ]);
+        let sources = FakeSources::default();
+        release_of(&sources, "o/padmacro", "1.0.7", "padmacro.zip", &zip);
+        let mut app = fake_app("padmacro", "Overlay Loader", "version_unknown", "", "1.0.7");
+        app.installed.as_mut().unwrap().version = None;
+        app.installed.as_mut().unwrap().read_from = "title_id";
+        let plan = app_plan(&root, &card, &sources, vec![app], &["padmacro"]);
+        assert!(
+            plan.steps.is_empty(),
+            "nothing may be replaced: {:?}",
+            plan.steps
+        );
+        assert!(!plan.executable);
+        let note = plan
+            .left_out
+            .iter()
+            .find(|n| n.code == "different_build")
+            .expect("kept as a different build");
+        assert!(
+            note.what_happened.contains("different build")
+                && note.what_happened.contains("exefs.nsp")
+        );
+        assert!(note.still_safe.contains("keeps working") && note.what_to_do.contains("Leave it"));
+        assert!(!plan.left_out.iter().any(|n| n.code == "files_identical"));
+        assert_eq!(
+            plan.sentence.text,
+            "Nothing to change: everything checks out."
+        );
+        // The card's own file is untouched and no sample file was added.
+        assert_eq!(
+            fs::read(root.join("atmosphere/contents/420000000007E51A/exefs.nsp")).unwrap(),
+            b"nx-ovlloader+ by ppkantorski"
+        );
+        assert!(!root.join("switch/.overlays/example.ovl").exists());
+        let _ = fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn the_size_and_the_estimate_come_from_the_staged_package_not_the_stores_hint() {
+        let base = temp("plan-sizes");
+        let root = fake_card(&base);
+        let card = card_of(&root, "SWITCHTEST", false);
+        put(&root, "switch/.overlays/pad-macro.ovl", b"overlay old");
+        let big = vec![7u8; 5000];
+        let zip = zip_of(&[("switch/.overlays/pad-macro.ovl", &big)]);
+        let sources = FakeSources::default();
+        release_of(&sources, "o/padmacro", "2.0.1", "padmacro.zip", &zip);
+        // The host reports no size at all (or a wrong one): the staged download's real size is what is shown.
+        for release in sources.releases.borrow_mut().values_mut() {
+            for asset in &mut release.assets {
+                asset.size = None;
+            }
+        }
+        let apps = vec![fake_app(
+            "padmacro",
+            "pad-macro",
+            "behind",
+            "2.0.0",
+            "2.0.1",
+        )];
+        let plan = app_plan(&root, &card, &sources, apps, &["padmacro"]);
+        let step = plan.steps.iter().find(|s| s.id == "padmacro").unwrap();
+        assert_eq!(step.bytes, Some(zip.len() as u64));
+        assert_eq!(plan.sentence.bytes, zip.len() as u64);
+        assert!(
+            !plan.space.estimate,
+            "every item was staged, so the size is exact"
+        );
+        let _ = fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn an_app_whose_package_files_are_all_elsewhere_is_never_called_current_or_behind() {
+        let base = temp("refine-elsewhere");
+        let root = fake_card(&base);
+        let card = card_of(&root, "SWITCHTEST", false);
+        put(&root, "switch/ThemeInjector/installer.nro", b"installer");
+        let latest = latest((1, 12, 2), (6, 5, 5));
+        let mut status = status_of(&card, &latest);
+        status.apps.items = vec![fake_app(
+            "theme",
+            "Theme Injector",
+            "different",
+            "3.0.2",
+            "nxt-3.0.2",
+        )];
+        let mut cache = carecontent::PackageCache::default();
+        cache.put(
+            "theme",
+            "nxt-3.0.2",
+            vec![carecontent::ManifestFile {
+                path: "switch/Switch_themes_Installer/installer.nro".to_string(),
+                sha256: sha256_hex(b"installer"),
+                size: 9,
+                mode: "U".to_string(),
+            }],
+            vec![1],
+        );
+        carecontent::refine_apps(&mut status, &root, &cache);
+        assert_eq!(status.apps.items[0].status, "different");
         let _ = fs::remove_dir_all(base);
     }
 }

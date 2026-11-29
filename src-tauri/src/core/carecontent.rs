@@ -8,7 +8,7 @@
 //! that is part of an installed package is never shown as a second, unknown app. Reads the card; writes only the cache file.
 use super::cardrecord::{self, FullRecord};
 use super::care::{self, CardStatus};
-use super::carestage::{self, Decision, ItemFile};
+use super::carestage::{self, Decision, Facts, ItemFile};
 use super::carewrite;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
@@ -29,6 +29,9 @@ pub struct ManifestFile {
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct PackageFiles {
     pub files: Vec<ManifestFile>,
+    /// The real sizes of the downloads that hold these files (the main file, then each extra); empty when not known.
+    #[serde(default)]
+    pub download_sizes: Vec<u64>,
 }
 
 /// The remembered package file lists.
@@ -73,7 +76,13 @@ impl PackageCache {
         self.packages.get(&key(id, version))
     }
 
-    pub fn put(&mut self, id: &str, version: &str, files: Vec<ManifestFile>) {
+    pub fn put(
+        &mut self,
+        id: &str,
+        version: &str,
+        files: Vec<ManifestFile>,
+        download_sizes: Vec<u64>,
+    ) {
         while self.packages.len() >= MAX_PACKAGES {
             let Some(first) = self.packages.keys().next().cloned() else {
                 break;
@@ -81,8 +90,13 @@ impl PackageCache {
             self.packages.remove(&first);
         }
         self.version = 1;
-        self.packages
-            .insert(key(id, version), PackageFiles { files });
+        self.packages.insert(
+            key(id, version),
+            PackageFiles {
+                files,
+                download_sizes,
+            },
+        );
     }
 }
 
@@ -108,6 +122,8 @@ pub struct Verdict {
     /// How many of the package's files are on the card at all (same, kept or different). Zero means the package is not what is installed:
     /// the app lives somewhere else, and "updating" it would only add a second copy.
     pub overlap: usize,
+    /// Program files the card has in a different build that nothing proves older: kept as they are.
+    pub kept_builds: Vec<String>,
 }
 
 impl Verdict {
@@ -127,9 +143,29 @@ pub fn recorded_sha(record: &FullRecord, id: &str, path: &str) -> Option<String>
         .and_then(|f| f.sha256.clone())
 }
 
-/// Compares a package's files with the card, with no network: the rule is `carestage::decide`.
-pub fn verdict(root: &Path, id: &str, files: &[ManifestFile], record: &FullRecord) -> Verdict {
+/// Whether the record lists files for item `id`, and whether `path` is one of them.
+fn record_listing(record: &FullRecord, id: &str, path: &str) -> (bool, bool) {
+    let entry = record.record.as_ref().and_then(|r| r.items.get(id));
+    match entry {
+        Some(e) if !e.files.is_empty() => (
+            true,
+            e.files.iter().any(|f| f.path.eq_ignore_ascii_case(path)),
+        ),
+        _ => (false, false),
+    }
+}
+
+/// Compares a package's files with the card, with no network: the rule is `carestage::decide`. `facts` says what is known about the whole
+/// package (Atmosphere or Hekate, a version that proves the card's older, an update or a fresh install).
+pub fn verdict(
+    root: &Path,
+    id: &str,
+    files: &[ManifestFile],
+    record: &FullRecord,
+    facts: &Facts,
+) -> Verdict {
     let mut changes = Vec::new();
+    let mut kept_builds = Vec::new();
     let mut overlap = 0;
     for file in files {
         let path = match carewrite::resolve_existing(root, &file.path) {
@@ -142,19 +178,31 @@ pub fn verdict(root: &Path, id: &str, files: &[ManifestFile], record: &FullRecor
             overlap += 1;
         }
         let recorded = recorded_sha(record, id, &path);
+        let (record_has_item, in_record) = record_listing(record, id, &path);
+        let facts = Facts {
+            record_has_item,
+            in_record,
+            ..*facts
+        };
         match carestage::decide(
             &lower,
             &file.mode,
             &file.sha256,
             old.as_ref().map(|o| o.sha256.as_str()),
             recorded.as_deref(),
+            &facts,
         ) {
             Decision::Create => changes.push((file.path.clone(), "create")),
             Decision::Replace => changes.push((file.path.clone(), "replace")),
-            Decision::Same | Decision::Keep => {}
+            Decision::KeepBuild => kept_builds.push(file.path.clone()),
+            Decision::Same | Decision::Keep | Decision::Absent => {}
         }
     }
-    Verdict { changes, overlap }
+    Verdict {
+        changes,
+        overlap,
+        kept_builds,
+    }
 }
 
 /// Puts the content proof into a card's status: an app whose files are identical to the newest package is current (its own label may say
@@ -173,21 +221,40 @@ pub fn refine_apps(status: &mut CardStatus, root: &Path, cache: &PackageCache) {
         let Some(package) = cache.get(&app.id, &version) else {
             continue;
         };
-        let found = verdict(root, &app.id, &package.files, &record);
-        let on_card = found.overlap > 0;
         let present = app.installed.is_some();
+        let have = app
+            .installed
+            .as_ref()
+            .and_then(|i| i.version.clone())
+            .unwrap_or_default();
+        let facts = carestage::facts_of(
+            "app",
+            (!have.is_empty()).then_some(have.as_str()),
+            &version,
+            present,
+        );
+        let found = verdict(root, &app.id, &package.files, &record, &facts);
+        let on_card = found.overlap > 0;
         if present || found.identical() {
             claimed.extend(package.files.iter().map(|f| f.path.to_ascii_lowercase()));
         }
         if !present {
             continue;
         }
-        let have = app
-            .installed
-            .as_ref()
-            .and_then(|i| i.version.clone())
-            .unwrap_or_default();
-        match (app.status, found.identical()) {
+        // None of its files on the card means it lives somewhere else: nothing here can call it current.
+        let same = found.identical() && on_card;
+        let other_build = same && !found.kept_builds.is_empty();
+        match (app.status, same) {
+            ("behind" | "different" | "version_unknown", true) if other_build => {
+                app.status = "different";
+                app.reason = super::careapps::AppReason {
+                    code: "different_build",
+                    message: format!(
+                        "Your card has a different build of {} than the newest package, so it is kept as it is.",
+                        app.name
+                    ),
+                };
+            }
             ("behind" | "different" | "version_unknown", true) => {
                 app.status = "current";
                 app.reason = super::careapps::AppReason {
@@ -205,7 +272,7 @@ pub fn refine_apps(status: &mut CardStatus, root: &Path, cache: &PackageCache) {
                     ),
                 };
             }
-            ("different" | "version_unknown", false) if on_card => {
+            ("different" | "version_unknown", false) if on_card && !found.identical() => {
                 app.status = "behind";
                 app.reason = super::careapps::AppReason {
                     code: "files_differ",
@@ -295,17 +362,37 @@ mod tests {
             state: "none",
             record: None,
         };
-        assert!(verdict(&root, "ultrahand_overlay", &files, &none).identical());
-        // A missing settings file is added; a different program file is replaced.
+        let update = Facts {
+            update: true,
+            older_proven: true,
+            ..Default::default()
+        };
+        assert!(verdict(&root, "ultrahand_overlay", &files, &none, &update).identical());
+        // An update adds nothing the card lacks (no record says the package newly introduced it); a program file proven older is replaced.
         std::fs::remove_file(root.join("config/ultrahand/themes/ultra.ini")).unwrap();
         put(&root, "switch/.overlays/ovlmenu.ovl", b"overlay 2.5.3");
-        let found = verdict(&root, "ultrahand_overlay", &files, &none);
+        let found = verdict(&root, "ultrahand_overlay", &files, &none, &update);
         assert_eq!(
             found.changes,
-            vec![
-                ("switch/.overlays/ovlmenu.ovl".to_string(), "replace"),
-                ("config/ultrahand/themes/ultra.ini".to_string(), "create"),
-            ]
+            vec![("switch/.overlays/ovlmenu.ovl".to_string(), "replace")]
+        );
+        // The same card with nothing proving the version older: the other build stays.
+        let unproven = Facts {
+            older_proven: false,
+            ..update
+        };
+        let found = verdict(&root, "ultrahand_overlay", &files, &none, &unproven);
+        assert!(found.changes.is_empty());
+        assert_eq!(
+            found.kept_builds,
+            vec!["switch/.overlays/ovlmenu.ovl".to_string()]
+        );
+        // A fresh install adds everything.
+        let fresh = Facts::default();
+        let found = verdict(&root, "ultrahand_overlay", &files, &none, &fresh);
+        assert_eq!(
+            found.changes,
+            vec![("config/ultrahand/themes/ultra.ini".to_string(), "create")]
         );
         let _ = std::fs::remove_dir_all(root);
     }
@@ -315,7 +402,7 @@ mod tests {
         assert_eq!(key("Pad_Macro", "v2.0.1"), key("pad_macro", "2.0.1"));
         assert_ne!(key("a", "1.0"), key("a", "1.1"));
         let mut cache = PackageCache::default();
-        cache.put("a", "v1.0", vec![]);
+        cache.put("a", "v1.0", vec![], vec![]);
         assert!(cache.get("A", "1.0").is_some());
     }
 }

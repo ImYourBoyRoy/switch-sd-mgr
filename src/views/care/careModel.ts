@@ -57,6 +57,8 @@ export function toneOf(state: AppState | StartUpItem["status"]): Tone {
 /** "1.12.1 to 1.12.2" when the card is behind, otherwise the version on the card, otherwise nothing. */
 export function versionText(installed: string | null, latest: string | null, behind: boolean): string {
   if (behind && installed && latest) return t("care.version.change", { from: installed, to: latest });
+  // On the card but its version cannot be read: say so in plain words instead of leaving a gap.
+  if (behind && !installed && latest) return t("care.version.unreadable", { to: latest });
   if (installed) return installed;
   return "";
 }

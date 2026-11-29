@@ -1372,6 +1372,7 @@
   "care.state.cantSee": "Can't see it from here",
   "care.version.change": "{from} to {to}",
   "care.version.newest": "newest {version}",
+  "care.version.unreadable": "version not readable, newest {to}",
   "care.version.newestUsable": "up to {version}",
   "care.version.differs": "{have} (list: {newest})",
   "care.row.atmosphere": "Atmosphere",

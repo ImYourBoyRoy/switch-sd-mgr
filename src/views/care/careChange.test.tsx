@@ -18,6 +18,7 @@ import type { CarePlanRequest } from "../../api/careTypes";
 import { ToastProvider } from "../../components/kit";
 import { GamesProvider } from "../games/GamesContext";
 import { MySdView } from "./MySdView";
+import { versionText } from "./careModel";
 
 function Providers({ api, children }: { api: GamesApi; children: ReactNode }) {
   return (
@@ -256,5 +257,13 @@ describe("the plan tells the truth about files", () => {
     expect(within(dialog).getByText(t("care.review.identical", { count: 1, names: "sys-patch" }))).toBeTruthy();
     expect(within(dialog).queryByRole("button", { name: t("care.action.makeCurrent") })).toBeNull();
     await waitFor(() => expect(reads).toBeGreaterThan(1));
+  });
+});
+
+describe("plain words for a version that cannot be read", () => {
+  it("never shows a bare gap or null when the card's version is not readable", () => {
+    expect(versionText(null, "1.0.7", true)).toBe(t("care.version.unreadable", { to: "1.0.7" }));
+    expect(versionText(null, "1.0.7", true)).not.toContain("null");
+    expect(versionText("1.0.0", "1.0.7", true)).toBe(t("care.version.change", { from: "1.0.0", to: "1.0.7" }));
   });
 });
