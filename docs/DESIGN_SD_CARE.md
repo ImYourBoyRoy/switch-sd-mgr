@@ -1146,3 +1146,7 @@ The lead's read-only run on `SWITCHTEST` found two kinds of wrong claim, and the
 8. **Crash test (optional, with the owner).** Start an apply and pull the card (or kill the process) part way; plug it in again: `care-runs` shows the stopped run; `care-apply` with the same plan finishes it, or `care-undo` with its run id
    puts the card back; verify.
 9. **Record.** What the lab proves goes into docs/FORMATS.md ("The care journal ...": the record location, the timing of the flushes, whether the rename replaced the old file) and Todos.md; then decide the libget records follow-up.
+
+## 26. Lab result: the care writer on a real card (2026-11-29)
+
+SWITCHTEST (vfat through the OS mount): install of Tegra Explorer, then verify, then undo. Two files created, nothing else changed (404-file hash listing before and after), verify 2 of 2, undo restored the card exactly (tree and all hashes identical). Details and what is still unproven are in `Todos.md` ("Care writer proven on a real card"). Phase 3 stays open for the update-replaces-a-file lab and the Atmosphere/Hekate lab with a console boot.

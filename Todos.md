@@ -147,3 +147,14 @@ Status (2026-11-27, later): the CLI, the MCP server (21 read-only and 10 write t
 - `delta-apply` of an uninstall delta (58 ranges) and `delta-undo` immediately after: the card is byte-identical to before (the uninstall delta reported `ready_to_apply: true` again, i.e. every range held the original bytes). `delta-undo` of the earlier install delta was correctly REFUSED after the console had run the game (11 of 84 ranges changed: the old-bytes gate protects saves and play records). Undo is therefore "undo before the console touches the card"; a later removal is a new uninstall, not an undo.
 - Legacy `tools/card/*` and the Python are removed (policy test has no exception list).
 - Next: Rust FAT32 check/repair (the only legacy capability without a Rust replacement), automatic game updates (docs/PRODUCT_DESIGN.md 9.1), Clone to new SD (9.2), Windows/macOS verification.
+
+## Care writer proven on a real card (2026-11-29, SWITCHTEST, vfat via the OS mount)
+
+First real run of `care-plan` -> `care-build` -> `care-apply` -> `care-verify` -> `care-undo` (plan hash 181104c531c2ca9d, install of Tegra Explorer from the Homebrew App Store, MD5 proof):
+
+- The plan and build touched only the computer's staging folder; a before/after hash listing of the card (everything except `Nintendo/`, 404 files) was identical.
+- Apply took 1.8 s and created exactly two files: `TegraExplorer.bin` (root, 124,954 bytes, hash equal to the staged copy) and `switch/switch-sd-mgr/installed.json` (748 bytes). A hash and tree diff of the card showed nothing else changed. The journal was cleaned up after success; the run record and backups live in `~/switch-sd-backups/care/<run>/`.
+- `care-verify` reported 2 of 2 files ok and `now_current`.
+- `care-undo` removed the two added files and the empty `switch/switch-sd-mgr/` folder: the card's tree and every file hash were identical to the capture taken before the apply.
+- Found and fixed before the apply by read-only runs on the same card: false 'behind' claims (identity and currency now come from the package's files), a plan that would have replaced the person's theme files and a boot-time sysmodule build (`different_build` rule), and a build that could never download an install.
+- Not yet proven: replacing an existing file on real FAT (rename over an existing file), a larger install (Atmosphere is about a thousand files, so the per-file flush speed), Hekate/Atmosphere updates, the theme quarantine on a console, and booting the console after an update. Next lab: an update that replaces a file, then an Atmosphere/Hekate update with the owner checking the console.
