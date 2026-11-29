@@ -53,11 +53,14 @@ pub struct Source {
     pub title_ids: Option<Vec<String>>,
 }
 
-#[derive(Debug, Serialize, Deserialize, Clone)]
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq)]
 pub struct Asset {
     pub name: String,
     pub browser_download_url: String,
     pub sha256: Option<String>,
+    /// The size in bytes the host reports (None when it does not say).
+    #[serde(default)]
+    pub size: Option<u64>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -261,6 +264,7 @@ mod asset_selection_tests {
                 name: (*name).to_string(),
                 browser_download_url: format!("https://example.test/{name}"),
                 sha256: None,
+                size: None,
             })
             .collect()
     }

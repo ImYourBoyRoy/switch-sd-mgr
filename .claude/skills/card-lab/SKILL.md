@@ -38,3 +38,4 @@ Use only the test card (label `SWITCHTEST`, 58 GB). The main card (`SWITCH SD`) 
   mount it with `udisksctl`, and stream keys to a temporary owner-only file in the server's RAM disk for the run only.
 - An interrupted move is detected by `card-health` ("A game move was left half done") and finished or reverted with
   `move-repair`.
+- A care lab (make a card current, files only) uses the same label rule and its own recipe: docs/DESIGN_SD_CARE.md section 25 "Lab plan for `SWITCHTEST`" (`games care-plan`, `care-build`, `care-apply` with the saved undo id, `care-verify`, the owner checks the console, `care-undo`). Its writes go through the OS-mounted card folder (no helper, no sudo); it still never touches `SWITCH SD`.

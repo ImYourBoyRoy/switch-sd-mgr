@@ -1065,3 +1065,51 @@ describe("clone plan", () => {
     await expect(createRealApi().clonePlan({ source: "card:NOPE", destination: { kind: "none" }, skipGames: [], skipFolders: [] })).rejects.toMatchObject({ error: { kind: "card_removed" } });
   });
 });
+
+describe("make this card current: plan, build, apply, undo", () => {
+  it("plans with the engine's own field names (read-only: nothing that builds, applies or writes ran)", async () => {
+    const { mockCarePlan, } = await import("./mockCareChange");
+    const { mockCareStatus } = await import("./mockCare");
+    const { buildCards } = await import("./mockData");
+    handlers.cmd_care_plan = () => mockCarePlan(mockCareStatus(buildCards()[0], "updates", false, "2026-11-28T10:00:00Z"), { card: "card:SWITCHTEST" }, "2026-11-28T10:00:00Z");
+    const plan = await createRealApi().carePlan({ card: "card:SWITCHTEST", refresh: true, items: ["hekate"] });
+    expect(callOf("cmd_care_plan")?.args).toEqual({ request: { card: "card:SWITCHTEST", refresh: true, items: ["hekate"] } });
+    expect(plan.plan_hash).toHaveLength(16);
+    expect(names().filter((n) => /build|apply|undo/.test(n))).toEqual([]);
+  });
+
+  it("makes a confirmed plan current in two engine steps that both carry the plan hash as confirm, and reports staged progress", async () => {
+    const { mockCareApplied, mockCarePlan } = await import("./mockCareChange");
+    const { mockCareStatus } = await import("./mockCare");
+    const { buildCards } = await import("./mockData");
+    const plan = mockCarePlan(mockCareStatus(buildCards()[0], "updates", false, "2026-11-28T10:00:00Z"), { card: "card:SWITCHTEST" }, "2026-11-28T10:00:00Z");
+    handlers.cmd_care_build = () => ({ plan_hash: plan.plan_hash });
+    handlers.cmd_care_apply = () => mockCareApplied(plan, "20261128-180000-abc");
+    const stages: string[] = [];
+    const applied = await createRealApi().careMakeCurrent("card:SWITCHTEST", plan.plan_hash, (p) => stages.push(p.stage));
+    expect(names().filter((n) => n.startsWith("cmd_care_"))).toEqual(["cmd_care_build", "cmd_care_apply"]);
+    expect(callOf("cmd_care_build")?.args).toEqual({ request: { card: "card:SWITCHTEST", confirm: plan.plan_hash } });
+    expect(callOf("cmd_care_apply")?.args).toEqual({ request: { card: "card:SWITCHTEST", confirm: plan.plan_hash } });
+    expect(stages).toEqual(["step-0", "step-1", "step-2"]);
+    expect(applied.undo_id).toBe("20261128-180000-abc");
+  });
+
+  it("does not apply when the build refuses, and keeps the engine's three parts for the screen", async () => {
+    handlers.cmd_care_build = () => reject("confirmation_required", "The card changed after the plan was made.", "plan again, and show the new plan");
+    await expect(createRealApi().careMakeCurrent("card:SWITCHTEST", "abcdef1234567890")).rejects.toMatchObject({ error: { kind: "card_changed", hint: "plan again, and show the new plan" } });
+    expect(names()).not.toContain("cmd_care_apply");
+    handlers.cmd_care_build = () => ({});
+    handlers.cmd_care_apply = () => ({ __reject: { code: "refused", message: "SWITCH SD is the main card, and this app does not change it.", hint: "choose a test card", still_safe: "Nothing was changed." } });
+    await expect(createRealApi().careMakeCurrent("card:SWITCH SD", "abcdef1234567890")).rejects.toMatchObject({ error: { kind: "protected", stillSafe: "Nothing was changed.", hint: "choose a test card" } });
+  });
+
+  it("undoes by run id and lists the runs of a card", async () => {
+    handlers.cmd_care_undo = () => ({ run: "r1", card: "card:SWITCHTEST", state: "undone", files_restored: 2, files_removed: 1, themes_switched_on: 2, summary: "" });
+    handlers.cmd_care_runs = () => ({ card: "card:SWITCHTEST", runs: [], unfinished: [] });
+    const api = createRealApi();
+    await api.careUndo("card:SWITCHTEST", "r1");
+    await api.careRuns("card:SWITCHTEST");
+    expect(callOf("cmd_care_undo")?.args).toEqual({ request: { card: "card:SWITCHTEST", confirm: "r1" } });
+    expect(callOf("cmd_care_runs")?.args).toEqual({ request: { card: "card:SWITCHTEST" } });
+  });
+});

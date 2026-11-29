@@ -665,6 +665,8 @@ export interface UiError {
   subject?: string;
   /** The engine's own hint (for the permission step: the one-time setup command). */
   hint?: string;
+  /** What was not changed, in the engine's own words (the care commands say it; it is the second of the three parts). */
+  stillSafe?: string;
 }
 
 export type Unsubscribe = () => void;

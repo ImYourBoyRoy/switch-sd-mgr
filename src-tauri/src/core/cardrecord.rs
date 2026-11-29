@@ -1,6 +1,7 @@
 // ./src-tauri/src/core/cardrecord.rs
 //! Readers for what a card says it has installed: this app's own record and the Homebrew App Store's (libget) records.
-//! Operational Notes: READ ONLY, there is no writer yet (the writer comes with the care plan, docs/DESIGN_SD_CARE.md section 10).
+//! Operational Notes: this module only READS. The card's record is WRITTEN by the care apply (`carecurrent` builds the new text, `carewrite`
+//! puts it on the card as one more journaled file, so an undo puts the old record back too; docs/DESIGN_SD_CARE.md section 10).
 //! The card carries its own record so it describes itself on any computer: `switch/switch-sd-mgr/installed.json`
 //! (format in docs/FORMATS.md "The card's install record"). libget keeps its records in the folder `switch/.get`
 //! (`repos.json`, `packages/<name>/info.json` and `manifest.install`); the folder was seen on a real card, the record
@@ -191,6 +192,58 @@ pub fn parse_record(text: &str) -> RecordRead {
         });
     }
     read
+}
+
+/// The whole record, for the care plan (which needs each item's files). `state` says why there is none when `record` is None.
+#[derive(Debug, Clone)]
+pub struct FullRecord {
+    /// `none`, `ok`, `unreadable`, `newer_format` or `too_large`.
+    pub state: &'static str,
+    pub record: Option<InstalledRecord>,
+}
+
+/// Reads and checks the card's record with every item's files. A recorded path that leaves the card is dropped.
+pub fn read_full_record(root: &Path) -> FullRecord {
+    match read_small(&root.join(RECORD_PATH)) {
+        Ok(None) => FullRecord {
+            state: "none",
+            record: None,
+        },
+        Err(state) => FullRecord {
+            state,
+            record: None,
+        },
+        Ok(Some(text)) => match serde_json::from_str::<InstalledRecord>(&text) {
+            Err(_) => FullRecord {
+                state: "unreadable",
+                record: None,
+            },
+            Ok(record) if record.version == 0 => FullRecord {
+                state: "unreadable",
+                record: None,
+            },
+            Ok(record) if record.version > RECORD_VERSION => FullRecord {
+                state: "newer_format",
+                record: None,
+            },
+            Ok(mut record) => {
+                for item in record.items.values_mut() {
+                    item.files.retain(|f| is_card_relative(&f.path));
+                }
+                FullRecord {
+                    state: "ok",
+                    record: Some(record),
+                }
+            }
+        },
+    }
+}
+
+/// The record as the text that goes on the card (pretty, with a closing newline).
+pub fn record_text(record: &InstalledRecord) -> String {
+    let mut text = serde_json::to_string_pretty(record).unwrap_or_default();
+    text.push('\n');
+    text
 }
 
 fn read_small(path: &Path) -> Result<Option<String>, &'static str> {

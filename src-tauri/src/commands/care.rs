@@ -1,16 +1,21 @@
 // ./src-tauri/src/commands/care.rs
-//! Tauri commands of card care (read-only): every card classified, the truth about one card, the newest versions, app icons and the app catalogue.
-//! Operational Notes: thin wrappers over `core::api` (`care_cards`, `care_status`, `firmware_latest`), the same JSON as the MCP
-//! tools of those names and `switch-sd-mgr games care-cards`, `care-status` and `firmware-latest`. Nothing here writes a card or a
-//! device: the commands read files and, only when the request says `refresh`, ask the online sources (conditional requests,
-//! cached; offline the last answers are used and the result says so). Each command runs on a blocking thread and rejects with an
+//! Tauri commands of card care: every card classified, the truth about one card, the newest versions, app icons, the app catalogue and, since
+//! phase 3, "make this card current" (`cmd_care_plan`, `cmd_care_build`, `cmd_care_apply`, `cmd_care_verify`, `cmd_care_undo`, `cmd_care_runs`).
+//! Operational Notes: thin wrappers over `core::api` (`care_cards`, `care_status`, `firmware_latest`, `care_plan`, ...), the same JSON as
+//! the MCP tools of those names and `switch-sd-mgr games care-cards`, `care-status`, `care-plan`, ... The reading commands read files and,
+//! only when the request says `refresh`, ask the online sources (conditional requests, cached; offline the last answers are used and the
+//! result says so). `cmd_care_build` writes only on this computer; `cmd_care_apply` and `cmd_care_undo` write the card's files through the
+//! journaled writer, behind the one main-card gate in `core::api`, and need the plan hash (or the run id) as `confirm`. Each command runs on a blocking thread and rejects with an
 //! `ApiError` object (`{ code, message, hint }`). `cmd_care_status` emits the usual `games://progress` events. The front end
 //! never sends a keys path: for the deeper read the commands find the keys file themselves.
 use crate::core::api::{
-    self, ApiError, ApiResult, CareStatusRequest, CatalogListRequest, CatalogListView, ErrorCode,
-    FirmwareLatestRequest, FnProgress, IconRequest, IconView, ProgressEvent,
+    self, ApiError, ApiResult, CareApplyView, CareBuildView, CareConfirmRequest, CarePlanRequest,
+    CareRunsRequest, CareRunsView, CareStatusRequest, CareUndoView, CareVerifyRequest,
+    CareVerifyView, CatalogListRequest, CatalogListView, ErrorCode, FirmwareLatestRequest,
+    FnProgress, IconRequest, IconView, ProgressEvent,
 };
 use crate::core::care::{CareCardsView, CareStatusView, FirmwareLatestView};
+use crate::core::carecurrent::CarePlan;
 use tauri::Emitter;
 
 const PROGRESS_EVENT: &str = "games://progress";
@@ -82,4 +87,85 @@ pub async fn cmd_icon_get(request: IconRequest) -> ApiResult<IconView> {
 #[tauri::command]
 pub async fn cmd_catalog_list(request: CatalogListRequest) -> ApiResult<CatalogListView> {
     blocking(move || api::catalog_list(&request)).await
+}
+
+/// Plans making one card current (read-only): the exact steps, sizes, origins, the themes switched off first, what was left out and why,
+/// and the `plan_hash` the next steps need. `request.refresh` asks the online sources. Progress on `games://progress`.
+#[tauri::command]
+pub async fn cmd_care_plan(app: tauri::AppHandle, request: CarePlanRequest) -> ApiResult<CarePlan> {
+    blocking(move || {
+        let progress = FnProgress(move |event: &ProgressEvent| {
+            let _ = app.emit(PROGRESS_EVENT, event);
+        });
+        api::care_plan(&request, api::MAIN_CARD_LABEL, &progress)
+    })
+    .await
+}
+
+/// Prepares the plan's files on this computer (downloads proven, unpacked, listed with their final hashes). Writes nothing to the card.
+/// `request.confirm` is the plan hash. Progress on `games://progress` (`operation: "care_build"`).
+#[tauri::command]
+pub async fn cmd_care_build(
+    app: tauri::AppHandle,
+    request: CareConfirmRequest,
+) -> ApiResult<CareBuildView> {
+    blocking(move || {
+        let progress = FnProgress(move |event: &ProgressEvent| {
+            let _ = app.emit(PROGRESS_EVENT, event);
+        });
+        api::care_build(&request, api::MAIN_CARD_LABEL, &progress)
+    })
+    .await
+}
+
+/// Makes the card current: applies the prepared files through the journal on the card, writes the card's record and re-reads the card.
+/// Never the main card. `request.confirm` is the plan hash. Progress on `games://progress` (`operation: "care_apply"`).
+#[tauri::command]
+pub async fn cmd_care_apply(
+    app: tauri::AppHandle,
+    request: CareConfirmRequest,
+) -> ApiResult<CareApplyView> {
+    blocking(move || {
+        let progress = FnProgress(move |event: &ProgressEvent| {
+            let _ = app.emit(PROGRESS_EVENT, event);
+        });
+        api::care_apply(&request, api::MAIN_CARD_LABEL, &progress)
+    })
+    .await
+}
+
+/// Re-reads the card and compares it with a run (read-only).
+#[tauri::command]
+pub async fn cmd_care_verify(
+    app: tauri::AppHandle,
+    request: CareVerifyRequest,
+) -> ApiResult<CareVerifyView> {
+    blocking(move || {
+        let progress = FnProgress(move |event: &ProgressEvent| {
+            let _ = app.emit(PROGRESS_EVENT, event);
+        });
+        api::care_verify(&request, api::MAIN_CARD_LABEL, &progress)
+    })
+    .await
+}
+
+/// Puts a run back exactly (the card's files). `request.confirm` is the run id. Never the main card.
+#[tauri::command]
+pub async fn cmd_care_undo(
+    app: tauri::AppHandle,
+    request: CareConfirmRequest,
+) -> ApiResult<CareUndoView> {
+    blocking(move || {
+        let progress = FnProgress(move |event: &ProgressEvent| {
+            let _ = app.emit(PROGRESS_EVENT, event);
+        });
+        api::care_undo(&request, api::MAIN_CARD_LABEL, &progress)
+    })
+    .await
+}
+
+/// The care runs of one card on this computer and any run still journaled on the card (read-only).
+#[tauri::command]
+pub async fn cmd_care_runs(request: CareRunsRequest) -> ApiResult<CareRunsView> {
+    blocking(move || api::care_runs(&request, api::MAIN_CARD_LABEL)).await
 }

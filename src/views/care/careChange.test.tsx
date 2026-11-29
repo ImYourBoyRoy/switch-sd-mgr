@@ -1,0 +1,215 @@
+// @vitest-environment jsdom
+// ./src/views/care/careChange.test.tsx
+/**
+ * Making a card current from My SD, against the mock engine: the plan first ("say before": the sentence, the themes named in advance, the steps,
+ * the space), nothing happens until it is confirmed, the staged work, then the result ("show after") with an Undo, the page re-read, one thing at a
+ * time from a row, the three-part errors, and a change that was stopped half way.
+ */
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import type { ReactNode } from "react";
+import { t } from "../../i18n";
+import { formatBytes } from "../../api/format";
+import { GamesApiProvider, UiErrorException } from "../../api/gamesApi";
+import type { GamesApi } from "../../api/gamesApi";
+import { createMockApi } from "../../api/mockApi";
+import type { MockOptions } from "../../api/mockApi";
+import type { CarePlanRequest } from "../../api/careTypes";
+import { ToastProvider } from "../../components/kit";
+import { GamesProvider } from "../games/GamesContext";
+import { MySdView } from "./MySdView";
+
+function Providers({ api, children }: { api: GamesApi; children: ReactNode }) {
+  return (
+    <GamesApiProvider api={api}>
+      <ToastProvider>
+        <GamesProvider>{children}</GamesProvider>
+      </ToastProvider>
+    </GamesApiProvider>
+  );
+}
+
+const mock = (options: MockOptions = {}) => createMockApi({ delayMs: 0, extraCards: true, ...options });
+const view = (api: GamesApi) =>
+  render(
+    <Providers api={api}>
+      <MySdView openGames={() => undefined} openLibrary={() => undefined} openHealth={() => undefined} />
+    </Providers>,
+  );
+const choose = (cardId: string) => window.localStorage.setItem("ssm.selectedCard", cardId);
+const MB = 1_000_000;
+
+beforeEach(() => window.localStorage.clear());
+afterEach(cleanup);
+
+async function openWholePlan() {
+  fireEvent.click(await screen.findByRole("button", { name: t("care.action.makeCurrent") }));
+  return screen.findByRole("dialog", { name: t("care.action.makeCurrent") });
+}
+
+describe("the plan (say before)", () => {
+  it("says what it will do in one sentence, names the themes in advance, lists the steps in order and writes nothing until it is confirmed", async () => {
+    choose("card-test");
+    const api = mock();
+    const asked: CarePlanRequest[] = [];
+    const original = api.carePlan.bind(api);
+    api.carePlan = (request, onProgress) => {
+      asked.push(request);
+      return original(request, onProgress);
+    };
+    let wrote = 0;
+    const originalMake = api.careMakeCurrent.bind(api);
+    api.careMakeCurrent = (...args) => {
+      wrote += 1;
+      return originalMake(...args);
+    };
+    view(api);
+    const dialog = await openWholePlan();
+    // Atmosphere, sys-patch and Ultrahand are updated: 38 MB + 0.19 MB + 1.2 MB.
+    const bytes = 38 * MB + 190_000 + 1_200_000;
+    expect(await within(dialog).findByRole("heading", { name: t("care.review.sentence", { what: t("care.review.part.updates", { count: 3 }), size: formatBytes(bytes) }) })).toBeTruthy();
+    expect(within(dialog).getByText(t("care.review.themes", { count: 2 }))).toBeTruthy();
+    const steps = within(dialog).getAllByRole("listitem").filter((li) => li.classList.contains("care-step"));
+    expect(steps.map((li) => li.getAttribute("data-kind"))).toEqual(["cleanup", "startup", "app", "app"]);
+    expect(within(steps[0]).getByText(t("care.review.step.themes", { count: 2 }))).toBeTruthy();
+    expect(within(steps[1]).getByText(new RegExp(t("care.version.change", { from: "1.12.1", to: "1.12.2" })))).toBeTruthy();
+    expect(within(steps[1]).getByText(new RegExp(t("care.review.from", { host: "github.com" })))).toBeTruthy();
+    expect(within(dialog).getByText(t("care.review.undo"), { exact: false })).toBeTruthy();
+    expect(within(dialog).getByText(t("care.review.games"))).toBeTruthy();
+    expect(within(dialog).getByRole("img", { name: /free/i })).toBeTruthy();
+    // The click is the person's say-so for the online lookup; nothing is written until the plan is confirmed.
+    expect(asked).toEqual([{ card: "card:SWITCHTEST", refresh: true, items: undefined }]);
+    expect(wrote).toBe(0);
+    fireEvent.click(within(dialog).getByRole("button", { name: t("plan.back") }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(wrote).toBe(0);
+  });
+
+  it("a row's own Update plans exactly that one thing, and its confirm button says so", async () => {
+    choose("card-test");
+    const api = mock();
+    const asked: CarePlanRequest[] = [];
+    const original = api.carePlan.bind(api);
+    api.carePlan = (request, onProgress) => {
+      asked.push(request);
+      return original(request, onProgress);
+    };
+    view(api);
+    const row = (await screen.findByText("sys-patch")).closest("li") as HTMLElement;
+    fireEvent.click(within(row).getByRole("button", { name: `${t("care.action.update")} sys-patch` }));
+    const dialog = await screen.findByRole("dialog", { name: t("care.change.update", { name: "sys-patch" }) });
+    expect(asked[0].items).toEqual(["sys_patch"]);
+    expect(await within(dialog).findByRole("button", { name: t("care.change.update", { name: "sys-patch" }) })).toBeTruthy();
+    expect(within(dialog).queryByText(t("care.review.step.themes", { count: 2 }))).toBeNull();
+  });
+
+  it("Update all on the apps group plans every app that is behind", async () => {
+    choose("card-test");
+    const api = mock();
+    const asked: CarePlanRequest[] = [];
+    const original = api.carePlan.bind(api);
+    api.carePlan = (request, onProgress) => {
+      asked.push(request);
+      return original(request, onProgress);
+    };
+    view(api);
+    fireEvent.click(await screen.findByRole("button", { name: t("care.action.updateAll") }));
+    await screen.findByRole("dialog", { name: t("care.change.apps") });
+    expect(asked[0].items).toEqual(["sys_patch", "ultrahand_overlay"]);
+  });
+
+  it("shows the engine's three parts when the engine refuses, and offers no retry for the main card", async () => {
+    choose("card-test");
+    const api = mock();
+    api.carePlan = () => Promise.reject(new UiErrorException({ kind: "protected", detail: "SWITCH SD is the main card.", stillSafe: "Nothing was changed, and your main card is exactly as it was.", hint: "Choose a test card." }));
+    view(api);
+    await openWholePlan();
+    const alert = await screen.findByRole("alert");
+    expect(within(alert).getByText("SWITCH SD is the main card.")).toBeTruthy();
+    expect(within(alert).getByText("Nothing was changed, and your main card is exactly as it was.")).toBeTruthy();
+    expect(within(alert).getByText("Choose a test card.")).toBeTruthy();
+    expect(within(alert).queryByRole("button", { name: t("common.tryAgain") })).toBeNull();
+  });
+});
+
+describe("the change (working, then show after)", () => {
+  it("confirming runs the staged work, shows what changed and that the card was checked, re-reads the page and offers Undo", async () => {
+    choose("card-test");
+    view(mock());
+    const dialog = await openWholePlan();
+    fireEvent.click(await within(dialog).findByRole("button", { name: t("care.action.makeCurrent") }));
+    expect(await screen.findByRole("heading", { name: t("care.done.headline") })).toBeTruthy();
+    const after = screen.getByRole("dialog");
+    expect(within(after).getByText("Atmosphere")).toBeTruthy();
+    expect(within(after).getAllByText(/now current/).length).toBe(3);
+    expect(within(after).getByText(new RegExp(t("care.done.checked")))).toBeTruthy();
+    expect(within(after).getByText(t("care.done.themes", { count: 2 }))).toBeTruthy();
+    expect(within(after).getByText(t("care.done.undoKept"))).toBeTruthy();
+    fireEvent.click(within(after).getByRole("button", { name: t("common.done") }));
+    // The page was read again: nothing is behind, and the card says how to take it back.
+    expect(await screen.findByRole("heading", { name: t("care.hero.current") })).toBeTruthy();
+    expect(await screen.findByText(new RegExp(t("care.runs.undo", { when: "" }).slice(0, 18)))).toBeTruthy();
+  });
+
+  it("Undo puts the card back and the page shows the updates again", async () => {
+    choose("card-test");
+    view(mock());
+    const dialog = await openWholePlan();
+    fireEvent.click(await within(dialog).findByRole("button", { name: t("care.action.makeCurrent") }));
+    await screen.findByRole("heading", { name: t("care.done.headline") });
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: t("undo.bar.action") }));
+    expect(await screen.findByRole("heading", { name: t("care.undo.done") })).toBeTruthy();
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: t("common.done") }));
+    expect(await screen.findByRole("heading", { name: t("care.hero.behind", { count: 3 }) })).toBeTruthy();
+    expect(screen.queryByText(/Changed your mind/)).toBeNull();
+  });
+
+  it("a failed change says what happened, what is still safe and what to do, and Try again plans nothing new", async () => {
+    choose("card-test");
+    view(mock({ failNextRun: "no_space" }));
+    const dialog = await openWholePlan();
+    fireEvent.click(await within(dialog).findByRole("button", { name: t("care.action.makeCurrent") }));
+    const alert = await screen.findByRole("alert");
+    expect(within(alert).getByText(t("error.no_space.what"))).toBeTruthy();
+    expect(within(alert).getByText(t("error.no_space.safe"))).toBeTruthy();
+    // The second try works (the engine was told to fail once).
+    fireEvent.click(within(alert).getByRole("button", { name: t("common.tryAgain") }));
+    expect(await screen.findByRole("heading", { name: t("care.done.headline") })).toBeTruthy();
+  });
+
+  it("the panel cannot be closed with Escape while files go onto the card", async () => {
+    choose("card-test");
+    const api = mock();
+    let release: () => void = () => undefined;
+    const original = api.careMakeCurrent.bind(api);
+    api.careMakeCurrent = (card, hash, onProgress) => new Promise((resolve, reject) => (release = () => original(card, hash, onProgress).then(resolve, reject)));
+    view(api);
+    const dialog = await openWholePlan();
+    fireEvent.click(await within(dialog).findByRole("button", { name: t("care.action.makeCurrent") }));
+    await waitFor(() => expect(within(screen.getByRole("dialog")).getByText(t("care.work.title", { name: "SWITCHTEST" }))).toBeTruthy());
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    expect(screen.getByRole("dialog")).toBeTruthy();
+    release();
+    expect(await screen.findByRole("heading", { name: t("care.done.headline") })).toBeTruthy();
+  });
+});
+
+describe("a change that was stopped half way", () => {
+  it("says so, offers to finish it from its own plan or to put the card back, and does neither until asked", async () => {
+    choose("card-test");
+    const api = mock();
+    api.careRuns = async (card) => ({ card, runs: [], unfinished: [{ run: "20261128-180000-abcdef12", plan_hash: "abcdef1234567890", started_at: null }] });
+    const undone: string[] = [];
+    api.careUndo = async (card, run) => {
+      undone.push(run);
+      return { run, card, state: "rolled_back", files_restored: 0, files_removed: 0, themes_switched_on: 0, summary: "" };
+    };
+    view(api);
+    const bar = await screen.findByRole("alert", { name: t("care.runs.unfinished") });
+    expect(within(bar).getByText(t("care.runs.unfinished.detail"))).toBeTruthy();
+    expect(undone).toEqual([]);
+    fireEvent.click(within(bar).getByRole("button", { name: t("care.runs.putBack") }));
+    expect(await screen.findByRole("heading", { name: t("care.undo.done") })).toBeTruthy();
+    expect(undone).toEqual(["20261128-180000-abcdef12"]);
+  });
+});

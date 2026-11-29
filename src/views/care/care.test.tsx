@@ -41,7 +41,7 @@ beforeEach(() => window.localStorage.clear());
 afterEach(cleanup);
 
 describe("a card with things to update (state A)", () => {
-  it("says how far behind it is, lists the start-up files, the system software and the apps, and keeps every action unavailable with a reason", async () => {
+  it("says how far behind it is, lists the start-up files, the system software and the apps, and offers real actions on a card it may change", async () => {
     choose("card-test");
     view(mock());
     // Atmosphere (1), the two apps with a proven newer version (2): three things.
@@ -52,12 +52,9 @@ describe("a card with things to update (state A)", () => {
     expect(within(atmosphere).getByText(t("care.state.behind"))).toBeTruthy();
     const hekate = screen.getByText(t("care.row.hekate")).closest("li") as HTMLElement;
     expect(within(hekate).getByText(t("care.state.current"))).toBeTruthy();
-    // Every button that would change the card is there, cannot be used, and points at the one explanation.
+    // On a card this app may change the buttons are real buttons, not marked unavailable.
     const buttons = [screen.getByRole("button", { name: t("care.action.makeCurrent") }), ...within(atmosphere).getAllByRole("button")];
-    for (const button of buttons) {
-      expect(button.getAttribute("aria-disabled")).toBe("true");
-      expect(document.getElementById(button.getAttribute("aria-describedby") ?? "")?.textContent).toBe(t("care.why.coming"));
-    }
+    for (const button of buttons) expect(button.getAttribute("aria-disabled")).toBeNull();
     // The plan sentence is a preview in words (what it would do), and names the themes in advance.
     expect(screen.getByText(/^What it would do/)).toBeTruthy();
     expect(screen.getByText((content) => content.includes(t("care.plan.themes", { count: 2 })))).toBeTruthy();
@@ -150,12 +147,29 @@ describe("the other states", () => {
     expect(screen.queryByText(t("care.group.system"))).toBeNull();
   });
 
-  it("the main card says it is look only, in the same words, and never offers a change", async () => {
+  it("the main card says it is look only, in the same words, and never offers a change: every action is present, unavailable, and points at the reason", async () => {
     choose("card-main");
-    view(mock());
+    const api = mock();
+    let asked = 0;
+    const original = api.carePlan.bind(api);
+    api.carePlan = (request, onProgress) => {
+      asked += 1;
+      return original(request, onProgress);
+    };
+    view(api);
     await screen.findByRole("heading", { name: /thing/ });
     expect(screen.getAllByText(t("care.why.main")).length).toBeGreaterThan(0);
     expect(screen.getByText(new RegExp(t("care.lookOnly.short")))).toBeTruthy();
+    const atmosphere = screen.getByText(t("care.row.atmosphere")).closest("li") as HTMLElement;
+    const buttons = [screen.getByRole("button", { name: t("care.action.makeCurrent") }), ...within(atmosphere).getAllByRole("button")];
+    for (const button of buttons) {
+      expect(button.getAttribute("aria-disabled")).toBe("true");
+      expect(document.getElementById(button.getAttribute("aria-describedby") ?? "")?.textContent).toBe(t("care.why.main"));
+      fireEvent.click(button);
+    }
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.queryByRole("button", { name: t("care.action.updateAll") })).toBeNull();
+    expect(asked).toBe(0);
   });
 
   it("another kind of card (a payload dongle) gets one honest sentence and no groups", async () => {

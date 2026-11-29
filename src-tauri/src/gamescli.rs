@@ -23,7 +23,7 @@ fn kebab(name: &str) -> String {
 /// A believable value for an example line.
 fn example_value(key: &str) -> &'static str {
     match key {
-        "image" | "source" => "card:SWITCHTEST",
+        "image" | "source" | "card" => "card:SWITCHTEST",
         "title_id" => "0100000000001000",
         "confirm" => "<plan_hash, delta_id or title id from the previous step>",
         "to" => "sd",
@@ -288,6 +288,12 @@ pub fn problem_in(tool: &str, data: &Value) -> bool {
             data["ready_to_apply"] == json!(false) && data["already_applied"] != json!(true)
         }
         "library_scan" => data["failed"].as_u64().unwrap_or(0) > 0,
+        // A plan that has something it cannot do (a refusal); "nothing to change" is a normal answer.
+        "care_plan" => data["refusals"].as_array().is_some_and(|r| !r.is_empty()),
+        // A card that does not show what the update wrote.
+        "care_verify" => data["verify"]["mismatches"]
+            .as_array()
+            .is_some_and(|m| !m.is_empty()),
         _ => false,
     }
 }

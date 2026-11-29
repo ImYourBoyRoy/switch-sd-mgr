@@ -344,3 +344,163 @@ fn the_main_card_refusal_is_decided_in_one_place() {
         "the one switch must exist"
     );
 }
+
+/// The text of one top-level function: from its header line to the closing brace at column 0.
+fn function_block(text: &str, header: &str) -> Option<String> {
+    let start = text.find(header)?;
+    let rest = &text[start..];
+    let end = rest.find("\n}\n").map_or(rest.len(), |e| e + 3);
+    Some(rest[..end].to_string())
+}
+
+/// Source text before its first `#[cfg(test)]` (the tests of a module may write freely in temporary folders).
+fn production_part(text: &str) -> &str {
+    text.split("\n#[cfg(test)]").next().unwrap_or(text)
+}
+
+/// "Make this card current" is the first file-level writer of the care design (docs/DESIGN_SD_CARE.md 7.5): every way to write a card
+/// goes through `WritableCard::open`, which asks `core::guard`. This test fails if a public function of the writer module writes
+/// without taking the gate's proof (`&WritableCard`), if a care entry point of the API forgets the gate, if the gate stops asking the
+/// guard, or if the gate is opened anywhere but the one place in the API.
+#[test]
+fn every_care_write_entry_point_takes_the_main_card_guard() {
+    let root = repo_root().join("src-tauri/src");
+    let write_text =
+        std::fs::read_to_string(root.join("core/carewrite.rs")).expect("core/carewrite.rs");
+    let write = production_part(&write_text);
+    // 1. Public functions of the writer module: only `apply` and `undo_run` may change a card, and both demand a `&WritableCard`.
+    let writes = [
+        "fs::rename(",
+        "fs::remove_file(",
+        "fs::remove_dir(",
+        "fs::remove_dir_all(",
+        "fs::write(",
+        "fs::create_dir",
+        "fs::copy(",
+        "copy_hashed(",
+        "OpenOptions",
+        "fs::set_permissions(",
+        "contents::quarantine(",
+        "contents::restore(",
+    ];
+    let mut current: Option<(String, String)> = None;
+    let mut blocks: Vec<(String, String)> = Vec::new();
+    for line in write.lines() {
+        let top = line.starts_with("pub fn ")
+            || line.starts_with("fn ")
+            || line.starts_with("pub(crate) fn ");
+        if top {
+            if let Some(done) = current.take() {
+                blocks.push(done);
+            }
+            current = Some((line.to_string(), String::new()));
+        } else if !line.is_empty()
+            && !line.starts_with(' ')
+            && !line.starts_with('}')
+            && !line.starts_with(')')
+            && !line.starts_with("//")
+            && !line.starts_with('#')
+            && let Some(done) = current.take()
+        {
+            blocks.push(done);
+        }
+        if let Some((_, body)) = current.as_mut() {
+            body.push_str(line);
+            body.push('\n');
+        }
+    }
+    if let Some(done) = current.take() {
+        blocks.push(done);
+    }
+    assert!(
+        blocks.iter().any(|(h, _)| h.starts_with("pub fn apply(")),
+        "the writer's apply must exist"
+    );
+    assert!(
+        blocks
+            .iter()
+            .any(|(h, _)| h.starts_with("pub fn undo_run(")),
+        "the writer's undo must exist"
+    );
+    for (header, body) in &blocks {
+        let public = header.starts_with("pub ");
+        let writes_something = writes.iter().any(|w| body.contains(w));
+        if public && writes_something {
+            let name = header.split('(').next().unwrap_or(header);
+            assert!(
+                name == "pub fn apply" || name == "pub fn undo_run",
+                "`{header}` is public and writes: only apply and undo_run may, and they must take `&WritableCard`"
+            );
+        }
+    }
+    for name in ["pub fn apply(", "pub fn undo_run("] {
+        let block = function_block(write, name).expect("the writer function");
+        let signature = block.split(") ->").next().unwrap_or("");
+        assert!(
+            signature.contains("&WritableCard"),
+            "{name} must take `&WritableCard`: it is the proof that the guard was asked"
+        );
+    }
+    // 2. The gate asks the guard.
+    let gate =
+        function_block(write, "    pub fn open(handle: &CardHandle)").expect("WritableCard::open");
+    assert!(
+        gate.contains("guard::write_refusal_code"),
+        "the gate must ask the guard about the main card"
+    );
+    assert!(
+        gate.contains("guard::refuse_folder_on_main_card"),
+        "the gate must refuse a folder on the main card"
+    );
+    // 3. The API's writing entry points take the gate; the gate is opened in one place only.
+    let api = std::fs::read_to_string(root.join("core/api.rs")).expect("core/api.rs");
+    for name in [
+        "pub fn care_build_with(",
+        "pub fn care_apply_with(",
+        "pub fn care_undo_with(",
+    ] {
+        let block = function_block(&api, name).unwrap_or_else(|| panic!("{name} must exist"));
+        assert!(
+            block.contains("open_writable("),
+            "{name} must open the card through `open_writable` (the guard)"
+        );
+    }
+    let opener = function_block(&api, "fn open_writable(").expect("open_writable");
+    assert!(
+        opener.contains("WritableCard::open"),
+        "open_writable must be the gate"
+    );
+    let mut opened = Vec::new();
+    let mut appliers = Vec::new();
+    for rel in all_files() {
+        if !rel.starts_with("src-tauri/src/") || !rel.ends_with(".rs") {
+            continue;
+        }
+        let text = std::fs::read_to_string(repo_root().join(&rel)).unwrap_or_default();
+        let text = production_part(&text);
+        if text.contains("WritableCard::open(")
+            && !rel.ends_with("core/carewrite.rs")
+            && !rel.ends_with("core/api.rs")
+        {
+            opened.push(rel.clone());
+        }
+        if (text.contains("carewrite::apply(") || text.contains("carewrite::undo_run("))
+            && !rel.ends_with("core/api.rs")
+        {
+            appliers.push(rel.clone());
+        }
+    }
+    assert!(
+        opened.is_empty(),
+        "only core/api.rs (open_writable) may open the gate: {opened:?}"
+    );
+    assert!(
+        appliers.is_empty(),
+        "only core/api.rs may call the care writer: {appliers:?}"
+    );
+    assert_eq!(
+        production_part(&api).matches("WritableCard::open(").count(),
+        1,
+        "the API opens the gate in exactly one place"
+    );
+}

@@ -13,6 +13,8 @@ import { cardBeats, libraryBeats, play, playGames, updateBeats } from "./mockLoa
 import type { Narration } from "./mockLoading";
 import { careBeats, mockCareCards, mockCareStatus, mockIcon, mockOnline } from "./mockCare";
 import type { CareOnline, CareScenario } from "./mockCare";
+import { mockCareApplied, mockCarePlan, mockCareUndone, mockCareWorkBeats } from "./mockCareChange";
+import type { CarePlan } from "./careTypes";
 import { buildMockCard, buildMockLibrary, detailMock, mockFolders, queryMock, selectMock } from "./mockLibrary";
 import { isLibraryKey, selectionKey } from "./libraryKeys";
 import { artwork, buildArchivedGames, buildCards, buildGames, buildGameWith99Extras, buildGameWithExtras, buildPartlyArchivedGame, buildHealth, buildSources, MOCK_NOW } from "./mockData";
@@ -120,6 +122,9 @@ export function createMockApi(options: MockOptions = {}): GamesApi {
     { id: 3, what: t("queue.what.uninstall", { name: "Bug Safari" }), cardLabel: "SWITCHTEST", state: "done", attempts: 1 },
   ];
   const undoByCard = new Map<string, UndoEntry[]>();
+  // Cards "made current" in this session (the status then shows nothing to do) and the plans that were made.
+  const careApplied = new Map<string, { run: string; plan: CarePlan }>();
+  const carePlans = new Map<string, CarePlan>();
   const listeners = new Set<(c: CardInfo[]) => void>();
   let cancelled = false;
   let counter = 0;
@@ -213,12 +218,70 @@ export function createMockApi(options: MockOptions = {}): GamesApi {
         await sleep(delay);
       }
       const now = new Date().toISOString();
-      const status = mockCareStatus(found, options.careScenario ?? "updates", request.deep === true, now);
+      const status = mockCareStatus(found, careApplied.has(label) ? "current" : (options.careScenario ?? "updates"), request.deep === true, now);
       return { looked_at: now, write_lock: mockCareCards(cards, now).write_lock, online: mockOnline(options.careOnline ?? "ok", request.refresh), cards: [status] };
     },
     async iconGet(request) {
       await sleep(options.paced ? 40 : 0);
       return mockIcon(request);
+    },
+    async carePlan(request, onProgress) {
+      const label = request.card.replace(/^card:/, "");
+      const found = cards.find((c) => c.label === label);
+      if (!found) throw new UiErrorException({ kind: "card_removed", subject: label });
+      if (!found.writable) throw new UiErrorException({ kind: "protected", subject: label, detail: `${label} is the main card, and this app does not change it while it is being tested.` });
+      const narration = narrate(onProgress);
+      narration.emit({ stage: "plan", message: t("care.plan.finding") });
+      await sleep(options.paced ? 500 : delay);
+      const now = new Date().toISOString();
+      const plan = mockCarePlan(mockCareStatus(found, careApplied.has(label) ? "current" : (options.careScenario ?? "updates"), false, now), request, now);
+      carePlans.set(plan.plan_hash, plan);
+      return plan;
+    },
+    async careMakeCurrent(cardRef, planHash, onProgress) {
+      const label = cardRef.replace(/^card:/, "");
+      const found = cards.find((c) => c.label === label);
+      if (!found) throw new UiErrorException({ kind: "card_removed", subject: label });
+      if (!found.writable) throw new UiErrorException({ kind: "protected", subject: label });
+      const plan = carePlans.get(planHash);
+      if (!plan) throw new UiErrorException({ kind: "card_changed", detail: "There is no saved plan with that hash." });
+      const narration = narrate(onProgress);
+      const beats = mockCareWorkBeats(plan, { get: t("care.work.get"), write: t("care.work.write"), checked: t("care.work.checked") });
+      const names = [t("care.work.get"), t("care.work.write"), t("care.work.checked")];
+      for (let step = 0; step < beats.length; step += 1) {
+        narration.emit({ stage: `step-${step}`, message: names[step], done: step, total: beats.length });
+        for (const beat of beats[step]) {
+          narration.emit({ ...beat, stage: beat.stage, done: step, total: beats.length });
+          await sleep(options.paced ? 260 : 0);
+        }
+        if (failNext && step === 1) {
+          const kind = failNext;
+          failNext = undefined;
+          throw new UiErrorException({ kind, subject: found.label, detail: "the mock engine was told to fail here" });
+        }
+      }
+      const run = `20261128-1800${carePlans.size}-${planHash.slice(0, 8)}`;
+      careApplied.set(label, { run, plan });
+      return mockCareApplied(plan, run);
+    },
+    async careUndo(cardRef, runId) {
+      const label = cardRef.replace(/^card:/, "");
+      const done = careApplied.get(label);
+      if (!done || done.run !== runId) throw new UiErrorException({ kind: "card_changed", detail: "There is no such run to put back." });
+      await sleep(options.paced ? 400 : delay);
+      careApplied.delete(label);
+      return mockCareUndone(cardRef, runId, done.plan);
+    },
+    async careRuns(cardRef) {
+      const label = cardRef.replace(/^card:/, "");
+      const done = careApplied.get(label);
+      return { card: cardRef, runs: done ? [{ run: done.run, plan_hash: done.plan.plan_hash, card: label, state: "applied", started_at: new Date().toISOString(), finished_at: new Date().toISOString(), files_changed: 40, themes_switched_off: done.plan.themes.length, can_undo: true }] : [], unfinished: [] };
+    },
+    async careVerify(cardRef) {
+      const label = cardRef.replace(/^card:/, "");
+      const done = careApplied.get(label);
+      if (!done) throw new UiErrorException({ kind: "not_found", detail: "There is no finished update of this card to check." });
+      return mockCareApplied(done.plan, done.run).verify;
     },
     async namesStatus() {
       return { enabled: true, state: "cached" as const, ageDays: 1, titlesKnown: 18432, changed: false };

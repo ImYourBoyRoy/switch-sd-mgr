@@ -1,0 +1,1721 @@
+// ./src-tauri/src/core/carecurrent.rs
+//! "Make this card current": the plan (read-only) and the build (stages files on this computer), for ONE card.
+//! Operational Notes: phase 3 of docs/DESIGN_SD_CARE.md (sections 7.2 to 7.5). The plan starts from the care status of the card (what is on
+//! it, what is behind, what is missing, the Home Menu themes) and decides, for each thing the person asked for (or, by default, each thing
+//! that is on the card and behind), where its newest version comes from (the app's own recorded origin, else the origin the version was
+//! compared with: a GitHub release, or the Homebrew App Store), what that download proves itself with, how big it is, and which Home Menu themes
+//! are switched off first (owner decision 7 of section 21: the person is told in advance, in the plan's sentence). Things that cannot be
+//! proven or found are LEFT OUT with the three plain parts, never guessed. The plan is saved under its hash (`plans/<hash>.json`) so the build
+//! and the apply work from exactly what was shown; the hash covers the card's identity, every step, and a digest of the card's own bytes
+//! that the plan relied on (the install record, the files it names, the version-carrying files, the theme folders), so a change on the card
+//! after the plan makes the build refuse. Games are a separate part of the product (the library and queue), named as one line.
+//! The card is only read here; `build_plan` takes a `&WritableCard` so a card that may not be written is refused before anything is staged.
+use super::cardfacts::ContentsFacts;
+use super::cardrecord::{self, FullRecord, Origin};
+use super::care::{CardStatus, CareCard};
+use super::careonline::OnlineState;
+use super::carestage::{
+    self, BuildInput, BuildReport, DownloadSpec, ItemReport, Proof, ReleaseQuery, SourceError,
+    Sources, StageError, StageItem, ThemeStep,
+};
+use super::carewrite::{self, CardIdentity, CareDirs, StageManifest, WritableCard};
+use super::catalog::{self, CatalogPackage, Catalogue, VersionOrder};
+use super::downloader::{self, Source};
+use super::guard;
+use serde::{Deserialize, Serialize};
+use std::path::Path;
+
+const START_UP: [&str; 2] = ["atmosphere", "hekate"];
+const PLAN_VERSION: u32 = 1;
+
+/// What the person (or the caller) chose.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct PlanOptions {
+    /// Only these things (ids as My SD shows them: `atmosphere`, `hekate`, an app's id). Left out: everything on the card that is behind.
+    #[serde(default)]
+    pub items: Option<Vec<String>>,
+    /// With no `items`: also add Atmosphere and Hekate when they are not on the card.
+    #[serde(default)]
+    pub include_missing_startup: bool,
+    /// With no `items`: also add the recommended apps that are not on the card.
+    #[serde(default)]
+    pub include_recommended: bool,
+    /// Things to leave alone this time.
+    #[serde(default)]
+    pub leave_alone: Vec<String>,
+    /// Home Menu themes: None switches them off when Atmosphere is updated, `true` always, `false` never.
+    #[serde(default)]
+    pub switch_off_themes: Option<bool>,
+    /// Accept a download that has no published checksum (it is still read to the end, but nothing proves it is the real file).
+    #[serde(default)]
+    pub allow_unproven: bool,
+}
+
+/// A refusal of the whole plan, in the three plain parts.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlanRefusal {
+    pub code: &'static str,
+    pub what_happened: String,
+    pub still_safe: String,
+    pub what_to_do: String,
+}
+
+fn refusal(code: &'static str, what: impl Into<String>, safe: &str, todo: &str) -> PlanRefusal {
+    PlanRefusal {
+        code,
+        what_happened: what.into(),
+        still_safe: safe.to_string(),
+        what_to_do: todo.to_string(),
+    }
+}
+
+/// A finding in the plan, in the three plain parts.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct PlanNote {
+    pub code: String,
+    /// The thing it is about (an app's id, `themes`, `card`).
+    pub item: Option<String>,
+    pub name: Option<String>,
+    pub what_happened: String,
+    pub still_safe: String,
+    pub what_to_do: String,
+}
+
+fn note(
+    code: &str,
+    item: Option<&str>,
+    name: Option<&str>,
+    what: impl Into<String>,
+    safe: &str,
+    todo: &str,
+) -> PlanNote {
+    PlanNote {
+        code: code.to_string(),
+        item: item.map(str::to_string),
+        name: name.map(str::to_string),
+        what_happened: what.into(),
+        still_safe: safe.to_string(),
+        what_to_do: todo.to_string(),
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// The plan's JSON
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct StepOrigin {
+    /// `builtin` (the reviewed starter list's GitHub release), `appstore`, `github`.
+    pub kind: String,
+    pub repo: Option<String>,
+    pub name: Option<String>,
+    /// The host the file comes from (`github.com`).
+    pub host: String,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct PlanTheme {
+    pub title_id: String,
+    pub name: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct PlanStep {
+    pub order: usize,
+    pub id: String,
+    pub name: String,
+    /// `startup`, `app`, `system`, `cleanup`.
+    pub kind: &'static str,
+    /// `update`, `install`, `quarantine`, `none`.
+    pub action: &'static str,
+    pub from: Option<String>,
+    pub to: Option<String>,
+    /// The download's size (what the host reports; the card needs about this much more after unpacking).
+    pub bytes: Option<u64>,
+    pub origin: Option<StepOrigin>,
+    /// What the download proves itself with: `sha256`, `md5` or `none`.
+    pub proof: Option<&'static str>,
+    pub asset: Option<String>,
+    pub note: Option<String>,
+    /// For the clean-up step: the themes that are switched off.
+    pub themes: Vec<PlanTheme>,
+    /// For an update: the files the install record names for it, which an update may replace or remove once the new list is known.
+    pub recorded_files: usize,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct PlanDownload {
+    pub item: String,
+    pub name: String,
+    pub host: String,
+    pub bytes: Option<u64>,
+    pub proof: &'static str,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct PlanSpace {
+    /// A guess made before anything is downloaded: the downloads' sizes plus a margin (the build measures the real need).
+    pub needed_bytes: u64,
+    pub free_bytes: Option<u64>,
+    pub over_by_bytes: u64,
+    /// False only when even the downloads' sizes do not fit.
+    pub fits: bool,
+    pub estimate: bool,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct Sentence {
+    pub updates: usize,
+    pub adds: usize,
+    pub bytes: u64,
+    pub themes_switched_off: usize,
+    /// The same sentence in English, for the command line and agents (the app writes its own from the numbers).
+    pub text: String,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct GamesLine {
+    /// Games are looked after by the game library and the waiting list, not by this plan.
+    pub separate: bool,
+    pub note: String,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct UndoNote {
+    /// Where the old files are kept (`this computer`).
+    pub kept_on: &'static str,
+    pub until: &'static str,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct Kept {
+    /// Things the person said to leave alone.
+    pub left_alone: usize,
+    /// Things already current.
+    pub current: usize,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct CarePlan {
+    pub plan_hash: String,
+    /// `card:LABEL`.
+    pub card: String,
+    pub executable: bool,
+    pub sentence: Sentence,
+    pub steps: Vec<PlanStep>,
+    pub downloads: Vec<PlanDownload>,
+    pub themes: Vec<PlanTheme>,
+    pub space: PlanSpace,
+    /// Things that were asked for (or are behind) and could not be planned, each with the three plain parts.
+    pub left_out: Vec<PlanNote>,
+    pub kept: Kept,
+    pub refusals: Vec<PlanNote>,
+    pub warnings: Vec<PlanNote>,
+    pub games: GamesLine,
+    pub undo: UndoNote,
+    pub card_identity: CardIdentity,
+    pub online: OnlineState,
+    pub looked_at: String,
+}
+
+/// What the build and the apply work from: exactly what the plan showed.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SavedPlan {
+    pub version: u32,
+    pub plan_hash: String,
+    pub card: CardIdentity,
+    pub items: Vec<StageItem>,
+    pub themes: Vec<ThemeStep>,
+    pub steps: Vec<serde_json::Value>,
+    pub allow_unproven: bool,
+    /// The digest of the card's own bytes the plan relied on.
+    pub digest: String,
+    pub created_at: String,
+}
+
+impl SavedPlan {
+    fn path(dirs: &CareDirs, plan_hash: &str) -> Result<std::path::PathBuf, String> {
+        if plan_hash.len() != 16 || !plan_hash.chars().all(|c| c.is_ascii_hexdigit()) {
+            return Err(format!("{plan_hash:?} is not a plan hash"));
+        }
+        Ok(dirs.plans_root.join(format!("{plan_hash}.json")))
+    }
+
+    pub fn save(&self, dirs: &CareDirs) -> Result<(), String> {
+        let path = Self::path(dirs, &self.plan_hash)?;
+        let text = serde_json::to_string_pretty(self).map_err(|e| e.to_string())?;
+        super::utils::atomic_write(&path, text.as_bytes())
+            .map_err(|e| format!("the plan could not be saved: {e}"))
+    }
+
+    pub fn load(dirs: &CareDirs, plan_hash: &str) -> Result<Self, String> {
+        let path = Self::path(dirs, plan_hash)?;
+        let text = std::fs::read_to_string(&path)
+            .map_err(|_| "There is no saved plan with that hash on this computer. Plan again and use the new plan_hash.".to_string())?;
+        let saved: SavedPlan = serde_json::from_str(&text)
+            .map_err(|e| format!("the saved plan is not readable: {e}"))?;
+        if saved.version != PLAN_VERSION || saved.plan_hash != plan_hash {
+            return Err("the saved plan is not for this hash".to_string());
+        }
+        Ok(saved)
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Where an item comes from
+
+/// What a starter source says about getting one item (the reviewed list's repository, patterns and folders).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SourceDef {
+    pub repo: String,
+    pub alt_repo: Option<String>,
+    pub kind: String,
+    pub alt_kind: Option<String>,
+    pub prerelease: bool,
+    pub blacklist: Vec<String>,
+    pub asset_pattern: Vec<String>,
+    pub extra_assets: Vec<String>,
+    pub install_dir: Option<String>,
+}
+
+/// The definition of `id` in the starter list, else the built-in one for Atmosphere and Hekate.
+pub fn source_def(id: &str, starters: &[Source]) -> Option<SourceDef> {
+    if let Some(source) = starters.iter().find(|s| s.id == id) {
+        let descriptor = source.source.as_ref();
+        let repo = descriptor
+            .and_then(|d| d.repo.clone())
+            .or_else(|| source.github_repo.clone())?;
+        let alt = source.alt_source.as_ref();
+        return Some(SourceDef {
+            repo,
+            alt_repo: alt
+                .and_then(|d| d.repo.clone())
+                .or_else(|| source.alt_github_repo.clone()),
+            kind: descriptor.map_or_else(|| "github_release".to_string(), |d| d.kind.clone()),
+            alt_kind: alt.map(|d| d.kind.clone()),
+            prerelease: source
+                .prerelease
+                .or(descriptor.and_then(|d| d.prerelease))
+                .unwrap_or(false),
+            blacklist: source
+                .blacklist
+                .clone()
+                .or_else(|| descriptor.and_then(|d| d.blacklist.clone()))
+                .unwrap_or_default(),
+            asset_pattern: source.asset_pattern.clone().unwrap_or_default(),
+            extra_assets: source.extra_assets.clone().unwrap_or_default(),
+            install_dir: source.install_dir.clone(),
+        });
+    }
+    let strings = |list: &[&str]| list.iter().map(|s| (*s).to_string()).collect::<Vec<_>>();
+    match id {
+        "atmosphere" => Some(SourceDef {
+            repo: super::careonline::ATMOSPHERE_REPO.to_string(),
+            alt_repo: None,
+            kind: "github_release".to_string(),
+            alt_kind: None,
+            prerelease: false,
+            blacklist: Vec::new(),
+            asset_pattern: Vec::new(),
+            extra_assets: strings(&["fusee.bin"]),
+            install_dir: None,
+        }),
+        "hekate" => Some(SourceDef {
+            repo: super::careonline::HEKATE_REPO.to_string(),
+            alt_repo: None,
+            kind: "github_release".to_string(),
+            alt_kind: None,
+            prerelease: false,
+            blacklist: strings(&["joiner_scripts*", "nyx_usb_max_rate*", "hekate*-installer*"]),
+            asset_pattern: strings(&["hekate_ctcaer_*_nyx_*.zip"]),
+            install_dir: None,
+            extra_assets: Vec::new(),
+        }),
+        _ => None,
+    }
+}
+
+fn digest_proof(asset: &downloader::Asset) -> Proof {
+    match asset.sha256.as_deref().map(str::trim) {
+        Some(v) if v.len() == 64 && v.chars().all(|c| c.is_ascii_hexdigit()) => Proof::Sha256 {
+            value: v.to_ascii_lowercase(),
+        },
+        _ => Proof::None,
+    }
+}
+
+fn spec_of(asset: &downloader::Asset) -> DownloadSpec {
+    DownloadSpec {
+        name: asset.name.clone(),
+        url: asset.browser_download_url.clone(),
+        bytes: asset.size,
+        size_hint: asset.size,
+        proof: digest_proof(asset),
+    }
+}
+
+/// What one thing to change is, before its download is found.
+struct Want {
+    id: String,
+    name: String,
+    kind: &'static str,
+    /// The version on the card (None: not on the card, or its version cannot be read).
+    from: Option<String>,
+    /// It is on the card (an update), as opposed to not there (an install).
+    present: bool,
+    /// `github` or `appstore`: where the version it was compared with came from.
+    prefer: &'static str,
+}
+
+/// Everything the plan reads, besides the card's own folder.
+pub struct PlanContext<'a> {
+    pub status: &'a CardStatus,
+    /// The reviewed starter apps (for the merge with the catalogue).
+    pub starters: &'a [catalog::Starter],
+    /// The same list with every source's definition (patterns, folders, repositories).
+    pub source_defs: &'a [Source],
+    pub catalogue: Option<&'a Catalogue>,
+    pub sources: &'a dyn Sources,
+    pub online: OnlineState,
+    /// The card's folder (read-only).
+    pub root: &'a Path,
+    pub now: &'a str,
+}
+
+fn plan_error(code: &str, want: &Want, what: String, safe: &str, todo: &str) -> Box<PlanNote> {
+    Box::new(note(
+        code,
+        Some(want.id.as_str()),
+        Some(want.name.as_str()),
+        what,
+        safe,
+        todo,
+    ))
+}
+
+fn source_note(want: &Want, error: SourceError) -> Box<PlanNote> {
+    match error.code {
+        "not_looked_up" => plan_error(
+            "needs_online",
+            want,
+            format!(
+                "{} has not been looked up online yet, so its download is not known.",
+                want.name
+            ),
+            "Nothing was changed.",
+            "Look again while this computer is online, then make a plan again.",
+        ),
+        _ => plan_error(
+            "download_not_found",
+            want,
+            format!(
+                "The newest {} could not be found: {}",
+                want.name, error.message
+            ),
+            "Nothing was changed.",
+            "Look again in a little while, or leave this one out.",
+        ),
+    }
+}
+
+fn resolve_github(
+    want: &Want,
+    def: &SourceDef,
+    sources: &dyn Sources,
+    options: &PlanOptions,
+    from_cache: &mut bool,
+) -> Result<StageItem, Box<PlanNote>> {
+    let info = sources
+        .release(&ReleaseQuery {
+            repo: def.repo.clone(),
+            alt_repo: def.alt_repo.clone(),
+            kind: def.kind.clone(),
+            alt_kind: def.alt_kind.clone(),
+            prerelease: def.prerelease,
+        })
+        .map_err(|e| source_note(want, e))?;
+    *from_cache |= info.from_cache;
+    let main = downloader::select_asset(&info.assets, &def.blacklist, &def.asset_pattern)
+        .ok_or_else(|| {
+            plan_error(
+                "no_download",
+                want,
+                format!(
+                    "The release {} of {} has no file this app can install.",
+                    info.tag, want.name
+                ),
+                "Nothing was changed.",
+                "Leave this one out and install it another way.",
+            )
+        })?;
+    if let Some(from) = &want.from
+        && catalog::compare_versions(from, &info.tag) != VersionOrder::Older
+    {
+        return Err(plan_error(
+            "not_newer",
+            want,
+            format!(
+                "{} {from} is not older than the release {}.",
+                want.name, info.tag
+            ),
+            "Nothing was changed.",
+            "Nothing to do.",
+        ));
+    }
+    let spec = spec_of(main);
+    if spec.proof == Proof::None && !options.allow_unproven {
+        return Err(plan_error(
+            "unproven",
+            want,
+            format!(
+                "The download for {} {} has no published checksum, so it cannot be proven to be the real file.",
+                want.name, info.tag
+            ),
+            "Nothing was changed, and nothing was downloaded.",
+            "Leave it out, or accept downloads without a checksum for this plan if you trust the source.",
+        ));
+    }
+    let mut extras = Vec::new();
+    for asset in downloader::select_extra_assets(&info.assets, &def.extra_assets, main) {
+        let extra = spec_of(asset);
+        if extra.proof == Proof::None && !options.allow_unproven {
+            return Err(plan_error(
+                "unproven",
+                want,
+                format!(
+                    "The extra file {} for {} has no published checksum, so it cannot be proven to be the real file.",
+                    extra.name, want.name
+                ),
+                "Nothing was changed, and nothing was downloaded.",
+                "Leave it out, or accept downloads without a checksum for this plan if you trust the source.",
+            ));
+        }
+        extras.push(extra);
+    }
+    Ok(StageItem {
+        id: want.id.clone(),
+        name: want.name.clone(),
+        kind: want.kind.to_string(),
+        action: if want.present { "update" } else { "install" }.to_string(),
+        from: want.from.clone(),
+        to: info.tag.clone(),
+        origin: Origin {
+            kind: "github".to_string(),
+            repo: Some(info.repo.clone()),
+            name: None,
+        },
+        main: spec,
+        extras,
+        blacklist: def.blacklist.clone(),
+        install_dir: def.install_dir.clone(),
+    })
+}
+
+fn resolve_store(want: &Want, package: &CatalogPackage) -> Result<StageItem, Box<PlanNote>> {
+    if let Some(from) = &want.from
+        && catalog::compare_versions(from, &package.version) != VersionOrder::Older
+    {
+        return Err(plan_error(
+            "not_newer",
+            want,
+            format!(
+                "{} {from} is not provably older than the store's {}.",
+                want.name, package.version
+            ),
+            "Nothing was changed.",
+            "Nothing to do.",
+        ));
+    }
+    let url = catalog::zip_url(&package.name).ok_or_else(|| {
+        plan_error(
+            "no_download",
+            want,
+            format!(
+                "The store's name for {} is not a safe name, so it was not used.",
+                want.name
+            ),
+            "Nothing was changed.",
+            "Leave this one out.",
+        )
+    })?;
+    let proof = match package.md5.as_deref().map(str::trim) {
+        Some(v) if v.len() == 32 && v.chars().all(|c| c.is_ascii_hexdigit()) => Proof::Md5 {
+            value: v.to_ascii_lowercase(),
+        },
+        _ => Proof::None,
+    };
+    Ok(StageItem {
+        id: want.id.clone(),
+        name: want.name.clone(),
+        kind: want.kind.to_string(),
+        action: if want.present { "update" } else { "install" }.to_string(),
+        from: want.from.clone(),
+        to: package.version.clone(),
+        origin: Origin {
+            kind: "appstore".to_string(),
+            repo: Some("https://switch.cdn.fortheusers.org".to_string()),
+            name: Some(package.name.clone()),
+        },
+        main: DownloadSpec {
+            name: format!("{}.zip", package.name),
+            url,
+            // The store's size is shown but not enforced (it is not documented as the zip's size); the MD5 is the proof.
+            bytes: None,
+            size_hint: package.bytes,
+            proof,
+        },
+        extras: Vec::new(),
+        blacklist: Vec::new(),
+        install_dir: None,
+    })
+}
+
+// ---------------------------------------------------------------------------------------------
+// The digest of what the plan relied on
+
+fn blob_hash(root: &Path, rel: &str) -> serde_json::Value {
+    match carewrite::file_state(root, rel) {
+        Ok(Some(b)) => serde_json::json!(b.sha256),
+        Ok(None) => serde_json::Value::Null,
+        Err(_) => serde_json::json!("unreadable"),
+    }
+}
+
+/// One digest of the card's own bytes the plan relied on: the install record, every file the record names for the chosen items, the files
+/// that carry the versions, and the theme folders' listings.
+pub fn card_digest(
+    root: &Path,
+    record: &FullRecord,
+    item_ids: &[String],
+    themes: &[ThemeStep],
+) -> String {
+    let mut parts: Vec<serde_json::Value> = Vec::new();
+    parts.push(serde_json::json!([
+        "record",
+        record.state,
+        blob_hash(root, carewrite::RECORD_REL)
+    ]));
+    let mut ids: Vec<&String> = item_ids.iter().collect();
+    ids.sort();
+    for id in ids {
+        let files: Vec<serde_json::Value> = record
+            .record
+            .as_ref()
+            .and_then(|r| r.items.get(id))
+            .map(|item| {
+                item.files
+                    .iter()
+                    .map(|f| serde_json::json!([f.path, blob_hash(root, &f.path)]))
+                    .collect()
+            })
+            .unwrap_or_default();
+        parts.push(serde_json::json!(["item", id, files]));
+    }
+    parts.push(serde_json::json!([
+        "package3",
+        blob_hash(root, "atmosphere/package3")
+    ]));
+    parts.push(serde_json::json!([
+        "hekate",
+        blob_hash(root, "bootloader/update.bin")
+    ]));
+    for theme in themes {
+        parts.push(serde_json::json!(["theme", theme.title_id, theme.tree]));
+    }
+    hash16(&serde_json::Value::Array(parts))
+}
+
+fn hash16(value: &serde_json::Value) -> String {
+    carewrite::sha256_bytes(value.to_string().as_bytes())[..16].to_string()
+}
+
+// ---------------------------------------------------------------------------------------------
+// Making the plan
+
+fn host_of(spec: &DownloadSpec) -> String {
+    spec.host()
+}
+
+fn sentence_text(
+    updates: usize,
+    adds: usize,
+    bytes: u64,
+    themes: usize,
+    left_out: usize,
+) -> String {
+    let mut parts = Vec::new();
+    let thing = |n: usize| if n == 1 { "thing" } else { "things" };
+    if updates > 0 {
+        parts.push(format!("updates {updates} {}", thing(updates)));
+    }
+    if adds > 0 {
+        parts.push(format!("adds {adds}"));
+    }
+    if parts.is_empty() {
+        return "There is nothing to change on this card.".to_string();
+    }
+    let mut text = format!("This {} ({}).", parts.join(" and "), human_bytes(bytes));
+    if themes > 0 {
+        text.push_str(&format!(
+            " It switches off {themes} Home Menu theme{} first, because Atmosphere changes; they are kept on the card and can be switched back on.",
+            if themes == 1 { "" } else { "s" }
+        ));
+    }
+    if left_out > 0 {
+        text.push_str(&format!(
+            " {left_out} thing{} left out (see why below).",
+            if left_out == 1 { " was" } else { "s were" }
+        ));
+    }
+    text.push_str(
+        " Nothing else changes, and every file that is replaced is saved first so you can undo it.",
+    );
+    text
+}
+
+fn human_bytes(bytes: u64) -> String {
+    const UNITS: [&str; 4] = ["B", "KB", "MB", "GB"];
+    let mut value = bytes as f64;
+    let mut unit = 0;
+    while value >= 1000.0 && unit < UNITS.len() - 1 {
+        value /= 1000.0;
+        unit += 1;
+    }
+    if unit == 0 {
+        format!("{bytes} B")
+    } else {
+        format!("{value:.1} {}", UNITS[unit])
+    }
+}
+
+fn contents_of(status: &CardStatus) -> Option<&ContentsFacts> {
+    // `CardStatus.contents` is the engine's own read of the themes and modules.
+    status.contents.as_ref()
+}
+
+/// Makes the plan for one card. Read-only: the card, the catalogue and the release answers are only read.
+pub fn make_plan(
+    ctx: &PlanContext<'_>,
+    options: &PlanOptions,
+) -> Result<(CarePlan, SavedPlan), PlanRefusal> {
+    let card: &CareCard = &ctx.status.card;
+    let label = card.label.clone().unwrap_or_else(|| card.device.clone());
+    // Refusals of the whole plan.
+    if let Some(code) = guard::write_refusal_code(card.is_main) {
+        return Err(refusal(
+            code,
+            format!(
+                "{label} is the main card, and this app does not change it while it is being tested."
+            ),
+            "Nothing was changed, and your main card is exactly as it was.",
+            "Choose a test card, or use the main card's look-only page to see what is out of date.",
+        ));
+    }
+    if card.kind != "switch_card" {
+        return Err(refusal(
+            "not_a_switch_card",
+            format!(
+                "{label} is not a Switch card this app makes current (it is {}).",
+                card.kind.replace('_', " ")
+            ),
+            "Nothing was changed.",
+            "Choose a Switch card, or set this card up first.",
+        ));
+    }
+    if !card.readable {
+        return Err(refusal(
+            "unreadable",
+            format!("The files of {label} could not be read."),
+            "Nothing was changed.",
+            "Plug the card in again and look again.",
+        ));
+    }
+    if card.mount.is_none() {
+        return Err(refusal(
+            "not_mounted",
+            format!("{label} is not open on this computer."),
+            "Nothing was changed.",
+            "Open the card in your file manager, then look again.",
+        ));
+    }
+    if ctx.status.record.state == "newer_format" {
+        return Err(refusal(
+            "record_newer",
+            format!("The record on {label} was written by a newer version of this app."),
+            "Nothing was changed.",
+            "Update this app, then make the card current.",
+        ));
+    }
+    let unfinished = carewrite::unfinished_runs(ctx.root);
+    if let Some(run) = unfinished.first() {
+        return Err(refusal(
+            "unfinished_run",
+            format!(
+                "An earlier update of {label} (run {}) was stopped before it finished.",
+                run.run
+            ),
+            "Nothing was changed by looking. The card holds the work that was done, and it can be finished or put back.",
+            &format!(
+                "Finish it with the same plan ({}), or put the card back with undo for run {}.",
+                run.plan_hash, run.run
+            ),
+        ));
+    }
+
+    let status = ctx.status;
+    let mut left_out: Vec<PlanNote> = Vec::new();
+    let mut warnings: Vec<PlanNote> = Vec::new();
+    let mut wants: Vec<Want> = Vec::new();
+    let mut kept = Kept {
+        left_alone: 0,
+        current: 0,
+    };
+    let chosen: Option<Vec<String>> = options
+        .items
+        .as_ref()
+        .map(|list| list.iter().map(|s| s.trim().to_ascii_lowercase()).collect());
+    let record_item = |id: &str| {
+        status
+            .record
+            .items
+            .iter()
+            .find(|r| r.id.eq_ignore_ascii_case(id))
+    };
+    let skip = |id: &str, kept: &mut Kept| -> bool {
+        if options
+            .leave_alone
+            .iter()
+            .any(|l| l.eq_ignore_ascii_case(id))
+            || record_item(id).is_some_and(|r| r.left_alone)
+        {
+            kept.left_alone += 1;
+            return true;
+        }
+        false
+    };
+    let wanted = |id: &str| {
+        chosen
+            .as_ref()
+            .is_none_or(|c| c.iter().any(|w| w == &id.to_ascii_lowercase()))
+    };
+    let explicit = chosen.is_some();
+
+    // Start-up files.
+    for (id, name, item) in [
+        ("atmosphere", "Atmosphere", &status.start_up.atmosphere),
+        ("hekate", "Hekate", &status.start_up.hekate),
+    ] {
+        if !wanted(id) {
+            continue;
+        }
+        let needs = match item.status {
+            "behind" | "unknown_version" => true,
+            "not_on_card" => explicit || options.include_missing_startup,
+            _ => false,
+        };
+        if item.status == "current" {
+            kept.current += 1;
+        }
+        if !needs {
+            if explicit && item.status == "current" {
+                left_out.push(note(
+                    "already_current",
+                    Some(id),
+                    Some(name),
+                    format!("{name} is already current."),
+                    "Nothing was changed.",
+                    "Nothing to do.",
+                ));
+            }
+            continue;
+        }
+        if skip(id, &mut kept) {
+            continue;
+        }
+        wants.push(Want {
+            id: id.to_string(),
+            name: name.to_string(),
+            kind: "startup",
+            from: item.installed.map(|v| v.to_string()),
+            present: item.status != "not_on_card",
+            prefer: "github",
+        });
+    }
+    // Apps.
+    let entries = catalog::merge(ctx.starters, ctx.catalogue);
+    for app in &status.apps.items {
+        if !wanted(&app.id) {
+            continue;
+        }
+        let selected = explicit;
+        let needs = match app.status {
+            "behind" => true,
+            "not_installed" => selected || (options.include_recommended && app.recommended),
+            "different" | "version_unknown" => selected,
+            _ => false,
+        };
+        if app.status == "current" {
+            kept.current += 1;
+        }
+        if !needs {
+            if explicit {
+                left_out.push(note(
+                    "nothing_to_do",
+                    Some(app.id.as_str()),
+                    Some(app.name.as_str()),
+                    format!(
+                        "{} is {}.",
+                        app.name,
+                        app.reason.message.trim_end_matches('.')
+                    ),
+                    "Nothing was changed.",
+                    "Nothing to do.",
+                ));
+            }
+            continue;
+        }
+        if skip(&app.id, &mut kept) {
+            continue;
+        }
+        let prefer = match record_item(&app.id).map(|r| r.origin.kind.as_str()) {
+            Some("appstore") => "appstore",
+            Some("github") | Some("builtin") => "github",
+            _ => match app.latest.as_ref().map(|l| l.from) {
+                Some("appstore") => "appstore",
+                _ => "github",
+            },
+        };
+        wants.push(Want {
+            id: app.id.clone(),
+            name: app.name.clone(),
+            kind: "app",
+            from: app.installed.as_ref().and_then(|i| i.version.clone()),
+            present: app.installed.is_some(),
+            prefer,
+        });
+    }
+    if let Some(chosen) = &chosen {
+        for id in chosen {
+            let known = id == "atmosphere"
+                || id == "hekate"
+                || status
+                    .apps
+                    .items
+                    .iter()
+                    .any(|a| a.id.eq_ignore_ascii_case(id));
+            if !known {
+                left_out.push(note(
+                    "unknown_item",
+                    Some(id.as_str()),
+                    None,
+                    format!("\"{id}\" is not something this app knows how to put on the card."),
+                    "Nothing was changed.",
+                    "Pick it from the list on the My SD page.",
+                ));
+            }
+        }
+    }
+
+    // Find each download.
+    let mut items: Vec<StageItem> = Vec::new();
+    let mut from_cache = false;
+    for want in wants {
+        let entry = entries.iter().find(|e| e.id.eq_ignore_ascii_case(&want.id));
+        let def = source_def(&want.id, ctx.source_defs);
+        let package = entry.and_then(|e| e.package.as_ref());
+        let resolved = match (want.prefer, package, def.as_ref()) {
+            ("appstore", Some(package), _) => resolve_store(&want, package),
+            (_, _, Some(def)) => resolve_github(&want, def, ctx.sources, options, &mut from_cache),
+            (_, Some(package), None) => resolve_store(&want, package),
+            _ => Err(plan_error(
+                "no_source",
+                &want,
+                format!("This app does not know where to get {} from.", want.name),
+                "Nothing was changed.",
+                "Leave it out, or add where it comes from in the catalogue sources.",
+            )),
+        };
+        match resolved {
+            Ok(item) => items.push(item),
+            Err(n) => left_out.push(*n),
+        }
+    }
+    items.sort_by_key(|i| {
+        (
+            START_UP
+                .iter()
+                .position(|s| *s == i.id)
+                .unwrap_or(START_UP.len()),
+            i.id.clone(),
+        )
+    });
+    if from_cache {
+        warnings.push(note(
+            "release_from_cache",
+            None,
+            None,
+            "Some download addresses come from an earlier look, not from just now.",
+            "Nothing was changed. Every download is checked before it is used.",
+            "Look again while online if you want the very newest.",
+        ));
+    }
+
+    // Home Menu themes: switched off first when Atmosphere changes (or when asked), saved and reversible.
+    let atmosphere_changes = items
+        .iter()
+        .any(|i| i.id == "atmosphere" && i.action == "update");
+    let want_themes = options.switch_off_themes.unwrap_or(atmosphere_changes);
+    let mut theme_steps: Vec<ThemeStep> = Vec::new();
+    let mut refusals: Vec<PlanNote> = Vec::new();
+    let themes_wanted =
+        (want_themes && !items.is_empty()) || options.switch_off_themes == Some(true);
+    let contents = if themes_wanted {
+        contents_of(status)
+    } else {
+        None
+    };
+    if let Some(contents) = contents {
+        for theme in &contents.themes {
+            let live = ctx.root.join("atmosphere/contents").join(&theme.title_id);
+            let moved = ctx
+                .root
+                .join("atmosphere/contents_quarantine")
+                .join(&theme.title_id);
+            if moved.exists() {
+                refusals.push(note(
+                        "theme_copy_exists",
+                        Some("themes"),
+                        theme.name.as_deref(),
+                        format!("The Home Menu theme {} already has a saved copy on the card, so it cannot be switched off again.", theme.name.clone().unwrap_or_else(|| theme.title_id.clone())),
+                        "Nothing was changed.",
+                        "Look at the saved copy on the card (in atmosphere/contents_quarantine), then switch the theme back on or remove the saved copy, and plan again.",
+                    ));
+                continue;
+            }
+            theme_steps.push(ThemeStep {
+                title_id: theme.title_id.clone(),
+                name: theme.name.clone(),
+                tree: carewrite::tree_hash(&live),
+            });
+        }
+        if contents.theme_guard && !theme_steps.is_empty() {
+            warnings.push(note(
+                    "theme_guard_on",
+                    Some("themes"),
+                    None,
+                    "The theme guard module is installed, which switches themes off by itself when the system software changes.",
+                    "Your themes are saved, not deleted.",
+                    "Nothing to do: this app switches them off now so the Home Menu is safe either way.",
+                ));
+        }
+    }
+    // The system software is a separate step (not downloaded by this phase).
+    let mut steps: Vec<PlanStep> = Vec::new();
+    for item in &items {
+        let recorded_files = record_item(&item.id).map_or(0, |r| r.files);
+        steps.push(PlanStep {
+            order: 0,
+            id: item.id.clone(),
+            name: item.name.clone(),
+            kind: if item.kind == "startup" {
+                "startup"
+            } else {
+                "app"
+            },
+            action: if item.action == "update" {
+                "update"
+            } else {
+                "install"
+            },
+            from: item.from.clone(),
+            to: Some(item.to.clone()),
+            bytes: item.main.shown_bytes().map(|b| {
+                b + item
+                    .extras
+                    .iter()
+                    .filter_map(DownloadSpec::shown_bytes)
+                    .sum::<u64>()
+            }),
+            origin: Some(StepOrigin {
+                kind: if item.origin.kind == "github"
+                    && ctx.source_defs.iter().any(|s| s.id == item.id)
+                {
+                    "builtin".to_string()
+                } else {
+                    item.origin.kind.clone()
+                },
+                repo: item.origin.repo.clone(),
+                name: item.origin.name.clone(),
+                host: host_of(&item.main),
+            }),
+            proof: Some(item.main.proof.word()),
+            asset: Some(item.main.name.clone()),
+            note: None,
+            themes: Vec::new(),
+            recorded_files,
+        });
+    }
+    if status.firmware.verdict.code == "update_ready" {
+        steps.push(PlanStep {
+            order: 0,
+            id: "system_software".to_string(),
+            name: "System software".to_string(),
+            kind: "system",
+            action: "none",
+            from: status.firmware.installed.map(|v| v.to_string()),
+            to: status.firmware.verdict.wanted.map(|v| v.to_string()),
+            bytes: None,
+            origin: None,
+            proof: None,
+            asset: None,
+            note: Some("The console's system software is updated separately (with Daybreak); this app does not download it in this version.".to_string()),
+            themes: Vec::new(),
+            recorded_files: 0,
+        });
+    }
+    if !theme_steps.is_empty() {
+        steps.push(PlanStep {
+            order: 0,
+            id: "themes".to_string(),
+            name: "Home Menu themes".to_string(),
+            kind: "cleanup",
+            action: "quarantine",
+            from: None,
+            to: None,
+            bytes: None,
+            origin: None,
+            proof: None,
+            asset: None,
+            note: Some("Switched off first and kept on the card, so the Home Menu cannot be broken by a change of version.".to_string()),
+            themes: theme_steps.iter().map(|t| PlanTheme { title_id: t.title_id.clone(), name: t.name.clone() }).collect(),
+            recorded_files: 0,
+        });
+    }
+    // Order: themes go first (before anything that changes the version), then the rest in order.
+    steps.sort_by_key(|s| match s.kind {
+        "cleanup" => 0,
+        "startup" => 1,
+        "system" => 2,
+        _ => 3,
+    });
+    for (index, step) in steps.iter_mut().enumerate() {
+        step.order = index + 1;
+    }
+
+    let downloads: Vec<PlanDownload> = items
+        .iter()
+        .flat_map(|i| {
+            std::iter::once(&i.main)
+                .chain(i.extras.iter())
+                .map(move |d| (i, d))
+        })
+        .map(|(i, d)| PlanDownload {
+            item: i.id.clone(),
+            name: d.name.clone(),
+            host: d.host(),
+            bytes: d.shown_bytes(),
+            proof: d.proof.word(),
+        })
+        .collect();
+    let download_bytes: u64 = downloads.iter().filter_map(|d| d.bytes).sum();
+    let needed = download_bytes + carewrite::SPACE_MARGIN_BYTES;
+    let free = card.free_bytes;
+    let fits = free.is_none_or(|f| f >= needed);
+    if !fits {
+        refusals.push(note(
+            "no_space",
+            Some("card"),
+            None,
+            format!(
+                "There is not enough space on the card: it has {} free and the downloads alone are {}.",
+                human_bytes(free.unwrap_or(0)),
+                human_bytes(download_bytes)
+            ),
+            "Nothing was changed.",
+            "Make room on the card (remove something you do not use), or leave some things out.",
+        ));
+    }
+    let updates = items.iter().filter(|i| i.action == "update").count();
+    let adds = items.len() - updates;
+    let sentence = Sentence {
+        updates,
+        adds,
+        bytes: download_bytes,
+        themes_switched_off: theme_steps.len(),
+        text: sentence_text(
+            updates,
+            adds,
+            download_bytes,
+            theme_steps.len(),
+            left_out
+                .iter()
+                .filter(|n| {
+                    !matches!(
+                        n.code.as_str(),
+                        "not_newer" | "nothing_to_do" | "already_current"
+                    )
+                })
+                .count(),
+        ),
+    };
+
+    // The hash and the digest.
+    let record_full = cardrecord::read_full_record(ctx.root);
+    let item_ids: Vec<String> = items.iter().map(|i| i.id.clone()).collect();
+    let digest = card_digest(ctx.root, &record_full, &item_ids, &theme_steps);
+    let identity = CardIdentity {
+        label: label.clone(),
+        size_bytes: card.size_bytes,
+        model: card.model.clone(),
+    };
+    let step_values: Vec<serde_json::Value> = steps
+        .iter()
+        .map(|s| serde_json::json!({"id": s.id, "action": s.action, "from": s.from, "to": s.to, "bytes": s.bytes, "origin": s.origin.as_ref().map(|o| (&o.kind, &o.repo, &o.name)), "proof": s.proof, "asset": s.asset}))
+        .collect();
+    let download_values: Vec<serde_json::Value> = items
+        .iter()
+        .map(|i| {
+            serde_json::json!([
+                i.id,
+                i.main.name,
+                i.main.url,
+                i.main.proof,
+                i.extras
+                    .iter()
+                    .map(|e| (&e.name, &e.url, &e.proof))
+                    .collect::<Vec<_>>()
+            ])
+        })
+        .collect();
+    let plan_hash = hash16(&serde_json::json!({
+        "kind": "care", "card": identity, "steps": step_values, "downloads": download_values,
+        "themes": theme_steps.iter().map(|t| (&t.title_id, &t.tree)).collect::<Vec<_>>(),
+        "digest": digest, "allow_unproven": options.allow_unproven,
+    }));
+    let executable = !steps.iter().all(|s| s.action == "none")
+        && refusals.is_empty()
+        && (!items.is_empty() || !theme_steps.is_empty());
+    let plan = CarePlan {
+        plan_hash: plan_hash.clone(),
+        card: format!("card:{label}"),
+        executable,
+        sentence,
+        steps,
+        downloads,
+        themes: theme_steps.iter().map(|t| PlanTheme { title_id: t.title_id.clone(), name: t.name.clone() }).collect(),
+        space: PlanSpace {
+            needed_bytes: needed,
+            free_bytes: free,
+            over_by_bytes: free.map_or(0, |f| needed.saturating_sub(f)),
+            fits,
+            estimate: true,
+        },
+        left_out,
+        kept,
+        refusals,
+        warnings,
+        games: GamesLine {
+            separate: true,
+            note: "Game updates and extra content are handled by your game library and the waiting list, not by this plan.".to_string(),
+        },
+        undo: UndoNote {
+            kept_on: "this computer",
+            until: "the console uses the card",
+        },
+        card_identity: identity.clone(),
+        online: ctx.online.clone(),
+        looked_at: ctx.now.to_string(),
+    };
+    let saved = SavedPlan {
+        version: PLAN_VERSION,
+        plan_hash,
+        card: identity,
+        items,
+        themes: theme_steps,
+        steps: plan
+            .steps
+            .iter()
+            .map(|s| serde_json::to_value(s).unwrap_or_default())
+            .collect(),
+        allow_unproven: options.allow_unproven,
+        digest,
+        created_at: ctx.now.to_string(),
+    };
+    Ok((plan, saved))
+}
+
+// ---------------------------------------------------------------------------------------------
+// The build
+
+/// Why a build did not happen.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BuildFailure {
+    Refused { code: &'static str, message: String },
+    Stage(StageError),
+}
+
+/// Stages the saved plan's files (downloads proven, unpacked, listed with their final hashes). Writes only on this computer.
+/// Takes the writable card so a card that may not be written is refused before anything is fetched.
+pub fn build_plan(
+    wc: &WritableCard,
+    saved: &SavedPlan,
+    dirs: &CareDirs,
+    sources: &dyn Sources,
+    now: &str,
+    cancel: &dyn Fn() -> bool,
+    progress: &mut dyn FnMut(carestage::Event),
+) -> Result<(StageManifest, BuildReport), BuildFailure> {
+    if saved.card != wc.identity {
+        return Err(BuildFailure::Refused {
+            code: "different_card",
+            message: format!(
+                "This plan was made for {}, and this card is not that one.",
+                saved.card.label
+            ),
+        });
+    }
+    if let Some(run) = carewrite::unfinished_runs(wc.root()).first() {
+        return Err(BuildFailure::Refused {
+            code: "unfinished_run",
+            message: format!(
+                "An earlier update of this card (run {}) was stopped before it finished.",
+                run.run
+            ),
+        });
+    }
+    let record = cardrecord::read_full_record(wc.root());
+    let ids: Vec<String> = saved.items.iter().map(|i| i.id.clone()).collect();
+    if card_digest(wc.root(), &record, &ids, &saved.themes) != saved.digest {
+        return Err(BuildFailure::Refused {
+            code: "card_changed",
+            message:
+                "The card changed after the plan was made (a file the plan relied on is different)."
+                    .to_string(),
+        });
+    }
+    let tool = format!("switch-sd-mgr {}", env!("CARGO_PKG_VERSION"));
+    carestage::build_stage(
+        &BuildInput {
+            plan_hash: &saved.plan_hash,
+            card: &saved.card,
+            card_root: wc.root(),
+            free_bytes: wc.free_bytes(),
+            items: &saved.items,
+            themes: &saved.themes,
+            steps: saved.steps.clone(),
+            allow_unproven: saved.allow_unproven,
+            tool: &tool,
+            now,
+            cancel,
+        },
+        sources,
+        dirs,
+        progress,
+    )
+    .map_err(BuildFailure::Stage)
+}
+
+/// A small report line per item for the result of a build (re-exported for the API).
+pub type BuiltItem = ItemReport;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::cards::{Card, CardPartition};
+    use crate::core::care::{AppsRead, DeepRead};
+    use crate::core::careonline::{AtmosphereLatest, HekateLatest, Latest};
+    use crate::core::carestage::ReleaseInfo;
+    use crate::core::carestage::testkit::*;
+    use crate::core::downloader::Asset;
+    use crate::core::fwverdict::Hos;
+    use std::fs;
+    use std::path::PathBuf;
+
+    fn package3(release: u32, supports: u32) -> Vec<u8> {
+        let mut bytes = vec![0u8; 0x40];
+        bytes[0..4].copy_from_slice(b"PK31");
+        bytes[0x34..0x38].copy_from_slice(&supports.to_le_bytes());
+        bytes[0x38..0x3c].copy_from_slice(&release.to_le_bytes());
+        bytes
+    }
+
+    fn hekate_payload(major: u8, minor: u8, fix: u8) -> Vec<u8> {
+        let mut bytes = vec![0u8; 0x200];
+        bytes[0x118..0x11c].copy_from_slice(b"ICTC");
+        bytes[0x11c] = b'0' + major;
+        bytes[0x11d] = b'0' + minor;
+        bytes[0x11e] = b'0' + fix;
+        bytes
+    }
+
+    /// A fake card folder shaped like a Switch card: Atmosphere 1.12.1, Hekate 6.5.4, one theme.
+    fn fake_card(base: &Path) -> PathBuf {
+        let root = base.join("card");
+        put(
+            &root,
+            "atmosphere/package3",
+            &package3(0x010c0100, 0x17000000),
+        );
+        put(&root, "bootloader/update.bin", &hekate_payload(6, 5, 4));
+        put(&root, "bootloader/sys/nyx.bin", b"nyx");
+        put(&root, "hbmenu.nro", b"hbmenu");
+        put(&root, "Nintendo/Contents/registered/x", b"console data");
+        put(
+            &root,
+            "atmosphere/contents/0100000000001000/romfs/theme.bin",
+            b"theme",
+        );
+        root
+    }
+
+    fn card_of(root: &Path, label: &str, main: bool) -> Card {
+        Card {
+            device: "/dev/sdz".into(),
+            size_bytes: 58_000_000_000,
+            model: Some("Reader".into()),
+            role: if main { "main_card" } else { "test_card" },
+            partitions: vec![CardPartition {
+                device: "/dev/sdz1".into(),
+                label: Some(label.into()),
+                fstype: Some("vfat".into()),
+                size_bytes: 58_000_000_000,
+                mounted_at: vec![root.display().to_string()],
+                emummc_partition: false,
+                total_bytes: Some(58_000_000_000),
+                free_bytes: Some(40_000_000_000),
+            }],
+            total_bytes: Some(58_000_000_000),
+            free_bytes: Some(40_000_000_000),
+        }
+    }
+
+    fn latest(ams: (u32, u32, u32), hekate: (u32, u32, u32)) -> Latest {
+        let mut latest = Latest {
+            official: None,
+            atmosphere: Some(AtmosphereLatest {
+                release: Hos(ams.0, ams.1, ams.2),
+                published: None,
+                supports_up_to: Hos(23, 5, 0),
+                read_from: "test".into(),
+                headers_disagree: false,
+            }),
+            hekate: Some(HekateLatest {
+                release: Hos(hekate.0, hekate.1, hekate.2),
+                published: None,
+                supports_up_to: Some(Hos(23, 5, 0)),
+                read_from: "test",
+            }),
+            hekate_releases: Vec::new(),
+            catalog: None,
+            firmware_repo: String::new(),
+            online: crate::core::careonline::OnlineState {
+                state: "checked",
+                checked_at: None,
+                age_seconds: Some(1),
+                requests: 0,
+                failed: 0,
+                notes: vec![],
+                message: String::new(),
+                limited_until: None,
+                limited_host: None,
+            },
+            catalogue: None,
+            catalogue_from: None,
+            app_releases: Default::default(),
+        };
+        latest
+            .hekate_releases
+            .push((Hos(hekate.0, hekate.1, hekate.2), Some(Hos(23, 5, 0))));
+        latest
+    }
+
+    fn status_of(card: &Card, latest: &Latest) -> CardStatus {
+        crate::core::care::card_status_with_apps(
+            card,
+            "2026-11-28T10:00:00Z",
+            latest,
+            &DeepRead::default(),
+            &AppsRead::none(),
+        )
+    }
+
+    fn sources_with_releases(ams_zip: &[u8], hekate_zip: &[u8]) -> FakeSources {
+        let sources = FakeSources::default();
+        let asset = |name: &str, bytes: &[u8]| Asset {
+            name: name.to_string(),
+            browser_download_url: format!("https://github.com/x/{name}"),
+            sha256: Some(sha256_hex(bytes)),
+            size: Some(bytes.len() as u64),
+        };
+        sources.releases.borrow_mut().insert(
+            "atmosphere-nx/atmosphere".into(),
+            ReleaseInfo {
+                tag: "1.12.2".into(),
+                published: None,
+                repo: "Atmosphere-NX/Atmosphere".into(),
+                assets: vec![
+                    asset("atmosphere-1.12.2.zip", ams_zip),
+                    asset("fusee.bin", b"fusee"),
+                ],
+                from_cache: false,
+            },
+        );
+        sources.releases.borrow_mut().insert(
+            "ctcaer/hekate".into(),
+            ReleaseInfo {
+                tag: "6.5.5".into(),
+                published: None,
+                repo: "CTCaer/hekate".into(),
+                assets: vec![asset("hekate_ctcaer_6.5.5_Nyx_1.9.5.zip", hekate_zip)],
+                from_cache: false,
+            },
+        );
+        for (name, bytes) in [
+            ("atmosphere-1.12.2.zip", ams_zip.to_vec()),
+            ("fusee.bin", b"fusee".to_vec()),
+            ("hekate_ctcaer_6.5.5_Nyx_1.9.5.zip", hekate_zip.to_vec()),
+        ] {
+            sources
+                .files
+                .borrow_mut()
+                .insert(format!("https://github.com/x/{name}"), bytes);
+        }
+        sources
+    }
+
+    fn ams_zip() -> Vec<u8> {
+        zip_of(&[
+            ("atmosphere/package3", &package3(0x010c0200, 0x17050000)),
+            ("atmosphere/stratosphere.romfs", b"romfs"),
+            ("hbmenu.nro", b"hbmenu 2"),
+        ])
+    }
+
+    fn hekate_zip() -> Vec<u8> {
+        let new = hekate_payload(6, 5, 5);
+        zip_of(&[
+            ("hekate_ctcaer_6.5.5.bin", &new),
+            ("bootloader/update.bin", &new),
+            ("bootloader/sys/nyx.bin", b"nyx 2"),
+        ])
+    }
+
+    fn plan_for(
+        root: &Path,
+        card: &Card,
+        sources: &FakeSources,
+        options: &PlanOptions,
+    ) -> Result<(CarePlan, SavedPlan), PlanRefusal> {
+        let latest = latest((1, 12, 2), (6, 5, 5));
+        let status = status_of(card, &latest);
+        make_plan(
+            &PlanContext {
+                status: &status,
+                starters: &[],
+                source_defs: &[],
+                catalogue: None,
+                sources,
+                online: latest.online.clone(),
+                root,
+                now: "2026-11-28T10:00:00Z",
+            },
+            options,
+        )
+    }
+
+    #[test]
+    fn the_plan_updates_what_is_behind_names_the_themes_in_advance_and_is_deterministic() {
+        let base = temp("plan-ok");
+        let root = fake_card(&base);
+        let card = card_of(&root, "SWITCHTEST", false);
+        let sources = sources_with_releases(&ams_zip(), &hekate_zip());
+        let (plan, saved) = plan_for(&root, &card, &sources, &PlanOptions::default()).unwrap();
+        assert!(plan.executable, "{:?}", plan.refusals);
+        assert_eq!(plan.sentence.updates, 2);
+        assert_eq!(plan.sentence.themes_switched_off, 1);
+        assert!(
+            plan.sentence
+                .text
+                .contains("switches off 1 Home Menu theme")
+        );
+        assert_eq!(plan.steps[0].id, "themes", "themes are switched off first");
+        assert_eq!(plan.steps[1].id, "atmosphere");
+        assert_eq!(plan.steps[2].id, "hekate");
+        assert_eq!(plan.steps[1].from.as_deref(), Some("1.12.1"));
+        assert_eq!(plan.steps[1].to.as_deref(), Some("1.12.2"));
+        assert_eq!(plan.steps[1].proof, Some("sha256"));
+        assert_eq!(
+            plan.downloads
+                .iter()
+                .filter(|d| d.host == "github.com")
+                .count(),
+            3
+        );
+        assert_eq!(plan.plan_hash.len(), 16);
+        let (again, _) = plan_for(&root, &card, &sources, &PlanOptions::default()).unwrap();
+        assert_eq!(
+            plan.plan_hash, again.plan_hash,
+            "the same card and answers give the same hash"
+        );
+        // A different choice or a changed file on the card gives a different hash.
+        let only = PlanOptions {
+            items: Some(vec!["hekate".into()]),
+            ..Default::default()
+        };
+        let (one, _) = plan_for(&root, &card, &sources, &only).unwrap();
+        assert_ne!(plan.plan_hash, one.plan_hash);
+        assert_eq!(
+            one.sentence.themes_switched_off, 0,
+            "Hekate alone does not change the system software support"
+        );
+        put(&root, "bootloader/update.bin", &hekate_payload(6, 5, 3));
+        let (changed, _) = plan_for(&root, &card, &sources, &PlanOptions::default()).unwrap();
+        assert_ne!(plan.plan_hash, changed.plan_hash);
+        // Saved and loaded again.
+        let dirs = dirs_in(&base);
+        saved.save(&dirs).unwrap();
+        assert_eq!(SavedPlan::load(&dirs, &plan.plan_hash).unwrap(), saved);
+        assert!(SavedPlan::load(&dirs, "../../etc/passwd").is_err());
+        let _ = fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn the_main_card_a_non_switch_card_and_an_unfinished_run_are_refused() {
+        let base = temp("plan-refuse");
+        let root = fake_card(&base);
+        let sources = sources_with_releases(&ams_zip(), &hekate_zip());
+        let main = card_of(&root, "SWITCH SD", true);
+        assert_eq!(
+            plan_for(&root, &main, &sources, &PlanOptions::default())
+                .unwrap_err()
+                .code,
+            "main_card"
+        );
+        let blank_root = base.join("blank");
+        fs::create_dir_all(blank_root.join("System Volume Information")).unwrap();
+        let blank = card_of(&blank_root, "EMPTY", false);
+        assert_eq!(
+            plan_for(&blank_root, &blank, &sources, &PlanOptions::default())
+                .unwrap_err()
+                .code,
+            "not_a_switch_card"
+        );
+        let card = card_of(&root, "SWITCHTEST", false);
+        put(&root, "switch/switch-sd-mgr/journal/20260101-000000-abcd1234.jsonl", b"{\"t\":\"start\",\"run\":\"20260101-000000-abcd1234\",\"plan_hash\":\"abcd1234abcd1234\"}\n");
+        assert_eq!(
+            plan_for(&root, &card, &sources, &PlanOptions::default())
+                .unwrap_err()
+                .code,
+            "unfinished_run"
+        );
+        let _ = fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn a_download_with_no_checksum_is_left_out_unless_the_person_accepts_it() {
+        let base = temp("plan-unproven");
+        let root = fake_card(&base);
+        let card = card_of(&root, "SWITCHTEST", false);
+        let sources = sources_with_releases(&ams_zip(), &hekate_zip());
+        for info in sources.releases.borrow_mut().values_mut() {
+            for asset in &mut info.assets {
+                asset.sha256 = None;
+            }
+        }
+        let (plan, _) = plan_for(&root, &card, &sources, &PlanOptions::default()).unwrap();
+        assert!(!plan.executable);
+        assert_eq!(
+            plan.left_out
+                .iter()
+                .filter(|n| n.code == "unproven")
+                .count(),
+            2
+        );
+        assert!(plan.left_out[0].still_safe.len() > 5 && plan.left_out[0].what_to_do.len() > 5);
+        let accept = PlanOptions {
+            allow_unproven: true,
+            ..Default::default()
+        };
+        let (plan, _) = plan_for(&root, &card, &sources, &accept).unwrap();
+        assert!(plan.executable);
+        assert_eq!(
+            plan.steps
+                .iter()
+                .find(|s| s.id == "atmosphere")
+                .unwrap()
+                .proof,
+            Some("none")
+        );
+        let _ = fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn the_build_checks_the_card_has_not_changed_and_stages_the_exact_files() {
+        let base = temp("plan-build");
+        let root = fake_card(&base);
+        let card = card_of(&root, "SWITCHTEST", false);
+        let sources = sources_with_releases(&ams_zip(), &hekate_zip());
+        let (plan, saved) = plan_for(&root, &card, &sources, &PlanOptions::default()).unwrap();
+        let dirs = dirs_in(&base);
+        let handle = carewrite::CardHandle {
+            identity: saved.card.clone(),
+            mount: root.clone(),
+            is_main: false,
+            kind: "switch_card".into(),
+            free_bytes: Some(40_000_000_000),
+        };
+        let wc = WritableCard::open(&handle).unwrap();
+        // The card changes after the plan: the build refuses.
+        put(
+            &root,
+            "atmosphere/package3",
+            &package3(0x010c0101, 0x17000000),
+        );
+        assert!(matches!(
+            build_plan(
+                &wc,
+                &saved,
+                &dirs,
+                &sources,
+                "2026-11-28T10:00:00Z",
+                &|| false,
+                &mut |_| {}
+            ),
+            Err(BuildFailure::Refused {
+                code: "card_changed",
+                ..
+            })
+        ));
+        put(
+            &root,
+            "atmosphere/package3",
+            &package3(0x010c0100, 0x17000000),
+        );
+        let (manifest, report) = build_plan(
+            &wc,
+            &saved,
+            &dirs,
+            &sources,
+            "2026-11-28T10:00:00Z",
+            &|| false,
+            &mut |_| {},
+        )
+        .unwrap();
+        assert_eq!(manifest.plan_hash, plan.plan_hash);
+        assert!(manifest.ops.iter().any(|o| matches!(o, carewrite::Op::Quarantine { title_id, .. } if title_id == "0100000000001000")));
+        assert!(manifest.ops.iter().any(
+            |o| matches!(o, carewrite::Op::Put { path, .. } if path == "atmosphere/package3")
+        ));
+        assert!(manifest.ops.iter().any(|o| matches!(o, carewrite::Op::Put { path, .. } if path == "bootloader/payloads/fusee.bin")));
+        assert_eq!(report.themes, 1);
+        // The main card never gets as far as a build.
+        let main_handle = carewrite::CardHandle {
+            is_main: true,
+            ..handle
+        };
+        assert_eq!(
+            WritableCard::open(&main_handle).unwrap_err().code,
+            "main_card"
+        );
+        let _ = fs::remove_dir_all(base);
+    }
+}

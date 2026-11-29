@@ -525,6 +525,92 @@ fn care_status_names_a_missing_card_in_three_parts_and_wrong_arguments_exit_2() 
 }
 
 #[test]
+fn the_care_writing_commands_refuse_in_three_parts_and_write_nothing_without_a_saved_plan_or_a_card()
+ {
+    let dir = scratch("care-write");
+    // A card that is not there is named in three parts, for the plan and for every writing step.
+    for args in [
+        vec!["care-plan", "--card", "card:NO-SUCH-CARD-ZZ9"],
+        vec!["care-runs", "--card", "card:NO-SUCH-CARD-ZZ9"],
+        vec!["care-verify", "--card", "card:NO-SUCH-CARD-ZZ9"],
+        vec![
+            "care-build",
+            "--card",
+            "card:NO-SUCH-CARD-ZZ9",
+            "--confirm",
+            "0123456789abcdef",
+        ],
+        vec![
+            "care-apply",
+            "--card",
+            "card:NO-SUCH-CARD-ZZ9",
+            "--confirm",
+            "0123456789abcdef",
+        ],
+        vec![
+            "care-undo",
+            "--card",
+            "card:NO-SUCH-CARD-ZZ9",
+            "--confirm",
+            "20261128-180000-abcdef12",
+        ],
+    ] {
+        let out = care(&dir, &args);
+        assert_eq!(
+            out.status.code(),
+            Some(1),
+            "{args:?}: {}",
+            text(&out.stderr)
+        );
+        let stderr = text(&out.stderr);
+        for part in ["What happened:", "What is still safe:", "What to do:"] {
+            assert!(
+                stderr.contains(part),
+                "{args:?}: missing {part:?} in: {stderr}"
+            );
+        }
+        assert!(
+            text(&out.stdout).trim().is_empty(),
+            "{args:?}: an error prints no result"
+        );
+    }
+    // A confirmation that is not a saved plan is refused before anything else (nothing was prepared, nothing is written).
+    let out = care(
+        &dir,
+        &[
+            "--json",
+            "care-build",
+            "--card",
+            "card:NO-SUCH-CARD-ZZ9",
+            "--confirm",
+            "nope",
+        ],
+    );
+    let json: serde_json::Value = serde_json::from_slice(&out.stdout).expect("JSON error");
+    assert_eq!(json["error"]["code"], "confirmation_required", "{json}");
+    // Wrong arguments are usage errors, and the confirmation is required.
+    assert_eq!(
+        care(&dir, &["care-apply", "--card", "card:X"])
+            .status
+            .code(),
+        Some(2)
+    );
+    assert_eq!(care(&dir, &["care-plan"]).status.code(), Some(2));
+    assert_eq!(
+        care(
+            &dir,
+            &["care-plan", "--card", "card:X", "--themes", "sometimes"]
+        )
+        .status
+        .code(),
+        Some(2)
+    );
+    // Nothing was written below the scratch folder by any of it.
+    assert!(files_below(&dir).is_empty(), "{:?}", files_below(&dir));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
 fn title_names_works_offline_names_from_the_cached_list_and_never_asks_the_network_without_refresh()
 {
     let dir = scratch("title-names");

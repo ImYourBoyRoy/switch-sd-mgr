@@ -4,7 +4,7 @@
 //! writes one per line to stdout (logs go to stderr only). It implements `initialize` (with version
 //! negotiation), `ping`, `tools/list` and `tools/call`, and `notifications/progress` for long
 //! calls when the client sends a progress token. Read-only tools are always listed; the mutating
-//! tools (`install_build`, `uninstall_build`, `fix_build`, `uninstall_bulk_build`, `uninstall_finish`, `move_build`,
+//! tools (`install_build`, `uninstall_build`, `fix_build`, `uninstall_bulk_build`, `uninstall_finish`, `move_build`, `care_build`, `care_apply`, `care_undo`,
 //! `apply_delta`, `export_nsp`, ...) exist only with
 //! `--allow-write`, and each demands a `confirm` value that echoes the plan hash (or the delta id)
 //! the caller got from the read-only step. Path arguments must lie inside the allowed folders; a
@@ -332,6 +332,145 @@ pub fn all_tools() -> Vec<Tool> {
                 false,
             ),
             write: false,
+        },
+        Tool {
+            name: "care_plan",
+            title: "Plan making one card current",
+            description: "Read-only. Plans \"make this card current\" for ONE card (`card:LABEL`, for example card:SWITCHTEST) and returns the exact steps: which start-up files (Atmosphere, Hekate) and apps are updated or added (from the version on the card to the newest, with the size, where it comes from, and what proves the download: a published SHA-256, the store's MD5, or nothing), which Home Menu themes are switched off FIRST (listed in the sentence, kept on the card, reversible) because Atmosphere changes, what was left out and why (no checksum, not looked up online, not newer), the space check, `warnings`, `refusals` and the `plan_hash` that `care_build` and `care_apply` need as `confirm`. By default it plans what is on the card and behind; `only` names exactly what to change (an app id as My SD shows it, `atmosphere`, `hekate`). The card, the catalogue and the saved online answers are only read; the network is used only with `refresh`. Refuses the main card (look-only while the product is being tested), a card that is not a Switch card, a card whose record is from a newer app, and a card with an update that was stopped half way. Nothing is written to any card; the plan is saved on this computer under its hash. Games are not part of this plan (the game library and the waiting list look after them).",
+            schema: schema(
+                &[
+                    (
+                        "card",
+                        s("`card:LABEL` of the card (for example card:SWITCHTEST)."),
+                    ),
+                    (
+                        "only",
+                        json!({"type": "array", "items": {"type": "string"}, "description": "Only these things: `atmosphere`, `hekate` or an app's id as My SD shows it. Left out: everything on the card that is behind."}),
+                    ),
+                    (
+                        "include_missing_startup",
+                        b(
+                            "With no `items`: also add Atmosphere and Hekate when the card has none.",
+                        ),
+                    ),
+                    (
+                        "include_recommended",
+                        b(
+                            "With no `items`: also add the recommended apps that are not on the card.",
+                        ),
+                    ),
+                    (
+                        "leave_alone",
+                        json!({"type": "array", "items": {"type": "string"}, "description": "Things to leave alone this time."}),
+                    ),
+                    (
+                        "themes",
+                        e(
+                            &["auto", "always", "never"],
+                            "Home Menu themes: auto switches them off when Atmosphere is updated (the default), always switches them off, never leaves them on.",
+                        ),
+                    ),
+                    (
+                        "allow_unproven",
+                        b(
+                            "Accept a download that has no published checksum (it is still read to the end, but nothing proves it is the real file).",
+                        ),
+                    ),
+                    (
+                        "refresh",
+                        b(
+                            "Look again first: ask the online sources for the newest versions and the downloads. Without it the last answers are used.",
+                        ),
+                    ),
+                ],
+                &["card"],
+                false,
+            ),
+            write: false,
+        },
+        Tool {
+            name: "care_runs",
+            title: "The care runs of a card",
+            description: "Read-only. What this app applied to one card (`card:LABEL`) on this computer, newest first: the run id (the `undo_id`), its state (`applied`, `applying`, `rolled_back`, `undoing`, `undone`), how many files and themes it changed and whether it can still be undone; and, from the card itself, any run whose journal is still on the card because it was stopped before it finished.",
+            schema: schema(
+                &[("card", s("`card:LABEL` of the card."))],
+                &["card"],
+                false,
+            ),
+            write: false,
+        },
+        Tool {
+            name: "care_verify",
+            title: "Check a care run against the card",
+            description: "Read-only. Re-reads the card and compares it with a run (the card's newest finished run when `run` is left out): every file against the SHA-256 the update wrote, every theme folder, then the card's status from the last online answers. Says `now_current` when nothing differs and every item shows its new version, else what differs. Nothing is written.",
+            schema: schema(
+                &[
+                    ("card", s("`card:LABEL` of the card.")),
+                    (
+                        "run",
+                        s(
+                            "The run id (from care_runs or the undo_id of care_apply). Default: the newest finished run.",
+                        ),
+                    ),
+                ],
+                &["card"],
+                false,
+            ),
+            write: false,
+        },
+        Tool {
+            name: "care_build",
+            title: "Prepare the plan's files (writes only on this computer)",
+            description: "WRITES a staging folder and the downloads folder on THIS COMPUTER; never the card. Downloads from the approved hosts, proves every file (the size the host reported, the SHA-256 it published or the store's MD5, and the whole archive: a download with no published checksum, a wrong checksum, a damaged or truncated zip, or an entry that would leave the card folder is refused), unpacks with the safe archive code, merges the person's settings into config files, keeps the person's own settings files, and lists every file with its final hash, the old file it replaces, and the files the install record proves old. Re-reads the card and refuses (`confirm_required`) when it changed since the plan. `confirm` is the plan's `plan_hash`. Returns the exact operations and the space the card needs.",
+            schema: schema(
+                &[
+                    (
+                        "card",
+                        s("`card:LABEL` of the card (a card this app may change)."),
+                    ),
+                    ("confirm", s("The plan_hash returned by care_plan.")),
+                ],
+                &["card", "confirm"],
+                false,
+            ),
+            write: true,
+        },
+        Tool {
+            name: "care_apply",
+            title: "Make the card current (writes the card's files)",
+            description: "WRITES THE CARD'S FILES (never the main card): applies the files prepared by care_build through a journal on the card. Intent first (the run is saved on this computer and named in a journal on the card), every file that will be replaced or removed is copied to the backups on this computer and hash-checked, then each file is written under a temporary name, flushed, checked and renamed into place; Home Menu themes are switched off first by moving their folder (nothing is deleted); the card's own record `switch/switch-sd-mgr/installed.json` is updated last. Refuses when the card is not exactly as the plan saw it (naming the files) or has no room, stops at the first error and puts the card back at once, and a run stopped by a crash is finished by running this again with the same plan. Returns the run id (`undo_id`) and re-reads the card. `confirm` is the plan's `plan_hash`.",
+            schema: schema(
+                &[
+                    (
+                        "card",
+                        s("`card:LABEL` of the card (a card this app may change)."),
+                    ),
+                    (
+                        "confirm",
+                        s("The plan_hash returned by care_plan (after care_build)."),
+                    ),
+                ],
+                &["card", "confirm"],
+                false,
+            ),
+            write: true,
+        },
+        Tool {
+            name: "care_undo",
+            title: "Put a care run back exactly (writes the card's files)",
+            description: "WRITES THE CARD'S FILES (never the main card): puts a run back exactly: every replaced or removed file from its saved copy (the saved bytes are checked), every file the update added removed again, every Home Menu theme switched back on. Refuses, naming the files, when the card changed since the update (a file that is neither the old nor the new bytes). Works for a finished run and for one stopped before it finished; run it again if it was stopped half way. `confirm` is the run id (`undo_id`).",
+            schema: schema(
+                &[
+                    ("card", s("`card:LABEL` of the card.")),
+                    (
+                        "confirm",
+                        s("The run id: the undo_id of care_apply, or a run from care_runs."),
+                    ),
+                ],
+                &["card", "confirm"],
+                false,
+            ),
+            write: true,
         },
         Tool {
             name: "firmware_latest",
@@ -1840,6 +1979,117 @@ impl McpServer {
                     data: to_data(&view)?,
                 })
             }
+            "care_plan" => {
+                let strings = |key: &str| -> Option<Vec<String>> {
+                    args[key].as_array().map(|list| {
+                        list.iter()
+                            .filter_map(Value::as_str)
+                            .map(str::to_string)
+                            .collect()
+                    })
+                };
+                let request = api::CarePlanRequest {
+                    card: args["card"].as_str().unwrap_or("").to_string(),
+                    refresh: args["refresh"].as_bool().unwrap_or(false),
+                    options: super::carecurrent::PlanOptions {
+                        items: strings("only"),
+                        include_missing_startup: args["include_missing_startup"]
+                            .as_bool()
+                            .unwrap_or(false),
+                        include_recommended: args["include_recommended"].as_bool().unwrap_or(false),
+                        leave_alone: strings("leave_alone").unwrap_or_default(),
+                        switch_off_themes: match args["themes"].as_str() {
+                            Some("always") => Some(true),
+                            Some("never") => Some(false),
+                            _ => None,
+                        },
+                        allow_unproven: args["allow_unproven"].as_bool().unwrap_or(false),
+                    },
+                };
+                let plan = api::care_plan(&request, &self.options.main_label, progress)?;
+                Ok(ToolOutput {
+                    text: format!("{} (plan_hash {})", plan.sentence.text, plan.plan_hash),
+                    data: to_data(&plan)?,
+                })
+            }
+            "care_runs" => {
+                let view = api::care_runs(
+                    &api::CareRunsRequest {
+                        card: args["card"].as_str().unwrap_or("").to_string(),
+                    },
+                    &self.options.main_label,
+                )?;
+                Ok(ToolOutput {
+                    text: format!(
+                        "{} run(s) on this computer, {} unfinished on the card",
+                        view.runs.len(),
+                        view.unfinished.len()
+                    ),
+                    data: to_data(&view)?,
+                })
+            }
+            "care_verify" => {
+                let view = api::care_verify(
+                    &api::CareVerifyRequest {
+                        card: args["card"].as_str().unwrap_or("").to_string(),
+                        run: args["run"].as_str().map(str::to_string),
+                    },
+                    &self.options.main_label,
+                    progress,
+                )?;
+                Ok(ToolOutput {
+                    text: view.summary.clone(),
+                    data: to_data(&view)?,
+                })
+            }
+            "care_build" => {
+                self.require_write()?;
+                let view = api::care_build(
+                    &api::CareConfirmRequest {
+                        card: args["card"].as_str().unwrap_or("").to_string(),
+                        confirm: args["confirm"].as_str().unwrap_or("").to_string(),
+                    },
+                    &self.options.main_label,
+                    progress,
+                )?;
+                Ok(ToolOutput {
+                    text: format!(
+                        "prepared {} file(s) ({} bytes) and {} theme(s) for {}; apply it with care_apply and the same confirm",
+                        view.files, view.bytes_new, view.themes_switched_off, view.card
+                    ),
+                    data: to_data(&view)?,
+                })
+            }
+            "care_apply" => {
+                self.require_write()?;
+                let view = api::care_apply(
+                    &api::CareConfirmRequest {
+                        card: args["card"].as_str().unwrap_or("").to_string(),
+                        confirm: args["confirm"].as_str().unwrap_or("").to_string(),
+                    },
+                    &self.options.main_label,
+                    progress,
+                )?;
+                Ok(ToolOutput {
+                    text: format!("{} (undo_id {})", view.summary, view.undo_id),
+                    data: to_data(&view)?,
+                })
+            }
+            "care_undo" => {
+                self.require_write()?;
+                let view = api::care_undo(
+                    &api::CareConfirmRequest {
+                        card: args["card"].as_str().unwrap_or("").to_string(),
+                        confirm: args["confirm"].as_str().unwrap_or("").to_string(),
+                    },
+                    &self.options.main_label,
+                    progress,
+                )?;
+                Ok(ToolOutput {
+                    text: view.summary.clone(),
+                    data: to_data(&view)?,
+                })
+            }
             "icon_get" => {
                 let request = api::IconRequest {
                     kind: args["kind"].as_str().unwrap_or("").to_string(),
@@ -2962,6 +3212,9 @@ mod tests {
             "cards",
             "care_cards",
             "care_status",
+            "care_plan",
+            "care_runs",
+            "care_verify",
             "firmware_latest",
             "icon_get",
             "catalog_list",
@@ -3002,6 +3255,9 @@ mod tests {
             "fix_build",
             "uninstall_bulk_build",
             "uninstall_finish",
+            "care_build",
+            "care_apply",
+            "care_undo",
         ] {
             assert!(
                 !names.contains(&write),
@@ -3186,6 +3442,9 @@ mod tests {
                 "uninstall_finish",
                 json!({"image": "card:X", "title_id": "01005d100807a000"}),
             ),
+            ("care_build", json!({"card": "card:X"})),
+            ("care_apply", json!({"card": "card:X"})),
+            ("care_undo", json!({"card": "card:X"})),
         ] {
             let r = call(&s, tool, args);
             assert_eq!(r["result"]["isError"], true, "{tool}");
@@ -3498,6 +3757,12 @@ mod tests {
         ("cards", "cmd_games_cards"),
         ("care_cards", "cmd_care_cards"),
         ("care_status", "cmd_care_status"),
+        ("care_plan", "cmd_care_plan"),
+        ("care_runs", "cmd_care_runs"),
+        ("care_verify", "cmd_care_verify"),
+        ("care_build", "cmd_care_build"),
+        ("care_apply", "cmd_care_apply"),
+        ("care_undo", "cmd_care_undo"),
         ("firmware_latest", "cmd_firmware_latest"),
         ("icon_get", "cmd_icon_get"),
         ("catalog_list", "cmd_catalog_list"),

@@ -9,7 +9,7 @@
 ```
 Sidebar (top to bottom)                      What the person wants
   Card selector (one compact dropdown)       "Which card am I looking at?"  (space left, health in words, Look only)
-  My SD                 (default)            "Is my card up to date? What is on it?" (looks only for now; docs/DESIGN_SD_CARE.md 24)
+  My SD                 (default)            "Is my card up to date? Make it current." (docs/DESIGN_SD_CARE.md 24 and 25)
   My Games                                   "What games are on my card?"
   Game library                               "What do my game folders hold?" (needs no card; reads, never writes)
   Add games                                  "Put games on my card"
@@ -69,6 +69,28 @@ run; **Run setup again** (Settings or Help) shows all five. Every step has **Bac
 4. **Pick how to begin** - the same three choices as the "Choose how to begin" dialog: the starter sources (says how many before; "Added 48 sources." after), an imported file, an empty list.
    A failure appears right there in three parts, never only in the Logs screen.
 5. **You are all set** - what was set (card, keys, folders, sources) and one primary button, **Scan for updates**; **Done** closes.
+
+### 3.1c Make this card current (My SD)
+
+The flow of every change from My SD: **Make this card current** (the page's one filled button when the card is behind), a row's **Update** or **Install**, and **Update all** on the Apps group (and on the
+start-up files when both are behind). It is for a card this app may change; on the main card every one of these is present, cannot be used and points at one plain reason ("This is your main card. This app only
+looks at it for now and never changes it."). The system software row's **Update** says why too ("... updated on the console, with Daybreak. This app does not do that part yet.").
+
+1. **Say before** (the plan panel). Clicking asks the engine for the plan (the click is the person's say-so for the online lookup) and shows: one sentence ("This updates 3 things (39.4 MB)."), the Home Menu themes
+   switched off first, named **in advance** ("It switches off 2 Home Menu themes first, because Atmosphere changes. They are kept on the card, not deleted."), the steps in the real order (themes, Atmosphere, Hekate,
+   system software as a line, apps) each with `from to`, where it comes from ("from github.com") and its size, the space check (the shared space bar; the room needed is a guess until the files are prepared and says so),
+   what was left out and why (the engine's own three parts), "Good to know" notes, "Games are not part of this", "Undo is available until the console uses the card", and **Details** (every file, its host, its proof).
+   The primary button is the usual explicit confirmation and carries the action's words ("Make this card current", "Update sys-patch", "Update all apps"). **Go back** closes it; nothing was written.
+2. **Working** (staged progress, the loader kit's stage scene): "Getting and checking your files" (downloads, proofs, unpack), "Saving your old files and updating the card", "Checking the card", with the engine's real counts.
+   The panel cannot be closed by accident while files go onto the card. **Stop** is offered only while nothing is on the card yet, and says it is safe.
+3. **Show after.** "Done. Your card was updated and checked." The list of what changed (`name`, the version now on the card, "now current"), how many files changed and were removed, that every file was compared with what the
+   update wrote, the themes that are switched off and how to get them back, the **Undo** bar ("Your card was updated. Changed your mind?") and a **Done** button. The page behind is read again.
+4. **Undo.** One click puts the card back exactly (every saved file, every added file removed, every theme switched on). It stays on the page (the bar at the top of My SD) until the console uses the card. If the card
+   changed since, the undo refuses and names the files, in three parts.
+5. **A change that was stopped** (a crash, a power cut) shows a warning bar on My SD: "An update of this card was stopped before it finished. Nothing is lost." with **Finish the update** (from its own saved plan) and
+   **Put the card back**.
+6. **Errors** use the engine's own three parts (what happened, what is still safe, what to do) when it gives them (a refusal, a card that changed, a full card, a handled error: "Your card was put back exactly as it was
+   before this update began."), and the usual kind sentences otherwise. The main card's refusal has no Try again.
 
 ### 3.2 My Games
 1. Header "My Games" - "Everything on this card, at a glance." (with archived games: "12 on the card, 45 archived", never a total that mixes them in). Right side: **Select games** (secondary) and the one primary **Add games**

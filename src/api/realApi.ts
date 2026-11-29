@@ -44,7 +44,7 @@ import type { StringKey } from "../i18n";
 import { mapCloneError, mapRustError, mapUpdateError } from "./errors";
 import { mapClonePlan, toRustCloneRequest } from "./cloneMap";
 import type { RustClonePlan } from "./cloneMap";
-import type { CareCardsView, CareStatusView, IconView } from "./careTypes";
+import type { CareApplyView, CareCardsView, CarePlan, CareRuns, CareStatusView, CareUndoView, CareVerifyView, IconView } from "./careTypes";
 import type { AddSelection, GamesApi, ProgressListener } from "./gamesApi";
 import { UiErrorException } from "./gamesApi";
 import { extraLine } from "./partLabel";
@@ -1057,6 +1057,32 @@ export function createRealApi(): GamesApi & { setKeysPath: (path: string) => voi
     },
 
     iconGet: (request) => call<IconView>("cmd_icon_get", { request }),
+
+    carePlan(request, onProgress) {
+      // Read-only. The engine reads the card and (with `refresh`) asks the online sources, then finds each download; progress on games://progress.
+      return withProgress(onProgress, () => call<CarePlan>("cmd_care_plan", { request }));
+    },
+
+    careMakeCurrent(card, planHash, onProgress) {
+      // The confirmed plan: prepare its files on this computer (cmd_care_build, confirm = plan_hash), then put them on the card through the journal
+      // (cmd_care_apply, confirm = plan_hash) which also re-reads the card. The engine's own counts (files, items) ride on the step events.
+      return withProgress(onProgress, async (step) => {
+        step(0, 3, t("care.work.get"));
+        await call("cmd_care_build", { request: { card, confirm: planHash } });
+        step(1, 3, t("care.work.write"));
+        const applied = await call<CareApplyView>("cmd_care_apply", { request: { card, confirm: planHash } });
+        step(2, 3, t("care.work.checked"));
+        return applied;
+      });
+    },
+
+    careUndo(card, runId, onProgress) {
+      return withProgress(onProgress, () => call<CareUndoView>("cmd_care_undo", { request: { card, confirm: runId } }));
+    },
+
+    careRuns: (card) => call<CareRuns>("cmd_care_runs", { request: { card } }),
+
+    careVerify: (card, runId) => call<CareVerifyView>("cmd_care_verify", { request: { card, run: runId ?? null } }),
 
     async listUndo(cardId): Promise<UndoEntry[]> {
       const journal = readJournal();

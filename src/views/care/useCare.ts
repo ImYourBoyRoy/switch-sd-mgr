@@ -29,6 +29,8 @@ export interface CareState {
 
 export interface CareControls {
   lookAgain: () => void;
+  /** Read the card again without asking the network (after a change: the page shows what the card now holds). */
+  reload: () => void;
   /** Read the console software of the card's emuMMC too. */
   lookCloser: () => void;
   clearFinished: () => void;
@@ -72,11 +74,14 @@ export function useCare(cardRef: string | null): CareState & CareControls {
   const lookAgain = useCallback(() => {
     if (cardRef) void run(cardRef, true, deepRef.current, false);
   }, [cardRef, run]);
+  const reload = useCallback(() => {
+    if (cardRef) void run(cardRef, false, deepRef.current, false);
+  }, [cardRef, run]);
   const lookCloser = useCallback(() => {
     if (!cardRef) return;
     deepRef.current = true;
     void run(cardRef, false, true, false);
   }, [cardRef, run]);
   const clearFinished = useCallback(() => setState((s) => ({ ...s, justFinished: false })), []);
-  return { ...state, lookAgain, lookCloser, clearFinished };
+  return { ...state, lookAgain, reload, lookCloser, clearFinished };
 }

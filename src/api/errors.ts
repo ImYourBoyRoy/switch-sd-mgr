@@ -28,6 +28,8 @@ interface RustApiError {
   code?: string;
   message?: string;
   hint?: string | null;
+  /** What was not changed, when the engine says it in its own words (the care commands do). */
+  still_safe?: string | null;
 }
 
 const has = (text: string, ...needles: string[]) => needles.some((n) => text.includes(n));
@@ -104,7 +106,7 @@ export function mapRustError(raw: unknown): UiError {
       // No code (a string rejection, a plain Error): decide from the words alone.
       kind = has(lower, "main card") ? "protected" : has(lower, "no such device", "input/output error") ? "card_removed" : has(lower, "not enough", "no space") ? "no_space" : has(lower, "damaged", "truncated") ? "damaged" : has(lower, "personalized") ? "personal_ticket" : has(lower, "firmware") && has(lower, "needs") ? "needs_newer_system" : "unknown";
   }
-  return { kind, detail, hint };
+  return error.still_safe ? { kind, detail, hint, stillSafe: error.still_safe } : { kind, detail, hint };
 }
 
 /**

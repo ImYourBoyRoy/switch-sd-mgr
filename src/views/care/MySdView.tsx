@@ -1,11 +1,12 @@
 // ./src/views/care/MySdView.tsx
 /**
  * My SD: one page for the card you chose. Is it up to date? What is on it (the start-up files, the system software, every app), what is
- * missing, and what would "Make this card current" do. This phase only LOOKS: nothing here changes a card, the buttons that would are present
- * and say plainly that they are coming next, and the main card says it is look only. The page shows what it knows at once (the engine's last
- * answers with their age), then settles row by row as the engine's progress arrives; one slim strip says what is happening.
+ * missing, and what "Make this card current" does. On a card this app may change, "Make this card current", "Update", "Install" and "Update all"
+ * open the plan (say before), the staged work, and the result with an Undo (show after); on the main card every one of them is present, cannot be
+ * used and says why (look only). The page shows what it knows at once (the engine's last answers with their age), then settles row by row as the
+ * engine's progress arrives; one slim strip says what is happening.
  */
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { ChevronDown, ChevronRight, RefreshCw } from "lucide-react";
 import { t } from "../../i18n";
 import type { StringKey } from "../../i18n";
@@ -20,10 +21,13 @@ import { APP_FILTERS, groupApps, matchesFilter, matchesQuery, moodOf, onlineLine
 import type { AppFilter, CareMood } from "./careModel";
 import type { CardStatus } from "../../api/careTypes";
 import { useCare } from "./useCare";
+import { CareChange } from "./CareChange";
+import { CareRunsBar } from "./CareRunsBar";
+import { useCareChange } from "./useCareChange";
 
 const RECOMMENDED_SHOWN = 12;
 
-function Hero({ status, mood, why, cardName }: { status: CardStatus; mood: CareMood; why: string; cardName: string }) {
+function Hero({ status, mood, why, cardName, canChange, onMakeCurrent }: { status: CardStatus; mood: CareMood; why: string; cardName: string; canChange: boolean; onMakeCurrent: () => void }) {
   const preview = planPreview(status);
   const sentence = planSentence(preview);
   const behind = preview.updates;
@@ -65,12 +69,18 @@ function Hero({ status, mood, why, cardName }: { status: CardStatus; mood: CareM
       </div>
       {action && mood !== "current" ? (
         <div className="care-hero-act">
-          <button type="button" className="btn-secondary care-make" aria-disabled="true" aria-describedby="care-why" onClick={(event) => event.preventDefault()}>
-            {action}
-          </button>
+          {canChange && mood === "behind" ? (
+            <button type="button" className="btn-primary care-make" onClick={onMakeCurrent}>
+              {action}
+            </button>
+          ) : (
+            <button type="button" className="btn-secondary care-make" aria-disabled="true" aria-describedby="care-why" onClick={(event) => event.preventDefault()}>
+              {action}
+            </button>
+          )}
         </div>
       ) : null}
-      {mood === "behind" || mood === "blank" ? (
+      {(mood === "behind" && !canChange) || mood === "blank" ? (
         <p className="care-why" id="care-why">
           {why}
         </p>
@@ -96,7 +106,17 @@ function AppsGroup({ status, ctx }: { status: CardStatus; ctx: RowContext }) {
   if (status.apps.state !== "ok") return null;
   return (
     <section className="care-group" aria-labelledby="care-apps-title">
-      <GroupTitle title={t("care.group.apps")} aside={status.apps.catalogue.available ? t("care.apps.catalogue", { count: status.apps.catalogue.packages }) : t("care.apps.noCatalogue")} />
+      <GroupTitle
+        title={t("care.group.apps")}
+        aside={status.apps.catalogue.available ? t("care.apps.catalogue", { count: status.apps.catalogue.packages }) : t("care.apps.noCatalogue")}
+        action={
+          ctx.canChange && c.behind > 0 ? (
+            <button type="button" className="btn-secondary" onClick={() => ctx.onChange(t("care.change.apps"), status.apps.items.filter((a) => a.status === "behind").map((a) => a.id))}>
+              {t("care.action.updateAll")}
+            </button>
+          ) : null
+        }
+      />
       <h3 className="sr-only" id="care-apps-title">
         {t("care.group.apps")}
       </h3>
@@ -200,10 +220,18 @@ export function MySdView({ openGames, openLibrary, openHealth }: { openGames: ()
   const mood = status ? moodOf(status) : null;
   const cardName = card?.label ?? "";
   const lookOnly = card ? !card.writable : false;
-  const why = card?.reason === "main" || status?.card.is_main ? t("care.why.main") : lookOnly ? t("care.why.lookOnly") : t("care.why.coming");
+  // This app may change a Switch card that is not look only. The engine refuses anything else again, whatever this page shows.
+  const canChange = Boolean(card?.writable) && status?.card.kind === "switch_card" && status.card.writable && !status.card.is_main;
+  const why = card?.reason === "main" || status?.card.is_main ? t("care.why.main") : lookOnly ? t("care.why.lookOnly") : t("care.why.setup");
   const online = care.view ? onlineLine(care.view.online) : null;
   const network = care.view ? care.view.online.state === "checked" || care.view.online.state === "partial" : false;
-  const ctx: RowContext = { card: cardRef ?? "", cardName, why, network };
+  const [runsVersion, setRunsVersion] = useState(0);
+  const changed = useCallback(() => {
+    care.reload();
+    setRunsVersion((v) => v + 1);
+  }, [care.reload]); // eslint-disable-line react-hooks/exhaustive-deps
+  const change = useCareChange(cardRef, changed);
+  const ctx: RowContext = { card: cardRef ?? "", cardName, why, network, canChange, onChange: (label, items) => change.start(label, items) };
   const switchy = status?.card.kind === "switch_card" || status?.card.kind === "blank";
   const kindText = status ? t(`care.kind.${status.card.kind}` as StringKey) : "";
   const sizeText = status ? [status.card.size_bytes > 0 ? formatBytes(status.card.size_bytes) : null, status.card.free_bytes !== null ? t("common.free", { size: formatBytes(status.card.free_bytes) }) : null].filter(Boolean).join(", ") : "";
@@ -238,6 +266,7 @@ export function MySdView({ openGames, openLibrary, openHealth }: { openGames: ()
       </div>
       {showCards ? <AllCards selectedLabel={card?.label ?? null} onChoose={(label) => { const found = cards.find((c) => c.label === label); if (found) selectCard(found.id); }} /> : null}
       {care.error ? <ErrorPanel error={care.error} onRetry={care.lookAgain} /> : null}
+      {canChange ? <CareRunsBar cardRef={cardRef} version={runsVersion} onUndo={(run) => change.undo(run, t("care.undo.title"))} onFinish={(hash) => change.resume(hash, t("care.action.makeCurrent"))} /> : null}
       {care.working ? <LoadingStrip snapshot={care.snapshot} title={t("care.loading.title", { name: cardName })} slowNote={t("care.loading.slow")} /> : null}
       {finished ? <LoadingStrip snapshot={care.snapshot} title="" finished={finished} onGone={care.clearFinished} /> : null}
       {care.loading && !status ? (
@@ -254,10 +283,19 @@ export function MySdView({ openGames, openLibrary, openHealth }: { openGames: ()
       ) : null}
       {status && mood ? (
         <div className="care-body" data-busy={care.working ? "true" : undefined}>
-          <Hero status={status} mood={mood} why={why} cardName={cardName} />
+          <Hero status={status} mood={mood} why={why} cardName={cardName} canChange={canChange} onMakeCurrent={() => change.start(t("care.action.makeCurrent"))} />
           {switchy ? (
             <section className="care-group">
-              <GroupTitle title={t("care.group.startup")} />
+              <GroupTitle
+                title={t("care.group.startup")}
+                action={
+                  canChange && status.start_up.atmosphere.status === "behind" && status.start_up.hekate.status === "behind" ? (
+                    <button type="button" className="btn-secondary" onClick={() => change.start(t("care.change.startup"), ["atmosphere", "hekate"])}>
+                      {t("care.action.updateAll")}
+                    </button>
+                  ) : null
+                }
+              />
               <ul className="care-list">
                 <StartUpRow kind="atmosphere" item={status.start_up.atmosphere} ctx={ctx} />
                 <StartUpRow kind="hekate" item={status.start_up.hekate} ctx={ctx} />
@@ -268,7 +306,7 @@ export function MySdView({ openGames, openLibrary, openHealth }: { openGames: ()
             <section className="care-group">
               <GroupTitle title={t("care.group.system")} />
               <ul className="care-list">
-                <SystemRow status={status} ctx={ctx} onLookCloser={care.lookCloser} closerBusy={care.working} />
+                <SystemRow status={status} onLookCloser={care.lookCloser} closerBusy={care.working} />
               </ul>
             </section>
           ) : null}
@@ -288,6 +326,7 @@ export function MySdView({ openGames, openLibrary, openHealth }: { openGames: ()
           ) : null}
         </div>
       ) : null}
+      <CareChange flow={change} confirmLabel={change.state.phase === "idle" ? "" : change.state.label} cardName={cardName} />
     </div>
   );
 }

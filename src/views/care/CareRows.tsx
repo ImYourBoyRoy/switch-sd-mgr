@@ -1,8 +1,9 @@
 // ./src/views/care/CareRows.tsx
 /**
  * The rows of My SD: Atmosphere and Hekate, the system software, and one row per app. A row is a thing, not a package: a picture, a name with
- * one plain line, the version, one status word with a mark (never colour alone) and one action. Changing the card is not built yet, so every
- * action is present but unavailable, and says why in words (the one sentence the page also states in full above the lists).
+ * one plain line, the version, one status word with a mark (never colour alone) and one action. On a card this app may change the action opens
+ * the plan for that one thing; on a look-only card (the main card) it is present but unavailable and says why in words (the one sentence the page
+ * also states in full above the lists).
  */
 import { useId } from "react";
 import { ArrowUp, Check, CircleHelp, Minus } from "lucide-react";
@@ -21,6 +22,10 @@ export interface RowContext {
   why: string;
   /** The catalogue's pictures may be downloaded (the person has pressed Look again and the store answered). */
   network: boolean;
+  /** This app may change the card (a Switch card that is not look only): the actions open a plan. */
+  canChange: boolean;
+  /** Opens the plan for these things (`label` is the panel's title and the confirm button). */
+  onChange: (label: string, items: string[]) => void;
 }
 
 export function StatePill({ tone, state }: { tone: Tone; state: AppState | StartUpItem["status"] }) {
@@ -30,6 +35,15 @@ export function StatePill({ tone, state }: { tone: Tone; state: AppState | Start
       <Icon size={14} strokeWidth={2.25} aria-hidden="true" />
       {stateWord(state)}
     </span>
+  );
+}
+
+/** The row's own action: opens the plan for this one thing. */
+export function ChangeAction({ label, name, onClick }: { label: string; name: string; onClick: () => void }) {
+  return (
+    <button type="button" className="btn-secondary care-act" aria-label={`${label} ${name}`} onClick={onClick}>
+      {label}
+    </button>
   );
 }
 
@@ -70,6 +84,13 @@ function Row({ icon, name, sub, version, state, action, tone, note }: ShellProps
   );
 }
 
+/** Update or Install for one thing: opens the plan on a card this app may change, otherwise says why it cannot. */
+function RowAction({ ctx, id, name, install }: { ctx: RowContext; id: string; name: string; install: boolean }) {
+  const label = t(install ? "care.action.install" : "care.action.update");
+  if (!ctx.canChange) return <UnavailableAction label={label} why={ctx.why} id="care-why" />;
+  return <ChangeAction label={label} name={name} onClick={() => ctx.onChange(t(install ? "care.change.install" : "care.change.update", { name }), [id])} />;
+}
+
 function startUpSub(kind: "atmosphere" | "hekate", item: StartUpItem, ctx: RowContext): string {
   if (item.status === "not_on_card") return t("care.row.notOn", { card: ctx.cardName });
   if (item.status === "unknown_version") return t("care.row.versionUnreadable");
@@ -86,13 +107,13 @@ export function StartUpRow({ kind, item, ctx }: { kind: "atmosphere" | "hekate";
       sub={startUpSub(kind, item, ctx)}
       version={versionText(item.installed, item.latest, behind)}
       state={<StatePill tone={toneOf(item.status)} state={item.status} />}
-      action={item.status === "behind" || item.status === "not_on_card" ? <UnavailableAction label={t(item.status === "behind" ? "care.action.update" : "care.action.install")} why={ctx.why} id="care-why" /> : null}
+      action={item.status === "behind" || item.status === "not_on_card" ? <RowAction ctx={ctx} id={kind} name={t(kind === "atmosphere" ? "care.row.atmosphere" : "care.row.hekate")} install={item.status === "not_on_card"} /> : null}
     />
   );
 }
 
 /** The system software row: what the verdict says in the engine's own codes, put into words that name who limits what. */
-export function SystemRow({ status, ctx, onLookCloser, closerBusy }: { status: CardStatus; ctx: RowContext; onLookCloser: () => void; closerBusy: boolean }) {
+export function SystemRow({ status, onLookCloser, closerBusy }: { status: CardStatus; onLookCloser: () => void; closerBusy: boolean }) {
   const v = status.firmware.verdict;
   const have = status.firmware.installed;
   const ready = v.code === "update_ready";
@@ -118,7 +139,12 @@ export function SystemRow({ status, ctx, onLookCloser, closerBusy }: { status: C
       state={have === null && !ready && v.code !== "up_to_date" ? <span className="care-state" data-tone="info"><CircleHelp size={14} strokeWidth={2.25} aria-hidden="true" />{t("care.state.cantSee")}</span> : <StatePill tone={toneOf(state)} state={state} />}
       action={
         ready ? (
-          <UnavailableAction label={t("care.action.update")} why={ctx.why} id="care-why" />
+          <>
+            <UnavailableAction label={t("care.action.update")} why={t("care.why.system")} id="care-why-system" />
+            <span className="sr-only" id="care-why-system">
+              {t("care.why.system")}
+            </span>
+          </>
         ) : canLookCloser ? (
           <button type="button" className="btn-secondary care-act" onClick={onLookCloser} disabled={closerBusy}>
             {t("care.action.lookCloser")}
@@ -140,7 +166,7 @@ function appSub(app: CareApp): string {
 
 export function AppRow({ app, ctx }: { app: CareApp; ctx: RowContext }) {
   const sub = appSub(app);
-  const action = app.status === "behind" ? t("care.action.update") : app.status === "not_installed" ? t("care.action.install") : null;
+  const action = app.status === "behind" ? "update" : app.status === "not_installed" ? "install" : null;
   const origin = app.tracked_by ? t(app.tracked_by === "record" ? "care.row.trackedRecord" : "care.row.trackedStore") : null;
   return (
     <Row
@@ -149,18 +175,19 @@ export function AppRow({ app, ctx }: { app: CareApp; ctx: RowContext }) {
       sub={[sub, app.kind === "overlay" ? t("care.kind.overlay") : app.kind === "module" ? t("care.kind.module") : null, origin].filter(Boolean).join(" · ") || null}
       version={appVersionText(app)}
       state={<StatePill tone={toneOf(app.status)} state={app.status} />}
-      action={action ? <UnavailableAction label={action} why={ctx.why} id="care-why" /> : null}
+      action={action ? <RowAction ctx={ctx} id={app.id} name={app.name} install={action === "install"} /> : null}
     />
   );
 }
 
 /** A heading for a group: the title and, when useful, one quiet line of facts beside it. */
-export function GroupTitle({ title, aside }: { title: string; aside?: React.ReactNode }) {
+export function GroupTitle({ title, aside, action }: { title: string; aside?: React.ReactNode; action?: React.ReactNode }) {
   const id = useId();
   return (
     <div className="care-group-head">
       <h2 id={id}>{title}</h2>
       {aside ? <span className="care-aside">{aside}</span> : null}
+      {action ? <span className="care-group-action">{action}</span> : null}
     </div>
   );
 }

@@ -218,6 +218,7 @@ mod tests {
                 name: zip.to_string(),
                 browser_download_url: format!("https://example.test/{zip}"),
                 sha256: digest.map(str::to_string),
+                size: None,
             }],
             published_at: None,
         }

@@ -13,6 +13,7 @@ CLI (src-tauri/src/main.rs) ─┼─> core::api (typed requests/results, progre
 MCP server (core/mcp.rs) ─┘        │
                                    ├─ planners: installplan, uninstallplan, moveplan, library, queue, cardhealth
                                    ├─ names of extras (read-only): titlenames; card care (read-only): cardfacts, cardrecord, careonline (rate-limit aware), catalog (app catalogue), careapps, fwverdict -> care (care_cards, care_status, firmware_latest, icon_get, catalog_list); the game library (read-only): library (index, streaming scan) -> gamelibrary (library_folders, library_list, library_game, library_select); guard = the one main-card write switch
+                                   ├─ make this card current (files): carecurrent (plan, build) -> carestage (sources, proven downloads, staging) -> carewrite (the one journaled, undoable file writer; `WritableCard` is the gate that asks `guard`)
                                    ├─ engines: installer, titleops, mover, savefs, nand, ncmdb, sdstorage, ncz, nspfile, nspwrite
                                    ├─ card writer: overlay (copy-on-write), deltaapply, cardapply, platform::{devices, rawio, elevate, helper}
                                    └─ journals: finishjournal (SD cleanup after the delta), queue
@@ -41,6 +42,7 @@ external tool is required to use any feature; shell scripts exist only for build
   `switch-sd-mgr/` (`XDG_CONFIG_HOME` / `XDG_CACHE_HOME`, else `~/.config` / `~/.cache`; `APPDATA` / `LOCALAPPDATA` on Windows); the work queue: `~/.switch-sd-mgr/queue.json`;
   delta files, undo files and the finish journal (`finish-journal.json`): `~/switch-sd-backups/`. Each library folder has a `purpose` (`games` by default) and the index also holds each game's name, maker, version label and artwork file (`icons/` in the same cache folder), read once per package at a scan.
 - The optional online name list for extras (`blawar/titledb`'s `US.en.json` reduced to id and name, only when the lookup is on): `title-names.json` in the user cache folder (`core/titlenames.rs`). The card care status's online answers (NinUpdates feed, Atmosphere and Hekate releases, the firmware source's catalogue) and their validators for conditional requests: `care-online.json` in the user cache folder (`core/careonline.rs`). A card's own records live on the card (`switch/switch-sd-mgr/installed.json`, read only for now); libget's are in `switch/.get`.
+- "Make this card current" work (`core/api.rs` `care_dirs`): saved plans, proven downloads and staged files under `care/` in the user cache folder (`plans/<hash>.json`, `downloads/`, `stage/<hash>/`), the release answers in `care-releases.json` there, and one folder per run in `~/switch-sd-backups/care/<run>/` (the saved old files in `blobs/` and the undo record `run.json`). On the card itself: the record `switch/switch-sd-mgr/installed.json`, and, only while a run is in progress or stopped, its journal `switch/switch-sd-mgr/journal/<run>.jsonl` and temporary files `switch/switch-sd-mgr/tmp/<run>/`.
 - Lab captures and scratch: `scratch/` (git-ignored).
 
 ## File index
@@ -163,7 +165,7 @@ external tool is required to use any feature; shell scripts exist only for build
 | --- | --- |
 | `src-tauri/src/commands/app_update.rs` | Tauri commands `cmd_app_update_check` and `cmd_app_update_apply`: update this program from its GitHub releases (thin wrappers over `core/selfupdate.rs`). |
 | `src-tauri/src/commands/blacklist.rs` | Tauri commands for blacklist. |
-| `src-tauri/src/commands/care.rs` | Tauri commands of card care (read-only): `cmd_care_cards`, `cmd_care_status`, `cmd_firmware_latest`; thin wrappers over `core::api`, the same JSON as the MCP tools and `games care-*`. |
+| `src-tauri/src/commands/care.rs` | Tauri commands of card care: `cmd_care_cards`, `cmd_care_status`, `cmd_firmware_latest`, and make-current `cmd_care_plan`, `cmd_care_build`, `cmd_care_apply`, `cmd_care_verify`, `cmd_care_undo`, `cmd_care_runs`; thin wrappers over `core::api`, the same JSON as the MCP tools and `games care-*`. |
 | `src-tauri/src/commands/configs.rs` | Tauri commands for configs. |
 | `src-tauri/src/commands/firmware.rs` | Tauri commands for firmware. |
 | `src-tauri/src/commands/games.rs` | Tauri commands of the game manager: installed titles, install, uninstall, move and card health |
@@ -192,10 +194,13 @@ external tool is required to use any feature; shell scripts exist only for build
 | `src-tauri/src/core/cardcompare.rs` | Read-only comparison of a release archive (or single file) against what is already on a card. |
 | `src-tauri/src/core/cardfacts.rs` | What a card says about itself, read-only: classification by content (Switch card, blank, needs format, data card, payload dongle, not mounted), Atmosphere's version and supported system software from the `package3` header, Hekate's version from the payload's version block, the firmware folder, signature patches, themes and background modules, the emuMMC; synthetic-byte and real-header tests. |
 | `src-tauri/src/core/cardhealth.rs` | Read-only card health check, space map and "what can I free" advisor; archived games and archived parts are Info notes, never a problem. |
-| `src-tauri/src/core/cardrecord.rs` | Read-only readers for the card's own install record (`switch/switch-sd-mgr/installed.json`) and the Homebrew App Store's records (`switch/.get`); no writer yet. |
+| `src-tauri/src/core/cardrecord.rs` | Readers for the card's own install record (`switch/switch-sd-mgr/installed.json`, whole or summarised; the record is WRITTEN by the care apply as one more journaled file) and the Homebrew App Store's records (`switch/.get`; no writer yet. |
 | `src-tauri/src/core/cards.rs` | Read-only listing of the USB cards attached to the computer, by label and role. |
 | `src-tauri/src/core/care.rs` | Card care, read-only: composes the card facts, the card's records, the online facts and the firmware verdict into `care_cards`, `care_status` (with the plain `issues` list) and `firmware_latest`. |
 | `src-tauri/src/core/careonline.rs` | The online facts of card care: the NinUpdates feed, what the latest Atmosphere (source headers) and Hekate (release notes) support, the firmware source's catalogue, the app catalogue and the latest release of the apps found on a card; GitHub's web feeds before its API, approved hosts only, conditional requests, a cache that remembers "try again at" (Retry-After, X-RateLimit-Reset), no repeat inside two minutes, refresh only on request, offline fallback. |
+| `src-tauri/src/core/carecurrent.rs` | "Make this card current", plan and build: what is behind or missing on one card (from the care status), where each newest version comes from (the recorded origin, a GitHub release or the Homebrew App Store), what proves each download, the Home Menu themes switched off first, what was left out and why, the space, the plan hash over the card's identity and the bytes the plan relied on; the saved plan; `build_plan` (needs a `&WritableCard`). Reads the card; writes nothing to it. |
+| `src-tauri/src/core/carestage.rs` | Sources and staging for "make this card current": the `Sources` trait (a fake in tests; `NetSources` on the approved-host downloader), proving every download (size, SHA-256 or the store's MD5, the whole zip), the safe unpack, the exact file list with final hashes, config merges, the person's own settings kept, stale files proven by the install record or an older Hekate payload's own block, and the card's new record. Writes only on this computer. |
+| `src-tauri/src/core/carewrite.rs` | The one writer of "make this card current": `WritableCard` (the gate: asks `guard`), the staged operations (put, remove, switch a theme off), the journal on the card, the saved old files and run record on this computer, apply with resume after a stop, exact undo, verify, FAT name handling. A kill at any boundary resumes or rolls back. |
 | `src-tauri/src/core/catalogaudit.rs` | Read-only health audit of the update catalog. |
 | `src-tauri/src/core/cleaninstall.rs` | Clean-install helpers: purge exactly the files a package owns before its new version lands, |
 | `src-tauri/src/core/cloneplan.rs` | The read-only plan of "Clone to a new SD card": from a source scan, a destination (a card's identity, an image file, a size) and the selection it builds one JSON: the eight categories with sizes, items and details, the three layouts (A partition-based emuMMC, B file-based emuMMC, C files only) with what each carries and its fit (needed, free, over by, reason, what to leave out), the refusals, `executable` and the `plan_hash`. Pure: nothing is read or written here. |
@@ -335,6 +340,7 @@ external tool is required to use any feature; shell scripts exist only for build
 | `src/api/gameStream.test.ts` | Tests for the staged games read: rows before names, names only fill in, no duplicates, settling against the final list. |
 | `src/api/gameStream.ts` | Folds the engine's staged games read (the console's list, each name, the remembered names) into rows a screen can draw before the final list exists; stand-in names, never "Unnamed". |
 | `src/api/mockCare.ts` | Made-up card-care answers for the mock engine: four cards, the status of each in the engine's JSON shape, scripted progress and small drawn icons. |
+| `src/api/mockCareChange.ts` | Made-up answers for making a card current on the mock engine: a plan in the engine's JSON, the staged progress and the result. |
 
 ### `src/components`
 
@@ -431,6 +437,7 @@ external tool is required to use any feature; shell scripts exist only for build
 | `src/styles/utilities.css` | Small layout and text helpers used by the older tool screens. |
 | `src/styles/styles.test.ts` | Tests for the stylesheet rules: no animation or transition outside `prefers-reduced-motion: no-preference`, loader keyframes that only move transform and opacity, and the still version of every loader. |
 | `src/styles/care.css` | My SD: one reading column, list rows on one grid shared with the skeleton rows, the hero sentence, groups, narrow-window layout. |
+| `src/styles/care-change.css` | Changing a card from My SD: the plan panel, the result list, the bar for an Undo or a stopped change. |
 | `src/styles/loader-shelf.css` | The library shelf, the named package tiles and the calm endings (done, error, cancelled) of every loader. |
 | `src/styles/loader-strip.css` | The slim loading strip and the cells of a row that is still being read. |
 
@@ -470,12 +477,17 @@ external tool is required to use any feature; shell scripts exist only for build
 | --- | --- |
 | `src/views/care/AllCards.tsx` | "All cards": every attached card classified by what is ON it (`care_cards`), choosing one shows it. |
 | `src/views/care/care.test.tsx` | My SD against the mock engine: the five states, disabled actions that say why, Look again, rate-limit wording, rows that keep their place. |
+| `src/views/care/careChange.test.tsx` | Making a card current against the mock engine: the plan first, nothing written until confirmed, the work, the result and Undo, one row at a time, errors, a stopped change. |
 | `src/views/care/CareGames.tsx` | The Games line of My SD: what the library holds and, on request, how the card compares. |
+| `src/views/care/CareChange.tsx` | The panel of one change: the plan, the staged work, the result with Undo, the three-part error. |
 | `src/views/care/CareIcon.tsx` | An app's picture: its own file's icon, then the store's picture after a Look again, then a plain letter; visible rows only, six at a time. |
 | `src/views/care/careModel.ts` | The pure side of My SD: the page mood, version and state words, grouping and filters, the plan preview sentence, ages and the online line. |
-| `src/views/care/CareRows.tsx` | The rows of My SD (start-up files, system software, apps) on one grid, with the unavailable actions. |
-| `src/views/care/MySdView.tsx` | My SD: the front page for the chosen card (what is on it, what is behind, what Make this card current would do). Looks only; nothing writes a card. |
+| `src/views/care/CareReview.tsx` | The plan review (say before): the sentence, the themes named in advance, the steps with where each file comes from, the space, what was left out. |
+| `src/views/care/CareRows.tsx` | The rows of My SD (start-up files, system software, apps) on one grid; each action opens a plan on a card this app may change, and is unavailable with a reason on a look-only card. |
+| `src/views/care/CareRunsBar.tsx` | The bar at the top of My SD for a change that can still be undone, or one that was stopped half way (finish it or put the card back). |
+| `src/views/care/MySdView.tsx` | My SD: the front page for the chosen card (what is on it, what is behind) with Make this card current, Update, Install and Update all on a card this app may change, and look-only reasons on the main card. |
 | `src/views/care/useCare.ts` | Loads the care status of the chosen card, looks again on request, feeds progress to the strip, never lets an old answer land on a new card. |
+| `src/views/care/useCareChange.ts` | The state of one change: plan, review, work, result, undo and the three-part error. |
 
 ### `src/views/games`
 

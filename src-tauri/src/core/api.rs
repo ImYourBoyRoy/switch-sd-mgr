@@ -12,10 +12,10 @@
 //! `ApiError` values with stable codes. Nothing here types, reads or stores a password.
 use super::deltaapply::{ApplyReport, ApplyStatus};
 use super::{
-    cardapply, cardhealth, cards, care, careapps, careonline, catalog, finishjournal, fwinstall,
-    gamelibrary, guard, installer as inst, installplan, keyfile, library, moveplan, mover, nand,
-    nspfile, nspwrite, overlay as ov, sdinstall as sdi, sdstorage as sdx, setup, titleinfo,
-    titlenames, titles, uninstallplan as up, userdata,
+    cardapply, cardhealth, cards, care, careapps, carecurrent, careonline, carestage, carewrite,
+    catalog, finishjournal, fwinstall, gamelibrary, guard, installer as inst, installplan, keyfile,
+    library, moveplan, mover, nand, nspfile, nspwrite, overlay as ov, sdinstall as sdi,
+    sdstorage as sdx, setup, titleinfo, titlenames, titles, uninstallplan as up, userdata,
 };
 use crate::platform::{self, GateError};
 use anyhow::{Context, anyhow};
@@ -4105,6 +4105,23 @@ pub fn care_cards(main_label: &str) -> ApiResult<care::CareCardsView> {
     Ok(care::care_cards(&list, &chrono::Utc::now().to_rfc3339()))
 }
 
+/// The error for a card that could not be chosen by name.
+fn care_card_error(error: care::CareError) -> ApiError {
+    match error {
+        care::CareError::NoSuchCard(label) => ApiError::new(
+            ErrorCode::NotFound,
+            format!("No attached card is named \"{label}\"."),
+        )
+        .hint("list the cards with care_cards and use card:LABEL")
+        .safe("Nothing was read or changed."),
+        care::CareError::AmbiguousCard(label) => ApiError::refused(format!(
+            "More than one attached card is named \"{label}\", so this app cannot tell which one you mean."
+        ))
+        .hint("unplug one of them, or rename a card, then look again")
+        .safe("Nothing was read or changed."),
+    }
+}
+
 /// What `care_status` is asked.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct CareStatusRequest {
@@ -4317,19 +4334,7 @@ pub fn care_status(
         .filter(|c| !c.is_empty())
         .map(|c| cards::card_ref(c).unwrap_or(c));
     let selected: Vec<&cards::Card> = match wanted {
-        Some(label) => vec![care::find_card(&all, label).map_err(|e| match e {
-            care::CareError::NoSuchCard(label) => ApiError::new(
-                ErrorCode::NotFound,
-                format!("No attached card is named \"{label}\"."),
-            )
-            .hint("list the cards with care_cards and use card:LABEL")
-            .safe("Nothing was read or changed."),
-            care::CareError::AmbiguousCard(label) => ApiError::refused(format!(
-                "More than one attached card is named \"{label}\", so this app cannot tell which one you mean."
-            ))
-            .hint("unplug one of them, or rename a card, then look again")
-            .safe("Nothing was read or changed."),
-        })?],
+        Some(label) => vec![care::find_card(&all, label).map_err(care_card_error)?],
         None => all.iter().collect(),
     };
     let looked_at = chrono::Utc::now().to_rfc3339();
@@ -4795,6 +4800,905 @@ pub fn catalog_list(request: &CatalogListRequest) -> ApiResult<CatalogListView> 
         offset: request.offset,
         items: page.rows,
         categories: page.categories,
+    })
+}
+
+// ---------------------------------------------------------------------------------------------
+// Card care, writing: make this card current (plan, build, apply, verify, undo)
+//
+// The engine is `carecurrent` (plan, build), `carestage` (downloads and staging) and `carewrite` (the journaled writer). These functions
+// are the thin layer all three faces share: they choose the card, take the one gate (`open_writable`, which asks `guard`), hold the
+// operation lock, turn engine events into progress events and engine refusals into the three plain parts.
+
+/// Where the engine keeps its work on this computer: saved plans, proven downloads and staged files in the cache folder, and the saved
+/// old files of every run (the undo record) next to the delta undo files.
+pub fn care_dirs() -> carewrite::CareDirs {
+    let cache = user_dir("XDG_CACHE_HOME", "LOCALAPPDATA", ".cache").join("care");
+    carewrite::CareDirs {
+        plans_root: cache.join("plans"),
+        downloads_root: cache.join("downloads"),
+        stage_root: cache.join("stage"),
+        backup_root: user_home()
+            .unwrap_or_else(|| PathBuf::from("."))
+            .join("switch-sd-backups")
+            .join("care"),
+    }
+}
+
+/// Where the release answers (which file of which release) are kept between runs.
+pub fn care_releases_path() -> PathBuf {
+    user_dir("XDG_CACHE_HOME", "LOCALAPPDATA", ".cache").join("care-releases.json")
+}
+
+/// The starter sources with their full definitions (patterns, folders, repositories).
+fn care_source_defs() -> Vec<crate::core::downloader::Source> {
+    let layout = userdata::Layout::current();
+    userdata::starter_sources(&layout.data_root, &layout.workspace_root)
+        .map(|(sources, _)| sources)
+        .unwrap_or_default()
+}
+
+/// What `care_plan` is asked.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct CarePlanRequest {
+    /// `card:LABEL` of the card.
+    pub card: String,
+    /// Look again first: ask the online sources for the newest versions and the downloads. Without it the last answers are used.
+    #[serde(default)]
+    pub refresh: bool,
+    #[serde(default, flatten)]
+    pub options: carecurrent::PlanOptions,
+}
+
+/// What `care_build`, `care_apply` and `care_undo` are asked: the card and the confirmation (the plan hash, or for an undo the run id).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct CareConfirmRequest {
+    pub card: String,
+    #[serde(default)]
+    pub confirm: String,
+}
+
+/// What `care_verify` is asked.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct CareVerifyRequest {
+    pub card: String,
+    /// The run to check; the card's newest run when left out.
+    #[serde(default)]
+    pub run: Option<String>,
+}
+
+/// What `care_runs` is asked.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct CareRunsRequest {
+    pub card: String,
+}
+
+fn care_not_mounted(label: &str) -> ApiError {
+    ApiError::refused(format!(
+        "{label} is not open on this computer, so its files cannot be changed."
+    ))
+    .hint("open the card in your file manager (or mount it), then try again")
+    .safe("Nothing was changed.")
+}
+
+/// Finds the card named in `card` (`card:LABEL`), with its label.
+fn care_find(main_label: &str, card_ref: &str) -> ApiResult<(cards::Card, String)> {
+    let all = list_cards(main_label)?;
+    let wanted = card_ref.trim();
+    let label = cards::card_ref(wanted).unwrap_or(wanted).to_string();
+    let card = care::find_card(&all, &label)
+        .map_err(care_card_error)?
+        .clone();
+    Ok((card, label))
+}
+
+/// The card as the writer sees it (identity, folder, kind, free space). Building it grants nothing: `open_writable` does.
+fn care_handle(card: &cards::Card, label: &str) -> ApiResult<carewrite::CardHandle> {
+    let looked = care::care_card(card, &chrono::Utc::now().to_rfc3339());
+    let mount = looked
+        .mount
+        .clone()
+        .ok_or_else(|| care_not_mounted(label))?;
+    Ok(carewrite::CardHandle {
+        identity: carewrite::CardIdentity {
+            label: looked.label.clone().unwrap_or_else(|| label.to_string()),
+            size_bytes: looked.size_bytes,
+            model: looked.model.clone(),
+        },
+        mount: PathBuf::from(mount),
+        is_main: looked.is_main,
+        kind: looked.kind.to_string(),
+        free_bytes: looked.free_bytes,
+    })
+}
+
+/// THE gate of every writing entry point of the care commands: the main card, a card that is not a Switch card and a card that is not
+/// open are refused here, through `guard` (the one main-card switch).
+fn open_writable(handle: &carewrite::CardHandle) -> ApiResult<carewrite::WritableCard> {
+    carewrite::WritableCard::open(handle).map_err(|refusal| {
+        let hint = match refusal.code {
+            "main_card" => "choose a test card; the main card is shown look-only while the product is being tested",
+            "not_a_switch_card" => "choose a Switch card",
+            _ => "open the card in your file manager (or mount it), then try again",
+        };
+        ApiError::refused(refusal.message)
+            .hint(hint)
+            .safe("Nothing was changed.")
+    })
+}
+
+fn care_plan_refusal(refusal: carecurrent::PlanRefusal) -> ApiError {
+    ApiError::refused(refusal.what_happened)
+        .hint(refusal.what_to_do)
+        .safe(refusal.still_safe)
+}
+
+fn care_time() -> String {
+    chrono::Utc::now().to_rfc3339()
+}
+
+/// Plans making one card current. Read-only: the card, the online answers (with `refresh`) and the catalogue are read; the plan is saved
+/// on this computer under its hash. Returns the exact steps, sizes, where each download comes from, the Home Menu themes that are
+/// switched off first, what could not be planned and why, and the `plan_hash` the build and apply need as `confirm`.
+pub fn care_plan(
+    request: &CarePlanRequest,
+    main_label: &str,
+    progress: &dyn Progress,
+) -> ApiResult<carecurrent::CarePlan> {
+    care_plan_with(request, main_label, progress, &care_dirs())
+}
+
+pub fn care_plan_with(
+    request: &CarePlanRequest,
+    main_label: &str,
+    progress: &dyn Progress,
+    dirs: &carewrite::CareDirs,
+) -> ApiResult<carecurrent::CarePlan> {
+    let view = care_status(
+        &CareStatusRequest {
+            card: Some(request.card.clone()),
+            refresh: request.refresh,
+            deep: false,
+            keys: None,
+            firmware_repo: None,
+        },
+        main_label,
+        progress,
+    )?;
+    let status = view.cards.first().ok_or_else(|| {
+        ApiError::new(
+            ErrorCode::NotFound,
+            "No attached card was found for that name.",
+        )
+        .safe("Nothing was read or changed.")
+    })?;
+    care_progress(progress, "care_plan", "plan", "Finding the downloads");
+    let source_defs = care_source_defs();
+    let starters = catalog::starters_from(&source_defs);
+    let catalogue = careonline::fetch_catalogue(
+        &careonline::NoNetwork,
+        careonline::Mode::CacheOnly,
+        Some(&care_cache_path()),
+        chrono::Utc::now(),
+    )
+    .catalogue;
+    let sources =
+        carestage::NetSources::new(care_releases_path(), request.refresh).map_err(|message| {
+            ApiError::new(
+                ErrorCode::Io,
+                format!("the online lookup could not start: {message}"),
+            )
+            .safe("Nothing was changed.")
+        })?;
+    let root = PathBuf::from(status.card.mount.clone().unwrap_or_default());
+    let now = care_time();
+    let (plan, saved) = carecurrent::make_plan(
+        &carecurrent::PlanContext {
+            status,
+            starters: &starters,
+            source_defs: &source_defs,
+            catalogue: catalogue.as_ref(),
+            sources: &sources,
+            online: view.online.clone(),
+            root: &root,
+            now: &now,
+        },
+        &request.options,
+    )
+    .map_err(care_plan_refusal)?;
+    saved.save(dirs).map_err(|message| {
+        ApiError::new(ErrorCode::Io, message).safe("Nothing was changed on the card.")
+    })?;
+    Ok(plan)
+}
+
+/// One staged operation as shown after a build.
+#[derive(Debug, Clone, Serialize)]
+pub struct CareStagedOp {
+    /// `create`, `replace`, `remove` or `switch_off`.
+    pub action: &'static str,
+    pub path: String,
+    pub item: String,
+    pub bytes: u64,
+}
+
+/// The result of `care_build`.
+#[derive(Debug, Clone, Serialize)]
+pub struct CareBuildView {
+    pub plan_hash: String,
+    /// The same as `plan_hash`: pass it as `confirm` to `care_apply`.
+    pub stage_id: String,
+    pub card: String,
+    pub files: usize,
+    pub files_replaced: usize,
+    pub files_created: usize,
+    pub files_removed: usize,
+    pub themes_switched_off: usize,
+    pub bytes_new: u64,
+    /// What the card needs free for this update.
+    pub bytes_needed: u64,
+    pub items: Vec<carestage::ItemReport>,
+    pub ops: Vec<CareStagedOp>,
+    /// How many of the downloads were already on this computer, proven.
+    pub downloads_reused: usize,
+}
+
+fn care_build_event(event: &carestage::Event) -> ProgressEvent {
+    let name = event.item.clone().unwrap_or_default();
+    let message = match event.stage {
+        "download" => format!("Downloading {name}"),
+        "unpack" => format!("Unpacking {name}"),
+        "check" => format!("Checked {name}"),
+        _ => "Preparing the files".to_string(),
+    };
+    ProgressEvent {
+        operation: "care_build".to_string(),
+        stage: event.stage.to_string(),
+        message,
+        done: Some(event.done),
+        total: event.total,
+        found: Some(BTreeMap::from([
+            ("items".to_string(), event.items_done),
+            ("files".to_string(), event.files),
+        ])),
+        discovered: if event.stage == "check" {
+            vec![Discovery {
+                id: name.clone(),
+                label: name,
+                kind: Some("homebrew".to_string()),
+                result: Some("current".to_string()),
+                data: None,
+            }]
+        } else {
+            Vec::new()
+        },
+    }
+}
+
+fn care_stage_error(error: carestage::StageError) -> ApiError {
+    let (code, hint) = match error.code {
+        "cancelled" => (ErrorCode::Cancelled, "start again when you are ready"),
+        "no_space" => (
+            ErrorCode::Refused,
+            "make room on the card (remove something you do not use) and plan again",
+        ),
+        "network" | "not_looked_up" => {
+            (ErrorCode::Io, "check the internet connection and try again")
+        }
+        "unproven" => (
+            ErrorCode::Refused,
+            "leave this one out, or plan again accepting downloads without a checksum if you trust the source",
+        ),
+        "checksum_mismatch" | "size_mismatch" | "archive_damaged" | "archive_refused" => (
+            ErrorCode::Refused,
+            "try again later; if it keeps happening the file at the source changed or is damaged, so leave it out",
+        ),
+        _ => (
+            ErrorCode::Refused,
+            "plan again, and leave out what cannot be prepared",
+        ),
+    };
+    ApiError::new(code, error.message)
+        .hint(hint)
+        .safe("Your card was not changed; the files prepared so far are only on this computer.")
+}
+
+/// Prepares the plan's files on this computer: downloads from the approved hosts, proves each one (size, SHA-256 or the store's MD5, the
+/// whole archive), unpacks with the safe archive code, and lists every file with its final hash. Writes nothing to the card (the card
+/// is only read, and must be one this app may change). Needs the plan's `plan_hash` as `confirm`.
+pub fn care_build(
+    request: &CareConfirmRequest,
+    main_label: &str,
+    progress: &dyn Progress,
+) -> ApiResult<CareBuildView> {
+    care_build_with(request, main_label, progress, &care_dirs())
+}
+
+pub fn care_build_with(
+    request: &CareConfirmRequest,
+    main_label: &str,
+    progress: &dyn Progress,
+    dirs: &carewrite::CareDirs,
+) -> ApiResult<CareBuildView> {
+    let saved = carecurrent::SavedPlan::load(dirs, request.confirm.trim()).map_err(|message| {
+        ApiError::new(ErrorCode::ConfirmationRequired, message)
+            .hint("plan first, show the plan to the user, then pass the plan's hash as confirm")
+    })?;
+    let (card, label) = care_find(main_label, &request.card)?;
+    let handle = care_handle(&card, &label)?;
+    let wc = open_writable(&handle)?;
+    let _guard = OperationGuard::acquire("care_build")?;
+    let sources = carestage::NetSources::new(care_releases_path(), false).map_err(|message| {
+        ApiError::new(
+            ErrorCode::Io,
+            format!("the download could not start: {message}"),
+        )
+        .safe("Your card was not changed.")
+    })?;
+    let (manifest, report) = carecurrent::build_plan(
+        &wc,
+        &saved,
+        dirs,
+        &sources,
+        &care_time(),
+        &|| progress.is_cancelled(),
+        &mut |event| progress.report(&care_build_event(&event)),
+    )
+    .map_err(|failure| match failure {
+        carecurrent::BuildFailure::Refused { code, message } => {
+            let hint = match code {
+                "card_changed" => "plan again, and show the new plan",
+                "different_card" => "use the card the plan was made for",
+                _ => "finish or put back the earlier update first",
+            };
+            ApiError::new(ErrorCode::ConfirmationRequired, message)
+                .hint(hint)
+                .safe("Your card was not changed.")
+        }
+        carecurrent::BuildFailure::Stage(error) => care_stage_error(error),
+    })?;
+    let ops: Vec<CareStagedOp> = manifest
+        .ops
+        .iter()
+        .map(|op| match op {
+            carewrite::Op::Put {
+                path,
+                item,
+                new,
+                old,
+                ..
+            } => CareStagedOp {
+                action: if old.is_some() { "replace" } else { "create" },
+                path: path.clone(),
+                item: item.clone(),
+                bytes: new.size,
+            },
+            carewrite::Op::Remove {
+                path, item, old, ..
+            } => CareStagedOp {
+                action: "remove",
+                path: path.clone(),
+                item: item.clone(),
+                bytes: old.size,
+            },
+            carewrite::Op::Quarantine { title_id, .. } => CareStagedOp {
+                action: "switch_off",
+                path: title_id.clone(),
+                item: "themes".to_string(),
+                bytes: 0,
+            },
+        })
+        .collect();
+    let count = |action: &str| ops.iter().filter(|o| o.action == action).count();
+    Ok(CareBuildView {
+        plan_hash: manifest.plan_hash.clone(),
+        stage_id: manifest.plan_hash.clone(),
+        card: format!("card:{}", handle.identity.label),
+        files: ops.iter().filter(|o| o.action != "switch_off").count(),
+        files_replaced: count("replace"),
+        files_created: count("create"),
+        files_removed: count("remove"),
+        themes_switched_off: count("switch_off"),
+        bytes_new: manifest.bytes_new,
+        bytes_needed: manifest.bytes_needed,
+        downloads_reused: report.items.iter().filter(|i| i.download_reused).count(),
+        items: report.items,
+        ops,
+    })
+}
+
+/// An item as it stands after an apply, checked against the card's own files.
+#[derive(Debug, Clone, Serialize)]
+pub struct CareVerifiedItem {
+    pub id: String,
+    pub name: String,
+    /// The version the update put there.
+    pub expected: Option<String>,
+    /// The version the card now shows (read from its own files).
+    pub found: Option<String>,
+    /// `current`, `ahead` (newer than the last look at the newest version), `behind`, `unknown` or `missing`.
+    pub state: &'static str,
+}
+
+/// The result of `care_verify`.
+#[derive(Debug, Clone, Serialize)]
+pub struct CareVerifyView {
+    pub run: String,
+    /// `applied`, `applying`, `undone`, `rolled_back`, ...
+    pub state: String,
+    pub card: String,
+    /// Every file and theme folder compared with what the update should have produced.
+    pub verify: carewrite::VerifyReport,
+    pub items: Vec<CareVerifiedItem>,
+    /// Nothing differs and every item shows its new version: "now current".
+    pub now_current: bool,
+    pub summary: String,
+}
+
+fn care_steps_of(record: &carewrite::RunRecord) -> Vec<(String, String, Option<String>, String)> {
+    record
+        .steps
+        .iter()
+        .filter(|s| matches!(s["kind"].as_str(), Some("startup") | Some("app")))
+        .map(|s| {
+            (
+                s["id"].as_str().unwrap_or_default().to_string(),
+                s["name"].as_str().unwrap_or_default().to_string(),
+                s["to"].as_str().map(str::to_string),
+                s["kind"].as_str().unwrap_or_default().to_string(),
+            )
+        })
+        .collect()
+}
+
+/// Compares a run's operations with the card and re-reads the card's status (from the last online answers).
+fn care_verify_run(
+    record: &carewrite::RunRecord,
+    card: &cards::Card,
+    label: &str,
+    main_label: &str,
+    progress: &dyn Progress,
+) -> ApiResult<CareVerifyView> {
+    let looked = care::care_card(card, &care_time());
+    let root = PathBuf::from(
+        looked
+            .mount
+            .clone()
+            .ok_or_else(|| care_not_mounted(label))?,
+    );
+    let ops: Vec<carewrite::Op> = record.ops.iter().map(|o| o.op.clone()).collect();
+    let verify = carewrite::verify_ops(&root, &ops);
+    let status_view = care_status(
+        &CareStatusRequest {
+            card: Some(format!("card:{label}")),
+            refresh: false,
+            deep: false,
+            keys: None,
+            firmware_repo: None,
+        },
+        main_label,
+        progress,
+    )?;
+    let status = status_view.cards.first();
+    let mut items = Vec::new();
+    for (id, name, expected, kind) in care_steps_of(record) {
+        let (found, state) = match (status, kind.as_str(), id.as_str()) {
+            (Some(s), "startup", "atmosphere") => (
+                s.start_up.atmosphere.installed.map(|v| v.to_string()),
+                s.start_up.atmosphere.status,
+            ),
+            (Some(s), "startup", _) => (
+                s.start_up.hekate.installed.map(|v| v.to_string()),
+                s.start_up.hekate.status,
+            ),
+            (Some(s), _, _) => match s.apps.items.iter().find(|a| a.id == id) {
+                Some(app) => (
+                    app.installed.as_ref().and_then(|i| i.version.clone()),
+                    app.status,
+                ),
+                None => (None, "not_installed"),
+            },
+            (None, _, _) => (None, "version_unknown"),
+        };
+        items.push(CareVerifiedItem {
+            id,
+            name,
+            expected,
+            found,
+            state: match state {
+                "current" => "current",
+                "ahead" => "ahead",
+                "behind" => "behind",
+                "not_installed" | "not_on_card" => "missing",
+                _ => "unknown",
+            },
+        });
+    }
+    let now_current = verify.mismatches.is_empty()
+        && items.iter().all(|i| {
+            matches!(i.state, "current" | "ahead")
+                || (i.state == "unknown" && i.found.is_some() && i.found == i.expected)
+        });
+    let summary = if now_current {
+        "Your card is now current: every file is as the update made it.".to_string()
+    } else if !verify.mismatches.is_empty() {
+        format!(
+            "{} file{} not as the update made them: {}.",
+            verify.mismatches.len(),
+            if verify.mismatches.len() == 1 {
+                " is"
+            } else {
+                "s are"
+            },
+            verify
+                .mismatches
+                .iter()
+                .take(5)
+                .map(|m| m.path.clone())
+                .collect::<Vec<_>>()
+                .join(", ")
+        )
+    } else {
+        "The files are as the update made them, but some things do not show their new version yet."
+            .to_string()
+    };
+    Ok(CareVerifyView {
+        run: record.run.clone(),
+        state: record.state.clone(),
+        card: format!("card:{label}"),
+        verify,
+        items,
+        now_current,
+        summary,
+    })
+}
+
+/// Re-reads the card and compares it with a run (the newest of the card when `run` is left out): every file against the hash the update
+/// wrote, every theme folder, and then the card's status. Read-only.
+pub fn care_verify(
+    request: &CareVerifyRequest,
+    main_label: &str,
+    progress: &dyn Progress,
+) -> ApiResult<CareVerifyView> {
+    care_verify_with(request, main_label, progress, &care_dirs())
+}
+
+pub fn care_verify_with(
+    request: &CareVerifyRequest,
+    main_label: &str,
+    progress: &dyn Progress,
+    dirs: &carewrite::CareDirs,
+) -> ApiResult<CareVerifyView> {
+    let (card, label) = care_find(main_label, &request.card)?;
+    let run_id = match request
+        .run
+        .as_deref()
+        .map(str::trim)
+        .filter(|r| !r.is_empty())
+    {
+        Some(run) => run.to_string(),
+        None => carewrite::list_runs(dirs, &label)
+            .into_iter()
+            .find(|r| r.state == "applied")
+            .map(|r| r.run)
+            .ok_or_else(|| {
+                ApiError::new(
+                    ErrorCode::NotFound,
+                    format!("There is no finished update of {label} on this computer to check."),
+                )
+                .hint("use care_runs to see the runs of this card")
+                .safe("Nothing was read or changed.")
+            })?,
+    };
+    let record = carewrite::RunRecord::load(dirs, &run_id).map_err(|message| {
+        ApiError::new(ErrorCode::NotFound, message).safe("Nothing was read or changed.")
+    })?;
+    care_verify_run(&record, &card, &label, main_label, progress)
+}
+
+/// One run as shown by `care_runs`.
+#[derive(Debug, Clone, Serialize)]
+pub struct CareRunsView {
+    pub card: String,
+    /// The card's runs on this computer, newest first.
+    pub runs: Vec<carewrite::RunSummary>,
+    /// Runs whose journal is still on the card: they were stopped before they finished.
+    pub unfinished: Vec<carewrite::UnfinishedRun>,
+}
+
+/// The care runs of one card (read-only): what was applied, whether it can still be undone, and a run that was stopped half way.
+pub fn care_runs(request: &CareRunsRequest, main_label: &str) -> ApiResult<CareRunsView> {
+    care_runs_with(request, main_label, &care_dirs())
+}
+
+pub fn care_runs_with(
+    request: &CareRunsRequest,
+    main_label: &str,
+    dirs: &carewrite::CareDirs,
+) -> ApiResult<CareRunsView> {
+    let (card, label) = care_find(main_label, &request.card)?;
+    let looked = care::care_card(&card, &care_time());
+    let unfinished = looked
+        .mount
+        .as_deref()
+        .map(|m| carewrite::unfinished_runs(Path::new(m)))
+        .unwrap_or_default();
+    Ok(CareRunsView {
+        card: format!("card:{label}"),
+        runs: carewrite::list_runs(dirs, &label),
+        unfinished,
+    })
+}
+
+/// The result of `care_apply`.
+#[derive(Debug, Clone, Serialize)]
+pub struct CareApplyView {
+    pub plan_hash: String,
+    pub card: String,
+    /// The id to pass to `care_undo` as `confirm`.
+    pub undo_id: String,
+    pub run: String,
+    /// The run finished a stopped earlier run of the same plan.
+    pub resumed: bool,
+    pub files_written: usize,
+    pub files_removed: usize,
+    pub themes_switched_off: usize,
+    pub bytes_written: u64,
+    /// The card re-read after the apply: every file compared, and every item's version.
+    pub verify: CareVerifyView,
+    pub summary: String,
+}
+
+fn care_apply_error(error: carewrite::ApplyError) -> ApiError {
+    use carewrite::ApplyError as E;
+    match error {
+        E::Refused { code, message } => {
+            let hint = match code {
+                "no_space" => "make room on the card (remove something you do not use), then plan again",
+                "different_card" => "use the card the plan was made for",
+                "unfinished_run" => "finish the stopped update with its own plan, or put the card back with care_undo",
+                "stage_unusable" => "build the plan's files again",
+                _ => "plan again and show the new plan",
+            };
+            ApiError::new(ErrorCode::Refused, message)
+                .hint(hint)
+                .safe("Nothing was written to your card.")
+        }
+        E::CardChanged { paths } => ApiError::new(
+            ErrorCode::ConfirmationRequired,
+            format!(
+                "The card is not as it was when the plan was made: {} {} changed.",
+                paths.iter().take(5).cloned().collect::<Vec<_>>().join(", "),
+                if paths.len() == 1 { "was" } else { "were" }
+            ),
+        )
+        .hint("plan again and show the new plan")
+        .safe("Nothing was written to your card."),
+        E::Failed { run, message, rolled_back } => ApiError::new(ErrorCode::Io, message)
+            .hint(if rolled_back {
+                "check that the card is plugged in and has room, then plan again".to_string()
+            } else {
+                format!("run care_apply again with the same plan to finish, or care_undo for run {run} to put the card back")
+            })
+            .safe(if rolled_back {
+                "Your card was put back exactly as it was before this update began."
+            } else {
+                "Every file that was replaced was saved first, so nothing is lost. The card holds a half finished update."
+            }),
+        E::Interrupted { run } => ApiError::new(ErrorCode::Cancelled, format!("The update (run {run}) was stopped."))
+            .hint(format!("run care_apply again with the same plan to finish, or care_undo for run {run} to put the card back"))
+            .safe("Every file that was replaced was saved first, so nothing is lost."),
+    }
+}
+
+fn care_step_names(saved: &carecurrent::SavedPlan) -> BTreeMap<String, String> {
+    let mut names: BTreeMap<String, String> = saved
+        .items
+        .iter()
+        .map(|i| (i.id.clone(), i.name.clone()))
+        .collect();
+    names.insert("themes".to_string(), "Home Menu themes".to_string());
+    names.insert("record".to_string(), "the card's record".to_string());
+    names
+}
+
+fn care_write_event(
+    operation: &str,
+    step: &carewrite::Step,
+    names: &BTreeMap<String, String>,
+) -> ProgressEvent {
+    let name = step
+        .current
+        .as_ref()
+        .map(|id| names.get(id).cloned().unwrap_or_else(|| id.clone()))
+        .unwrap_or_default();
+    let message = match step.stage {
+        "check" => "Checking the card is as the plan saw it".to_string(),
+        "save" => format!("Saving the old files first: {name}"),
+        "write" => format!("Putting {name} on the card"),
+        "restore" => format!("Putting back {name}"),
+        _ => "Finishing and writing the card's record".to_string(),
+    };
+    ProgressEvent {
+        operation: operation.to_string(),
+        stage: step.stage.to_string(),
+        message,
+        done: Some(step.done as u64),
+        total: Some(step.total as u64),
+        found: Some(BTreeMap::from([("files".to_string(), step.done as u64)])),
+        discovered: Vec::new(),
+    }
+}
+
+/// THE writer of "make this card current": applies the staged files through the journal on the card (intent first, the old file saved
+/// before each replacement, a temporary name then a rename, one fsynced journal line per file), writes the card's own record, and
+/// re-reads the card. Refuses the main card (`guard`) and a card that is not as the plan saw it; a handled error puts the card back at once;
+/// a run stopped by a crash is finished by running this again with the same plan, or put back with `care_undo`.
+/// Needs the plan's `plan_hash` as `confirm`, and a `care_build` for it.
+pub fn care_apply(
+    request: &CareConfirmRequest,
+    main_label: &str,
+    progress: &dyn Progress,
+) -> ApiResult<CareApplyView> {
+    care_apply_with(request, main_label, progress, &care_dirs())
+}
+
+pub fn care_apply_with(
+    request: &CareConfirmRequest,
+    main_label: &str,
+    progress: &dyn Progress,
+    dirs: &carewrite::CareDirs,
+) -> ApiResult<CareApplyView> {
+    let saved = carecurrent::SavedPlan::load(dirs, request.confirm.trim()).map_err(|message| {
+        ApiError::new(ErrorCode::ConfirmationRequired, message)
+            .hint("plan, build, then pass the plan's hash as confirm")
+    })?;
+    let (card, label) = care_find(main_label, &request.card)?;
+    let handle = care_handle(&card, &label)?;
+    let wc = open_writable(&handle)?;
+    let stage = carewrite::StageDir::new(dirs.stage_dir(&saved.plan_hash));
+    if !stage.manifest_path().is_file() {
+        return Err(ApiError::new(
+            ErrorCode::ConfirmationRequired,
+            "This plan's files have not been prepared yet.",
+        )
+        .hint("run care_build with the plan's hash first")
+        .safe("Nothing was written to your card."));
+    }
+    let _guard = OperationGuard::acquire("care_apply")?;
+    let names = care_step_names(&saved);
+    let outcome = carewrite::apply(&wc, &stage, dirs, &carewrite::Hooks::none(), &mut |step| {
+        progress.report(&care_write_event("care_apply", &step, &names))
+    })
+    .map_err(care_apply_error)?;
+    care_progress(progress, "care_apply", "verify", "Checking the card");
+    let record = carewrite::RunRecord::load(dirs, &outcome.run).map_err(|message| {
+        ApiError::new(ErrorCode::Internal, message)
+            .safe("The update was applied; check it with care_verify.")
+    })?;
+    let verify = care_verify_run(&record, &card, &label, main_label, progress)?;
+    let summary = format!(
+        "Done. {} file{} put on the card{}{}. {}",
+        outcome.files_written,
+        if outcome.files_written == 1 { "" } else { "s" },
+        if outcome.files_removed > 0 {
+            format!(
+                ", {} old file{} removed",
+                outcome.files_removed,
+                if outcome.files_removed == 1 { "" } else { "s" }
+            )
+        } else {
+            String::new()
+        },
+        if outcome.themes_switched_off > 0 {
+            format!(
+                ", {} Home Menu theme{} switched off",
+                outcome.themes_switched_off,
+                if outcome.themes_switched_off == 1 {
+                    ""
+                } else {
+                    "s"
+                }
+            )
+        } else {
+            String::new()
+        },
+        verify.summary
+    );
+    Ok(CareApplyView {
+        plan_hash: saved.plan_hash.clone(),
+        card: format!("card:{label}"),
+        undo_id: outcome.run.clone(),
+        run: outcome.run,
+        resumed: outcome.resumed,
+        files_written: outcome.files_written,
+        files_removed: outcome.files_removed,
+        themes_switched_off: outcome.themes_switched_off,
+        bytes_written: outcome.bytes_written,
+        verify,
+        summary,
+    })
+}
+
+/// The result of `care_undo`.
+#[derive(Debug, Clone, Serialize)]
+pub struct CareUndoView {
+    pub run: String,
+    pub card: String,
+    /// `undone` (a finished update) or `rolled_back` (one that was stopped before it finished).
+    pub state: &'static str,
+    pub files_restored: usize,
+    pub files_removed: usize,
+    pub themes_switched_on: usize,
+    pub summary: String,
+}
+
+/// Puts a run back exactly: every replaced or removed file from its saved copy (the old bytes are checked), every file the update added
+/// removed again, every theme switched back on. Refuses, naming the files, when the card changed since the update. Works for a finished
+/// run and for one stopped before it finished. Needs the run id (the `undo_id` of `care_apply`, or from `care_runs`) as `confirm`.
+pub fn care_undo(
+    request: &CareConfirmRequest,
+    main_label: &str,
+    progress: &dyn Progress,
+) -> ApiResult<CareUndoView> {
+    care_undo_with(request, main_label, progress, &care_dirs())
+}
+
+pub fn care_undo_with(
+    request: &CareConfirmRequest,
+    main_label: &str,
+    progress: &dyn Progress,
+    dirs: &carewrite::CareDirs,
+) -> ApiResult<CareUndoView> {
+    let run = request.confirm.trim();
+    if run.is_empty() {
+        return Err(ApiError::new(
+            ErrorCode::ConfirmationRequired,
+            "The run to put back is not named.",
+        )
+        .hint("pass the undo_id of care_apply (or a run from care_runs) as confirm")
+        .safe("Nothing was changed."));
+    }
+    let (card, label) = care_find(main_label, &request.card)?;
+    let handle = care_handle(&card, &label)?;
+    let wc = open_writable(&handle)?;
+    let _guard = OperationGuard::acquire("care_undo")?;
+    let mut names = BTreeMap::from([
+        ("themes".to_string(), "Home Menu themes".to_string()),
+        ("record".to_string(), "the card's record".to_string()),
+    ]);
+    if let Ok(record) = carewrite::RunRecord::load(dirs, run) {
+        for step in &record.steps {
+            if let (Some(id), Some(name)) = (step["id"].as_str(), step["name"].as_str()) {
+                names.insert(id.to_string(), name.to_string());
+            }
+        }
+    }
+    let outcome = carewrite::undo_run(&wc, dirs, run, &carewrite::Hooks::none(), &mut |step| {
+        progress.report(&care_write_event("care_undo", &step, &names))
+    })
+    .map_err(care_apply_error)?;
+    let summary = format!(
+        "Your card is back as it was: {} file{} restored, {} added file{} removed, {} theme{} switched back on.",
+        outcome.files_restored,
+        if outcome.files_restored == 1 { "" } else { "s" },
+        outcome.files_removed,
+        if outcome.files_removed == 1 { "" } else { "s" },
+        outcome.themes_switched_on,
+        if outcome.themes_switched_on == 1 {
+            ""
+        } else {
+            "s"
+        },
+    );
+    Ok(CareUndoView {
+        run: outcome.run,
+        card: format!("card:{label}"),
+        state: outcome.state,
+        files_restored: outcome.files_restored,
+        files_removed: outcome.files_removed,
+        themes_switched_on: outcome.themes_switched_on,
+        summary,
     })
 }
 
@@ -7503,5 +8407,94 @@ mod tests {
             assert_eq!(error.code, ErrorCode::InvalidArgument, "{error:?}");
         }
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn the_care_gate_refuses_the_main_card_and_a_card_that_is_not_a_switch_card_in_three_parts() {
+        let handle = |is_main: bool, kind: &str| carewrite::CardHandle {
+            identity: carewrite::CardIdentity {
+                label: "X".into(),
+                size_bytes: 1,
+                model: None,
+            },
+            mount: std::env::temp_dir(),
+            is_main,
+            kind: kind.into(),
+            free_bytes: None,
+        };
+        let main = open_writable(&handle(true, "switch_card")).unwrap_err();
+        assert_eq!(main.code, ErrorCode::Refused);
+        let plain = main.plain();
+        assert!(plain.what_happened.contains("main card"), "{plain:?}");
+        assert_eq!(plain.still_safe, "Nothing was changed.");
+        assert!(plain.what_to_do.contains("test card"), "{plain:?}");
+        let blank = open_writable(&handle(false, "blank")).unwrap_err();
+        assert_eq!(blank.plain().what_to_do, "choose a Switch card");
+    }
+
+    #[test]
+    fn care_errors_say_what_happened_what_is_safe_and_what_to_do() {
+        use carewrite::ApplyError as E;
+        let changed = care_apply_error(E::CardChanged {
+            paths: vec!["atmosphere/package3".into()],
+        });
+        assert_eq!(changed.code, ErrorCode::ConfirmationRequired);
+        assert!(changed.message.contains("atmosphere/package3"));
+        assert_eq!(
+            changed.plain().still_safe,
+            "Nothing was written to your card."
+        );
+        let rolled = care_apply_error(E::Failed {
+            run: "r".into(),
+            message: "disk full".into(),
+            rolled_back: true,
+        });
+        assert!(rolled.plain().still_safe.contains("put back exactly"));
+        let half = care_apply_error(E::Failed {
+            run: "r1".into(),
+            message: "x".into(),
+            rolled_back: false,
+        });
+        assert!(half.plain().what_to_do.contains("care_undo for run r1"));
+        let stage = care_stage_error(carestage::StageError {
+            code: "checksum_mismatch",
+            item: None,
+            message: "bad".into(),
+        });
+        assert_eq!(stage.code, ErrorCode::Refused);
+        assert!(stage.plain().still_safe.contains("not changed"));
+    }
+
+    #[test]
+    fn the_care_work_is_kept_on_this_computer_and_progress_never_shows_a_path() {
+        let dirs = care_dirs();
+        assert!(
+            dirs.backup_root.ends_with("switch-sd-backups/care")
+                || dirs.backup_root.ends_with("switch-sd-backups\\care")
+        );
+        assert!(dirs.stage_root.to_string_lossy().contains("care"));
+        let names = BTreeMap::from([("atmosphere".to_string(), "Atmosphere".to_string())]);
+        let event = care_write_event(
+            "care_apply",
+            &carewrite::Step {
+                stage: "write",
+                done: 2,
+                total: 9,
+                current: Some("atmosphere".into()),
+            },
+            &names,
+        );
+        assert_eq!(event.message, "Putting Atmosphere on the card");
+        assert_eq!((event.done, event.total), (Some(2), Some(9)));
+        let built = care_build_event(&carestage::Event {
+            stage: "download",
+            item: Some("Hekate".into()),
+            done: 10,
+            total: Some(20),
+            items_done: 1,
+            files: 40,
+        });
+        assert_eq!(built.message, "Downloading Hekate");
+        assert_eq!(built.found.as_ref().unwrap()["files"], 40);
     }
 }

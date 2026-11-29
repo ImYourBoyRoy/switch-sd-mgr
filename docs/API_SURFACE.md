@@ -550,13 +550,65 @@ The latest release of an installed app the catalogue does not carry is asked for
 
 The deeper `deep` read is **unverified against a real card** (it reuses `firmware_status` and the folder reader, which are tested elsewhere); the byte layouts behind the rest were checked by reading the real `SWITCHTEST` and `SWITCH SD` files and a file copy of a card (read only) and are replayed as hex in the unit tests; the engine's own live read of the real cards is the ignored test `real_card_versions` (it prints versions only) and `games care-status --card card:SWITCHTEST`, which the owner or a lab runs on the laptop (no build was made there).
 
+### Card care, writing: `care_plan`, `care_build`, `care_apply`, `care_verify`, `care_undo`, `care_runs`
+
+Phase 3 of `docs/DESIGN_SD_CARE.md` ("Make this card current", the first file-level write path of the care design). The same JSON on every face: MCP tools of those
+names (`care_build`, `care_apply` and `care_undo` exist only with `--allow-write`), `switch-sd-mgr games care-plan`, `care-build`, `care-apply`, `care-verify`,
+`care-undo`, `care-runs`, and the Tauri commands `cmd_care_plan`, `cmd_care_build`, `cmd_care_apply`, `cmd_care_verify`, `cmd_care_undo`, `cmd_care_runs` (all take
+`request: { ... }`). One card at a time, named `card:LABEL`; the main card (`SWITCH SD`) is refused by every writing step through the one switch in `core/guard.rs`
+(`WritableCard::open`, called in exactly one place in `core/api.rs`, `open_writable`; a repository test fails otherwise).
+
+| Step | Command | Request | Writes |
+| --- | --- | --- | --- |
+| 1 plan | `care_plan` | `{ card, refresh?, items? (CLI/MCP: only), include_missing_startup?, include_recommended?, leave_alone?, switch_off_themes? (CLI/MCP: themes auto, always, never), allow_unproven? }` | nothing (the plan is saved on this computer under its hash) |
+| 2 build | `care_build` | `{ card, confirm: plan_hash }` | this computer only: downloads, staged files |
+| 3 apply | `care_apply` | `{ card, confirm: plan_hash }` | the card's files, through the journal; the old files go to `~/switch-sd-backups/care/<run>/` |
+| verify | `care_verify` | `{ card, run? }` | nothing |
+| undo | `care_undo` | `{ card, confirm: run id }` | the card's files |
+| runs | `care_runs` | `{ card }` | nothing |
+
+**`CarePlan`** (`care_plan`): `{ plan_hash, card, executable, sentence: { updates, adds, bytes, themes_switched_off, text }, steps: [{ order, id, name, kind: startup|app|system|cleanup,
+action: update|install|quarantine|none, from, to, bytes, origin: { kind: builtin|appstore|github, repo, name, host }, proof: sha256|md5|none, asset, note, themes: [{ title_id, name }],
+recorded_files }], downloads: [{ item, name, host, bytes, proof }], themes: [{ title_id, name }], space: { needed_bytes, free_bytes, over_by_bytes, fits, estimate }, left_out: [Note],
+kept: { left_alone, current }, refusals: [Note], warnings: [Note], games: { separate, note }, undo: { kept_on, until }, card_identity: { label, size_bytes, model }, online, looked_at }`.
+A `Note` is `{ code, item, name, what_happened, still_safe, what_to_do }` (the three plain parts). `executable` is false when there is nothing to do or a refusal stands.
+The steps are in the order they happen: the Home Menu themes first (when Atmosphere is updated, or `themes: always`), then Atmosphere, Hekate, the system software (a line only: `action: none`, it is a
+separate step), then the apps. By default only what is on the card and behind is planned; `items` names exactly what to change, and `include_missing_startup` and `include_recommended` add what is missing.
+Left out, never guessed: a download with no published checksum (`unproven`, unless `allow_unproven`), a download that was not looked up (`needs_online`: ask with `refresh`), a version that is not provably newer
+(`not_newer`), no source (`no_source`). `plan_hash` covers the card's identity (label, size, model), every step, every download's address and proof, the theme folders' listings, the options that change the
+steps, and a digest of the card's own bytes the plan relied on (the record, every file the record names for a chosen item, `atmosphere/package3`, `bootloader/update.bin`).
+The plan refuses (errors, three parts, nothing changed): the main card (`main_card`), a card that is not a Switch card, an unreadable or unopened card, a record written by a newer app, a card holding an
+update that was stopped half way (`unfinished_run`).
+
+**`CareBuildView`** (`care_build`): `{ plan_hash, stage_id (= plan_hash), card, files, files_replaced, files_created, files_removed, themes_switched_off, bytes_new, bytes_needed, items: [{ id, name, files_new,
+files_replaced, files_same, files_kept, files_removed, bytes, download_reused, notes }], ops: [{ action: create|replace|remove|switch_off, path, item, bytes }], downloads_reused }`. It re-reads the card and refuses
+(`confirmation_required`) when the card changed since the plan. Every download is proven first (the size the host reported; the SHA-256 the host published, or the store's MD5; the whole zip read to its end);
+the unpack uses the safe archive code (no `..`, no absolute or drive paths, no links, never console data); a settings file the release also ships is merged with the person's values; the person's own settings
+(`bootloader/hekate_ipl.ini`, `bootloader/ini/`, `bootloader/res/`, `atmosphere/hosts/`) and a background module the person switched off are kept; files the install record proves old (still byte-for-byte what was
+installed, not shared, not settings) and an older Hekate payload (by its own version block) go in as removals. Progress on `games://progress`: `operation: "care_build"`, stages `download` (`done`/`total` bytes),
+`unpack`, `check` (one `discovered` item per finished item), `found: { items, files }`. A stop (`cancel`) is honoured between items.
+
+**`CareApplyView`** (`care_apply`): `{ plan_hash, card, undo_id, run, resumed, files_written, files_removed, themes_switched_off, bytes_written, verify: CareVerifyView, summary }`. Progress: `operation: "care_apply"`,
+stages `check`, `save`, `write` (`done`/`total` operations, `message` names the item in plain words, never a path), `finish`, `verify`. Errors: `refused` (`no_space`, `different_card`, `unfinished_run`, a stage that
+cannot be used), `confirmation_required` (the card is not as the plan saw it: the files are named), `io` with `still_safe` "Your card was put back exactly as it was" (a handled error rolls back at once) or a hint to
+finish with the same plan or undo (a half finished run), `cancelled` (a stop). **`CareVerifyView`**: `{ run, state, card, verify: { checked, ok, mismatches: [{ path, problem }] }, items: [{ id, name, expected, found,
+state: current|ahead|behind|unknown|missing }], now_current, summary }`. **`CareUndoView`**: `{ run, card, state: undone|rolled_back, files_restored, files_removed, themes_switched_on, summary }`.
+**`CareRunsView`**: `{ card, runs: [{ run, plan_hash, card, state, started_at, finished_at, files_changed, themes_switched_off, can_undo, steps }], unfinished: [{ run, plan_hash, started_at }] }`.
+
+*The journal and the undo.* See docs/FORMATS.md "The care journal and run record". A run stopped by a crash or a power cut leaves its journal on the card (`switch/switch-sd-mgr/journal/<run>.jsonl`): `care_apply`
+with the same plan hash finishes it (`resumed: true`), `care_undo` with its run id puts the card back; a different plan is refused until then. Undo refuses, naming the files, when a file is neither the old nor the
+new bytes. A card is only ever changed through `core/carewrite.rs`; `libget`'s own records (`switch/.get/packages/<name>/`) are **not** written: their layout is unverified (see FORMATS), so only the app's own record
+`switch/switch-sd-mgr/installed.json` is.
+
+**Unverified on real hardware:** every card write of this phase ran against temporary folders only (docs/DESIGN_SD_CARE.md section 25 holds the lab plan for `SWITCHTEST`).
+
 ## MCP tools (same functions, JSON in and out)
 
-Read-only (always): `cards`, `care_cards`, `care_status`, `firmware_latest`, `icon_get`, `catalog_list`, `library_folders`, `library_list`, `library_game`, `library_select`, `helper_status`, `keys_status`, `setup_status`, `title_names`, `installed_titles` (`metadata: false` skips names
+Read-only (always): `cards`, `care_cards`, `care_status`, `care_plan`, `care_runs`, `care_verify`, `firmware_latest`, `icon_get`, `catalog_list`, `library_folders`, `library_list`, `library_game`, `library_select`, `helper_status`, `keys_status`, `setup_status`, `title_names`, `installed_titles` (`metadata: false` skips names
 and icons), `title_detail`, `install_plan`, `uninstall_plan`, `uninstall_bulk_plan`, `move_plan`,
 `move_repair_plan`, `library_config`, `library_scan`, `library_plan` (takes `pin`), `package_inspect`, `delta_info`,
 `delta_verify`, `sd_ls`, `card_health`, `fix_plan`, `clone_plan`, `firmware_status`, `firmware_plan`, `undo_files`, `queue_list`,
-`app_update_check`. With `--allow-write`: `install_build`, `uninstall_build`, `uninstall_bulk_build`, `uninstall_finish`,
+`app_update_check`. With `--allow-write`: `care_build` (writes this computer only), `care_apply`, `care_undo` (the card's files), `install_build`, `uninstall_build`, `uninstall_bulk_build`, `uninstall_finish`,
 `fix_build`, `move_build`, `move_repair_build`, `move_finish`, `apply_delta` (also used to undo), `export_nsp`, and the
 tools that change only the app's own files: `library_set_config`, `setup_keys_folder`, `queue_add_install`, `queue_add_uninstall`,
 `queue_add_move`, `queue_clear`, `queue_run` (with `apply` it writes the card and needs `confirmed: true`), plus
@@ -620,6 +672,9 @@ tree). `games <command>` is the tool name with dashes.
 | --- | --- | --- |
 | `cards`, `helper_status`, `keys_status`, `setup_status` | `cmd_games_cards`, `cmd_games_helper_status`, `cmd_keys_status`, `cmd_setup_status` | no |
 | `care_cards`, `care_status`, `firmware_latest` | `cmd_care_cards`, `cmd_care_status`, `cmd_firmware_latest` | no (reads the card's files; with `refresh` the network; writes only the app's own online cache) |
+| `care_plan`, `care_runs`, `care_verify` | `cmd_care_plan`, `cmd_care_runs`, `cmd_care_verify` | no (`care_plan` saves its plan on this computer; with `refresh` the network) |
+| `care_build` | `cmd_care_build` | this computer only (downloads and staged files; never the card) |
+| `care_apply`, `care_undo` | `cmd_care_apply`, `cmd_care_undo` | the card's files (a plain mounted folder, journaled; never the main card) |
 | `icon_get`, `catalog_list` | `cmd_icon_get`, `cmd_catalog_list` | no (an icon is read from a card file or downloaded once with `network`, cached; the catalogue only with `refresh`; nothing written to a card) |
 | `setup_keys_folder` | `cmd_setup_keys_folder` | an empty owner-only `keys` folder in the workspace |
 | `installed_titles`, `title_names`, `title_detail`, `package_inspect`, `sd_ls` | `cmd_games_installed`, `cmd_games_title_names`, `cmd_games_title_detail`, `cmd_games_package_inspect`, `cmd_games_sd_ls` | no (`title_names` with `refresh` reads one public file from the network) |

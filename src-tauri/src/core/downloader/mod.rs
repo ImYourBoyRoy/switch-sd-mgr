@@ -400,6 +400,7 @@ impl Downloader {
                             .as_str()
                             .and_then(|digest| digest.strip_prefix("sha256:"))
                             .map(str::to_owned),
+                        size: a["size"].as_u64(),
                     });
                 }
             }
@@ -495,6 +496,7 @@ impl Downloader {
                             name,
                             browser_download_url: full_url,
                             sha256: None,
+                            size: None,
                         });
                     }
                 }
@@ -595,6 +597,7 @@ impl Downloader {
                                         name,
                                         browser_download_url: full_url,
                                         sha256: None,
+                                        size: None,
                                     });
                                 }
                             }
@@ -691,6 +694,7 @@ impl Downloader {
                             .as_str()
                             .and_then(|digest| digest.strip_prefix("sha256:"))
                             .map(str::to_owned),
+                        size: a["size"].as_u64(),
                     });
                 }
             }

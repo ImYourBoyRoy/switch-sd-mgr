@@ -45,7 +45,7 @@ import type {
   Unsubscribe,
   StorageKind,
 } from "./types";
-import type { CareCardsView, CareStatusRequest, CareStatusView, IconRequest, IconView } from "./careTypes";
+import type { CareApplyView, CareCardsView, CarePlan, CarePlanRequest, CareRuns, CareStatusRequest, CareStatusView, CareUndoView, CareVerifyView, IconRequest, IconView } from "./careTypes";
 import { createMockApi } from "./mockApi";
 import { createRealApi } from "./realApi";
 
@@ -163,6 +163,23 @@ export interface GamesApi {
   careStatus(request: CareStatusRequest, onProgress?: ProgressListener): Promise<CareStatusView>;
   /** One app icon: the picture inside the app's own file on a card, or the catalogue's picture. `found: false` is normal (a letter is shown). */
   iconGet(request: IconRequest): Promise<IconView>;
+
+  /**
+   * "Make this card current", step one (read-only): the exact steps, sizes, where each download comes from, the Home Menu themes that are switched
+   * off first, what could not be planned and why, the space check and the `plan_hash`. Nothing is written to any card. Refuses the main card.
+   */
+  carePlan(request: CarePlanRequest, onProgress?: ProgressListener): Promise<CarePlan>;
+  /**
+   * Steps two and three of one confirmed plan: prepares its files on this computer (downloads proven, unpacked) and puts them on the card through
+   * the journal, then checks the card. Streams staged progress (`step-0..2` with the engine's own counts). Only for a card that may be written.
+   */
+  careMakeCurrent(card: string, planHash: string, onProgress?: ProgressListener): Promise<CareApplyView>;
+  /** Puts a finished or half-finished run back exactly (refuses, naming the files, when the card changed since). */
+  careUndo(card: string, runId: string, onProgress?: ProgressListener): Promise<CareUndoView>;
+  /** The card's runs on this computer and any run still journaled on the card. Read-only. */
+  careRuns(card: string): Promise<CareRuns>;
+  /** Re-reads the card and compares it with a run (read-only). */
+  careVerify(card: string, runId?: string): Promise<CareVerifyView>;
 
   /** The waiting list (work queued from the command line or elsewhere). */
   listQueue(): Promise<QueueEntry[]>;

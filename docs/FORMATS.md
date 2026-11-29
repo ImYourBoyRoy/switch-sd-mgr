@@ -1160,7 +1160,7 @@ or the sys-patch module (title id `420000000000000B`); both together is flagged.
 no installs; it follows libget's public description and the CDN's own `info.json` and `manifest.install`. A root `.get` folder is also
 tried (unverified).
 
-**This app's record on the card: `switch/switch-sd-mgr/installed.json` (version 1; defined here, no writer yet).**
+**This app's record on the card: `switch/switch-sd-mgr/installed.json` (version 1; written by `care_apply` since phase 3, as one more journaled file).**
 
 ```json
 { "version": 1, "tool": "switch-sd-mgr 7.1.0",
@@ -1175,7 +1175,29 @@ tried (unverified).
 the reader enforces: at most 4 MiB and 5000 items; unknown fields are ignored (a newer program may add some); a `version` above 1 is
 `newer_format` and is not interpreted; a file path that is absolute, has `..`, an empty part or a drive is dropped and counted in `problems`
 (so a later uninstall can never be pointed outside the card). The location `switch/switch-sd-mgr/` is **not yet confirmed on a card** that
-holds it (owner decision 2 asks for a check on `SWITCHTEST` first); nothing writes it yet.
+holds it (owner decision 2 asks for a check on `SWITCHTEST` first): the care apply writes it now, and the lab on `SWITCHTEST` (DESIGN_SD_CARE section 25) is the check. Written pretty-printed with a closing newline; `tool` is `switch-sd-mgr <version>`; each item's `files` are the files the update put there with their final SHA-256 and mode (`G` for the person's own settings that were written once); `asset` carries the downloaded archive's SHA-256 (and the store's MD5 for a store package); an item the update did not touch is kept as it was, with `left_alone`.
+
+
+**The care journal, the run record and the staged update (phase 3; defined here, replayed by tests on temporary folders, not yet seen on a real card).**
+
+* *Staged update* (`<cache>/care/stage/<plan hash>/stage.json` and `files/<card path>`): `{ version: 1, plan_hash, card: { label, size_bytes, model }, created_at, ops, bytes_new, bytes_needed, notes, steps,
+  stage_hash }`. `ops` are `{ "op": "put", path, item, stage_file, new: { sha256, size }, old: { sha256, size } | null, mode: "U"|"G" }`, `{ "op": "remove", path, item, old, reason }` (only a file the install
+  record proves old) and `{ "op": "quarantine", title_id, name, tree }` (a Home Menu theme: `tree` is the hash of the folder's listing). `path` uses the card's own spelling of every part that exists (FAT ignores case:
+  `Switch/App/APP.NRO` is `switch/app/app.nro`); names over 255 characters are refused; `Nintendo/` and `emuMMC/` are never named. `bytes_needed` = growth + the largest file + 4 MiB. `stage_hash` is the SHA-256 of
+  the canonical list, so an edited stage is not used.
+* *Run record* (on this computer, `~/switch-sd-backups/care/<run>/run.json`, the undo record): `{ version: 1, run, plan_hash, card, state, started_at, finished_at, ops: [{ op, readonly }], new_dirs, stage_hash, steps }`.
+  `run` is `YYYYMMDD-HHMMSS-<first 8 of the plan hash>`. `state`: `applying` (before the first write, and while it runs), `applied`, `rolled_back` (a handled error put the card back, or a stopped run was put back),
+  `rollback_failed`, `undoing` (an undo stopped half way), `undone`. The old bytes of every replaced or removed file are `blobs/<operation number>`, hash-checked when saved and again before they are used.
+* *Journal* (on the card, only while a run is in progress or was stopped: `switch/switch-sd-mgr/journal/<run>.jsonl`, one JSON object per line, flushed after every line): `{"t":"start","run","plan_hash","at",
+  "stage_hash","ops","card","new_dirs"}`, then `{"t":"saved","i","path","sha256"}` per saved file, `{"t":"phase","name":"writing"}`, `{"t":"done","i"}` per operation, `{"t":"resume","at"}` when a stopped run is
+  finished, and `{"t":"phase","name":"applied","at"}` at the end; the finished journal is copied to the run's folder as `journal.jsonl` and removed from the card, with `switch/switch-sd-mgr/tmp/<run>/`.
+* *Order of one run:* the card must match the stage (every file's old hash, no file that was not there, the theme folders' listings, the card's identity, room for `bytes_needed`) or nothing is written; the run record is
+  saved; the journal is created; every replaced or removed file is copied and checked; the missing folders are made; then, per operation in the staged order, a file is written to `tmp/<run>/<n>.part`, flushed,
+  checked against its hash and renamed into place (a theme is moved to `atmosphere/contents_quarantine/<title id>`, nothing deleted); the record file is last. **The state of an operation is read from the card by hash,
+  never from the journal alone**, so a re-run after a kill finishes exactly the unfinished operations and an undo of a half done run puts back exactly the finished ones. A file whose bytes are neither the old nor the new
+  ones stops both (the card moved on): they name the file and write nothing.
+* *Not written:* libget's own records. The expected layout (`switch/.get/packages/<name>/info.json` and `manifest.install`, with the store's `U:`/`G:` lines) is still unverified against a card that has installs,
+  so the care apply writes only `installed.json` and leaves the libget records as a follow-up once a lab on `SWITCHTEST` confirms them (a store package's own `manifest.install` is read for its `U`/`G` modes).
 
 **Online facts (`careonline.rs`).** Only through the approved-host downloader (HTTPS, fixed host list; `yls8.mtheall.com` was added for the
 feed), as conditional requests (`If-None-Match` and `If-Modified-Since` from the cached copy; a 304 keeps it) and only on a refresh; without one the cache

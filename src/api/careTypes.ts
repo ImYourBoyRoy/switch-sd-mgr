@@ -206,3 +206,138 @@ export interface IconView {
   source: "cache" | "card" | "catalog";
   reason: string | null;
 }
+
+// ---- Make this card current (docs/API_SURFACE.md "Card care, writing") ------------------------------------------------------------
+
+export interface CarePlanTheme {
+  title_id: string;
+  name: string | null;
+}
+
+export type CarePlanStepKind = "startup" | "app" | "system" | "cleanup";
+export type CarePlanAction = "update" | "install" | "quarantine" | "none";
+
+export interface CarePlanStep {
+  order: number;
+  id: string;
+  name: string;
+  kind: CarePlanStepKind;
+  action: CarePlanAction;
+  from: string | null;
+  to: string | null;
+  /** The download's size as the host reports it. */
+  bytes: number | null;
+  origin: { kind: "builtin" | "appstore" | "github"; repo: string | null; name: string | null; host: string } | null;
+  /** What the download proves itself with. */
+  proof: "sha256" | "md5" | "none" | null;
+  asset: string | null;
+  note: string | null;
+  themes: CarePlanTheme[];
+  recorded_files: number;
+}
+
+/** A finding in the engine's own three plain parts. */
+export interface CarePlanNote {
+  code: string;
+  item: string | null;
+  name: string | null;
+  what_happened: string;
+  still_safe: string;
+  what_to_do: string;
+}
+
+export interface CarePlan {
+  plan_hash: string;
+  card: string;
+  executable: boolean;
+  sentence: { updates: number; adds: number; bytes: number; themes_switched_off: number; text: string };
+  steps: CarePlanStep[];
+  downloads: Array<{ item: string; name: string; host: string; bytes: number | null; proof: "sha256" | "md5" | "none" }>;
+  themes: CarePlanTheme[];
+  space: { needed_bytes: number; free_bytes: number | null; over_by_bytes: number; fits: boolean; estimate: boolean };
+  left_out: CarePlanNote[];
+  kept: { left_alone: number; current: number };
+  refusals: CarePlanNote[];
+  warnings: CarePlanNote[];
+  games: { separate: boolean; note: string };
+  undo: { kept_on: string; until: string };
+  card_identity: { label: string; size_bytes: number; model: string | null };
+  online: OnlineState;
+  looked_at: string;
+}
+
+export interface CarePlanRequest {
+  /** `card:LABEL` of the card. */
+  card: string;
+  /** Look again first: ask the online sources for the newest versions and the downloads. */
+  refresh?: boolean;
+  /** Only these things (`atmosphere`, `hekate` or an app's id). Left out: everything on the card that is behind. */
+  items?: string[];
+  include_missing_startup?: boolean;
+  include_recommended?: boolean;
+  leave_alone?: string[];
+  /** null or left out: switch the Home Menu themes off when Atmosphere is updated. */
+  switch_off_themes?: boolean | null;
+  allow_unproven?: boolean;
+}
+
+export interface CareVerifiedItem {
+  id: string;
+  name: string;
+  expected: string | null;
+  found: string | null;
+  state: "current" | "ahead" | "behind" | "unknown" | "missing";
+}
+
+export interface CareVerifyView {
+  run: string;
+  state: string;
+  card: string;
+  verify: { checked: number; ok: number; mismatches: Array<{ path: string; problem: string }> };
+  items: CareVerifiedItem[];
+  now_current: boolean;
+  summary: string;
+}
+
+export interface CareApplyView {
+  plan_hash: string;
+  card: string;
+  /** The id to hand to `careUndo`. */
+  undo_id: string;
+  run: string;
+  resumed: boolean;
+  files_written: number;
+  files_removed: number;
+  themes_switched_off: number;
+  bytes_written: number;
+  verify: CareVerifyView;
+  summary: string;
+}
+
+export interface CareUndoView {
+  run: string;
+  card: string;
+  state: "undone" | "rolled_back";
+  files_restored: number;
+  files_removed: number;
+  themes_switched_on: number;
+  summary: string;
+}
+
+export interface CareRunSummary {
+  run: string;
+  plan_hash: string;
+  card: string;
+  state: string;
+  started_at: string;
+  finished_at: string | null;
+  files_changed: number;
+  themes_switched_off: number;
+  can_undo: boolean;
+}
+
+export interface CareRuns {
+  card: string;
+  runs: CareRunSummary[];
+  unfinished: Array<{ run: string; plan_hash: string; started_at: string | null }>;
+}

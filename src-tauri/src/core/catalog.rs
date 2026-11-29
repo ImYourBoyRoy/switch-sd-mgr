@@ -20,6 +20,11 @@ pub fn icon_url(name: &str) -> Option<String> {
         .then(|| format!("https://switch.cdn.fortheusers.org/packages/{name}/icon.png"))
 }
 
+/// The address of a package's zip (the files an install puts on the card, with libget's own `info.json` and `manifest.install`).
+pub fn zip_url(name: &str) -> Option<String> {
+    safe_package_name(name).then(|| format!("https://switch.cdn.fortheusers.org/zips/{name}.zip"))
+}
+
 /// One package of the catalogue, with what the screens show (the long `details` and `changelog` texts are not kept).
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct CatalogPackage {
