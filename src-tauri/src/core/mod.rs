@@ -13,6 +13,7 @@ pub mod cardrecord;
 pub mod cards;
 pub mod care;
 pub mod careapps;
+pub mod carecontent;
 pub mod carecurrent;
 pub mod careonline;
 pub mod carestage;

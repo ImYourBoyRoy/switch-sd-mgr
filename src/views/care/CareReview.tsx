@@ -28,6 +28,9 @@ export function reviewSentence(plan: CarePlan): string {
   return t("care.review.sentence", { what: parts.join(` ${t("common.and")} `), size: formatBytes(bytes) });
 }
 
+/** Findings that are good news or nothing to act on: they are not listed as "left out". */
+const QUIET = new Set(["already_current", "nothing_to_do", "not_newer", "files_identical"]);
+
 function stepLine(step: CarePlanStep): { title: string; sub: string; size: string } {
   if (step.kind === "cleanup") return { title: t("care.review.step.themes", { count: step.themes.length }), sub: t("care.review.step.themes.note"), size: "" };
   if (step.kind === "system") return { title: t("care.review.step.system", { from: step.from ?? "", to: step.to ?? "" }), sub: t("care.review.step.system.note"), size: "" };
@@ -56,6 +59,7 @@ export function CareReview({ plan, confirmLabel, onConfirm, onBack }: { plan: Ca
   const blocked = plan.refusals.length > 0;
   const nothing = !plan.executable && !blocked;
   const themes = plan.sentence.themes_switched_off;
+  const identical = plan.left_out.filter((n) => n.code === "files_identical");
   const unproven = plan.steps.some((s) => s.proof === "none");
   return (
     <section className="plan-review care-review" aria-labelledby="care-review-headline">
@@ -79,6 +83,19 @@ export function CareReview({ plan, confirmLabel, onConfirm, onBack }: { plan: Ca
                     <span className="care-step-name">{line.title}</span>
                     <span className="care-step-sub">{line.sub}</span>
                     {step.kind === "cleanup" && step.themes.some((theme) => theme.name) ? <span className="care-step-sub">{step.themes.map((theme) => theme.name).filter(Boolean).join(", ")}</span> : null}
+                    {step.changes.length > 0 ? (
+                      <Disclosure label={t("care.review.files", { count: step.changes_total })}>
+                        <ul className="care-files">
+                          {step.changes.map((change) => (
+                            <li key={change.path}>
+                              <span className="care-file-action">{t(`care.review.file.${change.action}` as "care.review.file.create")}</span> <span className="care-name">{change.path}</span>
+                            </li>
+                          ))}
+                          {step.changes_total > step.changes.length ? <li>{t("care.review.files.more", { count: step.changes_total - step.changes.length })}</li> : null}
+                        </ul>
+                        <p className="job-note">{t("care.review.files.kept")}</p>
+                      </Disclosure>
+                    ) : null}
                   </span>
                   <span className="care-step-size num">{line.size}</span>
                 </li>
@@ -90,7 +107,12 @@ export function CareReview({ plan, confirmLabel, onConfirm, onBack }: { plan: Ca
       {!nothing ? <SpaceCheckBar check={spaceOf(plan)} /> : null}
       {plan.space.estimate && !nothing ? <p className="job-note">{t("care.review.estimate")}</p> : null}
       <Notes title={t("care.review.blocked")} notes={plan.refusals} tone="danger" />
-      <Notes title={t("care.review.leftOut")} notes={plan.left_out.filter((n) => n.code !== "already_current" && n.code !== "nothing_to_do" && n.code !== "not_newer")} tone="warn" />
+      {identical.length > 0 ? (
+        <p className="job-note care-identical">
+          {t("care.review.identical", { count: identical.length, names: identical.map((n) => n.name ?? n.item ?? "").join(", ") })}
+        </p>
+      ) : null}
+      <Notes title={t("care.review.leftOut")} notes={plan.left_out.filter((n) => !QUIET.has(n.code))} tone="warn" />
       <Notes title={t("care.review.warnings")} notes={plan.warnings} tone="calm" />
       {!blocked && !nothing ? (
         <>
@@ -118,10 +140,12 @@ export function CareReview({ plan, confirmLabel, onConfirm, onBack }: { plan: Ca
         <button type="button" className="btn-secondary" onClick={onBack}>
           {t("plan.back")}
         </button>
-        <button type="button" className="btn-primary" onClick={onConfirm} disabled={blocked || nothing}>
-          <CheckCircle2 size={18} aria-hidden="true" />
-          {confirmLabel}
-        </button>
+        {nothing ? null : (
+          <button type="button" className="btn-primary" onClick={onConfirm} disabled={blocked}>
+            <CheckCircle2 size={18} aria-hidden="true" />
+            {confirmLabel}
+          </button>
+        )}
       </div>
     </section>
   );

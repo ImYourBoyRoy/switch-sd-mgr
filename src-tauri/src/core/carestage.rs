@@ -153,6 +153,10 @@ pub trait Sources {
         dest: &Path,
         on_bytes: &mut dyn FnMut(u64),
     ) -> Result<(), SourceError>;
+    /// Whether a file that is not in the downloads folder yet may be fetched (the real source: only when the person asked to look online).
+    fn can_download(&self) -> bool {
+        true
+    }
 }
 
 /// The release answers kept between runs, so a plan can be made again without the network.
@@ -219,6 +223,10 @@ impl Drop for NetSources {
 }
 
 impl Sources for NetSources {
+    fn can_download(&self) -> bool {
+        self.refresh
+    }
+
     fn release(&self, query: &ReleaseQuery) -> Result<ReleaseInfo, SourceError> {
         let key = query.repo.to_ascii_lowercase();
         let mut cache = ReleaseCache::load(&self.cache_path);
@@ -569,6 +577,16 @@ pub fn fetch_verified(
             format!("The downloads folder could not be made: {e}"),
         )
     })?;
+    if !sources.can_download() {
+        return Err(stage_error(
+            "not_downloaded",
+            Some(item),
+            format!(
+                "{} is not on this computer yet, and the network was not asked.",
+                spec.name
+            ),
+        ));
+    }
     sources.download(spec, &path, on_bytes).map_err(|e| {
         let _ = fs::remove_file(&path);
         stage_error(e.code, Some(item), e.message)
@@ -660,6 +678,52 @@ fn user_owned(rel_lower: &str) -> bool {
         || rel_lower.starts_with("atmosphere/hosts/")
 }
 
+/// A file that holds the person's settings or a program's configuration: never replaced when it differs, unless the install record proves the
+/// person never changed it (the card's bytes are exactly what was installed before).
+pub fn is_config_like(rel_lower: &str) -> bool {
+    rel_lower.starts_with("config/")
+        || rel_lower.starts_with("atmosphere/config/")
+        || [".ini", ".json", ".cfg", ".conf", ".txt"]
+            .iter()
+            .any(|ext| rel_lower.ends_with(ext))
+}
+
+/// What happens to one file of a package.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Decision {
+    /// The card already has exactly these bytes.
+    Same,
+    /// The card's file differs and stays (the person's settings).
+    Keep,
+    /// The card has no such file: it is added.
+    Create,
+    /// The card's file differs and is replaced (a program file, or settings the person never changed).
+    Replace,
+}
+
+/// The one rule for a file of a package against the card: `mode` is `G` for what is written once and kept, `recorded_sha` is what the install
+/// record says this app put there before.
+pub fn decide(
+    rel_lower: &str,
+    mode: &str,
+    new_sha: &str,
+    old_sha: Option<&str>,
+    recorded_sha: Option<&str>,
+) -> Decision {
+    match old_sha {
+        None => Decision::Create,
+        Some(old) if old.eq_ignore_ascii_case(new_sha) => Decision::Same,
+        Some(old) => {
+            let untouched = recorded_sha.is_some_and(|r| r.eq_ignore_ascii_case(old));
+            if mode == "G" || (is_config_like(rel_lower) && !untouched) {
+                Decision::Keep
+            } else {
+                Decision::Replace
+            }
+        }
+    }
+}
+
 /// Never removed by a clean-up, whatever an old record says.
 fn clean_up_protected(rel_lower: &str) -> bool {
     [
@@ -698,6 +762,19 @@ pub struct Event {
     pub files: u64,
 }
 
+/// One file of a package and what the card needs for it.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ItemFile {
+    /// Below the card root, in the card's own spelling.
+    pub path: String,
+    pub sha256: String,
+    pub size: u64,
+    /// `U` replaced on update, `G` written once and kept.
+    pub mode: String,
+    /// `create`, `replace`, `same`, `kept` or `remove`.
+    pub action: String,
+}
+
 /// What one item contributed.
 #[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
 pub struct ItemReport {
@@ -711,6 +788,9 @@ pub struct ItemReport {
     pub bytes: u64,
     pub download_reused: bool,
     pub notes: Vec<String>,
+    /// Every file of the package with what the card needs for it (the exact net list of changes is the `create`, `replace` and `remove` ones).
+    #[serde(skip_serializing)]
+    pub files: Vec<ItemFile>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
@@ -929,16 +1009,6 @@ pub fn build_stage(
                 .map_err(|e| stage_error("unknown_file", Some(&item.id), e))?;
             written.push(place_loose(&work, &dir, name, path)?);
         }
-        // The user's settings in a config the release also ships are merged in (new options still arrive).
-        let merge_notes = super::inimerge::merge_staged_files(&written, &work, input.card_root)
-            .map_err(|e| {
-                stage_error(
-                    "merge_failed",
-                    Some(&item.id),
-                    format!("A settings file could not be merged: {e}"),
-                )
-            })?;
-        item_report.notes.extend(merge_notes);
         for file in written {
             let Some(rel) = rel_of(&work, &file) else {
                 return Err(stage_error(
@@ -972,6 +1042,7 @@ pub fn build_stage(
     for candidate in candidates {
         winners.insert(candidate.rel.to_ascii_lowercase(), candidate);
     }
+    let full = cardrecord::read_full_record(input.card_root);
     let mut ops: Vec<Op> = Vec::new();
     let mut new_paths_lower: BTreeSet<String> = BTreeSet::new();
     let mut placed: BTreeMap<usize, Vec<RecordFile>> = BTreeMap::new();
@@ -1026,12 +1097,39 @@ pub fn build_stage(
             continue;
         }
         new_paths_lower.insert(rel_lower.clone());
+        // What the install record says this app put there before (the proof the person never changed a settings file).
+        let recorded_sha = full
+            .record
+            .as_ref()
+            .and_then(|r| r.items.get(&item.id))
+            .and_then(|e| e.files.iter().find(|f| f.path.eq_ignore_ascii_case(&rel)))
+            .and_then(|f| f.sha256.clone());
+        let decision = decide(
+            &rel_lower,
+            mode,
+            &new.sha256,
+            old.as_ref().map(|o| o.sha256.as_str()),
+            recorded_sha.as_deref(),
+        );
         let entry = report
             .items
             .get_mut(candidate.item)
             .expect("one report per item");
-        match &old {
-            Some(o) if o.sha256 == new.sha256 => {
+        entry.files.push(ItemFile {
+            path: rel.clone(),
+            sha256: new.sha256.clone(),
+            size: new.size,
+            mode: mode.to_string(),
+            action: match decision {
+                Decision::Same => "same",
+                Decision::Keep => "kept",
+                Decision::Create => "create",
+                Decision::Replace => "replace",
+            }
+            .to_string(),
+        });
+        match decision {
+            Decision::Same => {
                 entry.files_same += 1;
                 placed.entry(candidate.item).or_default().push(RecordFile {
                     path: rel,
@@ -1040,12 +1138,17 @@ pub fn build_stage(
                 });
                 continue;
             }
-            Some(_) if mode == "G" => {
+            Decision::Keep => {
                 entry.files_kept += 1;
+                if mode != "G" {
+                    entry.notes.push(format!(
+                        "kept: {rel} (your settings; they differ from the package)"
+                    ));
+                }
                 continue;
             }
-            Some(_) => entry.files_replaced += 1,
-            None => entry.files_new += 1,
+            Decision::Replace => entry.files_replaced += 1,
+            Decision::Create => entry.files_new += 1,
         }
         entry.bytes += new.size;
         // Stage the file where `files/<card path>` says.
@@ -1079,7 +1182,6 @@ pub fn build_stage(
     }
 
     // 3. Files the old version had and the new one does not: only those the install record proves, and an older Hekate payload.
-    let full = cardrecord::read_full_record(input.card_root);
     let mut claimed_by_others: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     if let Some(record) = &full.record {
         for (id, entry) in &record.items {
@@ -1115,6 +1217,13 @@ pub fn build_stage(
                 Ok(Some(now)) if now.sha256.eq_ignore_ascii_case(recorded) => {
                     removed_lower.insert(lower);
                     report.items[index].files_removed += 1;
+                    report.items[index].files.push(ItemFile {
+                        path: file.path.clone(),
+                        sha256: now.sha256.clone(),
+                        size: now.size,
+                        mode: "U".to_string(),
+                        action: "remove".to_string(),
+                    });
                     ops.push(Op::Remove {
                         path: file.path.clone(),
                         item: item.id.clone(),
@@ -1137,6 +1246,13 @@ pub fn build_stage(
             {
                 if removed_lower.insert(path.to_ascii_lowercase()) {
                     report.items[index].files_removed += 1;
+                    report.items[index].files.push(ItemFile {
+                        path: path.clone(),
+                        sha256: blob.sha256.clone(),
+                        size: blob.size,
+                        mode: "U".to_string(),
+                        action: "remove".to_string(),
+                    });
                     ops.push(Op::Remove {
                         path,
                         item: item.id.clone(),
@@ -1199,6 +1315,36 @@ pub fn build_stage(
     report.bytes_new = manifest.bytes_new;
     report.bytes_needed = manifest.bytes_needed;
     Ok((manifest, report))
+}
+
+/// What one item would do to the card, found out by staging it alone (nothing is written to the card; the staging folder is thrown away).
+/// The download is proven and kept in the downloads folder, so the real build reuses it. The report lists every file of the package with what
+/// the card needs for it.
+pub fn probe_item(
+    item: &StageItem,
+    card: &CardIdentity,
+    card_root: &Path,
+    sources: &dyn Sources,
+    dirs: &CareDirs,
+    allow_unproven: bool,
+) -> Result<ItemReport, StageError> {
+    let hash = format!("probe-{}", item.id);
+    let input = BuildInput {
+        plan_hash: &hash,
+        card,
+        card_root,
+        free_bytes: None,
+        items: std::slice::from_ref(item),
+        themes: &[],
+        steps: Vec::new(),
+        allow_unproven,
+        tool: "probe",
+        now: "",
+        cancel: &|| false,
+    };
+    let result = build_stage(&input, sources, dirs, &mut |_| {});
+    let _ = fs::remove_dir_all(dirs.stage_dir(&hash));
+    result.map(|(_, mut report)| report.items.remove(0))
 }
 
 /// Puts a loose downloaded file in the work folder under its folder.
@@ -1352,9 +1498,15 @@ pub(crate) mod testkit {
         pub releases: RefCell<HashMap<String, ReleaseInfo>>,
         pub files: RefCell<HashMap<String, Vec<u8>>>,
         pub downloads: RefCell<Vec<String>>,
+        /// Nothing may be downloaded (the network was not asked).
+        pub offline: bool,
     }
 
     impl Sources for FakeSources {
+        fn can_download(&self) -> bool {
+            !self.offline
+        }
+
         fn release(&self, query: &ReleaseQuery) -> Result<ReleaseInfo, SourceError> {
             self.releases
                 .borrow()
@@ -2018,7 +2170,7 @@ mod tests {
     }
 
     #[test]
-    fn settings_the_person_owns_are_kept_and_an_ini_is_merged_not_replaced() {
+    fn settings_the_person_owns_are_kept_and_never_replaced_without_proof() {
         let base = temp("stage-own");
         let card = base.join("card");
         fs::create_dir_all(&card).unwrap();
@@ -2068,17 +2220,16 @@ mod tests {
                 .iter()
                 .any(|o| matches!(o, Op::Put { path, .. } if path == "bootloader/hekate_ipl.ini"))
         );
-        assert_eq!(report.items[0].files_kept, 1);
-        let stage = StageDir::new(dirs.stage_dir("abc123"));
-        let merged = fs::read_to_string(
-            stage
-                .file_path("atmosphere/config/system_settings.ini")
-                .unwrap(),
-        )
-        .unwrap();
+        // The person's settings stay as they are: both settings files differ and no record proves the person never changed them.
+        assert_eq!(report.items[0].files_kept, 2);
+        assert!(!manifest.ops.iter().any(
+            |o| matches!(o, Op::Put { path, .. } if path == "atmosphere/config/system_settings.ini")
+        ));
         assert!(
-            merged.contains("u32!7") && merged.contains("new_setting"),
-            "{merged}"
+            report.items[0]
+                .notes
+                .iter()
+                .any(|n| n.contains("system_settings.ini"))
         );
         let _ = fs::remove_dir_all(base);
     }
@@ -2169,5 +2320,175 @@ mod tests {
             "no_space"
         );
         let _ = fs::remove_dir_all(base);
+    }
+
+    /// Shapes of the real SWITCHTEST card: an overlay package whose launcher's own version label is not the package's number, a package whose
+    /// settings files the person has changed, and one whose program file already matches.
+    fn ultrahand_zip(overlay: &[u8], theme: &[u8]) -> Vec<u8> {
+        zip_of(&[
+            ("switch/.overlays/ovlmenu.ovl", overlay),
+            ("switch/Ultrahand-Reload/Ultrahand-Reload.nro", b"launcher"),
+            ("config/ultrahand/themes/ultra.ini", theme),
+            ("config/ultrahand/lang/en.json", b"{}"),
+        ])
+    }
+
+    #[test]
+    fn a_package_whose_program_files_match_changes_nothing_and_the_persons_theme_is_kept() {
+        let base = temp("stage-same");
+        let card = base.join("card");
+        fs::create_dir_all(&card).unwrap();
+        put(&card, "switch/.overlays/ovlmenu.ovl", b"overlay 2.5.4");
+        put(
+            &card,
+            "switch/Ultrahand-Reload/Ultrahand-Reload.nro",
+            b"launcher",
+        );
+        put(
+            &card,
+            "config/ultrahand/themes/ultra.ini",
+            b"2783 bytes of the persons colours",
+        );
+        let zip = ultrahand_zip(b"overlay 2.5.4", b"package colours");
+        let sources = FakeSources::default();
+        sources
+            .files
+            .borrow_mut()
+            .insert("https://x/u.zip".into(), zip.clone());
+        let it = item(
+            "ultrahand_overlay",
+            &zip,
+            "https://x/u.zip",
+            Proof::Sha256 {
+                value: sha256_hex(&zip),
+            },
+        );
+        let id = identity();
+        let dirs = dirs_in(&base);
+        let report = probe_item(&it, &id, &card, &sources, &dirs, false).unwrap();
+        let action = |p: &str| {
+            report
+                .files
+                .iter()
+                .find(|f| f.path == p)
+                .map(|f| f.action.clone())
+        };
+        assert_eq!(
+            action("switch/.overlays/ovlmenu.ovl").as_deref(),
+            Some("same")
+        );
+        assert_eq!(
+            action("config/ultrahand/themes/ultra.ini").as_deref(),
+            Some("kept")
+        );
+        assert_eq!(
+            action("config/ultrahand/lang/en.json").as_deref(),
+            Some("create")
+        );
+        assert!(report.notes.iter().any(|n| n.contains("ultra.ini")));
+        // Probing writes nothing to the card and leaves no staging folder behind.
+        assert_eq!(
+            fs::read(card.join("config/ultrahand/themes/ultra.ini")).unwrap(),
+            b"2783 bytes of the persons colours"
+        );
+        assert!(!dirs.stage_dir("probe-ultrahand_overlay").exists());
+        // A second probe reuses the proven download.
+        probe_item(&it, &id, &card, &sources, &dirs, false).unwrap();
+        assert_eq!(sources.downloads.borrow().len(), 1);
+        let _ = fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn a_settings_file_is_replaced_only_when_the_record_proves_the_person_never_changed_it() {
+        let base = temp("stage-record-proof");
+        let card = base.join("card");
+        fs::create_dir_all(&card).unwrap();
+        put(&card, "config/app/config.ini", b"as installed");
+        put(&card, "config/app/mine.ini", b"changed by the person");
+        put(&card, "switch/app/app.nro", b"old program");
+        let record = InstalledRecord {
+            version: 1,
+            tool: None,
+            items: BTreeMap::from([(
+                "app".to_string(),
+                RecordItem {
+                    files: vec![
+                        RecordFile {
+                            path: "config/app/config.ini".into(),
+                            sha256: Some(sha256_hex(b"as installed")),
+                            mode: Some("U".into()),
+                        },
+                        RecordFile {
+                            path: "config/app/mine.ini".into(),
+                            sha256: Some(sha256_hex(b"as installed")),
+                            mode: Some("U".into()),
+                        },
+                    ],
+                    ..Default::default()
+                },
+            )]),
+        };
+        put(
+            &card,
+            carewrite::RECORD_REL,
+            cardrecord::record_text(&record).as_bytes(),
+        );
+        let zip = zip_of(&[
+            ("config/app/config.ini", b"new defaults"),
+            ("config/app/mine.ini", b"new defaults"),
+            ("switch/app/app.nro", b"new program"),
+        ]);
+        let sources = FakeSources::default();
+        sources
+            .files
+            .borrow_mut()
+            .insert("https://x/a.zip".into(), zip.clone());
+        let it = item(
+            "app",
+            &zip,
+            "https://x/a.zip",
+            Proof::Sha256 {
+                value: sha256_hex(&zip),
+            },
+        );
+        let id = identity();
+        let report = probe_item(&it, &id, &card, &sources, &dirs_in(&base), false).unwrap();
+        let action = |p: &str| {
+            report
+                .files
+                .iter()
+                .find(|f| f.path == p)
+                .map(|f| f.action.clone())
+        };
+        assert_eq!(
+            action("config/app/config.ini").as_deref(),
+            Some("replace"),
+            "untouched since installed"
+        );
+        assert_eq!(
+            action("config/app/mine.ini").as_deref(),
+            Some("kept"),
+            "the person changed it"
+        );
+        assert_eq!(action("switch/app/app.nro").as_deref(), Some("replace"));
+        let _ = fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn the_rule_for_one_file_is_the_same_everywhere() {
+        use Decision::*;
+        assert_eq!(decide("a/x.nro", "U", "n", None, None), Create);
+        assert_eq!(decide("a/x.nro", "U", "n", Some("N"), None), Same);
+        assert_eq!(decide("a/x.nro", "U", "n", Some("o"), None), Replace);
+        assert_eq!(decide("a/x.ini", "U", "n", Some("o"), None), Keep);
+        assert_eq!(decide("a/x.ini", "U", "n", Some("o"), Some("o")), Replace);
+        assert_eq!(decide("config/x/y.bin", "U", "n", Some("o"), None), Keep);
+        assert_eq!(decide("a/x.nro", "G", "n", Some("o"), Some("o")), Keep);
+        for name in ["a.INI", "b.json", "c.cfg", "d.conf", "e.txt"] {
+            assert!(is_config_like(&name.to_ascii_lowercase()), "{name}");
+        }
+        for name in ["a.nro", "b.ovl", "c.kip", "d.nsp", "e.bin", "f.nso"] {
+            assert!(!is_config_like(name), "{name}");
+        }
     }
 }

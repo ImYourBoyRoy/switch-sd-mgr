@@ -1108,6 +1108,18 @@ that puts a new top-level folder in its zip has that folder skipped (the build l
 files under `config/` and `atmosphere/config/`); another settings file in a release would be replaced (it is saved, and undo restores it). (d) The undo needs this computer's saved files. (e) Two apps in one plan that ship the same
 file: the later one wins and the earlier one stops owning it.
 
+### 25a. Correctness follow-up from the first read-only lab run (2026-11-28)
+
+The lead's read-only run on `SWITCHTEST` found two kinds of wrong claim, and the rules below replace what section 25 said.
+1. *Identity by the package's files.* An app is recognised by the files its package puts on the card, not by a program's own label. Ultrahand's zip carries `Ultrahand-Reload.nro` and `ovlmenu.ovl`; both were on the card
+   byte for byte, and the nro's NACP label (1.0.1) was never bumped, so it was shown as behind and its second file as a separate app "added by hand". `carecontent::refine_apps` claims every file of a known package and shows one row.
+2. *Currency by content.* The plan stages each candidate and compares by hash (section 25 "The plan"); identical means "already current (files identical)". pad-macro 2.0.0 to 2.0.1 and ezRemote 1.0.14 to 1.14 were number-only
+   claims; the files decide. The comparer says `different` (not "behind") when two version strings cannot be ordered (different segment counts, shared prefix differs).
+3. *The person's files are theirs.* `decide()` in `core/carestage.rs` is the one per-file rule: new file, identical (skip), differing settings (`config/**`, `*.ini`, `*.json`, `*.cfg`, `*.conf`, `*.txt`, `G` mode) are
+   kept unless the install record proves they are byte-for-byte what the previous install wrote; programs are replaced. The old merge of `.ini` files is gone (it replaced `config/ultrahand/themes/ultra*.ini`).
+4. *Say before, in files.* Each step lists its exact net files (collapsed), an "already current" note names what was left out for being identical, "Update all" counts what really changes (the page reads the status again
+   after a plan that found nothing to change), and a plan with nothing to change has no confirm button.
+
 ### Lab plan for `SWITCHTEST` (follow `.claude/skills/card-lab/SKILL.md`; the lead runs it, with the owner's go; never the main card)
 
 1. **Look first, read-only.** `switch-sd-mgr cards`, then `games care-cards` and `games care-status --card card:SWITCHTEST --refresh` (the versions of Atmosphere, Hekate and the apps on the card, the record, the themes). Note the free space

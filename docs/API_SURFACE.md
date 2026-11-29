@@ -569,9 +569,18 @@ names (`care_build`, `care_apply` and `care_undo` exist only with `--allow-write
 
 **`CarePlan`** (`care_plan`): `{ plan_hash, card, executable, sentence: { updates, adds, bytes, themes_switched_off, text }, steps: [{ order, id, name, kind: startup|app|system|cleanup,
 action: update|install|quarantine|none, from, to, bytes, origin: { kind: builtin|appstore|github, repo, name, host }, proof: sha256|md5|none, asset, note, themes: [{ title_id, name }],
-recorded_files }], downloads: [{ item, name, host, bytes, proof }], themes: [{ title_id, name }], space: { needed_bytes, free_bytes, over_by_bytes, fits, estimate }, left_out: [Note],
+recorded_files, changes: [{ path, action: create|replace }], changes_total }], downloads: [{ item, name, host, bytes, proof }], themes: [{ title_id, name }], space: { needed_bytes, free_bytes, over_by_bytes, fits, estimate }, left_out: [Note],
 kept: { left_alone, current }, refusals: [Note], warnings: [Note], games: { separate, note }, undo: { kept_on, until }, card_identity: { label, size_bytes, model }, online, looked_at }`.
-A `Note` is `{ code, item, name, what_happened, still_safe, what_to_do }` (the three plain parts). `executable` is false when there is nothing to do or a refusal stands.
+A `Note` is `{ code, item, name, what_happened, still_safe, what_to_do }` (the three plain parts).
+**Content-proven currency.** A package is current when its files are byte-identical to the card's, whatever the version labels say (a program's own label may never be bumped, and the store and the file may count
+in different schemes: `1.0.14` against `1.14`). The plan stages each candidate package on this computer (small ones are downloaded, proven and cached; one over 64 MB is not, and the plan says so) and compares
+every file by hash: an identical package is left out as `files_identical` ("already current: its files are identical to the newest version"), the counts, the sentence and the plan hash follow the net result, and a plan
+with nothing left says "Nothing to change: everything checks out." and is not `executable` (no apply). Each step's `changes` is the exact net list of files it would add or replace (at most 80 shown; `changes_total` is exact).
+An installed app none of whose package files are on the card (it lives in another folder) is left out as `files_elsewhere`: an update would only add a second copy. Semver build metadata (`1.4.1+r5` against `1.4.1`) is the same version.
+A version pair that cannot be ordered is `different` and never "behind" from the numbers alone: only the files decide, and when they cannot be compared (offline, too big) it is left out as `different`.
+**The person's files.** `config/**`, `*.ini`, `*.json`, `*.cfg`, `*.conf`, `*.txt` and `G`-mode files that differ from the package are never overwritten unless the install record proves they are unchanged since the previous
+install; with no record they are kept ("kept: your settings") and missing ones are added. Programs and other binaries are replaceable. `care_status` uses the cache of package file lists (`care-packages.json`) to
+show an installed app as current when its files match, and to fold a package's own files into one row instead of showing them again as an app added by hand. `executable` is false when there is nothing to do or a refusal stands.
 The steps are in the order they happen: the Home Menu themes first (when Atmosphere is updated, or `themes: always`), then Atmosphere, Hekate, the system software (a line only: `action: none`, it is a
 separate step), then the apps. By default only what is on the card and behind is planned; `items` names exactly what to change, and `include_missing_startup` and `include_recommended` add what is missing.
 Left out, never guessed: a download with no published checksum (`unproven`, unless `allow_unproven`), a download that was not looked up (`needs_online`: ask with `refresh`), a version that is not provably newer

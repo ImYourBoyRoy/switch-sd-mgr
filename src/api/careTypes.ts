@@ -234,6 +234,15 @@ export interface CarePlanStep {
   note: string | null;
   themes: CarePlanTheme[];
   recorded_files: number;
+  /** The exact net file list: only the files this step really adds or replaces (settings the person owns are kept and not listed). */
+  changes: CarePlanChange[];
+  /** How many files change (`changes` may be shorter for a very large package). */
+  changes_total: number;
+}
+
+export interface CarePlanChange {
+  path: string;
+  action: "create" | "replace";
 }
 
 /** A finding in the engine's own three plain parts. */

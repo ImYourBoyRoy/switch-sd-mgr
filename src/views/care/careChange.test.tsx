@@ -213,3 +213,48 @@ describe("a change that was stopped half way", () => {
     expect(undone).toEqual(["20261128-180000-abcdef12"]);
   });
 });
+
+describe("the plan tells the truth about files", () => {
+  it("lists the exact net files of an item (collapsed) and says what is kept", async () => {
+    choose("card-test");
+    view(mock());
+    const row = (await screen.findByText("sys-patch")).closest("li") as HTMLElement;
+    fireEvent.click(within(row).getByRole("button", { name: `${t("care.action.update")} sys-patch` }));
+    const dialog = await screen.findByRole("dialog", { name: t("care.change.update", { name: "sys-patch" }) });
+    const toggle = await within(dialog).findByText(t("care.review.files", { count: 2 }));
+    fireEvent.click(toggle);
+    expect(within(dialog).getByText("switch/sys_patch/sys_patch.nro")).toBeTruthy();
+    expect(within(dialog).getByText("switch/sys_patch/lang/en.json")).toBeTruthy();
+    expect(within(dialog).getByText(t("care.review.files.kept"))).toBeTruthy();
+  });
+
+  it("when everything is already current it says so, notes the identical files, offers no confirm button and reads the page again", async () => {
+    choose("card-test");
+    const api = mock();
+    const original = api.carePlan.bind(api);
+    api.carePlan = async (request, onProgress) => {
+      const plan = await original(request, onProgress);
+      return {
+        ...plan,
+        executable: false,
+        steps: [],
+        downloads: [],
+        themes: [],
+        sentence: { updates: 0, adds: 0, bytes: 0, themes_switched_off: 0, text: t("care.review.nothing") },
+        left_out: [{ code: "files_identical", item: "sys_patch", name: "sys-patch", what_happened: "sys-patch is already current.", still_safe: "Nothing was changed.", what_to_do: "Nothing to do." }],
+      };
+    };
+    let reads = 0;
+    const status = api.careStatus.bind(api);
+    api.careStatus = (...args) => {
+      reads += 1;
+      return status(...args);
+    };
+    view(api);
+    const dialog = await openWholePlan();
+    expect(await within(dialog).findByRole("heading", { name: t("care.review.nothing") })).toBeTruthy();
+    expect(within(dialog).getByText(t("care.review.identical", { count: 1, names: "sys-patch" }))).toBeTruthy();
+    expect(within(dialog).queryByRole("button", { name: t("care.action.makeCurrent") })).toBeNull();
+    await waitFor(() => expect(reads).toBeGreaterThan(1));
+  });
+});

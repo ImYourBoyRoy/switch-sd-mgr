@@ -12,10 +12,11 @@
 //! `ApiError` values with stable codes. Nothing here types, reads or stores a password.
 use super::deltaapply::{ApplyReport, ApplyStatus};
 use super::{
-    cardapply, cardhealth, cards, care, careapps, carecurrent, careonline, carestage, carewrite,
-    catalog, finishjournal, fwinstall, gamelibrary, guard, installer as inst, installplan, keyfile,
-    library, moveplan, mover, nand, nspfile, nspwrite, overlay as ov, sdinstall as sdi,
-    sdstorage as sdx, setup, titleinfo, titlenames, titles, uninstallplan as up, userdata,
+    cardapply, cardhealth, cards, care, careapps, carecontent, carecurrent, careonline, carestage,
+    carewrite, catalog, finishjournal, fwinstall, gamelibrary, guard, installer as inst,
+    installplan, keyfile, library, moveplan, mover, nand, nspfile, nspwrite, overlay as ov,
+    sdinstall as sdi, sdstorage as sdx, setup, titleinfo, titlenames, titles, uninstallplan as up,
+    userdata,
 };
 use crate::platform::{self, GateError};
 use anyhow::{Context, anyhow};
@@ -4438,6 +4439,7 @@ pub fn care_status(
         },
     )?;
     // Stage 3: put it together, card by card.
+    let package_cache = carecontent::PackageCache::load(&care_packages_path());
     let mut statuses = Vec::new();
     for (index, (card, scan)) in selected.iter().zip(scans).enumerate() {
         if progress.is_cancelled() {
@@ -4461,7 +4463,7 @@ pub fn care_status(
         } else {
             care::DeepRead::default()
         };
-        statuses.push(care::card_status_with_apps(
+        let mut one = care::card_status_with_apps(
             card,
             &looked_at,
             &latest,
@@ -4470,7 +4472,13 @@ pub fn care_status(
                 starters: &starters,
                 nros: scan,
             },
-        ));
+        );
+        // What the plan found out about each package's files (no download here): identical files make an app current, and a file that is part
+        // of an installed package is not shown a second time as an unknown app.
+        if let Some(mount) = one.card.mount.clone() {
+            carecontent::refine_apps(&mut one, Path::new(&mount), &package_cache);
+        }
+        statuses.push(one);
     }
     Ok(care::CareStatusView {
         looked_at,
@@ -4825,6 +4833,11 @@ pub fn care_dirs() -> carewrite::CareDirs {
     }
 }
 
+/// Where the file lists of the packages the plan has staged are kept (`care-packages.json`): the proof that an app's files are current.
+pub fn care_packages_path() -> PathBuf {
+    user_dir("XDG_CACHE_HOME", "LOCALAPPDATA", ".cache").join("care-packages.json")
+}
+
 /// Where the release answers (which file of which release) are kept between runs.
 pub fn care_releases_path() -> PathBuf {
     user_dir("XDG_CACHE_HOME", "LOCALAPPDATA", ".cache").join("care-releases.json")
@@ -4991,6 +5004,7 @@ pub fn care_plan_with(
             .safe("Nothing was changed.")
         })?;
     let root = PathBuf::from(status.card.mount.clone().unwrap_or_default());
+    let packages_path = care_packages_path();
     let now = care_time();
     let (plan, saved) = carecurrent::make_plan(
         &carecurrent::PlanContext {
@@ -5002,6 +5016,8 @@ pub fn care_plan_with(
             online: view.online.clone(),
             root: &root,
             now: &now,
+            dirs,
+            packages_path: Some(&packages_path),
         },
         &request.options,
     )

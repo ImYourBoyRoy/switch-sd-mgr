@@ -766,7 +766,7 @@ fn issues_for(
     issues
 }
 
-fn summarise(card: &CareCard, issues: &[Issue], apps: &AppsStatus) -> StatusSummary {
+pub(crate) fn summarise(card: &CareCard, issues: &[Issue], apps: &AppsStatus) -> StatusSummary {
     let count = |category: &str| issues.iter().filter(|i| i.category == category).count();
     let out_of_date = count("out_of_date");
     let missing = count("missing");

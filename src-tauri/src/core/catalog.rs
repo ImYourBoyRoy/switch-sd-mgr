@@ -227,9 +227,23 @@ pub fn compare_versions(installed: &str, latest: &str) -> VersionOrder {
     if date_like(&a) != date_like(&b) {
         return VersionOrder::Unknown;
     }
+    // Numbers of different lengths that share a first number but not the rest (`1.0.14` and `1.14`) are not one scheme: the numbers cannot say which is newer. A different first number decides (`0.9` is older than `1.0.0`).
+    if a.len() != b.len() {
+        let shared = a.len().min(b.len());
+        if a[..shared] != b[..shared] && a[0] == b[0] {
+            return VersionOrder::Unknown;
+        }
+    }
     match compare_numbers(&a, &b) {
         // The same numbers: only equal text after them is the same version; a different tail (`1.3` and `1.3b`) cannot be ordered.
-        std::cmp::Ordering::Equal if a_rest == b_rest => VersionOrder::Same,
+        // Semver build metadata (`1.4.1+r5`) never changes which version it is.
+        std::cmp::Ordering::Equal
+            if a_rest == b_rest
+                || a_rest.split('+').next().unwrap_or_default()
+                    == b_rest.split('+').next().unwrap_or_default() =>
+        {
+            VersionOrder::Same
+        }
         std::cmp::Ordering::Equal => VersionOrder::Unknown,
         // Different numbers decide, whatever follows them (1.3-beta is still after 1.2).
         std::cmp::Ordering::Less => VersionOrder::Older,
@@ -700,10 +714,16 @@ mod tests {
             "numbers, not text"
         );
         assert_eq!(compare_versions("1.0", "1.0.0"), Same);
+        // Two schemes (segment counts differ and the shared part differs): the numbers never decide.
+        assert_eq!(compare_versions("1.0.14", "1.14"), Unknown);
+        assert_eq!(compare_versions("0.9", "1.0.0"), Older);
+        assert_eq!(compare_versions("1.14", "1.0.14"), Unknown);
+        assert_eq!(compare_versions("2.0", "2.0.1"), Older);
         assert_eq!(compare_versions("2", "2.0.1"), Older);
         // A suffix after different numbers still orders; a different suffix on the same numbers does not.
         assert_eq!(compare_versions("1.2", "1.3b"), Older);
         assert_eq!(compare_versions("1.3", "1.3b"), Unknown);
+        assert_eq!(compare_versions("1.4.1+r5", "1.4.1"), Same);
         assert_eq!(compare_versions("1.3b", "1.3b"), Same);
         assert_eq!(compare_versions("1.3-beta", "1.3-BETA"), Same);
         // Dates against version numbers, words, and nothing are never ordered.

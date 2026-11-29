@@ -61,11 +61,16 @@ export function useCareChange(cardRef: string | null, onChanged: () => void): Ca
       setState({ phase: "planning", label });
       // The click is the person's say-so for the online lookup (a plan needs the downloads' addresses and checksums).
       api.carePlan({ card: cardRef, refresh: true, items }, onProgress(mine)).then(
-        (plan) => alive.current && mine === ticket.current && setState({ phase: "review", label, plan }),
+        (plan) => {
+          if (!alive.current || mine !== ticket.current) return;
+          setState({ phase: "review", label, plan });
+          // The plan compared the real files: when it found nothing to change, the page's own counts may still say "behind", so read it again.
+          if (!plan.executable && plan.refusals.length === 0) onChanged();
+        },
         (raw) => alive.current && mine === ticket.current && setState({ phase: "error", label, error: toUiError(raw), where: "plan", plan: null, applied: null }),
       );
     },
-    [api, cardRef, onProgress],
+    [api, cardRef, onChanged, onProgress],
   );
 
   const run = useCallback(

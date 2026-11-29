@@ -4,7 +4,7 @@
  * origins, the Home Menu themes switched off first, the space check), the staged progress of the work, and the result with the card re-read.
  * Names are the public apps' own names; sizes are invented.
  */
-import type { CardStatus, CareApplyView, CarePlan, CarePlanRequest, CarePlanStep, CareUndoView, CareVerifiedItem } from "./careTypes";
+import type { CardStatus, CareApplyView, CarePlan, CarePlanChange, CarePlanRequest, CarePlanStep, CareUndoView, CareVerifiedItem } from "./careTypes";
 import { mockOnline } from "./mockCare";
 import type { JobProgress } from "./types";
 
@@ -21,6 +21,12 @@ function hashOf(text: string): string {
   return `${h.toString(16).padStart(8, "0")}${Math.imul(h, 2654435761).toString(16).padStart(8, "0")}`.slice(0, 16);
 }
 
+/** The made-up net file list of an app's update: its program file replaced, a new language file added. */
+function mockChanges(id: string, present: boolean): CarePlanChange[] {
+  const program: CarePlanChange = { path: `switch/${id}/${id}.nro`, action: present ? "replace" : "create" };
+  return present ? [program, { path: `switch/${id}/lang/en.json`, action: "create" }] : [program];
+}
+
 /** What a plan for this card would be, from the card's own made-up status. */
 export function mockCarePlan(status: CardStatus, request: CarePlanRequest, now: string): CarePlan {
   const chosen = request.items?.map((i) => i.toLowerCase());
@@ -33,20 +39,20 @@ export function mockCarePlan(status: CardStatus, request: CarePlanRequest, now: 
   for (const s of startUp) {
     const needs = s.item.status === "behind" || (chosen !== undefined && s.item.status === "not_on_card");
     if (!wants(s.id) || !needs) continue;
-    steps.push({ order: 0, id: s.id, name: s.name, kind: "startup", action: s.item.installed ? "update" : "install", from: s.item.installed, to: s.to, bytes: sizeOf(s.id), origin: { kind: "builtin", repo: s.id === "atmosphere" ? "Atmosphere-NX/Atmosphere" : "CTCaer/hekate", name: null, host: "github.com" }, proof: "sha256", asset: `${s.id}.zip`, note: null, themes: [], recorded_files: s.item.installed ? 120 : 0 });
+    steps.push({ order: 0, id: s.id, name: s.name, kind: "startup", action: s.item.installed ? "update" : "install", from: s.item.installed, to: s.to, bytes: sizeOf(s.id), origin: { kind: "builtin", repo: s.id === "atmosphere" ? "Atmosphere-NX/Atmosphere" : "CTCaer/hekate", name: null, host: "github.com" }, proof: "sha256", asset: `${s.id}.zip`, note: null, themes: [], recorded_files: s.item.installed ? 120 : 0, changes: [], changes_total: 0 });
   }
   for (const app of status.apps.items) {
     const needs = app.status === "behind" || (chosen !== undefined && app.status === "not_installed");
     if (!wants(app.id) || !needs || !app.latest) continue;
     const store = app.latest.from === "appstore";
-    steps.push({ order: 0, id: app.id, name: app.name, kind: "app", action: app.installed ? "update" : "install", from: app.installed?.version ?? null, to: app.latest.version, bytes: sizeOf(app.id), origin: { kind: store ? "appstore" : "builtin", repo: store ? "https://switch.cdn.fortheusers.org" : "owner/repo", name: store ? app.name : null, host: store ? "switch.cdn.fortheusers.org" : "github.com" }, proof: store ? "md5" : "sha256", asset: `${app.name}.zip`, note: null, themes: [], recorded_files: app.tracked_by === "record" ? 4 : 0 });
+    steps.push({ order: 0, id: app.id, name: app.name, kind: "app", action: app.installed ? "update" : "install", from: app.installed?.version ?? null, to: app.latest.version, bytes: sizeOf(app.id), origin: { kind: store ? "appstore" : "builtin", repo: store ? "https://switch.cdn.fortheusers.org" : "owner/repo", name: store ? app.name : null, host: store ? "switch.cdn.fortheusers.org" : "github.com" }, proof: store ? "md5" : "sha256", asset: `${app.name}.zip`, note: null, themes: [], recorded_files: app.tracked_by === "record" ? 4 : 0, changes: mockChanges(app.id, !!app.installed), changes_total: mockChanges(app.id, !!app.installed).length });
   }
   const atmosphereChanges = steps.some((s) => s.id === "atmosphere" && s.action === "update");
   const themes = (request.switch_off_themes ?? atmosphereChanges) && steps.length > 0 ? (status.contents?.themes ?? []).map((t) => ({ title_id: t.title_id, name: null })) : [];
   if (status.firmware.verdict.code === "update_ready") {
-    steps.push({ order: 0, id: "system_software", name: "System software", kind: "system", action: "none", from: status.firmware.installed, to: status.firmware.verdict.wanted, bytes: null, origin: null, proof: null, asset: null, note: "The console's system software is updated separately (with Daybreak); this app does not download it in this version.", themes: [], recorded_files: 0 });
+    steps.push({ order: 0, id: "system_software", name: "System software", kind: "system", action: "none", from: status.firmware.installed, to: status.firmware.verdict.wanted, bytes: null, origin: null, proof: null, asset: null, note: "The console's system software is updated separately (with Daybreak); this app does not download it in this version.", themes: [], recorded_files: 0, changes: [], changes_total: 0 });
   }
-  if (themes.length > 0) steps.push({ order: 0, id: "themes", name: "Home Menu themes", kind: "cleanup", action: "quarantine", from: null, to: null, bytes: null, origin: null, proof: null, asset: null, note: null, themes, recorded_files: 0 });
+  if (themes.length > 0) steps.push({ order: 0, id: "themes", name: "Home Menu themes", kind: "cleanup", action: "quarantine", from: null, to: null, bytes: null, origin: null, proof: null, asset: null, note: null, themes, recorded_files: 0, changes: [], changes_total: 0 });
   const rank = { cleanup: 0, startup: 1, system: 2, app: 3 } as const;
   steps.sort((a, b) => rank[a.kind] - rank[b.kind]);
   steps.forEach((s, i) => (s.order = i + 1));

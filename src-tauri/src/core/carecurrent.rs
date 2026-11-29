@@ -13,6 +13,7 @@
 use super::cardfacts::ContentsFacts;
 use super::cardrecord::{self, FullRecord, Origin};
 use super::care::{CardStatus, CareCard};
+use super::carecontent::{self, PackageCache};
 use super::careonline::OnlineState;
 use super::carestage::{
     self, BuildInput, BuildReport, DownloadSpec, ItemReport, Proof, ReleaseQuery, SourceError,
@@ -23,6 +24,7 @@ use super::catalog::{self, CatalogPackage, Catalogue, VersionOrder};
 use super::downloader::{self, Source};
 use super::guard;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::path::Path;
 
 const START_UP: [&str; 2] = ["atmosphere", "hekate"];
@@ -140,6 +142,10 @@ pub struct PlanStep {
     pub themes: Vec<PlanTheme>,
     /// For an update: the files the install record names for it, which an update may replace or remove once the new list is known.
     pub recorded_files: usize,
+    /// The files this step adds or replaces on the card (the exact net list, at most 80; empty when the package could not be compared yet).
+    pub changes: Vec<PlanChange>,
+    /// How many files the step changes (`changes` may be shorter).
+    pub changes_total: usize,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -379,6 +385,23 @@ pub struct PlanContext<'a> {
     /// The card's folder (read-only).
     pub root: &'a Path,
     pub now: &'a str,
+    /// Where proven downloads are kept: the plan stages each candidate package here to compare its files with the card.
+    pub dirs: &'a CareDirs,
+    /// The remembered file lists of packages (None: only for this plan).
+    pub packages_path: Option<&'a Path>,
+}
+
+/// The most a package may weigh for the plan to fetch it just to compare its files (a bigger one is compared only when it is already here).
+const PROBE_LIMIT_BYTES: u64 = 64 * 1024 * 1024;
+/// The most changed files listed per step in the plan (the count is always exact).
+const CHANGES_SHOWN: usize = 80;
+
+/// One file a step would add or replace.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct PlanChange {
+    pub path: String,
+    /// `create` or `replace`.
+    pub action: &'static str,
 }
 
 fn plan_error(code: &str, want: &Want, what: String, safe: &str, todo: &str) -> Box<PlanNote> {
@@ -448,7 +471,10 @@ fn resolve_github(
             )
         })?;
     if let Some(from) = &want.from
-        && catalog::compare_versions(from, &info.tag) != VersionOrder::Older
+        && matches!(
+            catalog::compare_versions(from, &info.tag),
+            VersionOrder::Same | VersionOrder::Newer
+        )
     {
         return Err(plan_error(
             "not_newer",
@@ -512,7 +538,10 @@ fn resolve_github(
 
 fn resolve_store(want: &Want, package: &CatalogPackage) -> Result<StageItem, Box<PlanNote>> {
     if let Some(from) = &want.from
-        && catalog::compare_versions(from, &package.version) != VersionOrder::Older
+        && matches!(
+            catalog::compare_versions(from, &package.version),
+            VersionOrder::Same | VersionOrder::Newer
+        )
     {
         return Err(plan_error(
             "not_newer",
@@ -651,7 +680,7 @@ fn sentence_text(
         parts.push(format!("adds {adds}"));
     }
     if parts.is_empty() {
-        return "There is nothing to change on this card.".to_string();
+        return "Nothing to change: everything checks out.".to_string();
     }
     let mut text = format!("This {} ({}).", parts.join(" and "), human_bytes(bytes));
     if themes > 0 {
@@ -850,7 +879,7 @@ pub fn make_plan(
         let needs = match app.status {
             "behind" => true,
             "not_installed" => selected || (options.include_recommended && app.recommended),
-            "different" | "version_unknown" => selected,
+            "different" | "version_unknown" => true,
             _ => false,
         };
         if app.status == "current" {
@@ -948,6 +977,137 @@ pub fn make_plan(
             i.id.clone(),
         )
     });
+    // Content proof: only what will really change stays in the plan. Each candidate package is staged on this computer (its download is proven
+    // and kept for the build) and its files are compared with the card by hash; identical means "already current", whatever the version labels say.
+    let identity = CardIdentity {
+        label: label.clone(),
+        size_bytes: card.size_bytes,
+        model: card.model.clone(),
+    };
+    let mut cache = ctx
+        .packages_path
+        .map(PackageCache::load)
+        .unwrap_or_default();
+    let record_for_content = cardrecord::read_full_record(ctx.root);
+    let mut changes_of: BTreeMap<String, Vec<PlanChange>> = BTreeMap::new();
+    let mut cache_changed = false;
+    let mut kept_items: Vec<StageItem> = Vec::new();
+    for item in std::mem::take(&mut items) {
+        let present = item.action == "update";
+        let mut files = cache
+            .get(&item.id, &item.to)
+            .map(|p| p.files.clone())
+            .filter(|_| present);
+        let mut trouble: Option<String> = None;
+        if files.is_none()
+            && present
+            && item
+                .main
+                .shown_bytes()
+                .is_none_or(|b| b <= PROBE_LIMIT_BYTES)
+        {
+            match carestage::probe_item(
+                &item,
+                &identity,
+                ctx.root,
+                ctx.sources,
+                ctx.dirs,
+                options.allow_unproven,
+            ) {
+                Ok(report) => {
+                    let found = carecontent::files_of(&report.files);
+                    cache.put(&item.id, &item.to, found.clone());
+                    cache_changed = true;
+                    files = Some(found);
+                }
+                Err(e) if e.code == "not_downloaded" => {}
+                Err(e) => trouble = Some(e.message),
+            }
+        }
+        if let Some(found) = files {
+            let verdict = carecontent::verdict(ctx.root, &item.id, &found, &record_for_content);
+            if verdict.identical() {
+                left_out.push(note(
+                    "files_identical",
+                    Some(item.id.as_str()),
+                    Some(item.name.as_str()),
+                    format!(
+                        "{} is already current: its files are identical to the newest version.",
+                        item.name
+                    ),
+                    "Nothing was changed.",
+                    "Nothing to do.",
+                ));
+                continue;
+            }
+            if present && verdict.overlap == 0 {
+                // None of the package's files is on the card: the installed app lives somewhere else, and updating would only add a second copy.
+                left_out.push(note(
+                    "files_elsewhere",
+                    Some(item.id.as_str()),
+                    Some(item.name.as_str()),
+                    format!(
+                        "{} is on the card, but none of the newest package's files are where that package puts them, so an update would add a second copy.",
+                        item.name
+                    ),
+                    "Nothing was changed.",
+                    "Leave it as it is, or remove it by hand and install the newest version.",
+                ));
+                continue;
+            }
+            changes_of.insert(
+                item.id.clone(),
+                verdict
+                    .changes
+                    .iter()
+                    .map(|(path, action)| PlanChange {
+                        path: path.clone(),
+                        action,
+                    })
+                    .collect(),
+            );
+            kept_items.push(item);
+            continue;
+        }
+        // The files could not be compared (not downloaded yet, too big, or the download failed): the numbers must prove it.
+        let proven = !present
+            || item.kind == "startup"
+            || item
+                .from
+                .as_deref()
+                .is_some_and(|f| catalog::compare_versions(f, &item.to) == VersionOrder::Older);
+        if proven {
+            if let Some(message) = trouble {
+                warnings.push(note(
+                    "files_not_compared",
+                    Some(item.id.as_str()),
+                    Some(item.name.as_str()),
+                    format!("{}'s files could not be compared with the card: {message}", item.name),
+                    "Nothing was changed.",
+                    "The update still goes ahead only if you confirm it; it is checked file by file when it is prepared.",
+                ));
+            }
+            kept_items.push(item);
+        } else {
+            left_out.push(note(
+                "different",
+                Some(item.id.as_str()),
+                Some(item.name.as_str()),
+                format!(
+                    "{} is {} on the card and {} is the newest, but the version numbers do not match, and its files could not be compared.",
+                    item.name,
+                    item.from.clone().unwrap_or_else(|| "of unknown version".to_string()),
+                    item.to
+                ),
+                "Nothing was changed.",
+                "Look again while online, so the files can be compared and the files decide.",
+            ));
+        }
+    }
+    items = kept_items;
+    if cache_changed && let Some(path) = ctx.packages_path {
+        cache.save(path);
+    }
     if from_cache {
         warnings.push(note(
             "release_from_cache",
@@ -1052,6 +1212,11 @@ pub fn make_plan(
             note: None,
             themes: Vec::new(),
             recorded_files,
+            changes_total: changes_of.get(&item.id).map_or(0, Vec::len),
+            changes: changes_of
+                .get(&item.id)
+                .map(|c| c.iter().take(CHANGES_SHOWN).cloned().collect())
+                .unwrap_or_default(),
         });
     }
     if status.firmware.verdict.code == "update_ready" {
@@ -1070,6 +1235,8 @@ pub fn make_plan(
             note: Some("The console's system software is updated separately (with Daybreak); this app does not download it in this version.".to_string()),
             themes: Vec::new(),
             recorded_files: 0,
+            changes: Vec::new(),
+            changes_total: 0,
         });
     }
     if !theme_steps.is_empty() {
@@ -1088,6 +1255,8 @@ pub fn make_plan(
             note: Some("Switched off first and kept on the card, so the Home Menu cannot be broken by a change of version.".to_string()),
             themes: theme_steps.iter().map(|t| PlanTheme { title_id: t.title_id.clone(), name: t.name.clone() }).collect(),
             recorded_files: 0,
+            changes: Vec::new(),
+            changes_total: 0,
         });
     }
     // Order: themes go first (before anything that changes the version), then the rest in order.
@@ -1151,7 +1320,7 @@ pub fn make_plan(
                 .filter(|n| {
                     !matches!(
                         n.code.as_str(),
-                        "not_newer" | "nothing_to_do" | "already_current"
+                        "not_newer" | "nothing_to_do" | "already_current" | "files_identical"
                     )
                 })
                 .count(),
@@ -1162,14 +1331,9 @@ pub fn make_plan(
     let record_full = cardrecord::read_full_record(ctx.root);
     let item_ids: Vec<String> = items.iter().map(|i| i.id.clone()).collect();
     let digest = card_digest(ctx.root, &record_full, &item_ids, &theme_steps);
-    let identity = CardIdentity {
-        label: label.clone(),
-        size_bytes: card.size_bytes,
-        model: card.model.clone(),
-    };
     let step_values: Vec<serde_json::Value> = steps
         .iter()
-        .map(|s| serde_json::json!({"id": s.id, "action": s.action, "from": s.from, "to": s.to, "bytes": s.bytes, "origin": s.origin.as_ref().map(|o| (&o.kind, &o.repo, &o.name)), "proof": s.proof, "asset": s.asset}))
+        .map(|s| serde_json::json!({"id": s.id, "action": s.action, "from": s.from, "to": s.to, "bytes": s.bytes, "origin": s.origin.as_ref().map(|o| (&o.kind, &o.repo, &o.name)), "proof": s.proof, "asset": s.asset, "changes": s.changes.iter().map(|c| (&c.path, c.action)).collect::<Vec<_>>()}))
         .collect();
     let download_values: Vec<serde_json::Value> = items
         .iter()
@@ -1507,6 +1671,7 @@ mod tests {
     ) -> Result<(CarePlan, SavedPlan), PlanRefusal> {
         let latest = latest((1, 12, 2), (6, 5, 5));
         let status = status_of(card, &latest);
+        let dirs = dirs_in(root.parent().unwrap());
         make_plan(
             &PlanContext {
                 status: &status,
@@ -1517,6 +1682,8 @@ mod tests {
                 online: latest.online.clone(),
                 root,
                 now: "2026-11-28T10:00:00Z",
+                dirs: &dirs,
+                packages_path: None,
             },
             options,
         )
@@ -1716,6 +1883,350 @@ mod tests {
             WritableCard::open(&main_handle).unwrap_err().code,
             "main_card"
         );
+        let _ = fs::remove_dir_all(base);
+    }
+
+    // ---- content proof: the plan lists only what will really change ----
+
+    fn fake_app(
+        id: &str,
+        name: &str,
+        state: &'static str,
+        have: &str,
+        newest: &str,
+    ) -> crate::core::careapps::AppItem {
+        use crate::core::careapps::*;
+        AppItem {
+            id: id.to_string(),
+            name: name.to_string(),
+            summary: None,
+            category: None,
+            author: None,
+            license: None,
+            project_url: None,
+            kind: "overlay",
+            status: state,
+            installed: Some(InstalledApp {
+                version: Some(have.to_string()),
+                read_from: "nro",
+                path: Some("switch/.overlays/x.ovl".to_string()),
+            }),
+            latest: Some(LatestApp {
+                version: newest.to_string(),
+                from: "github",
+                updated: None,
+            }),
+            origins: Vec::new(),
+            tracked_by: None,
+            recommended: true,
+            icon: AppIcon {
+                kind: "monogram",
+                path: None,
+                name: None,
+                letter: "X".to_string(),
+            },
+            reason: AppReason {
+                code: "update_ready",
+                message: String::new(),
+            },
+        }
+    }
+
+    fn source_of(id: &str, repo: &str) -> crate::core::downloader::Source {
+        serde_json::from_value(serde_json::json!({"id": id, "name": id, "source": {"type": "github_release", "repo": repo}})).unwrap()
+    }
+
+    fn app_plan(
+        root: &Path,
+        card: &Card,
+        sources: &FakeSources,
+        apps: Vec<crate::core::careapps::AppItem>,
+        ids: &[&str],
+    ) -> CarePlan {
+        let latest = latest((1, 12, 2), (6, 5, 5));
+        let mut status = status_of(card, &latest);
+        status.apps.items = apps;
+        let defs = vec![
+            source_of("padmacro", "o/padmacro"),
+            source_of("ezremote", "o/ezremote"),
+        ];
+        let dirs = dirs_in(root.parent().unwrap());
+        let (plan, _) = make_plan(
+            &PlanContext {
+                status: &status,
+                starters: &[],
+                source_defs: &defs,
+                catalogue: None,
+                sources,
+                online: latest.online.clone(),
+                root,
+                now: "2026-11-28T10:00:00Z",
+                dirs: &dirs,
+                packages_path: None,
+            },
+            &PlanOptions {
+                items: Some(ids.iter().map(|s| s.to_string()).collect()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        plan
+    }
+
+    fn release_of(sources: &FakeSources, repo: &str, tag: &str, name: &str, zip: &[u8]) {
+        sources.releases.borrow_mut().insert(
+            repo.to_string(),
+            ReleaseInfo {
+                tag: tag.into(),
+                published: None,
+                repo: repo.into(),
+                assets: vec![Asset {
+                    name: name.into(),
+                    browser_download_url: format!("https://github.com/x/{name}"),
+                    sha256: Some(sha256_hex(zip)),
+                    size: Some(zip.len() as u64),
+                }],
+                from_cache: false,
+            },
+        );
+        sources
+            .files
+            .borrow_mut()
+            .insert(format!("https://github.com/x/{name}"), zip.to_vec());
+    }
+
+    #[test]
+    fn an_app_whose_files_are_identical_is_already_current_and_the_plan_says_nothing_changes() {
+        let base = temp("plan-identical");
+        let root = fake_card(&base);
+        let card = card_of(&root, "SWITCHTEST", false);
+        // pad-macro on the real card: the label inside the file says 2.0.0, the package is 2.0.1, the program files are byte for byte the same.
+        put(&root, "switch/.overlays/pad-macro.ovl", b"overlay");
+        put(
+            &root,
+            "atmosphere/contents/0100000000C0FFEE/exefs.nsp",
+            b"module",
+        );
+        put(
+            &root,
+            "config/pad-macro/config.ini",
+            b"the persons settings",
+        );
+        let zip = zip_of(&[
+            ("switch/.overlays/pad-macro.ovl", b"overlay"),
+            ("atmosphere/contents/0100000000C0FFEE/exefs.nsp", b"module"),
+            ("config/pad-macro/config.ini", b"package settings"),
+        ]);
+        let sources = FakeSources::default();
+        release_of(&sources, "o/padmacro", "2.0.1", "padmacro.zip", &zip);
+        let apps = vec![fake_app(
+            "padmacro",
+            "pad-macro",
+            "behind",
+            "2.0.0",
+            "2.0.1",
+        )];
+        let plan = app_plan(&root, &card, &sources, apps, &["padmacro"]);
+        assert!(!plan.executable);
+        assert!(plan.steps.is_empty(), "{:?}", plan.steps);
+        assert_eq!((plan.sentence.updates, plan.sentence.adds), (0, 0));
+        assert_eq!(
+            plan.sentence.text,
+            "Nothing to change: everything checks out."
+        );
+        assert!(
+            plan.left_out
+                .iter()
+                .any(|n| n.code == "files_identical" && n.item.as_deref() == Some("padmacro"))
+        );
+        let _ = fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn a_package_whose_files_really_differ_is_listed_with_its_exact_net_changes_and_keeps_the_persons_settings()
+     {
+        let base = temp("plan-differs");
+        let root = fake_card(&base);
+        let card = card_of(&root, "SWITCHTEST", false);
+        put(&root, "switch/.overlays/pad-macro.ovl", b"overlay old");
+        put(
+            &root,
+            "config/pad-macro/config.ini",
+            b"the persons settings",
+        );
+        let zip = zip_of(&[
+            ("switch/.overlays/pad-macro.ovl", b"overlay new"),
+            ("config/pad-macro/config.ini", b"package settings"),
+            ("switch/.overlays/lang/pad-macro/en.properties", b"words"),
+        ]);
+        let sources = FakeSources::default();
+        release_of(&sources, "o/padmacro", "2.0.1", "padmacro.zip", &zip);
+        let apps = vec![fake_app(
+            "padmacro",
+            "pad-macro",
+            "behind",
+            "2.0.0",
+            "2.0.1",
+        )];
+        let plan = app_plan(&root, &card, &sources, apps, &["padmacro"]);
+        assert!(plan.executable);
+        let step = plan.steps.iter().find(|s| s.id == "padmacro").unwrap();
+        let changes: Vec<(&str, &str)> = step
+            .changes
+            .iter()
+            .map(|c| (c.path.as_str(), c.action))
+            .collect();
+        assert_eq!(
+            changes,
+            vec![
+                ("switch/.overlays/lang/pad-macro/en.properties", "create"),
+                ("switch/.overlays/pad-macro.ovl", "replace")
+            ]
+        );
+        assert_eq!(step.changes_total, 2);
+        assert_eq!(plan.sentence.updates, 1);
+        let _ = fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn version_numbers_in_two_schemes_never_decide_and_without_a_download_the_item_is_left_out_honestly()
+     {
+        let base = temp("plan-schemes");
+        let root = fake_card(&base);
+        let card = card_of(&root, "SWITCHTEST", false);
+        let zip = zip_of(&[("switch/ezremote-client.nro", b"program")]);
+        let sources = FakeSources {
+            offline: true,
+            ..Default::default()
+        };
+        release_of(&sources, "o/ezremote", "1.14", "ezremote.zip", &zip);
+        let apps = vec![fake_app(
+            "ezremote",
+            "ezRemote Client",
+            "different",
+            "1.0.14",
+            "1.14",
+        )];
+        let plan = app_plan(&root, &card, &sources, apps, &["ezremote"]);
+        assert!(
+            plan.steps.is_empty(),
+            "the numbers cannot prove it: {:?}",
+            plan.steps
+        );
+        let note = plan
+            .left_out
+            .iter()
+            .find(|n| n.code == "different")
+            .expect("left out as different");
+        assert!(
+            note.what_happened.contains("do not match") && note.what_to_do.contains("files decide")
+        );
+        // Online, the files decide: identical program means current.
+        put(&root, "switch/ezremote-client.nro", b"program");
+        let online = FakeSources::default();
+        release_of(&online, "o/ezremote", "1.14", "ezremote.zip", &zip);
+        let apps = vec![fake_app(
+            "ezremote",
+            "ezRemote Client",
+            "different",
+            "1.0.14",
+            "1.14",
+        )];
+        let plan = app_plan(&root, &card, &online, apps, &["ezremote"]);
+        assert!(plan.left_out.iter().any(|n| n.code == "files_identical"));
+        let _ = fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn the_status_follows_the_files_one_row_per_package_and_the_counts_and_summary_agree() {
+        let base = temp("refine");
+        let root = fake_card(&base);
+        let card = card_of(&root, "SWITCHTEST", false);
+        put(&root, "switch/.overlays/ovlmenu.ovl", b"overlay");
+        put(
+            &root,
+            "switch/Ultrahand-Reload/Ultrahand-Reload.nro",
+            b"launcher",
+        );
+        let latest = latest((1, 12, 2), (6, 5, 5));
+        let mut status = status_of(&card, &latest);
+        let mut ultra = fake_app("ultrahand_overlay", "Ultrahand", "behind", "1.0.1", "2.5.4");
+        ultra.installed.as_mut().unwrap().path = Some("switch/.overlays/ovlmenu.ovl".to_string());
+        let mut twin = fake_app("by-hand-ultra", "Ultrahand", "by_hand", "1.0.1", "1.0.1");
+        twin.latest = None;
+        twin.installed.as_mut().unwrap().path =
+            Some("switch/Ultrahand-Reload/Ultrahand-Reload.nro".to_string());
+        status.apps.items = vec![ultra, twin];
+        let mut cache = carecontent::PackageCache::default();
+        let file = |path: &str, bytes: &[u8]| carecontent::ManifestFile {
+            path: path.to_string(),
+            sha256: sha256_hex(bytes),
+            size: bytes.len() as u64,
+            mode: "U".to_string(),
+        };
+        cache.put(
+            "ultrahand_overlay",
+            "2.5.4",
+            vec![
+                file("switch/.overlays/ovlmenu.ovl", b"overlay"),
+                file("switch/Ultrahand-Reload/Ultrahand-Reload.nro", b"launcher"),
+            ],
+        );
+        carecontent::refine_apps(&mut status, &root, &cache);
+        assert_eq!(
+            status.apps.items.len(),
+            1,
+            "the package file is not a second app"
+        );
+        assert_eq!(status.apps.items[0].status, "current");
+        assert_eq!(status.apps.items[0].reason.code, "files_identical");
+        assert_eq!(
+            (
+                status.apps.counts.current,
+                status.apps.counts.behind,
+                status.apps.counts.by_hand
+            ),
+            (1, 0, 0)
+        );
+        // A different program file makes it behind again, from the files and not from the numbers.
+        put(&root, "switch/.overlays/ovlmenu.ovl", b"older overlay");
+        let mut status = status_of(&card, &latest);
+        let mut ultra = fake_app(
+            "ultrahand_overlay",
+            "Ultrahand",
+            "different",
+            "1.0.1",
+            "2.5.4",
+        );
+        ultra.installed.as_mut().unwrap().path = Some("switch/.overlays/ovlmenu.ovl".to_string());
+        status.apps.items = vec![ultra];
+        carecontent::refine_apps(&mut status, &root, &cache);
+        assert_eq!(status.apps.items[0].status, "behind");
+        assert_eq!(status.apps.counts.behind, 1);
+        let _ = fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn an_installed_app_whose_package_files_are_all_somewhere_else_is_not_updated_into_a_second_copy()
+     {
+        let base = temp("plan-elsewhere");
+        let root = fake_card(&base);
+        let card = card_of(&root, "SWITCHTEST", false);
+        // The card has the installer in its own folder; the package would put it in another one.
+        put(&root, "switch/ThemeInjector/installer.nro", b"installer");
+        let zip = zip_of(&[("switch/Switch_themes_Installer/installer.nro", b"installer")]);
+        let sources = FakeSources::default();
+        release_of(&sources, "o/padmacro", "nxt-3.0.2", "padmacro.zip", &zip);
+        let apps = vec![fake_app(
+            "padmacro",
+            "Theme Injector",
+            "different",
+            "3.0.2",
+            "nxt-3.0.2",
+        )];
+        let plan = app_plan(&root, &card, &sources, apps, &["padmacro"]);
+        assert!(plan.steps.is_empty(), "{:?}", plan.steps);
+        assert!(plan.left_out.iter().any(|n| n.code == "files_elsewhere"));
         let _ = fs::remove_dir_all(base);
     }
 }
