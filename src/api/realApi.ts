@@ -1108,7 +1108,7 @@ export function createRealApi(): GamesApi & { setKeysPath: (path: string) => voi
       const known = new Set(journal.flatMap((j) => j.undoFiles ?? []));
       const files = await call<RustUndoFile[]>("cmd_games_undo_files");
       for (const f of files) {
-        if (!f.path || known.has(f.path) || (f.info?.label && f.info.label !== label)) continue;
+        if (!f.path || known.has(f.path) || f.info?.label?.toLowerCase() !== label.toLowerCase()) continue;
         const entry = undoEntryOf(f, await statusOf(f.path));
         if (entry) entries.push(entry);
       }

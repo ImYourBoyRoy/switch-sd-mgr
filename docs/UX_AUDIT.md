@@ -501,3 +501,25 @@ Screens checked in the browser at 1280x900 (dark and light), 1920x1080 and 375x8
 ## Addendum (2026-12-01): system software wording by route
 
 The System software row names what will happen for the route the engine discovered, in plain words: "Update this card's emuMMC to 23.5.0, offline" for a card with an emuMMC (the card only has to go back in the console), "Get firmware 23.5.0 ready on this card" for a card without one (Daybreak finishes it). A firmware folder that holds files is refused until the person presses "Empty the firmware folder and get it ready"; the review then says every file is saved first and Undo restores it. Browser mock only; the native window has not been clicked through.
+
+## Owner direction, 2026-12-01: no "Advanced", only features
+
+The owner reviewed the running GUI on a second card (SWITCH2) and rated it about 7 out of 10. The central complaint: keeping the homebrew and the system software on the card up to date are the main features, and they were hidden under "Advanced" next to old tool screens. **There is no "Advanced" in this product, only major features.** This replaces premium-shape item 5 above ("Advanced means advanced") and the Advanced shelf of `docs/DESIGN_SD_CARE.md` section 16.
+
+Navigation (what the sidebar holds, in this order):
+
+1. **My SD** is the home. One verdict for the selected card and the one-click "Make this card current": homebrew, system software and game updates, one plan, one confirm.
+2. **Homebrew** keeps the homebrew on the card up to date. It reads what is actually on the card (by content), never a manifest. It absorbs the old Dashboard, Updates, Apps, App Store, Sources and Config screens: what is installed, what has an update, add something, and where updates come from as a plain section of this screen.
+3. **System software** keeps the firmware current: the emuMMC offline route, or the Daybreak `firmware/` folder route for a card with no emuMMC, chosen by discovery; current version, newest allowed, one button; the proof, the undo and the instructions to finish on the console.
+4. **Games**: My Games and Game library become one workspace (on your card, in your folders), with Add games and Update my games as actions of it.
+5. **Card care**: Make room, Card health, Backups and undo, Clone.
+6. **Settings** and **Help** at the bottom. Logs become an "Activity" section of Help; the Utilities (Security Shield) screen is retired; SSH stays retired until the FTP "Switch remote" exists.
+
+Also recorded from the same review: a card made for the test console has no Hekate boot entries for SysNAND or SysNAND CFW, so the owner cannot boot that side to update it. A **Boot menu** feature (plain-words entries for emuMMC CFW, SysNAND CFW and stock, written to `bootloader/hekate_ipl.ini` with the normal plan, apply, undo) belongs to Homebrew or My SD. A card that holds a file-based emuMMC (the owner's SWITCH2) must show its homebrew and its system software like any other card; today it shows "The card was unplugged." (wrong message, wrong cause: file-based emuMMC is not supported yet).
+
+**Addition, same day, owner:** two more features belong in the product, both plain SD files (no NAND access, no keys):
+
+7. **Boot menu**: read and edit Hekate's boot entries (`bootloader/hekate_ipl.ini` and `bootloader/ini/`) in plain words (emuMMC CFW, SysNAND CFW, stock), preserving every key the tool does not own, with the normal plan, apply and undo. "Stock" carries the fuse warning (a stock boot of updated firmware can burn fuses; never offered as the default). Keys verified against Hekate's README: `pkg3`, `atmosphere=1`, `emummcforce=1`, `emummc_force_disable=1`, `stock=1`, `icon`, `logopath`, `id`.
+8. **Look of the boot menu (theme)**: Nyx background (1280x720), launch icons (192x192, with the `_hue`, `_nobox` suffix modes), boot splash (720x1280 stored rotated), and `nyx.ini` colours (`themebg`, `themecolor`, `entries5col`, `homescreen`). Our own encoder writes the BMPs (BI_RGB, 32-bit BGRA, 54-byte header, bottom-up, opaque alpha 255) and validates them more strictly than Nyx; people supply PNG, JPEG, WebP or SVG. A theme is a portable zip (manifest, sources, compiled BMPs) that merges only visual keys into the existing `hekate_ipl.ini`, never replacing it. Plan, preview, apply, undo like every card write. Upstream references: `nyx/README_RES.md`, `README_BOOTLOGO.md`, `nyx_gui/frontend/gui.c`, `gui_options.c`, `bootloader/main.c`. Verify each claim of the pasted spec against that source before building the encoder.
+
+Where they live in the sidebar: one destination, **Boot menu** (entries, then Look), between Homebrew and System software.

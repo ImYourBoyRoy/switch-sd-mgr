@@ -646,6 +646,7 @@ describe("undo list", () => {
       { path: "/d/undo-a", exists: true, delta_id: "ua", info: { description: "d", created: 300, label: "SWITCHTEST", bytes: 50 } },
       { path: "/d/undo-b", exists: true, delta_id: "ub", info: { description: "d", created: 200, label: "SWITCHTEST", bytes: 60 } },
       { path: "/d/undo-c", exists: true, delta_id: "uc", info: { description: "d", created: 100, label: "OTHER", bytes: 70 } },
+      { path: "/d/undo-d", exists: true, delta_id: "ud", info: { description: "d", created: 90, bytes: 80 } },
     ];
     handlers.cmd_games_delta_verify = (args) => (args.path === "/d/undo-a" ? { identity_matches: true, ready_to_apply: true, already_applied: false } : { identity_matches: false, ready_to_apply: false, already_applied: false });
     handlers.cmd_games_delta_info = () => ({ delta_id: "ua" });
