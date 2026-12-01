@@ -1150,3 +1150,13 @@ The lead's read-only run on `SWITCHTEST` found two kinds of wrong claim, and the
 ## 26. Lab result: the care writer on a real card (2026-11-29)
 
 SWITCHTEST (vfat through the OS mount): Tegra Explorer was added, verified and undone; a second lab replaced an existing file, verified and exactly undid it, and refused a file whose bytes no longer matched its record. Final cleanup matched all 404 file hashes and the tree to the original capture. Focused file-writer behavior is proven. Large Atmosphere/Hekate updates, theme quarantine, flush timing at scale and a console boot after update remain open; see `Todos.md` ("Care writer proven on a real card").
+
+## 27. Owner decisions, round 2 (2026-11-30)
+
+1. **Switch remote = FTP only.** No SSH for the Switch. The legacy SSH screen (`RemoteView.tsx`, `commands/ssh.rs`, `hooks/useSsh.ts`) is removed with the legacy screens; the FTP remote page replaces it.
+2. **Firmware is dynamic and safe.** Use the firmware source the old utility used (the git repository referenced in `core/firmware.rs`), never key files, and recommend the newest official version that the latest Atmosphere and the latest Hekate both support (already computed by `care_status`). Download, verify and place it in the selected card's `firmware/` folder. No emuMMC is assumed: not every card has one.
+3. **Blank card setup and updating cards are important** (phase 5): prepare a naked card, then update every writable card from one review.
+4. **Install targets:** firmware and games can go to an SD card or to a connected Switch (files over FTP; installing into the console over USB or network needs a server on the console such as DBI or Sphaira, to be assessed after FTP works).
+5. **XCI/XCZ install like NSP/NSZ.** An XCI can hold a firmware update, a base game, a game update and DLC in any combination: show the parts, let the person tick what to install, and offer to place the firmware part into `firmware/`.
+6. **Library tools belong in NXVault** (rename, consolidate, convert, generic backup libraries). This app reads NXVault's library index and shares the title-database cache through a documented JSON format and keeps the Game library screen for compare and install. Reconsider full integration only if the owner later asks.
+7. **Order of work:** land and gate current changes; UX audit and a visual-consistency pass (including removing the legacy screens and SSH); a model-driven MCP test and staged progress on CLI and MCP; the many-file install lab and an Atmosphere/Hekate update lab with the owner at the console; the shared title database (latest versions, what is missing); firmware; blank card and all-cards update; XCI parts; FTP and the RCM payload sender with a payload library; the NXVault hand-off.
