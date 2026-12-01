@@ -14,6 +14,8 @@ import type { MockOptions } from "../../api/mockApi";
 import { ToastProvider } from "../../components/kit";
 import { GAME_TABS, GamesRoutes } from "./GamesShell";
 import type { GameTab } from "./GamesShell";
+import { GAMES_VIEWS, GamesWorkspace } from "./GamesWorkspace";
+import type { GamesView } from "./GamesWorkspace";
 import { GamesProvider } from "./GamesContext";
 
 function Providers({ api, children }: { api: GamesApi; children: ReactNode }) {
@@ -34,6 +36,18 @@ async function show(tab: GameTab, card: string, options: MockOptions = {}) {
   render(
     <Providers api={createMockApi({ delayMs: 0, extraCards: true, ...options })}>
       <GamesRoutes tab={tab} setTab={() => undefined} />
+    </Providers>,
+  );
+  await screen.findByRole("heading", { level: 1 });
+  await settle();
+}
+
+/** One tab of the Games workspace (the routes always open the first). */
+async function showGames(view: GamesView, card: string, options: MockOptions = {}) {
+  window.localStorage.setItem("ssm.selectedCard", card);
+  render(
+    <Providers api={createMockApi({ delayMs: 0, extraCards: true, ...options })}>
+      <GamesWorkspace view={view} setView={() => undefined} preselected={[]} setPreselected={() => undefined} />
     </Providers>,
   );
   await screen.findByRole("heading", { level: 1 });
@@ -65,8 +79,41 @@ describe("one filled button per screen", () => {
     expect(filled()).toEqual(["Look again"]);
   }, 20_000);
 
+  for (const { id } of GAMES_VIEWS) {
+    it(`Games, ${id} tab: one h1, at most one btn-primary`, async () => {
+      await showGames(id, "card-test");
+      expect(document.querySelectorAll("h1")).toHaveLength(1);
+      expect(filled().length, `${id}: ${filled().join(" | ")}`).toBeLessThanOrEqual(1);
+    }, 10_000);
+  }
+
   it("the Game library with nothing found has one Look button, not one in the header and one in the empty state", async () => {
-    await show("library", "card-test", { libraryScanned: false });
+    await showGames("folders", "card-test", { libraryScanned: false });
     expect(filled().length).toBeLessThanOrEqual(1);
   }, 10_000);
+
+  it("Homebrew: a card that is behind has the one 'Update' button, and every other state has Look again", async () => {
+    await show("homebrew", "card-test");
+    expect(filled()).toEqual(["Update 3 things"]);
+    cleanup();
+    await show("homebrew", "card-test", { careScenario: "current" });
+    expect(filled()).toEqual(["Look again"]);
+    cleanup();
+    await show("homebrew", "card-main");
+    expect(filled()).toEqual(["Look again"]);
+  }, 30_000);
+
+  it("System software: the update is the one filled button while there is one to make, Look again when there is none or the card is look only", async () => {
+    await show("system", "card-test");
+    expect(filled()).toEqual(["Update this card's emuMMC to 23.5.0, offline"]);
+    cleanup();
+    await show("system", "card-test", { careEmummc: false });
+    expect(filled()).toEqual(["Get firmware 23.5.0 ready on this card"]);
+    cleanup();
+    await show("system", "card-main");
+    expect(filled()).toEqual(["Look again"]);
+    cleanup();
+    await show("system", "card-blank");
+    expect(filled()).toEqual(["Look again"]);
+  }, 30_000);
 });

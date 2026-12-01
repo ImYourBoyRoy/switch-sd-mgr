@@ -23,9 +23,7 @@
 @import "./styles/screens.css";
 @import "./styles/clone.css";
 @import "./styles/setup.css";
-@import "./styles/utilities.css";
-@import "./styles/tools.css";
-@import "./styles/tools-lists.css";
-@import "./styles/tools-more.css";
-@import "./styles/tools-system.css";
+@import "./styles/homebrew.css";
+@import "./styles/games-workspace.css";
+@import "./styles/settings-help.css";
 @import "./styles/motion.css";

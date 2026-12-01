@@ -8,7 +8,9 @@ import { TAB_LABELS, pageTitle, usePageTitle } from "./pageTitle";
 
 describe("the window title", () => {
   it("names the screen and the one product name", () => {
-    expect(pageTitle("mygames")).toBe("My Games - Switch SD Manager");
+    expect(pageTitle("games")).toBe("Games - Switch SD Manager");
+    expect(pageTitle("homebrew")).toBe("Homebrew - Switch SD Manager");
+    expect(pageTitle("system")).toBe("System software - Switch SD Manager");
     expect(pageTitle("mysd")).toBe("My SD - Switch SD Manager");
   });
 
@@ -17,7 +19,7 @@ describe("the window title", () => {
       expect(t(key), tab).not.toBe(key);
       expect(pageTitle(tab as ActiveTab)).toContain(t("app.name"));
     }
-    expect(Object.keys(TAB_LABELS)).toHaveLength(21);
+    expect(Object.keys(TAB_LABELS)).toHaveLength(11);
   });
 
   it("follows the screen", () => {

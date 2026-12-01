@@ -642,6 +642,7 @@ export type ErrorKind =
   | "export_failed"
   | "not_found"
   | "keys_missing"
+  | "no_emummc"
   | "refused"
   | "io"
   | "path_not_allowed"

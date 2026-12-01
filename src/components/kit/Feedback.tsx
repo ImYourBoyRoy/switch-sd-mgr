@@ -130,7 +130,7 @@ export function ErrorPanel({ error, onRetry, onAction }: { error: UiError; onRet
             {t(actionKey)}
           </button>
         ) : null}
-        {onRetry ? (
+        {onRetry && error.kind !== "no_emummc" ? (
           <button type="button" className={hasString(actionKey) && onAction ? "btn-secondary" : "btn-primary"} onClick={onRetry}>
             {t("common.tryAgain")}
           </button>

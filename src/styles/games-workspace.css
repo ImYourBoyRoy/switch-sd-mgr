@@ -1,0 +1,99 @@
+/* ./src/styles/games-workspace.css */
+/*
+ * Games: one heading and one row of tabs over the screens of the games. The two views of the collection come first, a hairline
+ * separates the two things you do with it. Under the tabs the screens keep their own layout; the list views fill the window and scroll themselves.
+ */
+.games-workspace {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.games-workspace[data-fill="true"] {
+  height: calc(100vh - var(--space-5) - var(--space-6));
+  min-height: 28rem;
+}
+
+.games-head {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.games-head .subtitle {
+  margin: 0;
+}
+
+.games-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  margin-top: var(--space-3);
+  border-bottom: 1px solid var(--border);
+}
+
+.games-tabs [role="tab"] {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--control-h);
+  padding: 0 var(--space-3);
+  border: 0;
+  border-bottom: 3px solid transparent;
+  border-radius: var(--radius) var(--radius) 0 0;
+  background: transparent;
+  color: var(--muted);
+  font-weight: var(--weight-medium);
+}
+
+.games-tabs [role="tab"]:hover {
+  background: var(--sunken);
+  color: var(--text);
+}
+
+.games-tabs [role="tab"][aria-selected="true"] {
+  border-bottom-color: var(--accent);
+  color: var(--accent);
+  font-weight: var(--weight-strong);
+}
+
+.games-tabs [role="tab"]:focus-visible {
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+
+/* The two views of the collection, then (after a gap) the two things you do with it. */
+.games-tabs [role="tab"]:not([data-action]) + [role="tab"][data-action] {
+  margin-inline-start: var(--space-4);
+}
+
+.games-panel {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+/* The list views were built to fill the window by themselves; inside the workspace they fill what is left under the tabs. */
+.games-workspace[data-fill="true"] .games-panel > .view-fill,
+.games-workspace[data-fill="true"] .games-panel > .library-view {
+  flex: 1 1 auto;
+  height: auto;
+  min-height: 0;
+}
+
+/* Narrow windows: the four tabs become a two by two grid instead of a ragged wrapped row. */
+@media (max-width: 40rem) {
+  .games-tabs {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .games-tabs [role="tab"] {
+    justify-content: center;
+    padding: 0 var(--space-2);
+  }
+
+  .games-tabs [role="tab"]:not([data-action]) + [role="tab"][data-action] {
+    margin-inline-start: 0;
+  }
+}

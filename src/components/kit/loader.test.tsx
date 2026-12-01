@@ -10,7 +10,6 @@ import { buildGames } from "../../api/mockData";
 import type { GamesApi } from "../../api/gamesApi";
 import type { JobProgress } from "../../api/types";
 import { GameRow } from "./GameViews";
-import { ProgressPanel } from "../ui";
 import { JobProgress as JobProgressView } from "./JobProgress";
 import { LiveLoader } from "./LiveLoader";
 import { LoadingPanel } from "./LoadingPanel";
@@ -359,27 +358,6 @@ describe("LoadingPanel", () => {
     expect(document.querySelectorAll(".game-row.sk-row")).toHaveLength(2);
   });
 });
-
-describe("the older tool screens", () => {
-  it("show a source check as the update tiles with the real current and total, and nothing when idle", () => {
-    const idle = render(<ProgressPanel isUpdating={false} isSearching={false} progress={null} />);
-    expect(idle.container.textContent).toBe("");
-    idle.unmount();
-    render(<ProgressPanel isUpdating={false} isSearching progress={{ stage: "search", message: "Checking Hekate", current: 3, total: 12 }} />);
-    expect(screen.getByText(t("progress.panel.scan"))).toBeTruthy();
-    expect(screen.getByText("Checking Hekate")).toBeTruthy();
-    expect(screen.getByRole("progressbar").getAttribute("aria-valuenow")).toBe("25");
-    expect(document.querySelectorAll(".ll-cell[data-state='checked']")).toHaveLength(3);
-  });
-
-  it("show an install run as a single wait with its bar", () => {
-    render(<ProgressPanel isUpdating isSearching={false} progress={null} />);
-    expect(screen.getByText(t("progress.panel.install"))).toBeTruthy();
-    expect(screen.getAllByText(t("progress.panel.preparing")).length).toBeGreaterThan(0);
-    expect(document.querySelector(".live-loader")?.getAttribute("data-scene")).toBe("bar");
-  });
-});
-
 
 describe("the slim loading strip", () => {
   const ev2 = (p: Partial<JobProgress>): JobProgress => ({ stage: "read", message: "Reading the console's list", ...p });

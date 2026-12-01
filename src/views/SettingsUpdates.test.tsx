@@ -24,17 +24,9 @@ function show(api: GamesApi, opts: { ui?: UiSettings; save?: ReturnType<typeof v
         setThemeChoice={() => undefined}
         setShowWalkthrough={() => undefined}
         uiSettings={opts.ui ?? settings}
-        setUiSettings={() => undefined}
         saveUiSettings={save}
-        workspaceValidation={null}
         pathConfig={null}
         choosePath={() => undefined}
-        loadWorkspaceValidation={() => undefined}
-        wipeTargets={() => undefined}
-        resetManifest={() => undefined}
-        globalBlacklist=""
-        setGlobalBlacklist={() => undefined}
-        saveGlobalBlacklist={() => undefined}
         copyToClipboard={() => undefined}
         openPathInManager={() => undefined}
         availableUpdate={opts.notice ?? null}

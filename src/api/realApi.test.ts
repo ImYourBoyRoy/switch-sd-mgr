@@ -95,6 +95,15 @@ describe("error mapping", () => {
     }
   });
 
+  it("tells a card with no emuMMC partition (file-based or none) from a card that was unplugged", () => {
+    expect(mapRustError({ code: "not_found", message: 'The card labelled "SWITCH2" has no emuMMC partition' }).kind).toBe("no_emummc");
+    expect(mapRustError({ code: "refused", message: "a card with an emuMMC partition is needed: this card has none (or more than one)" }).kind).toBe("no_emummc");
+    expect(mapRustError({ code: "refused", message: "This card has no emuMMC partition: it is kept as a file-based emuMMC" }).kind).toBe("no_emummc");
+    // A card that is really gone is still the unplugged message, and a mounted emuMMC partition is a different refusal.
+    expect(mapRustError({ code: "not_found", message: 'No attached USB card has a partition labelled "SWITCH2" (see cards)' }).kind).toBe("card_removed");
+    expect(mapRustError({ code: "refused", message: "the emuMMC partition /dev/sdb2 is mounted: unmount or eject it first" }).kind).toBe("refused");
+  });
+
   it("picks the specific kind from the code and the words", () => {
     expect(mapRustError({ code: "confirmation_required", message: "x" }).kind).toBe("card_changed");
     expect(mapRustError({ code: "not_found", message: "prod.keys was not found" }).kind).toBe("keys_missing");

@@ -100,6 +100,7 @@ external tool is required to use any feature; shell scripts exist only for build
 | `docs/FORMATS.md` | Formats learned from real hardware |
 | `docs/LIBRARY.md` | Package library and update planner |
 | `docs/PARITY.md` | Feature parity and gaps: console content management |
+| `docs/REFERENCE_INSTALL_STORAGE.md` | Outside reference (not authoritative): where an installed game lives, what an install touches, the operation matrix and write policy, with an audit of it against FORMATS.md |
 | `docs/PRODUCT_DESIGN.md` | Product design: the Switch SD Manager |
 | `docs/PUBLIC_REPOSITORY_AUDIT.md` | Repository completeness review — 2026-11-25 |
 | `docs/TESTING.md` | Testing layers, Remote_Build flow, hardware-lab safeguards, secrets and privacy policy. |
@@ -139,14 +140,13 @@ external tool is required to use any feature; shell scripts exist only for build
 
 | File | What it does |
 | --- | --- |
-| `src/app-types.ts` | Shared React view contracts and portable workspace data shapes. |
+| `src/app-types.ts` | The screens the sidebar can show (`ActiveTab`), the activity log entry, the app's folders and the UI settings. |
 | `src/App.css` | Style entry point: imports the stylesheets in order. |
-| `src/App.tsx` | Application shell: navigation, theme and the routes of every view. |
-| `src/App.test.tsx` | The shell against the mock engine: one window title per screen, nav sections that are not headings, the clone preview mark, the sidebar badge from the games plan, the Waiting list only when something waits, and Wipe and Reset behind a typed word. |
+| `src/App.tsx` | Application shell: the sidebar (My SD, Homebrew, System software, Games, Card care, then Settings and Help; no "Advanced"), the activity log Help shows, the first-run setup and the routes. |
+| `src/App.test.tsx` | The shell against the mock engine: one window title per screen, the sidebar in order with nothing under "Advanced" and no retired screen, nav sections that are not headings, the clone preview mark, the Games badge from the games plan, the Waiting list only when something waits, Settings without wipe or reset, and Help's Activity. |
 | `src/main.tsx` | Front-end entry point (also mounts the hidden loader gallery for `?mock=1&gallery=1`). |
 | `src/theme.test.ts` | Tests for the theme choice (system by default). |
 | `src/theme.ts` | The colour theme: system, light or dark, resolved onto `data-theme` before the first paint. |
-| `src/source-utils.ts` | Helpers for source definitions. |
 | `src/vite-env.d.ts` | Vite type declarations. |
 
 ### `src-tauri`
@@ -332,7 +332,7 @@ external tool is required to use any feature; shell scripts exist only for build
 | `src/api/cloneMock.ts` | The mock engine of the clone plan: answers like `clone-plan` for the demo cards (a 512 GB card with an emuMMC, categories, games and folders, the three layouts, fit and what to leave out, the main-card refusals) so the screen can be looked at without hardware. Plans only; writes nothing. |
 | `src/api/errors.ts` | The error codes of docs/API_SURFACE.md, in one list so a test can prove every one is mapped. |
 | `src/api/folderPicker.ts` | Asks the user for a folder: the native dialog inside the app, a fixed demo folder in the browser/mock. |
-| `src/api/devTauriShim.ts` | Development only (`?mock=1` on the dev server): demo answers for the older tool screens' Tauri commands. |
+| `src/api/devTauriShim.ts` | Development only (`?mock=1` on the dev server): demo answers for the Tauri commands that Settings and the first-run setup call. |
 | `src/api/format.ts` | Small formatting helpers shared by screens; no jargon, no hidden rounding surprises. |
 | `src/api/gamesApi.ts` | The typed Games API contract the screens call, with the provider and hooks (real or mock). |
 | `src/api/libraryKeys.ts` | The key a library selection is remembered under between `librarySelect` and `checkSpace` / `planAdd` (the ids the Add games step ticks). |
@@ -362,24 +362,18 @@ external tool is required to use any feature; shell scripts exist only for build
 
 | File | What it does |
 | --- | --- |
-| `src/components/RawConfigDiffModal.tsx` | Modal: raw config diff. |
-| `src/components/RawSourcesModal.tsx` | Modal: edit raw sources JSON. |
 | `src/components/setupFixtures.test-support.ts` | Test support for the setup screens: a believable setup report and a fake controller (fake folders and counts, never a key). |
 | `src/components/SetupModal.test.tsx` | Tests for the live setup: satisfied steps skipped, each choice applied at once, keys as counts only, Back and Skip on every step, errors in three parts. |
 | `src/components/SetupModal.tsx` | The live first-run setup (card, keys, folders, sources, ready): applies each choice as it is made, skips what is already set, re-runnable from Settings. |
-| `src/components/SourceEditorModal.tsx` | Modal: edit one release source. |
 | `src/components/StarterChoices.tsx` | The three ways to begin with sources (starter set, import, empty) with the result shown after and a failure shown in three parts; shared by the dialog and the setup. |
-| `src/components/StarterSourcesModal.test.tsx` | Tests for the "Choose how to begin" dialog: words from the string table, the result after, failures shown inside it. |
-| `src/components/StarterSourcesModal.tsx` | Modal: "Choose how to begin" with the starter set, an imported file or an empty list. |
-| `src/components/StructuredConfigPreviewModal.tsx` | Modal: structured config preview. |
-| `src/components/ui.tsx` | Shared page chrome: PageHeader, theme choice control, empty state and small helpers. |
+| `src/components/ui.tsx` | Shared page chrome: PageHeader (with the heading level a workspace sets), the theme choice control and the path value. |
 
 ### `src/components/kit`
 
 | File | What it does |
 | --- | --- |
 | `src/components/kit/basics.tsx` | Small building blocks: Badge, StorageChip, GameArt, EmptyState, Term (glossary tooltip). |
-| `src/components/kit/Dialogs.tsx` | Accessible modal pieces: focus trap hook, ConfirmDialog (typed-name for destructive actions), the side Drawer (lockable while a job runs) and Modal (the older tool dialogs). |
+| `src/components/kit/Dialogs.tsx` | Accessible modal pieces: focus trap hook, ConfirmDialog (typed-name for destructive actions), the side Drawer (lockable while a job runs) and Modal (the setup's dialog shell). |
 | `src/components/kit/Feedback.tsx` | Toasts (they wait while hovered or focused), the three-part ErrorPanel (what happened / what is still safe / what to do) and the UndoBar. |
 | `src/components/kit/GameViews.tsx` | The list rows (default) and picture tiles of My Games, status marks with their legend, and the hand-windowed GameGrid (renders only what is on screen, so 1000+ games stay smooth). |
 | `src/components/kit/index.ts` | The kit: friendly, accessible building blocks for every game-management screen. |
@@ -403,14 +397,9 @@ external tool is required to use any feature; shell scripts exist only for build
 
 | File | What it does |
 | --- | --- |
-| `src/hooks/useConfigs.ts` | Hook: config files. |
-| `src/hooks/useSources.ts` | Hook: release sources; the starter set and the file import resolve with a count and throw the engine's error for the dialog to show. |
-| `src/hooks/useSsh.ts` | Hook: remote (SSH) transfers. |
+| `src/hooks/useSources.ts` | The two ways the first-run setup begins a sources list (the starter set and a file the person has); each resolves with a count and throws the engine's error for the dialog to show. |
 | `src/hooks/useUiSettings.ts` | Hook: UI settings, including whether the first-run setup was finished. |
-| `src/hooks/useUpdates.lifecycle.test.ts` | Tests for the update lifecycle. |
-| `src/hooks/useUpdates.test-support.ts` | Test support for the update hook. |
-| `src/hooks/useUpdates.ts` | Hook: check, plan and apply homebrew updates. |
-| `src/hooks/useWorkspace.ts` | Hook: workspace paths. |
+| `src/hooks/useWorkspace.ts` | Hook: the app's own folders, read and changed from Settings and the setup. |
 
 ### `src/i18n`
 
@@ -445,14 +434,12 @@ external tool is required to use any feature; shell scripts exist only for build
 | `src/styles/loader.css` | Loading: the LiveLoader frame (aurora, meter, counters, chips), the inline ring and the skeleton rows, plus the frame's own motion. |
 | `src/styles/motion.css` | The app's older transitions and entrance animations, all in one place and all behind `prefers-reduced-motion: no-preference`. |
 | `src/styles/screens.css` | The game screens: Add lists, card health findings, choices, onboarding. |
-| `src/styles/setup.css` | The first-run setup: step dots, card and folder rows, the found-keys panel, the summary and the starter result. |
+| `src/styles/homebrew.css` | Homebrew and System software: section headings, the where-updates-come-from list and the system software facts (they reuse the card-care rows and hero). |
+| `src/styles/games-workspace.css` | Games: the heading, the row of tabs and the panel that lets the list views fill the window. |
+| `src/styles/settings-help.css` | Settings and Help: the folder rows, the what-each-page-is-for list and Activity. |
+| `src/styles/setup.css` | The first-run setup: step dots, card and folder rows, the found-keys panel, the summary and the starter result, and the modal shell it uses. |
 | `src/styles/shell.css` | The frame: sidebar, card selector, navigation, main column, page header, toolbar, narrow-window rules. |
 | `src/styles/tokens.css` | Design tokens: the only place a colour, size, radius, shadow or duration is written (light and dark palettes, type and space scales). |
-| `src/styles/tools-lists.css` | Tool screens: Sources, Apps, App Store, utilities and Settings folder rows. |
-| `src/styles/tools-more.css` | Tool screens: Config, remote files, toggle switch. |
-| `src/styles/tools-system.css` | Tool screens: Logs, utilities panels, the older modals, firmware compatibility banners. |
-| `src/styles/tools.css` | Tool screens: Dashboard and Updates. |
-| `src/styles/utilities.css` | Small layout and text helpers used by the older tool screens. |
 | `src/styles/styles.test.ts` | Tests for the stylesheet rules: no animation or transition outside `prefers-reduced-motion: no-preference`, loader keyframes that only move transform and opacity, and the still version of every loader. |
 | `src/styles/care.css` | My SD: the card summary surface and freshness states, list rows on one grid shared with skeleton rows, groups and narrow-window layout. |
 | `src/styles/care-areas.css` | The status rows of My SD (name, verdict, plain line, buttons on one grid), the look-only banner and the starter list; the narrow layout stacks them. |
@@ -465,31 +452,18 @@ external tool is required to use any feature; shell scripts exist only for build
 
 | File | What it does |
 | --- | --- |
-| `src/utils/diff.test.ts` | Tests for the diff helper. |
-| `src/utils/diff.ts` | Text diff helper. |
 | `src/utils/pageTitle.test.ts` | Tests for the window title: every screen has a name, one product name, the title follows the screen. |
 | `src/utils/pageTitle.ts` | One product name and one window title per screen ("My Games - Switch SD Manager"). |
-| `src/utils/updates.test.ts` | Tests for update helpers. |
-| `src/utils/updates.ts` | Status, not the legacy has_update flag, authorizes automatic installation. |
 
 ### `src/views`
 
 | File | What it does |
 | --- | --- |
-| `src/views/AppsView.tsx` | View: homebrew apps. |
-| `src/views/CatalogView.tsx` | Catalog browser for package sources and available CFW components. |
-| `src/views/ConfigView.tsx` | View: configuration files. |
-| `src/views/DashboardView.tsx` | View: dashboard. |
-| `src/views/HelpView.tsx` | View: help. |
+| `src/views/HelpView.tsx` | Help: what each page is for, the short answers (safe, undo, which card), why some extras have no name, Activity (what the app did in this session) and the support link. |
 | `src/views/LoaderGallery.test.tsx` | Tests for the loader gallery: events built from the scripts, every scene present, playing over time, the reduced-motion switch. |
 | `src/views/LoaderGallery.tsx` | The hidden loader gallery (`?mock=1&gallery=1`): every loading scene played with made-up progress and discoveries, a reduced-motion switch, known or unknown totals, and the skeleton rows. |
-| `src/views/LogsView.tsx` | View: logs. |
-| `src/views/RemoteView.tsx` | View: remote transfers. |
-| `src/views/SettingsUpdates.test.tsx` | Tests for the Updates section of Settings (inert until the engine has the update commands). |
-| `src/views/SettingsView.tsx` | View: settings (appearance, the app's own updates, Boot Bin output, safety, folders, advanced). |
-| `src/views/SourcesView.tsx` | View: release sources. |
-| `src/views/UpdatesView.tsx` | View: updates. |
-| `src/views/UtilitiesView.tsx` | View: utilities. |
+| `src/views/SettingsUpdates.test.tsx` | Tests for the Updates section of Settings: the one update_check setting, a check on request, an install only with a click. |
+| `src/views/SettingsView.tsx` | Settings: appearance and run setup again, the app's own updates, the names of extra content and the data folder. |
 
 ### `src/views/care`
 
@@ -499,6 +473,7 @@ external tool is required to use any feature; shell scripts exist only for build
 | `src/views/care/care.test.tsx` | My SD against the mock engine: the five states, disabled actions that say why, Look again, rate-limit wording, rows that keep their place. |
 | `src/views/care/careChange.test.tsx` | Making a card current against the mock engine: the plan first, nothing written until confirmed, the work, the result and Undo, one row at a time, errors, a stopped change. |
 | `src/views/care/CareGames.tsx` | The Games row of My SD: what the library holds and, on request, how the card compares (with the "extra content" glossary tooltip). |
+| `src/views/care/CareHeader.tsx` | The head of a card screen (Homebrew, System software): name, the card line, Look again, the freshness line, and the sentence for a card that is not a Switch card. |
 | `src/views/care/careFirmware.test.tsx` | Getting the system software ready from My SD against the mock engine: the one button, the plan that says nothing on the console changes until Daybreak, the stage strip, the result, the ready row, no button on a look-only card. |
 | `src/views/care/CareStageStrip.tsx` | The progress of a change with a big download: names the stage (Downloading, Checking, Placing), draws the engine's real bytes or files on one bar, lists the three stages. |
 | `src/views/care/CareChange.tsx` | The panel of one change: the plan, the staged work (locked: no close button), the result with one Undo and the way to take the card out, the three-part error. |
@@ -511,6 +486,24 @@ external tool is required to use any feature; shell scripts exist only for build
 | `src/views/care/MySdView.tsx` | My SD: the chosen-card home: the verdict and its one primary, the look-only banner, one status row per area, the change flow and the All cards list. |
 | `src/views/care/useCare.ts` | Loads the care status of the chosen card, looks again on request, feeds progress to the strip, never lets an old answer land on a new card. |
 | `src/views/care/useCareChange.ts` | The state of one change: plan, review, work, result, undo and the three-part error. |
+| `src/views/care/useCareScreen.ts` | What a card screen needs in one hook: the care status, the one change at a time, whether this app may change the card and why not, and the counter that rereads the undo bar. |
+
+### `src/views/homebrew`
+
+| File | What it does |
+| --- | --- |
+| `src/views/homebrew/HomebrewView.tsx` | Homebrew: what is on the card by its own files, split into updates ready, worth a look, on your card, added by you and can be added, with search and one filled button (Update everything); the same plan, work, result and Undo as My SD. |
+| `src/views/homebrew/homebrewModel.ts` | The pure side of Homebrew: the sections, what Update everything changes, the filter counts and where the newest versions came from. |
+| `src/views/homebrew/homebrew.test.tsx` | Homebrew against the mock engine: the sections and counts (never a manifest count), one filled button, the plan before any write, a row's Install, a look-only main card, search, and where updates come from. |
+| `src/views/homebrew/WhereFrom.tsx` | "Where updates come from" in plain words: the places that answer, how many apps each answered for, and that nothing is downloaded before a plan is confirmed. |
+
+### `src/views/system`
+
+| File | What it does |
+| --- | --- |
+| `src/views/system/SystemSoftwareView.tsx` | System software: the version on the card, the newest allowed (capped by Atmosphere and Hekate), one button, the route found from the card (emuMMC offline or the firmware folder for Daybreak), the steps to finish on the console, and the same plan, work, result and Undo. |
+| `src/views/system/systemModel.ts` | The statement at the top of System software, from the engine's verdict. |
+| `src/views/system/system.test.tsx` | System software against the mock engine: the facts, both routes, one button, the plan before any write, the result with Undo, a look-only main card and an empty card. |
 
 ### `src/views/games`
 
@@ -533,9 +526,12 @@ external tool is required to use any feature; shell scripts exist only for build
 | `src/views/games/gameFilters.ts` | Pure search, filter and sort for the My Games screen (kept separate so it is unit tested); archived games are their own list. |
 | `src/views/games/GameParts.tsx` | The parts of a game in the Game details panel: the game and its update with copyable ids, and every extra on its own row with a count header, search, state filter, sort, paging, select-many and the removal actions. |
 | `src/views/games/GameLibrary.test.tsx` | The Game library screen and the Add games step against the mock engine: folders, a scan that fills the list, the 2,000-game DOM budget, search, filters with live counts, grouping, the drawer, choosing and the parts. |
+| `src/views/games/gamesWorkspace.test.tsx` | The Games workspace against the mock engine: one h1 and four tabs, the screens behind them, arrow keys, the updates badge, folders with no card, and the no-emuMMC message inside the tab. |
+| `src/views/games/GamesWorkspace.tsx` | Games: the one workspace for the games, with a row of tabs (On your card, In your folders, Add games, Update my games) and the screens behind them; carries games ticked in the folders to Add games. |
+| `src/views/games/Onboarding.tsx` | The first screen with no card attached: what to do and one Look again. |
 | `src/views/games/GameLibraryView.tsx` | The Game library: collection totals, folders, scan progress, shared search/filter/sort/group controls, art-led windowed game rows, detail drawer and "Add to card". |
 | `src/views/games/GamesContext.tsx` | Shared state for the game screens: connected cards, the selected card, the update count the games plan found (the sidebar badge), a job runner and local favourites. |
-| `src/views/games/GamesShell.tsx` | Wires the game-management screens into the app: nav model, onboarding and the routed views. |
+| `src/views/games/GamesShell.tsx` | Wires the card screens into the app: the navigation model (what the sidebar holds, in order) and the routed views. |
 | `src/views/games/LibraryDrawer.tsx` | The detail drawer of one library game (parts with their numbers, names and ids, what the folders are missing, the card, every file with its folder); tickable parts in the Add games step. |
 | `src/views/games/LibraryFolders.tsx` | The game folders section (state in words, counts, a menu to look again, pause or remove from the list) and the centred empty state. |
 | `src/views/games/libraryModel.test.ts` | Tests for the list model: group headers, windowing over 2,000 games, the sticky header, versions in words and the choices of the Add step. |
@@ -559,16 +555,6 @@ external tool is required to use any feature; shell scripts exist only for build
 | `src/views/games/versionWords.test.ts` | Tests for the one version vocabulary of both drawers. |
 | `src/views/games/versionWords.ts` | One vocabulary for versions (Original release, Release n, Version n, Update 1.4.7) used by every list and both detail drawers. |
 
-### `src/views/utilities`
-
-| File | What it does |
-| --- | --- |
-| `src/views/utilities/preflight.test.ts` | Tests for SD preflight helpers. |
-| `src/views/utilities/preflight.ts` | SD preflight helpers. |
-| `src/views/utilities/types.ts` | Types for the utilities views. |
-| `src/views/utilities/useUtilities.ts` | Hook: utilities. |
-| `src/views/utilities/UtilitiesDashboard.tsx` | Utilities dashboard. |
-| `src/views/utilities/UtilitiesPanel.tsx` | Utilities panel. |
 
 ### `tools`
 

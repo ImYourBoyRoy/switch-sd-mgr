@@ -90,7 +90,7 @@ export function FirmwareNext({ plan, afterwards = false }: { plan: CarePlan; aft
   );
 }
 
-const FIRMWARE_STEPS = ["care.review.firmware.step1", "care.review.firmware.step2", "care.review.firmware.step3", "care.review.firmware.step4", "care.review.firmware.step5", "care.review.firmware.step6"] as const;
+export const FIRMWARE_STEPS = ["care.review.firmware.step1", "care.review.firmware.step2", "care.review.firmware.step3", "care.review.firmware.step4", "care.review.firmware.step5", "care.review.firmware.step6"] as const;
 
 export function CareReview({ plan, confirmLabel, onConfirm, onBack, onApproveEmpty }: { plan: CarePlan; confirmLabel: string; onConfirm: () => void; onBack: () => void; /** The person approves emptying the firmware folder: the plan is made again with that approval. */ onApproveEmpty?: () => void }) {
   const blocked = plan.refusals.length > 0;

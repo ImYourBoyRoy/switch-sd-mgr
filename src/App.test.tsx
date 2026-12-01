@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 // ./src/App.test.tsx
 /**
- * The shell, against the mock engine and the demo bridge for the older screens: one product name and one window title per screen, navigation labels that are
- * not headings, a sidebar badge that counts what the games plan found, a Waiting list that appears only when something waits, and the two buttons that remove
- * things kept behind a typed word.
+ * The shell, against the mock engine and the demo bridge for Settings: one product name and one window title per screen, the sidebar in the order the
+ * product is described (My SD, Homebrew, System software, Games, Card care, then Settings and Help) with no "Advanced" and no retired screen, navigation
+ * labels that are not headings, a Games badge that counts what the games plan found, a Waiting list that appears only when something waits, and Help's Activity.
  */
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -41,21 +41,37 @@ describe("the window title", () => {
   it("is the screen and the one product name, and follows the person around the app", async () => {
     shell(mock());
     await waitFor(() => expect(document.title).toBe("My SD - Switch SD Manager"));
-    go("My Games");
-    await waitFor(() => expect(document.title).toBe("My Games - Switch SD Manager"));
+    go("Homebrew");
+    await waitFor(() => expect(document.title).toBe("Homebrew - Switch SD Manager"));
+    go("System software");
+    await waitFor(() => expect(document.title).toBe("System software - Switch SD Manager"));
+    go("Games");
+    await waitFor(() => expect(document.title).toBe("Games - Switch SD Manager"));
     go("Settings");
     await waitFor(() => expect(document.title).toBe("Settings - Switch SD Manager"));
   });
 });
 
 describe("the sidebar", () => {
+  it("holds the features in order and nothing under \"Advanced\": My SD, Homebrew, System software, Games, Card care, Settings and Help", async () => {
+    const api = mock();
+    api.listQueue = async () => [];
+    shell(api);
+    const nav = await screen.findByRole("navigation", { name: t("nav.main") });
+    const names = within(nav).getAllByRole("button").map((b) => (b.textContent ?? "").replace(/\d+$/, "").trim());
+    expect(names).toEqual(["My SD", "Homebrew", "System software", "Games", "Make room", "Card health", "Backups and undo", "Clone to a new SD (preview)", "Settings", "Help"]);
+    expect(within(nav).getByRole("group", { name: t("nav.section.care") })).toBeTruthy();
+    for (const retired of ["Advanced", "Dashboard", "Updates", "Sources", "Config", "Apps", "App Store", "SSH", "Utilities", "Logs", "Game library", "Add games", "Update my games"]) {
+      expect(within(nav).queryByRole("button", { name: new RegExp(`^${retired}`) }), retired).toBeNull();
+    }
+  });
+
   it("labels its sections without making them headings (the page's own heading is the first one a screen reader finds)", async () => {
     shell(mock());
     const nav = await screen.findByRole("navigation", { name: t("nav.main") });
     expect(within(nav).queryAllByRole("heading")).toHaveLength(0);
-    expect(within(nav).getByRole("group", { name: t("nav.section.games") })).toBeTruthy();
     expect(within(nav).getByRole("group", { name: t("nav.section.care") })).toBeTruthy();
-    expect(within(nav).getByText(t("nav.section.games")).tagName).toBe("P");
+    expect(within(nav).getByText(t("nav.section.care")).tagName).toBe("P");
   });
 
   it("names the card list's refresh button by what it refreshes, so it is not a second 'Look again'", async () => {
@@ -71,17 +87,19 @@ describe("the sidebar", () => {
     expect(within(nav).getByRole("button", { name: t("nav.clone") }).textContent).toContain("(preview)");
   });
 
-  it("shows how many game updates the games plan found, after the plan has been looked at, and not the older tools' count", async () => {
+  it("shows how many game updates the games plan found on the Games entry and its tab, after the plan has been looked at", async () => {
     const api = mock();
     shell(api);
     await screen.findByRole("navigation", { name: t("nav.main") });
-    const update = within(screen.getByRole("navigation", { name: t("nav.main") })).getByRole("button", { name: new RegExp(`^${t("nav.update")}`) });
-    expect(within(update).queryByText(/^\d+$/)).toBeNull();
-    go(t("nav.update"));
+    const games = within(screen.getByRole("navigation", { name: t("nav.main") })).getByRole("button", { name: /^Games/ });
+    expect(within(games).queryByText(/^\d+$/)).toBeNull();
+    go("Games");
+    fireEvent.click(await screen.findByRole("tab", { name: new RegExp(`^${t("games.view.update")}`) }));
     const expected = (await api.planUpdates("card-test")).plan.items.length;
     expect(expected).toBeGreaterThan(0);
-    await waitFor(() => expect(within(update).getByText(String(expected))).toBeTruthy());
-    expect(update.querySelector(".count-badge")?.getAttribute("aria-label")).toBe(t("nav.update.count", { count: expected }));
+    await waitFor(() => expect(within(games).getByText(String(expected))).toBeTruthy());
+    expect(games.querySelector(".count-badge")?.getAttribute("aria-label")).toBe(t("nav.update.count", { count: expected }));
+    expect(screen.getByRole("tab", { name: new RegExp(`^${t("games.view.update")}`) }).querySelector(".count-badge")).toBeTruthy();
   });
 
   it("shows the Waiting list only when something waits (the app has no screen that adds a job)", async () => {
@@ -99,22 +117,22 @@ describe("the sidebar", () => {
   });
 });
 
-describe("Settings maintenance", () => {
-  it("keeps Wipe and Reset folded away, and each needs a typed word before it can be confirmed", async () => {
+describe("Settings and Help", () => {
+  it("has no Advanced section and no button that wipes or resets anything", async () => {
     shell(mock());
     go(t("nav.settings"));
-    await screen.findByRole("heading", { name: t("settings.advanced.title") });
-    expect(screen.queryByRole("button", { name: t("settings.advanced.wipe") })).toBeNull();
-    expect(screen.queryByRole("button", { name: t("settings.advanced.reset") })).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: t("settings.maintenance.open") }));
-    fireEvent.click(screen.getByRole("button", { name: t("settings.advanced.wipe") }));
-    const dialog = await screen.findByRole("alertdialog");
-    const confirm = within(dialog).getByRole("button", { name: t("settings.advanced.wipe") }) as HTMLButtonElement;
-    expect(confirm.disabled).toBe(true);
-    fireEvent.change(within(dialog).getByRole("textbox"), { target: { value: t("settings.wipe.word") } });
-    expect(confirm.disabled).toBe(false);
-    // The safe button is the default focus, and the dialog can be left without doing anything.
-    fireEvent.click(within(dialog).getByRole("button", { name: t("remove.keep") }));
-    expect(screen.queryByRole("alertdialog")).toBeNull();
+    await screen.findByRole("heading", { level: 1, name: t("settings.title") });
+    expect(screen.queryByRole("heading", { name: /advanced/i })).toBeNull();
+    expect(screen.queryByRole("button", { name: /wipe|reset/i })).toBeNull();
+    expect(screen.getByRole("heading", { name: t("settings.appearance.title") })).toBeTruthy();
+  });
+
+  it("keeps the log as Activity inside Help, empty until the app has something to say", async () => {
+    shell(mock());
+    go(t("nav.help"));
+    const heading = await screen.findByRole("heading", { name: t("help.activity.title") });
+    expect(heading).toBeTruthy();
+    expect(screen.getByText(t("help.activity.empty"))).toBeTruthy();
+    expect(screen.getByRole("heading", { name: t("help.pages.title") })).toBeTruthy();
   });
 });

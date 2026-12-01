@@ -11,31 +11,25 @@
 Sidebar (top to bottom)                      What the person wants
   Card selector (one compact dropdown)       "Which card am I looking at?"  (space left, health in words, Look only)
   My SD                 (default)            "Is my card up to date? Make it current." (docs/DESIGN_SD_CARE.md 24 and 25)
-  Games                  (group)
-    My Games                                 "What games are on my card?"
-    Game library                             "What do my game folders hold?" (reads, never writes)
-    Add games                                "Put games on my card"
-    Update my games    (count)               "Make everything current" (the count is what the games plan found for the chosen card)
+  Homebrew                                   "Keep my homebrew up to date." What is on the card by its own files, what has an update, what I can add, where updates come from
+  System software                            "Keep the console's system software current." Version on the card, newest allowed, one button, the proof, the undo and the steps to finish
+  Games                  (count)               one workspace, four tabs: On your card ("What games are on my card?"), In your folders ("What do my game folders hold?", reads, never writes),
+                                              Add games ("Put games on my card"), Update my games ("Make everything current"; the count is what the games plan found for the chosen card)
   Card care              (group)
     Make room                                 "I am running out of space"
     Card health                               "Is my card OK?"
     Backups and undo                          "Put it back" (supported installs and updates)
     Clone to a new SD (preview)               "Copy my card to a new one" (a preview: it plans and never writes)
   Waiting list         (only when jobs wait) "Run the jobs I lined up" (no screen adds jobs, so the entry is hidden while the list is empty)
-  ---
-  Advanced              (collapsible group)  the older tool screens, unchanged and still reachable until My SD replaces
-                                              them (DESIGN_SD_CARE 16): Dashboard, Updates, Apps, App Store,
-                                              System software, Sources, Config, SSH, Utilities, Logs
   ---  (pinned to the bottom)
-  Settings                                   appearance (light / dark / match my computer), the app's own updates, folders
-  Help                                       how it works, and the support link
+  Settings                                   appearance (light / dark / match my computer), the app's own updates, the names of extras, the data folder
+  Help                                       what each page is for, short answers, and Activity (what the app did in this session)
 ```
 
-**Current UI versus accepted direction:** these are still separate destinations inside the groups. The owner wants one compact
+**Current UI (2026-12-01):** Games is one entry with four tabs. The older paragraph that follows describes the direction before it was built. The owner wants one compact
 Games workspace with **On your card** and **In your folders** views, grouping a title's base, update and extra content and showing
-missing updates/DLC beside it. Keep one vertical scroll owner and avoid a long dashboard. The merge is planned, not implemented.
-The owner also selected FTP as the Switch 1 remote direction; the current SSH/SFTP screen is not a Switch feature and remains
-legacy until that replacement is built. FTP guidance should fit in one short instruction, address and **Connect**.
+missing updates/DLC beside it. Keep one vertical scroll owner and avoid a long dashboard. The tabs are built; the grouping of a title's parts in one row is the existing drawer.
+The owner also selected FTP as the Switch 1 remote direction; the SSH/SFTP screen was retired from the app and stays retired until that replacement is built. FTP guidance should fit in one short instruction, address and **Connect**.
 
 - The card selector shows the chosen card's role and name, a thin space bar, "41.2 GB free of 62.5 GB", its health in words ("Healthy") and,
   for cards we never change, "Look only". The main card is always look-only. Every connected card is one option in the dropdown.
@@ -306,8 +300,7 @@ write cards at all, the error panel (unsupported) offers to prepare the change a
 
 ### 3.12 Settings
 One narrow column of sections separated by hairlines: **Appearance** (a three-way choice: Match my computer (the default), Light, Dark; the choice is kept on
-this computer, light and dark are also saved with the workspace; "Run setup again"), **Updates**, **Game and extra names**, **Boot Bin output**, **Safety**, **Folders**,
-**Files to skip** and **Advanced**. Under Advanced, **Maintenance** is folded away; inside it the two red buttons (wiping the targets, resetting the records) each open a dialog that names what goes and asks for a typed word ("wipe", "reset") before the button works; Keep it is the default focus. They go with the older tool screens.
+this computer, light and dark are also saved with the workspace; "Run setup again"), **Updates**, **Game and extra names** and **Folders** (the data folder). There is no Advanced section (2026-12-01): the buttons that wiped the targets and reset the records, and the Boot Bin output, config backup and files-to-skip settings, went with the older tool screens.
 **Updates** is about the app itself (engine: `docs/API_SURFACE.md`, "Updating the program"): "You have version 7.0.0."; **Check for updates** (the only thing that
 looks: one request for the public release list, nothing downloaded); then "You are up to date." / "Version 7.1.0 is ready." with "What's new" (the release notes) and
 the one primary **Install the update**, which sends the version the person was shown as the confirmation. The result is "Updated from 7.0.0 to 7.1.0. Restart the app

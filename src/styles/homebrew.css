@@ -1,0 +1,78 @@
+/* ./src/styles/homebrew.css */
+/*
+ * Homebrew and System software: they reuse the card-care rows, hero and buttons (care.css), so this only adds the section headings, the
+ * "where updates come from" list and the facts of the system software. Tokens only; no motion.
+ */
+.hb-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.hb-title {
+  margin: 0;
+  font-size: var(--text-lead);
+}
+
+.hb-where {
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--border);
+}
+
+.hb-where-list {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.hb-where-list li {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: var(--space-2) 0;
+  border-top: 1px solid var(--border);
+}
+
+.hb-where-list li:first-child {
+  border-top: 0;
+}
+
+.sys-facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(20rem, 1fr));
+  gap: var(--space-4);
+  margin: 0;
+}
+
+.sys-facts > div {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--border);
+}
+
+.sys-facts dt {
+  color: var(--muted);
+  font-size: var(--text-caption);
+}
+
+.sys-facts dd {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-1);
+  margin: 0;
+}
+
+.sys-facts dd strong {
+  font-size: var(--text-lead);
+}
+
+/* These are sentences, not table cells: they wrap instead of being cut off. */
+.hb-where-list .care-sub,
+.sys-facts .care-sub {
+  white-space: normal;
+}

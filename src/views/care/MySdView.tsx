@@ -32,7 +32,7 @@ function Hero({ status, mood, cardName, fresh, canChange, onMakeCurrent }: { sta
   const ams = status.start_up.atmosphere.installed;
   const hekate = status.start_up.hekate.installed;
   let title: string;
-  let detail: string | null = null;
+  let detail: string | null;
   switch (mood) {
     case "behind":
       title = t("care.hero.behind", { count: behind });

@@ -57,6 +57,36 @@ describe("card switcher", () => {
   });
 });
 
+describe("a card with no emuMMC partition (file-based emuMMC)", () => {
+  const refuse = () => Promise.reject(new UiErrorException({ kind: "no_emummc", detail: 'The card labelled "SWITCH2" has no emuMMC partition' }));
+  const sayings = [t("error.no_emummc.what"), t("error.no_emummc.safe"), t("error.no_emummc.next")];
+
+  it("My Games says so in three parts, not that the card was unplugged, and offers no pointless retry", async () => {
+    const api = mock();
+    api.listGames = refuse;
+    render(
+      <Providers api={api}>
+        <MyGamesView openAdd={() => undefined} />
+      </Providers>,
+    );
+    for (const text of sayings) expect(await screen.findByText(text)).toBeTruthy();
+    expect(screen.queryByText(t("error.card_removed.what"))).toBeNull();
+    expect(screen.queryByRole("button", { name: t("common.tryAgain") })).toBeNull();
+  });
+
+  it("Update my games says the same", async () => {
+    const api = mock();
+    api.planUpdates = refuse;
+    render(
+      <Providers api={api}>
+        <UpdateGamesView />
+      </Providers>,
+    );
+    for (const text of sayings) expect(await screen.findByText(text)).toBeTruthy();
+    expect(screen.queryByText(t("error.card_removed.what"))).toBeNull();
+  });
+});
+
 describe("My Games", () => {
   it("lists games, searches, filters and opens the detail panel", async () => {
     render(

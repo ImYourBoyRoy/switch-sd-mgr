@@ -1,30 +1,10 @@
 // ./src/components/ui.tsx
-/** Shared visual primitives used by the desktop dashboard and feature views. */
-import { useMemo } from "react";
+/** Shared page chrome: the page header, the theme choice and the path value. */
+import { createContext, useContext } from "react";
 import type { ReactNode } from "react";
 import { Monitor, Moon, Sun } from "lucide-react";
 import { t } from "../i18n";
 import type { ThemeChoice } from "../theme";
-import { LiveLoader } from "./kit/LiveLoader";
-import { useSnapshotOf } from "./kit/loaderModel";
-
-export function StatCard({
-  label,
-  value,
-  hint,
-}: {
-  label: string;
-  value: number;
-  hint: string;
-}) {
-  return (
-    <div className="stat-item">
-      <span className="stat-label">{label}</span>
-      <strong className="stat-value">{value}</strong>
-      <small>{hint}</small>
-    </div>
-  );
-}
 
 /** Light, dark, or follow the computer (the default): three choices that share one edge. */
 export function ThemeChoiceControl({ choice, onChange }: { choice: ThemeChoice; onChange: (choice: ThemeChoice) => void }) {
@@ -46,6 +26,9 @@ export function ThemeChoiceControl({ choice, onChange }: { choice: ThemeChoice; 
 }
 
 /** Title, one muted line, and the primary action on the right. A heading is text, not a box. */
+/** The level of a page heading: 1 on a screen of its own, 2 when the screen sits inside a workspace that already has the h1 (Games). */
+export const PageHeadingLevel = createContext<1 | 2>(1);
+
 export function PageHeader({
   title,
   subtitle,
@@ -55,34 +38,15 @@ export function PageHeader({
   subtitle: string;
   actions?: ReactNode;
 }) {
+  const Heading = useContext(PageHeadingLevel) === 2 ? "h2" : "h1";
   return (
     <header className="page-header">
       <div className="page-header-copy">
-        <h1>{title}</h1>
+        <Heading>{title}</Heading>
         <p className="subtitle">{subtitle}</p>
       </div>
       {actions ? <div className="page-header-actions">{actions}</div> : null}
     </header>
-  );
-}
-
-export function EmptyStateCard({
-  title,
-  description,
-  actions,
-}: {
-  title: string;
-  description: string;
-  actions?: ReactNode;
-}) {
-  return (
-    <div className="empty-state-card">
-      <div className="empty-state-copy">
-        <h2>{title}</h2>
-        <p>{description}</p>
-      </div>
-      {actions ? <div className="empty-state-actions">{actions}</div> : null}
-    </div>
   );
 }
 
@@ -118,33 +82,4 @@ export function PathValue({
       {compactPath(path)}
     </code>
   );
-}
-
-/** The older tool screens' progress (a source check or an install run): the shared loading scene, fed by the same `current / total` numbers. */
-export function ProgressPanel({
-  isUpdating,
-  isSearching,
-  progress,
-}: {
-  isUpdating: boolean;
-  isSearching: boolean;
-  progress: {
-    stage: string;
-    message: string;
-    source_id?: string;
-    current?: number;
-    total?: number;
-  } | null;
-}) {
-  const active = isUpdating || isSearching;
-  const stage = progress?.stage ?? "";
-  const message = progress?.message || (isUpdating ? t("progress.panel.preparing") : t("progress.panel.starting"));
-  const done = progress?.current;
-  const total = progress?.total;
-  const event = useMemo(() => (active ? { stage, message, done, total } : null), [active, stage, message, done, total]);
-  const snapshot = useSnapshotOf(event);
-  if (!isUpdating && !isSearching) return null;
-  const title = progress?.stage === "post_install" ? t("progress.panel.post") : isUpdating ? t("progress.panel.install") : t("progress.panel.scan");
-  // Checking sources is the "newer versions" scene; installing is one wait with a real bar.
-  return <LiveLoader scene={isSearching && !isUpdating ? "updates" : "bar"} snapshot={snapshot} title={title} />;
 }

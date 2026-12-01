@@ -1,94 +1,117 @@
 // ./src/views/HelpView.tsx
-/** Help, safety guidance, and support information for CFW users. */
+/** Help: what each page is for, the short answers about safety and undo, why some extras have no name, and Activity (what the app did in this session). */
 import { Coffee, LifeBuoy, Settings } from "lucide-react";
 import { t } from "../i18n";
+import type { StringKey } from "../i18n";
 import { PageHeader } from "../components/ui";
+import type { LogEntry, LogType } from "../app-types";
 
 interface HelpViewProps {
+  /** What the app did in this session, oldest first. */
+  logs: LogEntry[];
   openWalkthrough: () => void;
   openSettings: () => void;
   openExternal: (url: string) => void;
 }
 
-export function HelpView({ openWalkthrough, openSettings, openExternal }: HelpViewProps) {
+const PAGES: Array<[StringKey, StringKey]> = [
+  ["nav.mysd", "help.pages.mysd"],
+  ["nav.homebrew", "help.pages.homebrew"],
+  ["nav.system", "help.pages.system"],
+  ["nav.games", "help.pages.games"],
+  ["nav.section.care", "help.pages.care"],
+];
+
+const KIND_WORDS: Record<LogType, StringKey> = {
+  info: "help.activity.info",
+  success: "help.activity.success",
+  warn: "help.activity.warn",
+  error: "help.activity.error",
+};
+
+/** What the app did in this session, in order. It stays on this computer and is empty when the app starts. */
+function Activity({ logs }: { logs: LogEntry[] }) {
+  return (
+    <section className="section" aria-labelledby="help-activity">
+      <div className="panel-header">
+        <div>
+          <h2 id="help-activity">{t("help.activity.title")}</h2>
+          <small>{t("help.activity.lead")}</small>
+        </div>
+      </div>
+      {logs.length === 0 ? (
+        <p className="muted-color">{t("help.activity.empty")}</p>
+      ) : (
+        <ol className="activity-list" aria-label={t("help.activity.title")}>
+          {logs.map((entry, index) => (
+            <li key={`${entry.timestamp}-${index}`} className="activity-line" data-kind={entry.type}>
+              <span className="activity-time num">{entry.timestamp}</span>
+              <span className="activity-kind">{t(KIND_WORDS[entry.type])}</span>
+              <span className="activity-text">{entry.message}</span>
+            </li>
+          ))}
+        </ol>
+      )}
+    </section>
+  );
+}
+
+export function HelpView({ logs, openWalkthrough, openSettings, openExternal }: HelpViewProps) {
   return (
     <section className="view view-narrow fade-in">
-      <PageHeader
-        title="Help & About"
-        subtitle="A quick refresher for first-time setup, install flow, payload mirroring, and SSH workflows."
-      />
-      <div className="view">
-        <section className="section">
-          <div className="panel-header">
-            <div>
-              <h3>Recommended flow</h3>
-              <small>Keep things simple: scan, install core packages, then finish with post-install actions.</small>
-            </div>
-          </div>
-          <ol className="detail-list ordered">
-            <li>Choose an SD target or detected mounted volume.</li>
-            <li>Optionally set a Boot Bin output path if you want payload mirrors.</li>
-            <li>Choose a source setup: bundled starter sources, import a JSON file, or stay fully custom.</li>
-            <li>Check sources, then run Install all or Install updates.</li>
-            <li>Run post-install actions to apply config defaults and advanced overrides.</li>
-            <li>Use SSH when the SD card stays in the console.</li>
-          </ol>
-          <div className="button-row compact-row">
-            <button className="btn-primary" onClick={openWalkthrough}>
-              <LifeBuoy size={16} />
-              {t("settings.walkthrough")}
-            </button>
-            <button className="btn-secondary" onClick={openSettings}>
-              <Settings size={16} />
-              Open settings
-            </button>
-          </div>
-        </section>
+      <PageHeader title={t("help.title")} subtitle={t("help.subtitle")} />
 
-        <section className="section">
-          <div className="panel-header">
-            <div>
-              <h3>Concepts</h3>
-              <small>Short plain-English reminders for the main moving pieces.</small>
+      <section className="section" aria-labelledby="help-pages">
+        <h2 id="help-pages">{t("help.pages.title")}</h2>
+        <dl className="help-pages">
+          {PAGES.map(([name, text]) => (
+            <div key={name}>
+              <dt>{t(name)}</dt>
+              <dd>{t(text)}</dd>
             </div>
-          </div>
-          <ul className="detail-list">
-            <li><strong>SD target:</strong> where package files are installed.</li>
-            <li><strong>Boot Bin path:</strong> optional payload mirror output for devices or tools that want a separate .bin layout.</li>
-            <li><strong>Post-install actions:</strong> apply config defaults and override files after packages land.</li>
-            <li><strong>Global blacklist:</strong> skip noisy or unwanted assets everywhere.</li>
-            <li><strong>SSH transfer:</strong> send install contents to the Switch without touching the local manifest.</li>
-          </ul>
-        </section>
+          ))}
+        </dl>
+      </section>
 
-        <section className="section" aria-labelledby="help-names">
-          <div className="panel-header">
-            <div>
-              <h3 id="help-names">{t("help.names.title")}</h3>
-              <small>{t("help.names.lead")}</small>
-            </div>
-          </div>
-          <p>{t("help.names.body")}</p>
-          <p>{t("help.names.privacy")}</p>
-        </section>
+      <section className="section" aria-labelledby="help-answers">
+        <h2 id="help-answers">{t("help.answers.title")}</h2>
+        <h3>{t("help.safe.title")}</h3>
+        <p>{t("help.safe.body")}</p>
+        <h3>{t("help.undo.title")}</h3>
+        <p>{t("help.undo.body")}</p>
+        <h3>{t("help.card.title")}</h3>
+        <p>{t("help.card.body")}</p>
+        <div className="button-row compact-row">
+          <button type="button" className="btn-secondary" onClick={openWalkthrough}>
+            <LifeBuoy size={16} aria-hidden="true" />
+            {t("settings.walkthrough")}
+          </button>
+          <button type="button" className="btn-secondary" onClick={openSettings}>
+            <Settings size={16} aria-hidden="true" />
+            {t("help.openSettings")}
+          </button>
+        </div>
+      </section>
 
-        <section className="section">
-          <div className="panel-header">
-            <div>
-              <h3>Support this project</h3>
-              <small>If this utility saves you time, you can tip Roy directly in your system browser.</small>
-            </div>
-          </div>
-          <div className="support-panel">
-            <p>Buy me a hot cocoa</p>
-            <strong>Venmo: @ItsYourBoyRoy</strong>
-            <button className="btn-secondary" onClick={() => openExternal("https://venmo.com/ItsYourBoyRoy")}>
-              <Coffee size={16} />
-              Open Venmo
-            </button>
-          </div>
-        </section>
-      </div>
+      <section className="section" aria-labelledby="help-names">
+        <h2 id="help-names">{t("help.names.title")}</h2>
+        <p>{t("help.names.lead")}</p>
+        <p>{t("help.names.body")}</p>
+        <p>{t("help.names.privacy")}</p>
+      </section>
+
+      <Activity logs={logs} />
+
+      <section className="section" aria-labelledby="help-support">
+        <h2 id="help-support">{t("help.support.title")}</h2>
+        <p>{t("help.support.body")}</p>
+        <div className="button-row compact-row">
+          <button type="button" className="btn-secondary" onClick={() => openExternal("https://venmo.com/ItsYourBoyRoy")}>
+            <Coffee size={16} aria-hidden="true" />
+            {t("help.support.open")}
+          </button>
+        </div>
+      </section>
     </section>
   );
 }

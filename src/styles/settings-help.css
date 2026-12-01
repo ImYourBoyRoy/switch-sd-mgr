@@ -1,0 +1,100 @@
+/* ./src/styles/settings-help.css */
+/*
+ * Settings and Help: the folder rows, the plain "what each page is for" list and Activity (what the app did in this session).
+ * Activity is a quiet table of lines, not a console: time, one word for the kind (never colour alone), the sentence.
+ */
+.muted-color {
+  color: var(--muted);
+}
+
+.path-row {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding-bottom: var(--space-3);
+}
+
+.path-row-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}
+
+.help-pages {
+  display: grid;
+  gap: var(--space-3);
+  margin: 0;
+}
+
+.help-pages dt {
+  font-weight: var(--weight-strong);
+}
+
+.help-pages dd {
+  margin: 0;
+  color: var(--muted);
+  max-width: 62ch;
+}
+
+.activity-list {
+  display: flex;
+  flex-direction: column;
+  max-height: 24rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+}
+
+.activity-line {
+  display: grid;
+  grid-template-columns: 6rem 4.5rem minmax(0, 1fr);
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-4);
+  border-top: 1px solid var(--border);
+  font-size: var(--text-caption);
+}
+
+.activity-line:first-child {
+  border-top: 0;
+}
+
+.activity-time {
+  color: var(--muted);
+}
+
+.activity-kind {
+  font-weight: var(--weight-medium);
+}
+
+.activity-line[data-kind="success"] .activity-kind {
+  color: var(--good);
+}
+
+.activity-line[data-kind="warn"] .activity-kind {
+  color: var(--warn);
+}
+
+.activity-line[data-kind="error"] .activity-kind {
+  color: var(--danger);
+}
+
+.activity-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 40rem) {
+  .activity-line {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .activity-text {
+    grid-column: 1 / -1;
+  }
+}

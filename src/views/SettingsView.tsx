@@ -1,33 +1,24 @@
 // ./src/views/SettingsView.tsx
-/** Settings: appearance, the app's own updates, payload output, safety, folders, and the advanced controls. */
+/** Settings: appearance, the app's own updates, the names of extra content, and the folders where the app keeps its own files. */
 import { useEffect, useState } from "react";
-import type { Dispatch, SetStateAction } from "react";
-import { Copy, FolderOpen, LifeBuoy, Save, Wrench } from "lucide-react";
+import { Copy, FolderOpen, LifeBuoy } from "lucide-react";
 import { t } from "../i18n";
 import type { StringKey } from "../i18n";
 import { PageHeader, PathValue, ThemeChoiceControl } from "../components/ui";
 import { toUiError, useGamesApi } from "../api/gamesApi";
 import type { AppUpdateInfo, AppUpdateResult, NamesStatus, UiError } from "../api/types";
-import { ConfirmDialog, Disclosure, ErrorPanel, InlineLoader } from "../components/kit";
+import { Disclosure, ErrorPanel, InlineLoader } from "../components/kit";
 import type { ThemeChoice } from "../theme";
-import type { PathConfig, UiSettings, WorkspaceValidation } from "../app-types";
+import type { PathConfig, UiSettings } from "../app-types";
 
 interface SettingsViewProps {
   themeChoice: ThemeChoice;
   setThemeChoice: (choice: ThemeChoice) => void;
   setShowWalkthrough: (value: boolean) => void;
   uiSettings: UiSettings;
-  setUiSettings: Dispatch<SetStateAction<UiSettings>>;
   saveUiSettings: (partial: Partial<UiSettings>, successMessage?: string) => Promise<UiSettings>;
-  workspaceValidation: WorkspaceValidation | null;
   pathConfig: PathConfig | null;
   choosePath: (key: keyof PathConfig) => void;
-  loadWorkspaceValidation: () => void;
-  wipeTargets: () => void;
-  resetManifest: () => void;
-  globalBlacklist: string;
-  setGlobalBlacklist: (value: string) => void;
-  saveGlobalBlacklist: () => void;
   copyToClipboard: (value: string, label: string) => void;
   openPathInManager: (value: string) => void;
   /** The start-up check found a newer version (quiet notice); null when nothing was found. */
@@ -230,36 +221,8 @@ function NamesSection({ uiSettings, saveUiSettings }: Pick<SettingsViewProps, "u
   );
 }
 
-export function SettingsView({
-  themeChoice,
-  setThemeChoice,
-  setShowWalkthrough,
-  uiSettings,
-  setUiSettings,
-  saveUiSettings,
-  workspaceValidation,
-  pathConfig,
-  choosePath,
-  loadWorkspaceValidation,
-  wipeTargets,
-  resetManifest,
-  globalBlacklist,
-  setGlobalBlacklist,
-  saveGlobalBlacklist,
-  copyToClipboard,
-  openPathInManager,
-  availableUpdate = null,
-}: SettingsViewProps) {
-  // The two buttons that remove things stay folded away and ask for a typed word (the older tool screens go later).
-  const [confirming, setConfirming] = useState<"wipe" | "reset" | null>(null);
-  const pathCards = pathConfig
-    ? ([
-        ["sd_root", "settings.path.sd", "settings.path.sd.help"],
-        ["rcm_root", "settings.path.boot", "settings.path.boot.help"],
-        ["data_root", "settings.path.data", "settings.path.data.help"],
-        ["custom_stuff_root", "settings.path.custom", "settings.path.custom.help"],
-      ] as const)
-    : [];
+export function SettingsView({ themeChoice, setThemeChoice, setShowWalkthrough, uiSettings, saveUiSettings, pathConfig, choosePath, copyToClipboard, openPathInManager, availableUpdate = null }: SettingsViewProps) {
+  const pathCards = pathConfig ? ([["data_root", "settings.path.data", "settings.path.data.help"]] as const) : [];
 
   return (
     <section className="view view-narrow fade-in">
@@ -280,55 +243,6 @@ export function SettingsView({
       <UpdatesSection uiSettings={uiSettings} saveUiSettings={saveUiSettings} notice={availableUpdate} />
 
       <NamesSection uiSettings={uiSettings} saveUiSettings={saveUiSettings} />
-
-      <section className="section" aria-labelledby="settings-payload">
-        <h2 id="settings-payload">{t("settings.payload.title")}</h2>
-        <p className="muted-color">{t("settings.payload.help")}</p>
-        <label className="toggle-row">
-          <input
-            type="checkbox"
-            checked={uiSettings.payload_output_enabled}
-            onChange={(e) =>
-              void saveUiSettings(
-                { payload_output_enabled: e.target.checked },
-                e.target.checked ? "Boot Bin output enabled." : "Boot Bin output disabled.",
-              )
-            }
-          />
-          <span>{t("settings.payload.enable")}</span>
-        </label>
-        <div>
-          <label className="form-label" htmlFor="payload-template">
-            {t("settings.payload.template")}
-          </label>
-          <input
-            id="payload-template"
-            value={uiSettings.payload_naming_template}
-            onChange={(e) => setUiSettings((draft) => ({ ...draft, payload_naming_template: e.target.value }))}
-            onBlur={() => void saveUiSettings({ payload_naming_template: uiSettings.payload_naming_template }, "Boot Bin naming template saved.")}
-            placeholder="{folder}/payload.bin"
-          />
-        </div>
-        <small className="inline-helper">{t("settings.payload.placeholders")}</small>
-      </section>
-
-      <section className="section" aria-labelledby="settings-safety">
-        <h2 id="settings-safety">{t("settings.safety.title")}</h2>
-        <label className="toggle-row">
-          <input
-            type="checkbox"
-            checked={uiSettings.backup_before_config_apply}
-            onChange={(e) =>
-              void saveUiSettings(
-                { backup_before_config_apply: e.target.checked },
-                e.target.checked ? "Config backups enabled." : "Config backups disabled.",
-              )
-            }
-          />
-          <span>{t("settings.safety.backup")}</span>
-        </label>
-        <small className="inline-helper">{t("settings.safety.backup.help")}</small>
-      </section>
 
       <section className="section" aria-labelledby="settings-folders">
         <h2 id="settings-folders">{t("settings.folders.title")}</h2>
@@ -355,80 +269,6 @@ export function SettingsView({
           </div>
         ))}
       </section>
-
-      <section className="section" aria-labelledby="settings-blacklist">
-        <div className="panel-header">
-          <div>
-            <h2 id="settings-blacklist">{t("settings.blacklist.title")}</h2>
-            <p className="muted-color">{t("settings.blacklist.help")}</p>
-          </div>
-          <button className="btn-secondary" onClick={saveGlobalBlacklist}>
-            <Save size={16} aria-hidden="true" />
-            {t("settings.blacklist.save")}
-          </button>
-        </div>
-        <textarea className="editor-area compact" aria-label={t("settings.blacklist.title")} value={globalBlacklist} onChange={(e) => setGlobalBlacklist(e.target.value)} placeholder={t("settings.blacklist.placeholder")} />
-      </section>
-
-      <section className="section" aria-labelledby="settings-advanced">
-        <h2 id="settings-advanced">{t("settings.advanced.title")}</h2>
-        <p className="muted-color">{t("settings.advanced.help")}</p>
-        <ul className="detail-list">
-          <li>{t("settings.advanced.mode", { mode: pathConfig?.target_mode ?? "" })}</li>
-          <li>{t("settings.advanced.missing", { count: workspaceValidation?.missing_tracked_files ?? 0 })}</li>
-        </ul>
-        <div className="button-row">
-          <button className="btn-secondary" onClick={loadWorkspaceValidation}>
-            <Wrench size={16} aria-hidden="true" />
-            {t("settings.advanced.revalidate")}
-          </button>
-          {pathConfig?.data_root ? (
-            <button className="btn-secondary" onClick={() => openPathInManager(pathConfig.data_root)}>
-              <FolderOpen size={16} aria-hidden="true" />
-              {t("settings.advanced.openData")}
-            </button>
-          ) : null}
-        </div>
-        <Disclosure label={t("settings.maintenance.open")}>
-          <p className="muted-color">{t("settings.maintenance.help")}</p>
-          <div className="button-row">
-            <button type="button" className="btn-danger" onClick={() => setConfirming("wipe")}>
-              {t("settings.advanced.wipe")}
-            </button>
-            <button type="button" className="btn-danger" onClick={() => setConfirming("reset")}>
-              {t("settings.advanced.reset")}
-            </button>
-          </div>
-        </Disclosure>
-      </section>
-      {confirming === "wipe" ? (
-        <ConfirmDialog
-          title={t("settings.wipe.title")}
-          body={t("settings.wipe.body")}
-          requireText={t("settings.wipe.word")}
-          typeLabel={t("settings.maintenance.type", { word: t("settings.wipe.word") })}
-          confirmLabel={t("settings.advanced.wipe")}
-          onConfirm={() => {
-            setConfirming(null);
-            wipeTargets();
-          }}
-          onCancel={() => setConfirming(null)}
-        />
-      ) : null}
-      {confirming === "reset" ? (
-        <ConfirmDialog
-          title={t("manifest.reset.title")}
-          body={t("manifest.reset.body")}
-          requireText={t("settings.reset.word")}
-          typeLabel={t("settings.maintenance.type", { word: t("settings.reset.word") })}
-          confirmLabel={t("manifest.reset.confirm")}
-          onConfirm={() => {
-            setConfirming(null);
-            resetManifest();
-          }}
-          onCancel={() => setConfirming(null)}
-        />
-      ) : null}
     </section>
   );
 }
