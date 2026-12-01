@@ -8,7 +8,7 @@ import type { StringKey } from "../i18n";
 import { PageHeader, PathValue, ThemeChoiceControl } from "../components/ui";
 import { toUiError, useGamesApi } from "../api/gamesApi";
 import type { AppUpdateInfo, AppUpdateResult, NamesStatus, UiError } from "../api/types";
-import { Disclosure, ErrorPanel, InlineLoader } from "../components/kit";
+import { ConfirmDialog, Disclosure, ErrorPanel, InlineLoader } from "../components/kit";
 import type { ThemeChoice } from "../theme";
 import type { PathConfig, UiSettings, WorkspaceValidation } from "../app-types";
 
@@ -250,6 +250,8 @@ export function SettingsView({
   openPathInManager,
   availableUpdate = null,
 }: SettingsViewProps) {
+  // The two buttons that remove things stay folded away and ask for a typed word (the older tool screens go later).
+  const [confirming, setConfirming] = useState<"wipe" | "reset" | null>(null);
   const pathCards = pathConfig
     ? ([
         ["sd_root", "settings.path.sd", "settings.path.sd.help"],
@@ -387,15 +389,46 @@ export function SettingsView({
             </button>
           ) : null}
         </div>
-        <div className="button-row">
-          <button className="btn-danger" onClick={wipeTargets}>
-            {t("settings.advanced.wipe")}
-          </button>
-          <button className="btn-danger" onClick={resetManifest}>
-            {t("settings.advanced.reset")}
-          </button>
-        </div>
+        <Disclosure label={t("settings.maintenance.open")}>
+          <p className="muted-color">{t("settings.maintenance.help")}</p>
+          <div className="button-row">
+            <button type="button" className="btn-danger" onClick={() => setConfirming("wipe")}>
+              {t("settings.advanced.wipe")}
+            </button>
+            <button type="button" className="btn-danger" onClick={() => setConfirming("reset")}>
+              {t("settings.advanced.reset")}
+            </button>
+          </div>
+        </Disclosure>
       </section>
+      {confirming === "wipe" ? (
+        <ConfirmDialog
+          title={t("settings.wipe.title")}
+          body={t("settings.wipe.body")}
+          requireText={t("settings.wipe.word")}
+          typeLabel={t("settings.maintenance.type", { word: t("settings.wipe.word") })}
+          confirmLabel={t("settings.advanced.wipe")}
+          onConfirm={() => {
+            setConfirming(null);
+            wipeTargets();
+          }}
+          onCancel={() => setConfirming(null)}
+        />
+      ) : null}
+      {confirming === "reset" ? (
+        <ConfirmDialog
+          title={t("manifest.reset.title")}
+          body={t("manifest.reset.body")}
+          requireText={t("settings.reset.word")}
+          typeLabel={t("settings.maintenance.type", { word: t("settings.reset.word") })}
+          confirmLabel={t("manifest.reset.confirm")}
+          onConfirm={() => {
+            setConfirming(null);
+            resetManifest();
+          }}
+          onCancel={() => setConfirming(null)}
+        />
+      ) : null}
     </section>
   );
 }

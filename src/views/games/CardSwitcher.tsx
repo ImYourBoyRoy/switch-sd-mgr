@@ -35,7 +35,7 @@ export function CardSwitcher() {
         <span className="nav-heading">{t("card.switcher.label")}</span>
         <div className="card-picker-row">
           <span className="card-facts">{t("card.switcher.none")}</span>
-          <button type="button" className="btn-ghost icon-only toolbar-end" onClick={() => void refreshCards()} aria-label={t("onboarding.refresh")}>
+          <button type="button" className="btn-ghost icon-only toolbar-end" onClick={() => void refreshCards()} aria-label={t("card.refresh")} title={t("card.refresh")}>
             <RefreshCw size={16} aria-hidden="true" />
           </button>
         </div>
@@ -55,7 +55,7 @@ export function CardSwitcher() {
             </option>
           ))}
         </select>
-        <button type="button" className="btn-ghost icon-only" onClick={() => void refreshCards()} aria-label={t("onboarding.refresh")}>
+        <button type="button" className="btn-ghost icon-only" onClick={() => void refreshCards()} aria-label={t("card.refresh")} title={t("card.refresh")}>
           <RefreshCw size={16} aria-hidden="true" />
         </button>
       </div>

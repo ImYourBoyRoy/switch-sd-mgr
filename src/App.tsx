@@ -10,6 +10,9 @@ import { listen } from "@tauri-apps/api/event";
 import { ChevronDown, ChevronRight, Folder, HardDrive, Palette } from "lucide-react";
 import { GAME_NAV_GROUPS, GamesRoutes, isGameTab, PRIMARY_NAV, WORK_NAV } from "./views/games/GamesShell";
 import { CardSwitcher } from "./views/games/CardSwitcher";
+import { useGames } from "./views/games/GamesContext";
+import { useQueueCount } from "./views/games/useQueueCount";
+import { usePageTitle } from "./utils/pageTitle";
 import { ConfirmDialog } from "./components/kit";
 import { t } from "./i18n";
 import { shouldUseMock, useGamesApi } from "./api/gamesApi";
@@ -77,6 +80,11 @@ function App() {
   const [navOpen, setNavOpen] = useState(false);
   const [confirmingReset, setConfirmingReset] = useState(false);
   const gamesApi = useGamesApi();
+  const { card: selectedCard, updateCounts } = useGames();
+  usePageTitle(activeTab);
+  const waiting = useQueueCount(activeTab);
+  // The sidebar's number is how many game updates the games plan found for the chosen card (not the older tool screens' count of app updates).
+  const gameUpdates = selectedCard ? (updateCounts[selectedCard.id] ?? 0) : 0;
   const [availableUpdate, setAvailableUpdate] = useState<AppUpdateInfo | null>(null);
   const toolsShown = toolsOpen || toolNavItems.some((i) => i.id === activeTab);
   const goTo = (tab: ActiveTab) => {
@@ -508,18 +516,21 @@ function App() {
               </button>
               {GAME_NAV_GROUPS.map((group) => (
                 <section key={group.id} className="nav-section" role="group" aria-label={t(group.label)}>
-                  <h2 className="nav-section-label">{t(group.label)}</h2>
+                  <p className="nav-section-label">{t(group.label)}</p>
                   {group.items.map(({ id, label }) => (
                     <button key={id} type="button" className="nav-item nav-section-item" aria-current={activeTab === id ? "page" : undefined} onClick={() => goTo(id)}>
                       <span>{t(label)}</span>
-                      {id === "updategames" && stats.updateCount ? <span className="count-badge">{stats.updateCount}</span> : null}
+                      {id === "updategames" && gameUpdates > 0 ? <span className="count-badge" aria-label={t("nav.update.count", { count: gameUpdates })}>{gameUpdates}</span> : null}
                     </button>
                   ))}
                 </section>
               ))}
-              <button type="button" className="nav-item" aria-current={activeTab === WORK_NAV.id ? "page" : undefined} onClick={() => goTo(WORK_NAV.id)}>
-                <span>{t(WORK_NAV.label)}</span>
-              </button>
+              {waiting > 0 || activeTab === WORK_NAV.id ? (
+                <button type="button" className="nav-item" aria-current={activeTab === WORK_NAV.id ? "page" : undefined} onClick={() => goTo(WORK_NAV.id)}>
+                  <span>{t(WORK_NAV.label)}</span>
+                  {waiting > 0 ? <span className="count-badge" aria-label={t("nav.queue.count", { count: waiting })}>{waiting}</span> : null}
+                </button>
+              ) : null}
               <div className="nav-divider" role="separator" />
               <button type="button" className="nav-item nav-group-toggle" aria-expanded={toolsShown} aria-controls="nav-tools-group" onClick={() => setToolsOpen(!toolsShown)}>
                 <span>{t("nav.advanced")}</span>
@@ -759,7 +770,8 @@ function App() {
           title={t("manifest.reset.title")}
           body={t("manifest.reset.body")}
           confirmLabel={t("manifest.reset.confirm")}
-          danger
+          requireText={t("settings.reset.word")}
+          typeLabel={t("settings.maintenance.type", { word: t("settings.reset.word") })}
           onConfirm={() => {
             setConfirmingReset(false);
             void resetManifest();

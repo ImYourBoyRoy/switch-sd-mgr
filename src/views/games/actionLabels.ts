@@ -1,0 +1,38 @@
+// ./src/views/games/actionLabels.ts
+/**
+ * The words of a button that confirms a change: every one names the act and its object ("Move Castle Builders", "Remove 4 empty folders"), never
+ * "Do it" or "Fix it" (docs/UX.md 8.3). "Try again" is for a retry only. Pure: the screens pass the finding, the advice or the request.
+ */
+import { t } from "../../i18n";
+import type { Advice, HealthFinding } from "../../api/types";
+import type { ActionRequest } from "./ActionFlow";
+
+const FOLDERS = new Set(["empty_folders", "folders_leftover"]);
+const FILES = new Set(["leftover_files", "content_unused"]);
+
+/** The count a finding carries, from its own number or the list of things it names. */
+function countOf(finding: Pick<HealthFinding, "count" | "details">): number {
+  return finding.count ?? finding.details?.length ?? 0;
+}
+
+/** The button of a finding that can be fixed on the spot: what it will do, and to how many things. */
+export function fixLabel(finding: Pick<HealthFinding, "code" | "count" | "details">): string {
+  const count = countOf(finding);
+  if (FOLDERS.has(finding.code) && count > 0) return t("fix.label.folders", { count });
+  if (FILES.has(finding.code) && count > 0) return t("fix.label.files", { count });
+  return t("fix.label.card");
+}
+
+/** The tidy button of a Make room idea. */
+export function tidyLabel(advice: Pick<Advice, "kind" | "savesBytes">): string {
+  if (advice.kind === "folders" && advice.savesBytes > 0) return t("fix.label.folders", { count: advice.savesBytes });
+  if (advice.kind === "duplicate") return t("fix.label.duplicates");
+  return t("fix.label.leftovers");
+}
+
+/** The confirm button of a single change opened from a game or from card care. */
+export function confirmFor(request: ActionRequest): string {
+  if (request.kind === "move") return t("plan.confirm.move", { name: request.game.name });
+  if (request.kind === "update") return t("plan.confirm.update", { name: request.game.name });
+  return t("fix.label.card");
+}

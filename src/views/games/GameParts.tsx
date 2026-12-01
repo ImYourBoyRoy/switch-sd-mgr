@@ -13,6 +13,7 @@ import { extraName, nameSourceHint } from "../../api/partLabel";
 import type { Game, GamePart, NamesStatus } from "../../api/types";
 import { Badge, SearchBox, SortSelect, StorageChip } from "../../components/kit";
 import { extraRows, filterExtras, installedIds, sortExtras, summariseExtras } from "./partsModel";
+import { partWords, updateTitle } from "./versionWords";
 import type { ExtraRow, ExtraSort, ExtraState } from "./partsModel";
 
 const PAGE = 30;
@@ -53,7 +54,6 @@ const stateBadge = (archived: boolean) =>
     <Badge tone="good">{t("parts.state.installed")}</Badge>
   );
 
-const releaseText = (part: GamePart) => (part.release !== undefined && part.version % 65536 === 0 ? t("parts.release", { n: part.release }) : t("parts.version", { n: part.version }));
 
 /** One row of the game itself or its update. */
 function PartLine({ title, part, note }: { title: string; part: GamePart; note?: string }) {
@@ -89,7 +89,7 @@ const ExtraItem = memo(function ExtraItem({ row, selectable, selected, onToggle 
         </span>
         <span className="part-meta">
           <CopyId titleId={part.titleId} shortId={part.shortId} />
-          <span>{releaseText(part)}</span>
+          <span>{partWords(part)}</span>
           <StorageChip storage={part.storage} />
           {hint ? <span className="extra-hint">{hint}</span> : null}
         </span>
@@ -217,8 +217,8 @@ export function GameParts({ game, writable, names, onRemoveExtras }: { game: Gam
       <section className="drawer-section" aria-labelledby="parts-title">
         <h3 id="parts-title">{t("parts.title")}</h3>
         <ul className="part-lines">
-          {base ? <PartLine title={t("drawer.game")} part={base} note={base.version === 0 ? t("parts.original") : releaseText(base)} /> : null}
-          {update ? <PartLine title={t("drawer.update", { version: update.displayVersion ?? "" })} part={update} note={releaseText(update)} /> : null}
+          {base ? <PartLine title={t("drawer.game")} part={base} note={partWords(base)} /> : null}
+          {update ? <PartLine title={updateTitle(update)} part={update} note={partWords(update)} /> : null}
           {!update ? (
             <li className="part-line part-line-empty">
               <span>{t("parts.noUpdate")}</span>

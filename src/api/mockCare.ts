@@ -17,7 +17,8 @@ function kindOf(card: CardInfo): CareKind {
   return "switch_card";
 }
 
-export function mockCareCard(card: CardInfo, now: string): CareCard {
+/** `current`: the card was brought up to date (a change was applied, or the scenario is "current"), so what is ON it is the newer Atmosphere. */
+export function mockCareCard(card: CardInfo, now: string, current = false): CareCard {
   const kind = kindOf(card);
   const main = card.reason === "main";
   const switchy = kind === "switch_card";
@@ -38,7 +39,7 @@ export function mockCareCard(card: CardInfo, now: string): CareCard {
     readable: true,
     facts: switchy
       ? {
-          atmosphere: { folder: true, package3: true, version: card.id === "card-main" ? "1.12.1" : "1.12.1", supports_up_to: "23.0.1", read_from: "package3_header" },
+          atmosphere: { folder: true, package3: true, version: current ? "1.12.2" : "1.12.1", supports_up_to: "23.0.1", read_from: "package3_header" },
           hekate: { folder: true, present: true, version: "6.5.5", read_from: "payload_header" },
           hbmenu: true,
           emummc: { kind: "partition", enabled: true },
@@ -49,11 +50,11 @@ export function mockCareCard(card: CardInfo, now: string): CareCard {
   };
 }
 
-export function mockCareCards(cards: CardInfo[], now: string): CareCardsView {
+export function mockCareCards(cards: CardInfo[], now: string, isCurrent: (label: string) => boolean = () => false): CareCardsView {
   return {
     looked_at: now,
     write_lock: { main_card_write_allowed: false, main_card_label: "SWITCH SD", note: "The main card is shown and read, never changed: this app does not write it while it is being tested." },
-    cards: cards.map((c) => mockCareCard(c, now)),
+    cards: cards.map((c) => mockCareCard(c, now, isCurrent(c.label))),
   };
 }
 

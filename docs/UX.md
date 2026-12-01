@@ -15,13 +15,13 @@ Sidebar (top to bottom)                      What the person wants
     My Games                                 "What games are on my card?"
     Game library                             "What do my game folders hold?" (reads, never writes)
     Add games                                "Put games on my card"
-    Update my games    (count)               "Make everything current"
+    Update my games    (count)               "Make everything current" (the count is what the games plan found for the chosen card)
   Card care              (group)
     Make room                                 "I am running out of space"
     Card health                               "Is my card OK?"
     Backups and undo                          "Put it back" (supported installs and updates)
-    Clone to a new SD                         "Copy my card to a new one" (plan only for now)
-  Waiting list                               "Run the jobs I lined up"
+    Clone to a new SD (preview)               "Copy my card to a new one" (a preview: it plans and never writes)
+  Waiting list         (only when jobs wait) "Run the jobs I lined up" (no screen adds jobs, so the entry is hidden while the list is empty)
   ---
   Advanced              (collapsible group)  the older tool screens, unchanged and still reachable until My SD replaces
                                               them (DESIGN_SD_CARE 16): Dashboard, Updates, Apps, App Store,
@@ -40,7 +40,7 @@ legacy until that replacement is built. FTP guidance should fit in one short ins
 - The card selector shows the chosen card's role and name, a thin space bar, "41.2 GB free of 62.5 GB", its health in words ("Healthy") and,
   for cards we never change, "Look only". The main card is always look-only. Every connected card is one option in the dropdown.
 - Only one card is selected at a time; the choice is remembered. Screens reload when the card changes.
-- Anything that would change a card is disabled, not hidden, on a look-only card, with a plain reason on hover.
+- Anything that would change a card is disabled, not hidden, on a look-only card, with a plain reason (a screen with one change button keeps it disabled and says why once, in a banner; My SD's rows carry no change buttons at all, so nothing pretends to work).
 - On a narrow window (800 px and below) the sidebar becomes a top bar with a **Menu** button; the card selector and the navigation open under it.
 
 ## 2. Principles in practice
@@ -81,9 +81,9 @@ run; **Run setup again** (Settings or Help) shows all five. Every step has **Bac
 
 ### 3.1c Make this card current (My SD)
 
-The flow of every change from My SD: **Make this card current** (the page's one filled button when the card is behind), a row's **Update** or **Install**, and **Update all** on the Apps group (and on the
-start-up files when both are behind). It is for a card this app may change; on the main card every one of these is present, cannot be used and points at one plain reason ("This is your main card. This app only
-looks at it for now and never changes it."). The system software row's **Update** says why too ("... updated on the console, with Daybreak. This app does not do that part yet.").
+**The page.** My SD opens with the answer, then one status row per area. At the top: the card's name, kind (memory card, with its glossary tooltip) and space, the freshness line, **All cards**, and for a look-only card a **Look only** banner that says once why nothing here can change the card. Then the hero: one sentence ("This card is 3 things behind.", "The saved check found no updates.", "This card is empty.") and, when a card that may be changed is behind, the page's one filled button, **Make this card current**. Under it a list of five rows, each with the area's name, a verdict with its mark at the same place on every row ("Update ready", "Up to date", "Needs a look", "Not on this card"), one plain line and the row's own buttons: **Start-up files** ("Atmosphere 1.12.1 to 1.12.2, Hekate 6.5.5"), **System software** (the sentence about who limits what and who updates it; **Look closer** when the console software was not read), **Apps** ("2 ready to update, 6 up to date, 4 recommended"), **Games** (the library line; **Compare with this card** and **See the games**) and **Card checks** ("2 things to look at" with the engine's own findings behind it, **Open card health**). Start-up files and Apps fold their rows behind a show/hide button (closed by default, so the page opens with the answer and not with a list of 15 apps); the rows, their **Update** and **Install** buttons, search and filter live inside. An empty card shows one folded, read-only **Starter set** row (what a starter card usually holds): nothing on this page can set up an empty card, so it offers no button for it, and **Look again** is its one primary. While the first look runs, five skeleton rows with the same grid hold the place. A card's second visit settles row by row; an area that was open stays open.
+
+The flow of every change from My SD: **Make this card current** (the page's one filled button when the card is behind), a row's **Update** or **Install**, and **Update all apps** inside the Apps row (and **Update the start-up files** inside that row when both are behind). It is for a card this app may change. On the main card (look only while the app is being tested) the banner says why once ("This is your main card. This app only looks at it for now and never changes it."), the hero keeps one disabled **Make this card current** that points at the banner, and the rows and areas have no **Update** or **Install** buttons at all (nothing here pretends to work). The system software row has no button: it says who does that part ("Update it on the console, with Daybreak."). An empty card (nothing on it) has no change button: the page says it is empty and what to do first, and **Look again** is its one primary. The page has one filled button: the hero's **Make this card current** when a card that may be changed is behind, otherwise **Look again**.
 
 1. **Say before** (the plan panel). Clicking asks the engine for the plan (the click is the person's say-so for the online lookup) and shows: one sentence ("This updates 3 things (39.4 MB)."), the Home Menu themes
    switched off first, named **in advance** ("It switches off 2 Home Menu themes first, because Atmosphere changes. They are kept on the card, not deleted."), the steps in the real order (themes, Atmosphere, Hekate,
@@ -93,7 +93,7 @@ looks at it for now and never changes it."). The system software row's **Update*
 2. **Working** (staged progress, the loader kit's stage scene): "Getting and checking your files" (downloads, proofs, unpack), "Saving your old files and updating the card", "Checking the card", with the engine's real counts.
    The panel cannot be closed by accident while files go onto the card. **Stop** is offered only while nothing is on the card yet, and says it is safe.
 3. **Show after.** "Done. Your card was updated and checked." The list of what changed (`name`, the version now on the card, "now current"), how many files changed and were removed, that every file was compared with what the
-   update wrote, the themes that are switched off and how to get them back, the **Undo** bar ("Your card was updated. Changed your mind?") and a **Done** button. The page behind is read again.
+   update wrote, the themes that are switched off and how to get them back, the **Undo** bar ("Your card was updated. Changed your mind?") and a **Done** button. The page behind is read again. There is **one Undo** at a time: the panel's while the result is open, the page's bar once it is closed. The result ends with the way to take the card out: "You can safely remove the card now. Eject it from your computer first, then put it in the console." (the eject itself is the computer's; the engine has no eject-by-label command yet). **All cards** is read again after every change, so a card that was just updated no longer shows its old versions; its button is **Use this card**. The panel's close button is not drawn while files go onto the card (nor Escape or a click on the background), and the panel says it is busy.
 4. **Undo.** One click puts the card back exactly (every saved file, every added file removed, every theme switched on). It stays on the page (the bar at the top of My SD) until the console uses the card. If the card
    changed since, the undo refuses and names the files, in three parts.
 5. **A change that was stopped** (a crash, a power cut) shows a warning bar on My SD: "An update of this card was stopped before it finished. Nothing is lost." with **Finish the update** (from its own saved plan) and
@@ -276,8 +276,8 @@ A confirm dialog says "This undoes: ... Games added after it stay safe." Finishe
 Empty: "Nothing to undo". A finished move or removal is not listed: the engine refuses its raw undo file. If such a file is applied anyway
 the message says **"To go back, move the game back."** with a button **Open My Games**; for a removal: "That removal is final, so it can't be undone."
 
-### 3.9a Clone to a new SD
-One column, four steps in plain words. **Copy from**: a dropdown of the cards (the main card is allowed here, "only read"); one line says what the card holds
+### 3.9a Clone to a new SD (preview)
+The sidebar entry and the title say **(preview)**: nothing here writes a card. One column, four steps in plain words. **Copy from**: a dropdown of the cards, starting with the card the person is looking at (the main card is allowed here, "only read", and is the start only when nothing else is chosen); one line says what the card holds
 ("480 GB used of 513 GB. It has an emuMMC (a partition). System software 23.5.0."). **Copy to**: "A card that is plugged in" (never the main card; "Everything on
 this card would be erased") or "Just plan for a card size" (GB, with 64, 128, 256, 512 and 1000 as buttons). **What to copy**: a tile for each kind of content that is on
 the card, each with a tick, its size and one plain sentence: always-copied (locked, with the reason), unticked on purpose (the console's own storage), locked because
@@ -288,16 +288,16 @@ and what it leaves out", the two lists. Layout C always says in plain words that
 files on a card alone will not show up on another console: for files, not for moving games.
 
 A bar stays at the bottom of the window: needed against what the new card has room for, the part that does not fit in red with the words "Too much space needed: over by X", one button
-per suggestion ("Leave out Games on the memory card to make it fit", "frees 267 GB") and the **Clone** button. Clone is **greyed out whenever the plan is not executable** (no destination or
-layout yet, it does not fit, the engine refused something) and while the plan is being updated; the line next to it says why. Pressing it when it is enabled opens "Clone writing is coming next",
-which lists exactly what the writing step will do (read from X, erase and set up Y as layout Z, copy these, leave out those, the space, check every file afterwards); nothing is written. Every change of
+per suggestion ("Leave out Games on the memory card to make it fit", "frees 267 GB") and the **Show what Clone would do** button. It is **greyed out whenever the plan is not executable** (no destination or
+layout yet, it does not fit, the engine refused something) and while the plan is being updated; the line next to it says why. Pressing it when it is enabled opens "Preview: nothing was written",
+which lists exactly what Clone would do (read from X, erase and set up Y as layout Z, copy these, leave out those, the space, check every file afterwards); nothing is written. Every change of
 a tick, a folder, the layout or the destination asks the engine again after a short pause (the plan is read-only). Errors are the usual three parts; the main card as a destination and the same card twice have their
 own sentences, and the engine's wording is shown under them. Engine: `cmd_games_clone_plan`.
 
 ### 3.10 Waiting list
-Jobs lined up from other tools (command line, assistant) with a plain state tag: Waiting, Working on it, Ready to write, **Almost done: finishing up
+Shown in the sidebar only while jobs wait (with their count): the app has no screen that adds a job, so an empty list would be a dead end. Jobs lined up from other tools (command line, assistant) with a plain state tag: Waiting, Working on it, Ready to write, **Almost done: finishing up
 on the memory card** (a move or a removal whose console side is done; only the memory card's half is left), Done, Needs a look, Stopped. One primary button
-("Do these now", "Try again" when something stopped) runs the whole list with the person's yes; running again continues where it stopped and
+("Run these jobs", "Run these jobs again" when something stopped) runs the whole list with the person's yes; running again continues where it stopped and
 retries only the memory card's half of a finishing job. **Clear finished** removes done items. The engine's own words sit under Details.
 
 ### 3.11 One-time permission (helper)
@@ -307,7 +307,7 @@ write cards at all, the error panel (unsupported) offers to prepare the change a
 ### 3.12 Settings
 One narrow column of sections separated by hairlines: **Appearance** (a three-way choice: Match my computer (the default), Light, Dark; the choice is kept on
 this computer, light and dark are also saved with the workspace; "Run setup again"), **Updates**, **Game and extra names**, **Boot Bin output**, **Safety**, **Folders**,
-**Files to skip** and **Advanced** (the two red buttons ask first: wiping the targets, and resetting the records, which names what it does).
+**Files to skip** and **Advanced**. Under Advanced, **Maintenance** is folded away; inside it the two red buttons (wiping the targets, resetting the records) each open a dialog that names what goes and asks for a typed word ("wipe", "reset") before the button works; Keep it is the default focus. They go with the older tool screens.
 **Updates** is about the app itself (engine: `docs/API_SURFACE.md`, "Updating the program"): "You have version 7.0.0."; **Check for updates** (the only thing that
 looks: one request for the public release list, nothing downloaded); then "You are up to date." / "Version 7.1.0 is ready." with "What's new" (the release notes) and
 the one primary **Install the update**, which sends the version the person was shown as the confirmation. The result is "Updated from 7.0.0 to 7.1.0. Restart the app
@@ -336,6 +336,7 @@ no interruption, never an install without a click. During an install the `app://
 | permission | sudo, root, helper | "a one-time yes from your computer to write to the card" |
 | damaged | corrupt, truncated, bad hash | |
 | tied to another console | personalized ticket | |
+| Original release / Release 6 / Version 1.4.7 / Update 1.4.7 | Base, v393216, a bare number | One vocabulary for a version in every list and both drawers (`src/views/games/versionWords.ts`) |
 
 ## 5. Error recovery: the three-part message
 
@@ -468,6 +469,11 @@ information, it was decoration, and it goes.
   Settings and Help pinned to the bottom, the logo small.
 - **Flows:** a stepper (numbered, the current step underlined), one column, a footer bar that stays at the bottom of the window or panel with Back on the left and the one
   primary on the right. The space bar, the plan review and the confirmations carry safety, so they stay and are styled quietly.
+- **Confirm labels:** a button that confirms a change names the act and its object ("Move Castle Builders", "Update Magic Library", "Remove 2 games", "Remove 4 empty folders", "Run these jobs"). Never "Do it", "Fix it" or a bare "Delete"; "Try again" is for a retry only (`src/locales/copy.test.ts` and `PlanReview`'s required `confirmLabel` keep it so).
+- **Drawers:** the close button, Escape and a click on the background are unavailable while a job is putting files onto a card (`Drawer locked`); nothing offers a way out that does not work.
+- **Toasts:** they wait while the pointer is over them or focus is inside, last longer for longer text (never under 6 seconds), and an error stays until it is dismissed.
+- **Windows High Contrast:** under `forced-colors: active` the focus ring is a real 2 px `Highlight` outline (box-shadows are dropped there), controls keep an edge and the current page is underlined (`base.css`).
+- **Window title:** one product name ("Switch SD Manager") and `document.title` is "<Screen> - Switch SD Manager" (`src/utils/pageTitle.ts`). Sidebar section labels (Games, Card care) are plain text, not headings.
 - **Feedback:** errors are a three-part block with a left rule (what happened, what is still safe, what to do), calm kinds (cancelled, busy, protected) in grey; the undo bar is a
   green left rule; toasts float bottom right and never hold the only copy of an important message.
 - **Space map:** eight quiet series colours (`--series-1..8`), 2 px gaps between segments, the legend carries names and sizes; "other" is grey and free space is empty.

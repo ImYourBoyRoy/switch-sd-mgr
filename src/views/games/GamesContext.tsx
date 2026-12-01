@@ -14,6 +14,9 @@ interface GamesState {
   /** Bumps whenever a change was applied, so lists reload. */
   version: number;
   bump: () => void;
+  /** How many games have an update ready, per card, as the games plan last found it (the sidebar badge reads this; absent until a screen has looked). */
+  updateCounts: Readonly<Record<string, number>>;
+  reportUpdateCount: (cardId: string, count: number) => void;
 }
 
 const GamesContext = createContext<GamesState | null>(null);
@@ -45,6 +48,8 @@ export function GamesProvider({ children }: { children: ReactNode }) {
   const [cardsLoaded, setCardsLoaded] = useState(false);
   const [selected, setSelected] = useState<string | null>(() => readStored(SELECTED_KEY));
   const [version, setVersion] = useState(0);
+  const [updateCounts, setUpdateCounts] = useState<Readonly<Record<string, number>>>({});
+  const reportUpdateCount = useCallback((cardId: string, count: number) => setUpdateCounts((current) => (current[cardId] === count ? current : { ...current, [cardId]: count })), []);
 
   const refreshCards = useCallback(async () => {
     try {
@@ -67,7 +72,7 @@ export function GamesProvider({ children }: { children: ReactNode }) {
     writeStored(SELECTED_KEY, id);
   }, []);
   const bump = useCallback(() => setVersion((v) => v + 1), []);
-  const value = useMemo(() => ({ cards, cardsLoaded, card, selectCard, refreshCards, version, bump }), [cards, cardsLoaded, card, selectCard, refreshCards, version, bump]);
+  const value = useMemo(() => ({ cards, cardsLoaded, card, selectCard, refreshCards, version, bump, updateCounts, reportUpdateCount }), [cards, cardsLoaded, card, selectCard, refreshCards, version, bump, updateCounts, reportUpdateCount]);
   return <GamesContext.Provider value={value}>{children}</GamesContext.Provider>;
 }
 

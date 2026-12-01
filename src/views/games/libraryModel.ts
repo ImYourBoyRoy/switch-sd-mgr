@@ -6,7 +6,8 @@
  */
 import { t } from "../../i18n";
 import type { StringKey } from "../../i18n";
-import type { LibraryFilterId, LibraryGame, LibraryGroup, LibraryPart, LibraryTag, LibraryVersion } from "../../api/types";
+import type { LibraryFilterId, LibraryGame, LibraryGroup, LibraryPart, LibraryTag } from "../../api/types";
+import { baseWords, numberWords, updateWords } from "./versionWords";
 
 /** Heights in rem so the list still fits when the person makes the text larger. */
 export const LIBRARY_ROW_REM = 4.25;
@@ -98,19 +99,9 @@ export const CARD_FILTERS: LibraryFilterId[] = ["on_card", "not_on_card"];
 /** The chips of the Add games step: what the person can still add, and what cannot be added. */
 export const ADD_FILTERS: LibraryFilterId[] = ["ready", "new_to_card", "update_ready", "extras_ready", "cant_add"];
 
-/** A base version in words: the label the game shows, else "Original" or "Version n". */
-export function baseText(v: LibraryVersion | undefined): string {
-  if (!v) return t("library.none");
-  if (v.display) return v.display;
-  return v.version === 0 ? t("library.version.original") : t("library.version.version", { n: v.version });
-}
-
-/** An update in words: the label the game shows, else its release number. */
-export function updateText(v: LibraryVersion | undefined): string {
-  if (!v) return t("library.none");
-  if (v.display) return v.display;
-  return v.release !== undefined ? t("library.version.release", { n: v.release }) : t("library.version.version", { n: v.version });
-}
+/** The words for a version are one vocabulary for every list and both drawers (versionWords.ts). */
+export const baseText = baseWords;
+export const updateText = updateWords;
 
 /** One line for a narrow row and the drawer: "1.0.7 · Update 1.1.8 · 3 of 4 extras" (only what the game has). */
 export function summaryText(game: Pick<LibraryGame, "base" | "update" | "extras">): string {
@@ -124,12 +115,8 @@ export function extrasText(game: Pick<LibraryGame, "extras">): string {
   return game.extras.known === 0 ? t("library.none") : t("library.extras.of", { have: game.extras.have, known: game.extras.known });
 }
 
-/** The version a card holds, in words (an update's release number, a base's "Original" or version). */
-export function cardVersionText(kind: "base" | "update", version: number | undefined): string {
-  if (version === undefined) return t("library.none");
-  if (kind === "update") return version % 65536 === 0 && version > 0 ? t("library.version.release", { n: version >> 16 }) : t("library.version.version", { n: version });
-  return version === 0 ? t("library.version.original") : t("library.version.version", { n: version });
-}
+/** The version a card holds, in words (an update's release number, a game's original release or version). */
+export const cardVersionText = numberWords;
 
 /** The tags worth showing on a row, most important first, at most `max`. "Complete" and the plain card tags only appear when nothing needs a look. */
 export function visibleTags(game: LibraryGame, mode: "library" | "add", max = 2): LibraryTag[] {

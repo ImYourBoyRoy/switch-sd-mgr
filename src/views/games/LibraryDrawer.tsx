@@ -15,6 +15,7 @@ import { Badge, Disclosure, Drawer, ErrorPanel, SearchBox, SortSelect } from "..
 import { CopyId } from "./GameParts";
 import { LibraryCover, tagText } from "./LibraryRows";
 import { cardVersionText, summaryText, toggledPart, ticked, visibleTags, TAG_TONE } from "./libraryModel";
+import { partWords, updateTitle } from "./versionWords";
 import type { Choice } from "./libraryModel";
 import { extraRows, filterExtras, sortExtras, summariseExtras } from "./partsModel";
 import type { ExtraSort } from "./partsModel";
@@ -51,7 +52,7 @@ const PartLine = memo(function PartLine({ title, part, choosing, checked, onTogg
         <strong>{title}</strong>
         <span className="part-meta">
           <CopyId titleId={part.titleId} shortId={part.shortId} />
-          <span>{part.kind === "base" ? cardVersionText("base", part.version) : cardVersionText("update", part.version)}</span>
+          <span>{partWords(part)}</span>
           {withCard && part.onCard ? <span>{t("library.drawer.cardLabel", { version: cardVersionText(part.kind === "update" ? "update" : "base", part.cardVersion) })}</span> : withCard ? <span>{t("library.drawer.notOnCard")}</span> : null}
         </span>
       </div>
@@ -207,7 +208,7 @@ export function LibraryDrawer({ applicationId, cardId, cardLabel, onClose, onAdd
             <h3 id="lib-parts-title">{t("library.parts.title")}</h3>
             <ul className="part-lines">
               {detail.base ? <PartLine title={t("library.parts.game")} part={detail.base} choosing={choosing} checked={ticks.has(detail.base.titleId)} onToggle={toggle} withCard={withCard} /> : null}
-              {detail.update ? <PartLine title={t("library.part.update", { n: detail.update.release ?? 0 })} part={detail.update} choosing={choosing} checked={ticks.has(detail.update.titleId)} onToggle={toggle} withCard={withCard} /> : null}
+              {detail.update ? <PartLine title={updateTitle(detail.update)} part={detail.update} choosing={choosing} checked={ticks.has(detail.update.titleId)} onToggle={toggle} withCard={withCard} /> : null}
               {!detail.update ? (
                 <li className="part-line part-line-empty">
                   <span>{t("parts.noUpdate")}</span>

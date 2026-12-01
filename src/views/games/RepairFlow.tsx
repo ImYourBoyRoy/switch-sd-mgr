@@ -50,7 +50,7 @@ export function RepairFlow({ gameId, onClose }: { gameId: string; onClose: () =>
 
   const idle = job.state === "idle";
   return (
-    <Drawer label={t("repair.title")} onClose={onClose}>
+    <Drawer label={t("repair.title")} onClose={onClose} locked={job.state === "running"}>
       {error ? <ErrorPanel error={error} onRetry={onClose} /> : null}
       {!repair && !error ? <LoadingPanel scene="card" size="sm" topic="repair" /> : null}
       {repair && idle && !reviewing ? (
@@ -82,7 +82,7 @@ export function RepairFlow({ gameId, onClose }: { gameId: string; onClose: () =>
           </div>
         </>
       ) : null}
-      {repair && choice && idle && reviewing ? <PlanReview plan={choice.plan} confirmLabel={t("repair.confirm")} onConfirm={() => void run()} onBack={() => setReviewing(false)} /> : null}
+      {repair && choice && idle && reviewing ? <PlanReview plan={choice.plan} confirmLabel={t(`repair.choice.${choice.id}` as StringKey)} onConfirm={() => void run()} onBack={() => setReviewing(false)} /> : null}
       {job.state === "running" && choice ? <JobProgress title={t(`repair.choice.${choice.id}` as StringKey)} progress={job.progress} steps={choice.plan.steps} onCancel={job.cancel} /> : null}
       {job.state === "error" && job.error ? <ErrorPanel error={job.error} onRetry={retry} /> : null}
       {job.state === "done" ? (

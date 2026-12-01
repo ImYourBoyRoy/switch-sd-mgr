@@ -315,7 +315,7 @@ export function detailMock(game: MockGame, held: MockCardGame | undefined, withC
       sizeBytes: p.sizeBytes,
       name: kind === "base" ? game.name : p.name,
       nameSource: kind === "base" ? "card" : p.name ? "library" : undefined,
-      label: kind === "base" ? game.name : kind === "update" ? t("library.part.update", { n: releaseOf(p.version) ?? 0 }) : (p.name ?? t("extras.standin", { number: number ?? 0, id: shortId(p.titleId) })),
+      label: kind === "base" ? game.name : kind === "update" ? t("drawer.update.release", { n: releaseOf(p.version) ?? 0 }) : (p.name ?? t("extras.standin", { number: number ?? 0, id: shortId(p.titleId) })),
       inLibrary: true,
       folder: game.folders[0],
       file: `${kind === "base" ? "base" : kind === "update" ? "update" : `extra-${number}`}.nsp`,

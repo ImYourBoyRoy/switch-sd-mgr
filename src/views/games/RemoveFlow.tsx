@@ -91,7 +91,7 @@ export function RemoveFlow({ items, onClose }: { items: RemoveItem[]; onClose: (
   const title = archivedOnly ? (items.length === 1 ? t("remove.archived.one") : t("remove.archived.many", { count: items.length })) : items.length === 1 ? t("remove.flow.one") : t("remove.flow.many", { count: items.length });
   const idle = job.state === "idle";
   return (
-    <Drawer label={title} onClose={onClose}>
+    <Drawer label={title} onClose={onClose} locked={job.state === "running"}>
       {planError ? <ErrorPanel error={planError} onRetry={makePlan} /> : null}
       {!plan && !planError ? <LoadingPanel scene="card" size="sm" topic="plan" /> : null}
       {idle && !archivedOnly ? (
@@ -115,7 +115,7 @@ export function RemoveFlow({ items, onClose }: { items: RemoveItem[]; onClose: (
           )}
         </section>
       ) : null}
-      {plan && idle ? <PlanReview plan={plan} confirmLabel={archivedOnly ? t("remove.archived.review") : t("remove.review")} confirmTone="danger" confirmDisabled={needsFolder} onConfirm={() => setConfirming(true)} onBack={onClose} /> : null}
+      {plan && idle ? <PlanReview plan={plan} confirmLabel={archivedOnly ? t("remove.archived.review") : t("remove.review", { count: (plan.removal?.games ?? []).length })} confirmTone="danger" confirmDisabled={needsFolder} onConfirm={() => setConfirming(true)} onBack={onClose} /> : null}
       {job.state === "running" ? <JobProgress title={title} progress={job.progress} onCancel={job.cancel} /> : null}
       {job.state === "error" && job.error ? <ErrorPanel error={job.error} onRetry={retry} /> : null}
       {job.state === "done" ? (
@@ -142,7 +142,7 @@ export function RemoveFlow({ items, onClose }: { items: RemoveItem[]; onClose: (
         <ConfirmDialog
           title={archivedOnly ? t("remove.archived.confirm.title") : t("remove.confirm.title")}
           body={archivedOnly ? t("remove.archived.confirm.body", { count: (plan.removal?.games ?? []).length }) : t("remove.confirm.body", { names })}
-          confirmLabel={archivedOnly ? t("remove.archived.delete") : t("remove.delete")}
+          confirmLabel={archivedOnly ? t("remove.archived.delete") : t("remove.delete", { count: (plan.removal?.games ?? []).length })}
           cancelLabel={archivedOnly ? t("remove.archived.keep") : t("remove.keep")}
           danger
           onConfirm={() => void start()}

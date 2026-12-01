@@ -185,3 +185,107 @@ export function onlineLine(online: OnlineState): { text: string; tone: "ok" | "w
       return { text: t("care.online.notChecked"), tone: "off" };
   }
 }
+
+// ---- The status rows of My SD: one verdict and one plain line per area --------------------------------------------------------------------
+
+/** One area's verdict: a tone (never colour alone: the screen puts a mark and these words beside it). */
+export interface AreaVerdict {
+  tone: Tone;
+  word: string;
+}
+
+const CURRENT: AreaVerdict = { tone: "good", word: "" };
+
+/** The words of the four verdicts an area can have. */
+function verdict(tone: Tone): AreaVerdict {
+  const word = tone === "good" ? t("care.state.current") : tone === "warn" ? t("care.state.behind") : tone === "neutral" ? t("care.state.not_installed") : t("care.area.look");
+  return { ...CURRENT, tone, word };
+}
+
+/** Atmosphere and Hekate together: anything behind wins, then anything missing, then anything unreadable, else current. */
+export function startUpVerdict(status: CardStatus): AreaVerdict {
+  const items = [status.start_up.atmosphere, status.start_up.hekate];
+  if (items.some((i) => i.status === "behind")) return verdict("warn");
+  if (items.some((i) => i.status === "not_on_card")) return verdict("neutral");
+  if (items.some((i) => i.status === "unknown_version")) return verdict("info");
+  return verdict("good");
+}
+
+/** "Atmosphere 1.12.1 to 1.12.2, Hekate 6.5.5": the start-up files in one line. */
+export function startUpLine(status: CardStatus): string {
+  const part = (name: string, item: StartUpItem) => {
+    if (item.status === "not_on_card") return t("care.area.startup.missing", { name });
+    if (item.status === "unknown_version") return t("care.area.startup.unreadable", { name });
+    return `${name} ${versionText(item.installed, item.latest, item.status === "behind")}`.trim();
+  };
+  return `${part(t("care.row.atmosphere"), status.start_up.atmosphere)}, ${part(t("care.row.hekate"), status.start_up.hekate)}`;
+}
+
+/** The apps in one verdict: updates ready win, then apps worth a look, else current. */
+export function appsVerdict(status: CardStatus): AreaVerdict {
+  const c = status.apps.counts;
+  if (c.behind > 0) return verdict("warn");
+  if (c.unknown + c.ahead > 0) return verdict("info");
+  return verdict("good");
+}
+
+/** "3 ready to update, 6 up to date, 4 recommended": only the counts that are not zero. */
+export function appsLine(status: CardStatus): string {
+  const c = status.apps.counts;
+  const parts: string[] = [];
+  if (c.behind > 0) parts.push(t("care.area.apps.behind", { count: c.behind }));
+  if (c.current > 0) parts.push(t("care.area.apps.current", { count: c.current }));
+  if (c.not_installed > 0) parts.push(t("care.area.apps.recommended", { count: c.not_installed }));
+  if (c.by_hand > 0) parts.push(t("care.area.apps.byHand", { count: c.by_hand }));
+  const look = c.unknown + c.ahead;
+  if (look > 0) parts.push(t("care.area.apps.look", { count: look }));
+  return parts.length > 0 ? parts.join(", ") : t("care.area.apps.none");
+}
+
+/** The things the card's own cheap checks found that deserve a look (the same list the page has always shown). */
+export function lookIssues(status: CardStatus) {
+  return status.issues.filter((i) => i.category === "attention" || i.severity === "problem" || i.severity === "warning");
+}
+
+/** The card checks in one verdict: something to look at, or nothing seen (the deeper check lives on Card health). */
+export function checksVerdict(status: CardStatus): AreaVerdict | null {
+  const found = lookIssues(status).length;
+  return found > 0 ? verdict("warn") : null;
+}
+
+/** The system software in words: the verdict's own codes put into a sentence that names who limits what, with the version and one mark. */
+export interface SystemFacts {
+  /** One or two plain sentences. */
+  summary: string;
+  /** "23.0.1 to 23.5.0", "up to 23.5.0" or the version on the card; empty when nothing is known. */
+  version: string;
+  verdict: AreaVerdict;
+  /** The emuMMC's console software was not read yet and may be read on request (Look closer). */
+  canLookCloser: boolean;
+}
+
+export function systemFacts(status: CardStatus): SystemFacts {
+  const v = status.firmware.verdict;
+  const have = status.firmware.installed;
+  const ready = v.code === "update_ready";
+  const stayOn = v.stay_on !== null && v.official_latest !== null;
+  let sub: string;
+  if (stayOn) sub = t("care.system.stayOn", { latest: v.official_latest ?? "", who: t(v.limited_by === "hekate" ? "care.row.hekate" : "care.row.atmosphere"), version: v.stay_on ?? "" });
+  else if (ready && v.start_up_update_first) sub = t("care.system.startUpFirst");
+  else if (ready) sub = t("care.system.safe", { version: v.wanted ?? "" });
+  else if (v.code === "up_to_date") sub = t("care.system.upToDate");
+  else if (v.code === "ahead_of_support") sub = t("care.system.ahead");
+  else if (v.code === "unknown_latest" || v.code === "unknown_support") sub = t("care.system.unknown");
+  else sub = t(`care.system.note.${status.firmware.installed_note ?? "not_asked"}` as StringKey);
+  const wanted = v.wanted ?? v.recommended;
+  const version = ready && have && wanted ? versionText(have, wanted, true) : (have ?? (wanted ? t("care.version.newestUsable", { version: wanted }) : ""));
+  const cantSee = have === null && !ready && v.code !== "up_to_date";
+  const tone: Tone = ready ? "warn" : v.code === "up_to_date" ? "good" : "info";
+  const word = cantSee ? t("care.state.cantSee") : stateWord(ready ? "behind" : v.code === "up_to_date" ? "current" : "version_unknown");
+  return {
+    summary: ready ? `${sub} ${t("care.system.onConsole")}` : sub,
+    version,
+    verdict: { tone, word },
+    canLookCloser: have === null && status.firmware.installed_note !== "no_emummc" && status.card.readable,
+  };
+}

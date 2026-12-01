@@ -43,9 +43,16 @@ describe("cards offered", () => {
     expect(cloneDestinationCards(cards, null).some((c) => c.reason === "main")).toBe(false);
   });
 
-  it("starts from the main card, to the first card that may be written (else a size)", () => {
-    expect(initialChoices(cards, cards[0])).toMatchObject({ source: "card-main", destMode: "card", destCardId: "card-test" });
-    expect(initialChoices([cards[1]], cards[1])).toMatchObject({ source: "card-main", destMode: "size", destCardId: null });
+  it("starts from the card the person is looking at, to the first other card that may be written (else a size)", () => {
+    const main = cards.find((c) => c.id === "card-main")!;
+    const test = cards.find((c) => c.id === "card-test")!;
+    // Looking at the test card: copy that one (there is no other writable card, so the new card is a size).
+    expect(initialChoices(cards, test)).toMatchObject({ source: "card-test", destMode: "size", destCardId: null });
+    // Looking at the main card: it is read only, copied onto the first card that may be written.
+    expect(initialChoices(cards, main)).toMatchObject({ source: "card-main", destMode: "card", destCardId: "card-test" });
+    // Nothing chosen (or a card that cannot be a source): the main card, as before.
+    expect(initialChoices(cards, null)).toMatchObject({ source: "card-main", destMode: "card", destCardId: "card-test" });
+    expect(initialChoices([main], main)).toMatchObject({ source: "card-main", destMode: "size", destCardId: null });
   });
 
   it("turns a size in GB into bytes and nothing into no destination", () => {

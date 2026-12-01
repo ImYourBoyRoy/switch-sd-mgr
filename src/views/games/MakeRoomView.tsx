@@ -11,6 +11,7 @@ import { Badge, EmptyState, ErrorPanel, LoadingPanel, SpaceBar } from "../../com
 import type { SpaceSegment } from "../../components/kit";
 import { ActionFlow } from "./ActionFlow";
 import type { ActionRequest } from "./ActionFlow";
+import { tidyLabel } from "./actionLabels";
 import { RemoveFlow } from "./RemoveFlow";
 import { useCardData, useGames } from "./GamesContext";
 
@@ -78,7 +79,7 @@ export function MakeRoomView() {
                   ) : null}
                   {a.fixId && writable ? (
                     <button type="button" className="btn-primary" onClick={() => setAction({ kind: "fix" })}>
-                      {t("room.advice.tidy")}
+                      {tidyLabel(a)}
                     </button>
                   ) : null}
                 </li>

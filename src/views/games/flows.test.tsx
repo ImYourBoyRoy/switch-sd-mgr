@@ -30,6 +30,9 @@ function Providers({ api, children }: { api: GamesApi; children: ReactNode }) {
   );
 }
 
+/** The remove buttons name their object ("Remove 2 games…", then "Remove 2 games"): never a bare "Delete". */
+const REMOVE_REVIEW = /^Remove (\d+ games|1 game)…$/;
+const REMOVE_CONFIRM = /^Remove (\d+ games|1 game)$/;
 const mock = (options: MockOptions = {}) => createMockApi({ delayMs: 0, ...options });
 
 beforeEach(() => window.localStorage.clear());
@@ -196,12 +199,12 @@ describe("My Games", () => {
     // The plan is explained in a sentence before anything happens.
     await within(flow).findByText(/removes Pocket Quest Heroes and frees/);
     expect(within(flow).queryByText(t("undo.bar.action"))).toBeNull();
-    const review = within(flow).getByRole("button", { name: t("remove.review") });
+    const review = within(flow).getByRole("button", { name: REMOVE_REVIEW });
     expect(review.className).toContain("btn-danger");
     fireEvent.click(review);
     const confirm = await screen.findByRole("alertdialog");
     expect(confirm.textContent).toContain("You are about to delete Pocket Quest Heroes. Are you sure?");
-    const danger = within(confirm).getByRole("button", { name: t("remove.delete") }) as HTMLButtonElement;
+    const danger = within(confirm).getByRole("button", { name: REMOVE_CONFIRM }) as HTMLButtonElement;
     expect(danger.className).toContain("btn-danger");
     expect(danger.className).not.toContain("btn-primary");
     expect(document.activeElement).toBe(within(confirm).getByRole("button", { name: t("remove.keep") }));
@@ -223,7 +226,7 @@ describe("My Games", () => {
     fireEvent.click(within(await screen.findByRole("dialog", { name: "Garden Friends" })).getByRole("button", { name: t("drawer.action.removeAll") }));
     const flow = await screen.findByRole("dialog", { name: t("remove.flow.one") });
     await within(flow).findByText(/removes Garden Friends/);
-    fireEvent.click(within(flow).getByRole("button", { name: t("remove.review") }));
+    fireEvent.click(within(flow).getByRole("button", { name: REMOVE_REVIEW }));
     fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: t("remove.keep") }));
     await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
     expect((await api.listGames("card-test")).some((g) => g.name === "Garden Friends")).toBe(true);
@@ -244,11 +247,11 @@ describe("My Games", () => {
     fireEvent.click(screen.getByRole("button", { name: t("select.remove") }));
     const flow = await screen.findByRole("dialog", { name: t("remove.flow.many", { count: 2 }) });
     await within(flow).findByText(/removes 2 games|removes Garden Friends and Magic Library|removes Magic Library and Garden Friends/);
-    fireEvent.click(within(flow).getByRole("button", { name: t("remove.review") }));
+    fireEvent.click(within(flow).getByRole("button", { name: REMOVE_REVIEW }));
     const confirm = await screen.findByRole("alertdialog");
     expect(confirm.textContent).toMatch(/You are about to delete (Garden Friends, Magic Library|Magic Library, Garden Friends)\. Are you sure\?/);
     expect(within(confirm).getAllByRole("listitem")).toHaveLength(2);
-    fireEvent.click(within(confirm).getByRole("button", { name: t("remove.delete") }));
+    fireEvent.click(within(confirm).getByRole("button", { name: REMOVE_CONFIRM }));
     await within(await screen.findByRole("dialog", { name: t("remove.flow.many", { count: 2 }) })).findByText(/Removed .*Garden Friends/, undefined, { timeout: 3000 });
     const left = (await api.listGames("card-test")).map((g) => g.name);
     expect(left).not.toContain("Garden Friends");
@@ -283,10 +286,10 @@ describe("My Games", () => {
     await within(flow).findByText(/removes Garden Friends/);
     fireEvent.click(within(flow).getByRole("checkbox", { name: t("remove.export.label") }));
     // No folder yet: the button stays disabled (the plan is made again for the new option first).
-    expect(((await within(flow).findByRole("button", { name: t("remove.review") })) as HTMLButtonElement).disabled).toBe(true);
+    expect(((await within(flow).findByRole("button", { name: REMOVE_REVIEW })) as HTMLButtonElement).disabled).toBe(true);
     fireEvent.click(within(flow).getByRole("button", { name: t("remove.export.choose") }));
     await within(flow).findByText(/The folder needs .* more room for the copies/);
-    expect(((await within(flow).findByRole("button", { name: t("remove.review") })) as HTMLButtonElement).disabled).toBe(true);
+    expect(((await within(flow).findByRole("button", { name: REMOVE_REVIEW })) as HTMLButtonElement).disabled).toBe(true);
   });
 
   it("saves a copy first and says where the copies are", async () => {
@@ -304,10 +307,10 @@ describe("My Games", () => {
     fireEvent.click(within(flow).getByRole("checkbox", { name: t("remove.export.label") }));
     fireEvent.click(within(flow).getByRole("button", { name: t("remove.export.choose") }));
     await within(flow).findByText(/The copies fit/);
-    fireEvent.click(within(flow).getByRole("button", { name: t("remove.review") }));
+    fireEvent.click(within(flow).getByRole("button", { name: REMOVE_REVIEW }));
     const confirm = await screen.findByRole("alertdialog");
     expect(confirm.textContent).toContain("/mock/My new games folder");
-    fireEvent.click(within(confirm).getByRole("button", { name: t("remove.delete") }));
+    fireEvent.click(within(confirm).getByRole("button", { name: REMOVE_CONFIRM }));
     expect(await within(await screen.findByRole("dialog", { name: t("remove.flow.one") })).findByText(t("remove.done.copies"), undefined, { timeout: 3000 })).toBeTruthy();
     expect(screen.getByText("/mock/My new games folder/Garden Friends")).toBeTruthy();
   });
@@ -460,7 +463,7 @@ describe("Move a game", () => {
     expect(within(flow).getByRole("heading", { name: t("plan.steps.title") })).toBeTruthy();
     expect(within(flow).getByText(t("move.step.permission"))).toBeTruthy();
     expect(within(flow).getByText(t("plan.helper"))).toBeTruthy();
-    fireEvent.click(within(flow).getByRole("button", { name: t("plan.confirm") }));
+    fireEvent.click(within(flow).getByRole("button", { name: t("plan.confirm.move", { name: "Pocket Quest Heroes" }) }));
     const back = await within(await screen.findByRole("dialog", { name: label })).findByRole("button", { name: t("move.back") }, { timeout: 3000 });
     expect(screen.queryByRole("button", { name: t("undo.bar.action") })).toBeNull();
     const moved = (await api.listGames("card-test")).find((g) => g.name === "Pocket Quest Heroes");
@@ -470,7 +473,7 @@ describe("Move a game", () => {
     const otherLabel = to === "card" ? t("drawer.action.moveToConsole") : t("drawer.action.moveToCard");
     const second = await screen.findByRole("dialog", { name: otherLabel });
     await within(second).findByText(/This moves Pocket Quest Heroes/);
-    fireEvent.click(within(second).getByRole("button", { name: t("plan.confirm") }));
+    fireEvent.click(within(second).getByRole("button", { name: t("plan.confirm.move", { name: "Pocket Quest Heroes" }) }));
     await within(await screen.findByRole("dialog", { name: otherLabel })).findByRole("button", { name: t("move.back") }, { timeout: 3000 });
     expect((await api.listGames("card-test")).find((g) => g.name === "Pocket Quest Heroes")?.storage).not.toBe(to);
   });
@@ -480,7 +483,7 @@ describe("Move a game", () => {
     fireEvent.click(moveButton(drawer));
     const flow = await screen.findByRole("dialog", { name: /^Move to / });
     await within(flow).findByText(/This moves/);
-    fireEvent.click(within(flow).getByRole("button", { name: t("plan.confirm") }));
+    fireEvent.click(within(flow).getByRole("button", { name: /^Move / }));
     expect(await within(flow).findByText(t("error.helper_missing.what"), undefined, { timeout: 3000 })).toBeTruthy();
     expect(within(flow).getByText(t("move.partial"))).toBeTruthy();
   });
@@ -494,10 +497,10 @@ describe("Make room tidy-up", () => {
       </Providers>,
     );
     expect(await screen.findByText(t("room.advice.folders"))).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: t("room.advice.tidy") }));
+    fireEvent.click(screen.getByRole("button", { name: t("fix.label.folders", { count: 4 }) }));
     const flow = await screen.findByRole("dialog", { name: t("fix.title") });
     await within(flow).findByText(t("plan.summary.fix"));
-    expect(within(flow).getByRole("button", { name: t("plan.confirm") })).toBeTruthy();
+    expect(within(flow).getByRole("button", { name: t("fix.label.card") })).toBeTruthy();
   });
 });
 
@@ -597,13 +600,13 @@ describe("Update, room, health and backups", () => {
     expect(within(finding).getByText(t("error.safe"))).toBeTruthy();
     expect(within(finding).getByText(t("error.next"))).toBeTruthy();
     expect(screen.getByText(t("health.system", { version: "23.5.0" }))).toBeTruthy();
-    const fixes = screen.getAllByRole("button", { name: t("health.fix") });
+    const fixes = screen.getAllByRole("button", { name: /^Remove \d+ (empty folders|unused files)$/ });
     expect(fixes.length).toBeGreaterThan(0);
-    // "Fix it" says what it will do first, then runs and offers Undo; there is no hidden or unsupported state.
+    // The fix button names what it removes ("Remove 4 empty folders"), says what it will do first, then runs and offers Undo; there is no hidden or unsupported state.
     fireEvent.click(fixes[0]);
     const flow = await screen.findByRole("dialog", { name: t("fix.title") });
     await within(flow).findByText(t("plan.summary.fix"));
-    fireEvent.click(within(flow).getByRole("button", { name: t("plan.confirm") }));
+    fireEvent.click(within(flow).getByRole("button", { name: t("fix.label.card") }));
     expect(await within(await screen.findByRole("dialog", { name: t("fix.title") })).findByText(t("undo.bar.action"), undefined, { timeout: 3000 })).toBeTruthy();
   });
 
@@ -625,7 +628,7 @@ describe("Update, room, health and backups", () => {
     expect(next.disabled).toBe(false);
     fireEvent.click(next);
     await within(flow).findByText(t("plan.steps.title"));
-    fireEvent.click(within(flow).getByRole("button", { name: t("repair.confirm") }));
+    fireEvent.click(within(flow).getByRole("button", { name: t("repair.choice.keep-on-card") }));
     expect(await within(await screen.findByRole("dialog", { name: t("repair.title") })).findByText(/is in one place again/, undefined, { timeout: 3000 })).toBeTruthy();
     fireEvent.click(within(screen.getByRole("dialog", { name: t("repair.title") })).getByRole("button", { name: t("common.done") }));
     await waitFor(() => expect(screen.queryByRole("button", { name: t("repair.button") })).toBeNull());

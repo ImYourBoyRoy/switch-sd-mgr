@@ -9,6 +9,9 @@ import { buildGames } from "../../api/mockData";
 
 afterEach(cleanup);
 
+/** Every confirm button names its act and object (docs/UX.md 8.3), so a test gives one too. */
+const CONFIRM = "Add 2 games";
+
 const basePlan: Plan = {
   id: "p1",
   kind: "add",
@@ -122,17 +125,17 @@ describe("ErrorPanel", () => {
 
 describe("PlanReview", () => {
   it("shows one plain sentence and exactly one primary button", () => {
-    const { container } = render(<PlanReview plan={basePlan} onConfirm={() => undefined} onBack={() => undefined} />);
+    const { container } = render(<PlanReview plan={basePlan} confirmLabel={CONFIRM} onConfirm={() => undefined} onBack={() => undefined} />);
     expect(screen.getByRole("heading", { level: 2 }).textContent).toContain("Garden Friends");
     expect(container.querySelectorAll(".btn-primary")).toHaveLength(1);
-    expect((screen.getByRole("button", { name: t("plan.confirm") }) as HTMLButtonElement).disabled).toBe(false);
+    expect((screen.getByRole("button", { name: CONFIRM }) as HTMLButtonElement).disabled).toBe(false);
   });
 
   it("blocks with friendly words when something is refused and keeps details hidden", () => {
     const plan: Plan = { ...basePlan, refusals: [{ code: "personal_ticket", gameName: "Garden Friends" }, { code: "no_space" }] };
-    render(<PlanReview plan={plan} onConfirm={() => undefined} />);
+    render(<PlanReview plan={plan} confirmLabel={CONFIRM} onConfirm={() => undefined} />);
     expect(screen.getByRole("alert").textContent).toContain("tied to another console");
-    expect((screen.getByRole("button", { name: t("plan.confirm") }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole("button", { name: CONFIRM }) as HTMLButtonElement).disabled).toBe(true);
     expect(screen.queryByText("plan add")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: t("common.details") }));
     expect(screen.getByText("plan add")).toBeTruthy();
@@ -142,7 +145,7 @@ describe("PlanReview", () => {
 describe("PlanReview for a move", () => {
   it("lists the four plain steps and explains the one-time permission", () => {
     const plan: Plan = { ...basePlan, kind: "move", needsHelper: true, bytesAdded: 0, steps: ["Copy.", "Permission.", "Tidy.", "Check."] };
-    render(<PlanReview plan={plan} onConfirm={() => undefined} />);
+    render(<PlanReview plan={plan} confirmLabel={CONFIRM} onConfirm={() => undefined} />);
     expect(screen.getByRole("heading", { name: t("plan.steps.title") })).toBeTruthy();
     expect(screen.getAllByRole("listitem").map((li) => li.textContent)).toEqual(expect.arrayContaining(["Copy.", "Permission.", "Tidy.", "Check."]));
     expect(screen.getByText(t("plan.helper"))).toBeTruthy();
@@ -151,7 +154,7 @@ describe("PlanReview for a move", () => {
   it("has words for every refusal and warning code, with the engine text as the fallback", () => {
     const refusals = ["damaged", "compressed", "personal_ticket", "unknown_ticket", "missing_keys", "missing_content", "not_a_game", "already_installed", "not_newer", "no_space", "no_ticket_slot", "empty", "card_protected", "already_there", "not_installed", "unsupported_storage", "sd_unavailable", "no_direct_write", "other"] as const;
     const warnings = ["no_base_game", "needs_newer_system", "space_unchecked", "untested", "other"] as const;
-    render(<PlanReview plan={{ ...basePlan, refusals: refusals.map((code) => ({ code, gameName: "G", detail: "engine words" })), warnings: warnings.map((code) => ({ code, gameName: "G", detail: "engine words" })) }} onConfirm={() => undefined} />);
+    render(<PlanReview plan={{ ...basePlan, refusals: refusals.map((code) => ({ code, gameName: "G", detail: "engine words" })), warnings: warnings.map((code) => ({ code, gameName: "G", detail: "engine words" })) }} confirmLabel={CONFIRM} onConfirm={() => undefined} />);
     const text = document.body.textContent ?? "";
     expect(text).not.toMatch(/plan\.(refusal|warning)\./);
     expect(text).toContain("engine words");
@@ -182,9 +185,9 @@ describe("space check", () => {
 
   it("blocks the review's primary button while it does not fit", () => {
     const plan: Plan = { ...basePlan, space: check(500), refusals: [{ code: "no_space" }] };
-    render(<PlanReview plan={plan} onConfirm={() => undefined} />);
+    render(<PlanReview plan={plan} confirmLabel={CONFIRM} onConfirm={() => undefined} />);
     expect(screen.getByText("You need 500 B more.")).toBeTruthy();
-    expect((screen.getByRole("button", { name: t("plan.confirm") }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole("button", { name: CONFIRM }) as HTMLButtonElement).disabled).toBe(true);
   });
 });
 

@@ -22,9 +22,9 @@ export function InlineLoader({ label, hideLabel = false, size = "md" }: { label?
   );
 }
 
-export type SkeletonKind = "games" | "found" | "sources" | "plain" | "care";
+export type SkeletonKind = "games" | "found" | "sources" | "plain" | "care" | "areas";
 
-const LABEL: Record<SkeletonKind, StringKey> = { games: "loader.skeleton.games", found: "loader.skeleton.found", sources: "loader.skeleton.sources", plain: "loader.skeleton.plain", care: "loader.skeleton.care" };
+const LABEL: Record<SkeletonKind, StringKey> = { games: "loader.skeleton.games", found: "loader.skeleton.found", sources: "loader.skeleton.sources", plain: "loader.skeleton.plain", care: "loader.skeleton.care", areas: "loader.skeleton.care" };
 
 /** Each row's bars get a different width so the list looks like text, not a ruler; the same widths every time (no random flicker). */
 const WIDTHS = [62, 48, 71, 55, 66, 44, 58, 69];
@@ -109,6 +109,26 @@ function CareRow({ row }: { row: number }) {
   );
 }
 
+/** A My SD status row: the same grid as `.care-area-head` (name, one line, verdict, button), so the real row lands exactly where the bars were. */
+function AreaSkeleton({ row }: { row: number }) {
+  return (
+    <li className="care-area sk-row" aria-hidden="true" style={{ ["--sk-i" as string]: row }}>
+      <div className="care-area-head">
+        <span className="care-area-name">
+          <span className="sk-bar sk-line sk-mid" />
+        </span>
+        <span className="care-area-state">
+          <span className="sk-bar sk-line sk-mid" />
+        </span>
+        <span className="care-area-sum">
+          <span className="sk-bar sk-line" style={bar(row)} />
+        </span>
+        <span className="care-area-act" />
+      </div>
+    </li>
+  );
+}
+
 function PlainRow({ row }: { row: number }) {
   return (
     <div className="sk-plain sk-row" aria-hidden="true" style={{ ["--sk-i" as string]: row }}>
@@ -139,6 +159,15 @@ export function SkeletonRows({ kind = "plain", count = 6, label }: { kind?: Skel
       <ul className="care-list sk-list" data-kind="care" role="status" aria-label={name} aria-busy="true" {...attrs}>
         {rows.map((row) => (
           <CareRow key={row} row={row} />
+        ))}
+      </ul>
+    );
+  }
+  if (kind === "areas") {
+    return (
+      <ul className="care-areas sk-list" data-kind="areas" role="status" aria-label={name} aria-busy="true" {...attrs}>
+        {rows.map((row) => (
+          <AreaSkeleton key={row} row={row} />
         ))}
       </ul>
     );

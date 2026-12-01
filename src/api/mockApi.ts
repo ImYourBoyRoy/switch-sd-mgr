@@ -202,7 +202,7 @@ export function createMockApi(options: MockOptions = {}): GamesApi {
     },
     async careCards() {
       await sleep(delay / 2);
-      return mockCareCards(cards, new Date().toISOString());
+      return mockCareCards(cards, new Date().toISOString(), (label) => careApplied.has(label) || (options.careScenario === "current" && label === "SWITCHTEST"));
     },
     async careStatus(request, onProgress) {
       const label = request.card.replace(/^card:/, "");

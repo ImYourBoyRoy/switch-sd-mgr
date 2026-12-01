@@ -148,6 +148,9 @@ export function GameLibraryView({ openAdd }: { openAdd: (applicationIds: string[
 
   const look = (rescan = false) => void scan.start(rescan);
   const errors = error ?? folders.error ?? scan.error;
+  // One filled button at a time: the empty state's own Look button, or the selection bar's Add, takes it from the header.
+  const nothingFound = hasFolders && list !== null && list.total === 0 && !scanning && !error;
+  const headerLookClass = nothingFound || selecting ? "btn-secondary" : "btn-primary";
 
   return (
     <div className="view view-fill library-view">
@@ -162,7 +165,7 @@ export function GameLibraryView({ openAdd }: { openAdd: (applicationIds: string[
               </button>
             ) : null}
             {hasFolders ? (
-              <button type="button" className="btn-primary" onClick={() => look()} disabled={!canLook}>
+              <button type="button" className={headerLookClass} onClick={() => look()} disabled={!canLook}>
                 <Search size={18} aria-hidden="true" /> {list && list.total > 0 ? t("library.look.again") : t("library.look")}
               </button>
             ) : null}

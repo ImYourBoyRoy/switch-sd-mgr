@@ -38,6 +38,11 @@ const view = (api: GamesApi) =>
     </Providers>,
   );
 const choose = (cardId: string) => window.localStorage.setItem("ssm.selectedCard", cardId);
+/** The long areas of My SD are folded behind their row; open one to reach the rows inside it. */
+const openArea = async (name: string) => {
+  const toggle = await screen.findByRole("button", { name: t("care.area.show", { name }) });
+  fireEvent.click(toggle);
+};
 const MB = 1_000_000;
 
 beforeEach(() => window.localStorage.clear());
@@ -96,6 +101,7 @@ describe("the plan (say before)", () => {
       return original(request, onProgress);
     };
     view(api);
+    await openArea(t("care.group.apps"));
     const row = (await screen.findByText("sys-patch")).closest("li") as HTMLElement;
     fireEvent.click(within(row).getByRole("button", { name: `${t("care.action.update")} sys-patch` }));
     const dialog = await screen.findByRole("dialog", { name: t("care.change.update", { name: "sys-patch" }) });
@@ -114,7 +120,8 @@ describe("the plan (say before)", () => {
       return original(request, onProgress);
     };
     view(api);
-    fireEvent.click(await screen.findByRole("button", { name: t("care.action.updateAll") }));
+    await openArea(t("care.group.apps"));
+    fireEvent.click(await screen.findByRole("button", { name: t("care.action.updateAll.apps") }));
     await screen.findByRole("dialog", { name: t("care.change.apps") });
     expect(asked[0].items).toEqual(["sys_patch", "ultrahand_overlay"]);
   });
@@ -150,6 +157,46 @@ describe("the change (working, then show after)", () => {
     // The page was read again from the saved answers: nothing is behind (it says "saved check", not a fresh "up to date"), and the card says how to take it back.
     expect(await screen.findByRole("heading", { name: t("care.hero.current.saved") })).toBeTruthy();
     expect(await screen.findByText(new RegExp(t("care.runs.undo", { when: "" }).slice(0, 18)))).toBeTruthy();
+  });
+
+  it("shows one Undo in the result, not one in the panel and one on the page behind it", async () => {
+    choose("card-test");
+    view(mock());
+    const dialog = await openWholePlan();
+    fireEvent.click(await within(dialog).findByRole("button", { name: t("care.action.makeCurrent") }));
+    await screen.findByRole("heading", { name: t("care.done.headline") });
+    // While the result is open the only Undo is the panel's, and the only filled button is its Done.
+    expect(screen.getAllByRole("button", { name: t("undo.bar.action") })).toHaveLength(1);
+    expect(screen.getAllByText(t("care.done.undoKept"))).toHaveLength(1);
+    expect(within(screen.getByRole("dialog")).getAllByRole("button").filter((b) => b.className.includes("btn-primary"))).toHaveLength(1);
+    // Once it is closed the page carries the one way back.
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: t("common.done") }));
+    await screen.findByText(new RegExp(t("care.runs.undo", { when: "" }).slice(0, 18)));
+    expect(screen.getAllByRole("button", { name: t("undo.bar.action") })).toHaveLength(1);
+  });
+
+  it("ends with the way to take the card out: safe to remove, eject it from the computer first", async () => {
+    choose("card-test");
+    view(mock());
+    const dialog = await openWholePlan();
+    fireEvent.click(await within(dialog).findByRole("button", { name: t("care.action.makeCurrent") }));
+    await screen.findByRole("heading", { name: t("care.done.headline") });
+    expect(within(screen.getByRole("dialog")).getByText(t("care.done.eject"))).toBeTruthy();
+  });
+
+  it("reads the All cards list again after a change, so it never shows the old versions of a card that was just updated", async () => {
+    choose("card-test");
+    view(mock());
+    await screen.findByRole("heading", { name: t("care.hero.behind", { count: 3 }) });
+    fireEvent.click(screen.getByRole("button", { name: t("care.all.toggle", { count: 4 }) }));
+    const row = async () => (await screen.findByText("SWITCHTEST", { selector: ".care-card-row .care-name" })).closest("li") as HTMLElement;
+    expect((await row()).textContent).toContain("Atmosphere 1.12.1");
+    fireEvent.click(screen.getByRole("button", { name: t("care.action.makeCurrent") }));
+    const dialog = await screen.findByRole("dialog", { name: t("care.action.makeCurrent") });
+    fireEvent.click(await within(dialog).findByRole("button", { name: t("care.action.makeCurrent") }));
+    await screen.findByRole("heading", { name: t("care.done.headline") });
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: t("common.done") }));
+    await waitFor(async () => expect((await row()).textContent).toContain("Atmosphere 1.12.2"));
   });
 
   it("Undo puts the card back and the page shows the updates again", async () => {
@@ -190,6 +237,11 @@ describe("the change (working, then show after)", () => {
     await waitFor(() => expect(within(screen.getByRole("dialog")).getByText(t("care.work.title", { name: "SWITCHTEST" }))).toBeTruthy());
     fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
     expect(screen.getByRole("dialog")).toBeTruthy();
+    // Nothing offers a way out that does not work: no close button, and a click on the background does nothing either.
+    expect(within(screen.getByRole("dialog")).queryByRole("button", { name: t("drawer.close") })).toBeNull();
+    expect(screen.getByRole("dialog").getAttribute("aria-busy")).toBe("true");
+    fireEvent.mouseDown(document.querySelector(".drawer-overlay") as HTMLElement);
+    expect(screen.getByRole("dialog")).toBeTruthy();
     release();
     expect(await screen.findByRole("heading", { name: t("care.done.headline") })).toBeTruthy();
   });
@@ -219,6 +271,7 @@ describe("the plan tells the truth about files", () => {
   it("lists the exact net files of an item (collapsed) and says what is kept", async () => {
     choose("card-test");
     view(mock());
+    await openArea(t("care.group.apps"));
     const row = (await screen.findByText("sys-patch")).closest("li") as HTMLElement;
     fireEvent.click(within(row).getByRole("button", { name: `${t("care.action.update")} sys-patch` }));
     const dialog = await screen.findByRole("dialog", { name: t("care.change.update", { name: "sys-patch" }) });
@@ -285,6 +338,7 @@ describe("a fresh install from a row", () => {
       return make(card, hash, onProgress);
     };
     view(api);
+    await openArea(t("care.group.apps"));
     const row = (await screen.findByText("sphaira")).closest("li") as HTMLElement;
     fireEvent.click(within(row).getByRole("button", { name: `${t("care.action.install")} sphaira` }));
     const dialog = await screen.findByRole("dialog", { name: t("care.change.install", { name: "sphaira" }) });

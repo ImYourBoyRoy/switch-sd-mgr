@@ -9,6 +9,7 @@ import { t } from "../../i18n";
 import { toUiError, useGamesApi } from "../../api/gamesApi";
 import type { Game, Plan, StorageKind, UiError } from "../../api/types";
 import { Drawer, ErrorPanel, JobProgress, PlanReview, LoadingPanel, UndoBar, useToast } from "../../components/kit";
+import { confirmFor } from "./actionLabels";
 import { useGames, useJob } from "./GamesContext";
 
 export type ActionRequest = { kind: "move"; game: Game; to: StorageKind } | { kind: "update"; game: Game } | { kind: "fix" };
@@ -73,10 +74,10 @@ export function ActionFlow({ request, onClose, onFollowUp }: { request: ActionRe
 
   const isMove = request.kind === "move";
   return (
-    <Drawer label={labelFor(request)} onClose={onClose}>
+    <Drawer label={labelFor(request)} onClose={onClose} locked={job.state === "running"}>
       {planError ? <ErrorPanel error={planError} onRetry={makePlan} /> : null}
       {!plan && !planError ? <LoadingPanel scene="card" size="sm" topic="plan" /> : null}
-      {plan && job.state === "idle" ? <PlanReview plan={plan} onConfirm={() => void start()} onBack={onClose} /> : null}
+      {plan && job.state === "idle" ? <PlanReview plan={plan} confirmLabel={confirmFor(request)} onConfirm={() => void start()} onBack={onClose} /> : null}
       {job.state === "running" ? <JobProgress title={labelFor(request)} progress={job.progress} onCancel={job.cancel} /> : null}
       {job.state === "error" && job.error ? (
         <>

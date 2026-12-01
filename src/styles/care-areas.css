@@ -1,0 +1,175 @@
+/* ./src/styles/care-areas.css */
+/*
+ * The status rows of My SD: one row per area (verdict first, details folded behind it), the look-only banner and the starter list.
+ * Same rules as the rest of My SD: hairlines between rows, no box inside a box, tokens only, no motion of its own.
+ * Columns: name | verdict | one plain line | the row's own button(s). The verdict sits at the same place on every row; the line gives way first; the buttons never wrap.
+ */
+.care-areas {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-top: 1px solid var(--border);
+}
+
+.care-area {
+  border-bottom: 1px solid var(--border);
+}
+
+.care-area-head {
+  display: grid;
+  grid-template-columns: 10rem 10.5rem minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: var(--row-h);
+  padding: var(--space-2) 0;
+}
+
+.care-area-name {
+  margin: 0;
+  /* A row without a show/hide button lines its name up with the ones that have one (the width of the chevron). */
+  padding-inline-start: 1.25rem;
+  font-size: var(--text-body);
+  font-weight: var(--weight-strong);
+}
+
+.care-area-name[data-folded="true"] {
+  padding-inline-start: 0;
+}
+
+.care-area-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-height: 2.25rem;
+  margin-inline-start: calc(var(--space-1) * -1);
+  padding: 0 var(--space-2) 0 var(--space-1);
+  border: 0;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-weight: var(--weight-strong);
+  cursor: pointer;
+}
+
+.care-area-toggle:hover {
+  background: var(--sunken);
+}
+
+.care-area-sum {
+  min-width: 0;
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--text-caption);
+  line-height: 1.4;
+}
+
+.care-area-state {
+  display: flex;
+  min-width: 0;
+}
+
+.care-area-act {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-2);
+}
+
+.care-area-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: 0 0 var(--space-4) var(--space-4);
+}
+
+.care-area-body .care-list {
+  border-top: 0;
+}
+
+.care-area-tools {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.care-toolbar-end {
+  margin-inline-start: auto;
+}
+
+.care-starter {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr));
+  gap: var(--space-1) var(--space-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--muted);
+  font-size: var(--text-caption);
+}
+
+/* ---- Look only: said once, at the top ---- */
+.care-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--border);
+  border-inline-start: var(--space-1) solid var(--muted);
+  border-radius: var(--radius-lg);
+  background: var(--sunken);
+  color: var(--text);
+}
+
+.care-banner h2 {
+  margin: 0;
+  font-size: var(--text-body);
+}
+
+.care-banner p {
+  margin: var(--space-1) 0 0;
+  color: var(--muted);
+}
+
+.care-eject {
+  margin: 0;
+  padding: var(--space-2) 0;
+  font-size: var(--text-body);
+}
+
+/* ---- Narrow windows: the verdict sits under the name, the buttons under the line ---- */
+@media (max-width: 46rem) {
+  .care-area-head {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas:
+      "name state"
+      "sum sum"
+      "act act";
+    row-gap: var(--space-1);
+  }
+
+  .care-area-head > .care-area-name {
+    grid-area: name;
+  }
+
+  .care-area-head > .care-area-state {
+    grid-area: state;
+    justify-content: flex-end;
+  }
+
+  .care-area-head > .care-area-sum {
+    grid-area: sum;
+  }
+
+  .care-area-head > .care-area-act {
+    grid-area: act;
+    justify-content: flex-start;
+  }
+
+  .care-area-head > .care-area-act:empty {
+    display: none;
+  }
+
+  .care-area-body {
+    padding-left: 0;
+  }
+}

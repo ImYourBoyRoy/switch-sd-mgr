@@ -447,3 +447,51 @@ Order follows the owner's round 2 sequence (`DESIGN_SD_CARE.md` 27.7: UX audit, 
 ## What this pass could not verify
 
 Native window behaviour and sizing, Windows and macOS, High Contrast, any screen reader, first-run setup, real engine failures and the three-part errors they produce, real artwork and the 530-package share, a populated Backups list, the working state of make-current (the mock finishes too fast), steps 3 to 5 of Add games, the Remove and Tidy up reviews on Make room, keyboard-only use of every dialog, the card list polling for flicker, reduced motion emulation (read in code only), 1920x1080 for any screen except the library, and light theme for Help and the loader gallery.
+
+---
+
+# Implementation status (updated 2026-11-30, nothing committed yet: "fixed in working tree")
+
+Each row says what is **done**, **partly** done or **open**, and where it is tested. Phase A is the trust sweep, Phase B is My SD. The audit's own text above is left as it was written; this section is the only place that records progress.
+
+## Phase A: trust sweep and the 15 quick wins
+
+| Finding | Status | What changed and where it is tested |
+| --- | --- | --- |
+| 6 (two "Look again") | done, fixed in working tree | The card list's icon button is "Refresh the card list" (`CardSwitcher.tsx`); My SD keeps "Look again". `App.test.tsx`. |
+| 11 (two primaries on My SD) | done, fixed in working tree | The header "Look again" is secondary whenever the hero has a filled button; the Game library header Look button gives up its fill to the empty state's or the selection bar's. `primaries.test.tsx` sweeps every game screen and the My SD states. |
+| 12 (empty card: dead "Set up this card", roadmap line) | partly, fixed in working tree | The dead button, "coming in a later version" and the "Install" buttons that could never work on an empty card are gone; the page says the card is empty and what to do first, and Look again is its one primary (`care.test.tsx`). **Open:** the "Install the starter set" action needs an engine change: `core::carecurrent::plan_for` and `WritableCard::open` refuse a `blank` card on purpose (`not_a_switch_card`). Blank-card setup is the owner's later phase, so it was not touched. |
+| 13 (badge counts the wrong thing) | done, fixed in working tree | "Update my games" shows the number of updates the games plan found for the chosen card (`GamesContext.updateCounts`, reported by `UpdateGamesView`); the legacy "Updates" entry keeps its own app count until Phase C. The number appears once the plan has been read (the app never starts a heavy card read just for a badge). `App.test.tsx`. **Open:** a "things behind" mark on My SD (Phase B). |
+| 14 (Wipe and Reset) | partly, fixed in working tree | Folded under Settings > Advanced > Maintenance; each needs a typed word ("wipe", "reset"); the Dashboard's Reset asks the same. `App.test.tsx`. **Open:** removal with the legacy screens (Phase C) and routing Wipe through a care plan. |
+| 20 ("Fix it" without an object) | partly | The fix and tidy buttons say what they do ("Remove 4 empty folders", "Remove 3 unused files", "Tidy the card"; `actionLabels.ts`). The two places that offer the same fix remain two places (Phase E). |
+| 25 (version words) | partly | One helper, `versionWords.ts`, feeds both drawers and the lists ("Original release", "Release 6", "Version 1.4.7", "Update 1.4.7"); the tags read "Has everything" and "Not on your card" (no upper-case card label). `versionWords.test.ts`. **Open:** ids behind Details in the Game library drawer (Phase D). |
+| 28 (two Undo bars) | partly | One Undo at a time (the panel's while the result is open, then the page's bar). `careChange.test.tsx`. **Open:** "You can safely remove the card now" with an eject action (Phase B). |
+| 29 (dead close button while working) | done, fixed in working tree | `Drawer locked`: no close button, Escape or background click while files go onto a card; used by make-current, move, update, remove and repair. `Toast.test.tsx`, `careChange.test.tsx`. **Open:** a docked progress strip (Phase E). |
+| 31 (confirm labels) | done for every confirm button, fixed in working tree | `PlanReview.confirmLabel` is required; "Do it" is gone ("Move X", "Update X", "Tidy the card", the repair choice's own words, "Remove 2 games"); "Try again" is for retries only; the Waiting list says "Run these jobs". `copy.test.ts`, `flows.test.tsx`. |
+| 32 (Clone) | done, fixed in working tree | Entry and title say "(preview)"; the source starts as the chosen card; the button says "Show what Clone would do"; "coming next" is gone. `cloneState.test.ts`, `CloneView.test.tsx`. |
+| 33 (Waiting list) | done, fixed in working tree | Hidden while empty (a count badge when jobs wait); "Run these jobs". `App.test.tsx`. |
+| 35 (Term unused) | partly | Terms on My SD: "Memory card", "System software", "extra content". The other screens are Phase G. `care.test.tsx`. |
+| 39 (forced colours) | partly | `@media (forced-colors: active)` draws a 2 px `Highlight` outline, keeps control edges, underlines the current page. `styles.test.ts`. **Open:** pressed (`:active`) states; check in real Windows High Contrast (Phase F/I). |
+| 40 (headings) | partly | Sidebar section labels are text, not `h2`. `App.test.tsx`. **Open:** repeated headings inside My SD (Phase B). |
+| 44 (names) | done, fixed in working tree | `index.html` and the app use "Switch SD Manager"; `document.title` is "<Screen> - Switch SD Manager" (`pageTitle.ts`, `pageTitle.test.ts`). The Tauri window title was already right. |
+| 45 (toasts) | done, fixed in working tree | They wait while hovered or focused, last longer for longer text, errors stay until dismissed. `Toast.test.tsx`. |
+| 53 (offline wording) | unchanged | Resolved by the first pass; still to verify with genuinely stale data in the native window (Phase I). |
+| Quick win: make-room fixture totals | open | Not part of the 15; not changed. |
+| Quick win: `RemoteView` missing-key warning | open | The legacy SSH screen was left alone (Phase C removes it). |
+
+## Phase B: My SD, the front page
+
+| Finding | Status | What changed and where it is tested |
+| --- | --- | --- |
+| 11 (two primaries) | done, fixed in working tree | Whatever the card: the hero's button when a card that may be changed is behind, otherwise Look again. `primaries.test.tsx` (the four My SD states). |
+| 12 (empty card) | partly, fixed in working tree | The empty-card state is one hero sentence, a folded read-only **Starter set** row and Look again as the one primary; no dead button, no "later version". **Open (engine):** an "Install the starter set" action: the engine refuses blank cards on purpose (see Phase A). `care.test.tsx`. |
+| 28 (result) | done, fixed in working tree | One Undo (Phase A), the words for taking the card out ("You can safely remove the card now. Eject it from your computer first..."). **Open (engine):** an eject button needs an eject-by-label command; `cmd_eject_storage_target` is path-based and legacy. The page does not say why two sizes differ ("43.6 MB with the files saved first"); not changed. `careChange.test.tsx`. |
+| 35 (Term) | partly | Memory card, System software and extra content on My SD (Phase A); the rest is Phase G. |
+| 40 (headings) | done for My SD, fixed in working tree | One `h2` per area and for the banner and hero; the duplicated screen-reader-only `h3` titles are gone. |
+| 43 (look-only styles) | done, fixed in working tree | One **Look only** banner; the hero keeps one disabled button that points at it; the rows and areas have no change buttons. `care.test.tsx`. **Open:** a stronger disabled style for the other screens that grey out buttons. |
+| 46 (hierarchy, density) | done, fixed in working tree | The page opens with the verdict and one status row per area (start-up files, system software, apps, games, card checks), each with a verdict mark, a plain line and its own jump; start-up files and apps are folded; the roadmap lines are gone. `care.test.tsx`, `careModel` tests. |
+| 49 (All cards stale) | done, fixed in working tree | The list is read again after every change (and the mock now reports the updated version). Its button reads **Use this card**. `careChange.test.tsx`. **Not verified:** the real engine's `care_cards` after a write. |
+
+### What the owner can look at (mock, `?mock=1`)
+
+Screens checked in the browser at 1280x900 (dark and light), 1920x1080 and 375x812: My SD behind, look-only main card, empty card, the result panel after "Make this card current", and the Phase A states (Waiting list entry, preview Clone, Settings > Maintenance). No horizontal overflow at 375; one filled button on every screen except the legacy ones that were left alone.

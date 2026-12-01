@@ -20,7 +20,8 @@ function factsLine(card: CareCard): string {
   return t(`care.kind.${card.kind}.note` as StringKey);
 }
 
-export function AllCards({ selectedLabel, onChoose }: { selectedLabel: string | null; onChoose: (label: string) => void }) {
+/** `version` goes up after every change to a card, so the list says what is on each card NOW (a card that was just updated no longer shows its old versions). */
+export function AllCards({ selectedLabel, version = 0, onChoose }: { selectedLabel: string | null; version?: number; onChoose: (label: string) => void }) {
   const api = useGamesApi();
   const [cards, setCards] = useState<CareCard[] | null>(null);
   const [failed, setFailed] = useState(false);
@@ -35,7 +36,7 @@ export function AllCards({ selectedLabel, onChoose }: { selectedLabel: string | 
     return () => {
       live = false;
     };
-  }, [api]);
+  }, [api, version]);
   if (failed) return <p className="care-quiet">{t("care.all.failed")}</p>;
   if (!cards) return <InlineLoader label={t("care.all.loading")} />;
   return (

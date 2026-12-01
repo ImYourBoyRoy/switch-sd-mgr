@@ -191,3 +191,20 @@ hr {
 }
 
 
+
+/* Windows High Contrast and other forced-colour modes remove box-shadows and our colours: the focus ring becomes a real outline in the system's own colour, controls keep an edge, and the current page is underlined. */
+@media (forced-colors: active) {
+  :focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
+    box-shadow: none;
+  }
+
+  :where(button, select, input, textarea) {
+    border: 1px solid ButtonText;
+  }
+
+  .nav-item[aria-current="page"] {
+    text-decoration: underline;
+  }
+}

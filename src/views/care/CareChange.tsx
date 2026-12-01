@@ -73,6 +73,7 @@ function Result({ applied, onUndo, onClose }: { applied: CareApplyView; onUndo: 
       ) : null}
       <UndoBar message={t("care.done.undoMessage")} onUndo={onUndo} onDismiss={onClose} />
       <p className="job-note">{t("care.done.undoKept")}</p>
+      <p className="care-eject">{t("care.done.eject")}</p>
       <button type="button" className="btn-primary" onClick={onClose}>
         {t("common.done")}
       </button>
@@ -102,7 +103,7 @@ export function CareChange({ flow, confirmLabel, cardName }: { flow: CareChangeC
   const canStop = state.phase === "working" && !/^(save|write|finish|verify|restore|step-[12])/.test(progress?.stage ?? "");
   const steps = [t("care.work.get"), t("care.work.write"), t("care.work.checked")];
   return (
-    <Drawer label={state.label} onClose={working ? () => undefined : flow.close}>
+    <Drawer label={state.label} onClose={flow.close} locked={working}>
       {state.phase === "planning" ? <LoadingPanel scene="stages" title={t("care.change.planning")} /> : null}
       {state.phase === "review" ? <CareReview plan={state.plan} confirmLabel={confirmLabel} onConfirm={flow.confirm} onBack={flow.close} /> : null}
       {state.phase === "working" ? <JobProgress title={t("care.work.title", { name: cardName })} progress={progress} steps={steps} onCancel={canStop ? flow.stop : undefined} /> : null}

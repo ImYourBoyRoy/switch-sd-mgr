@@ -13,7 +13,7 @@ export interface ToastInput {
   tone?: "good" | "danger" | "neutral";
   actionLabel?: string;
   onAction?: () => void;
-  /** Milliseconds before it goes away; 0 keeps it until dismissed. */
+  /** Milliseconds before it goes away; 0 keeps it until dismissed. Left out: about 6 seconds, longer for a long text, and an error stays until dismissed. */
   ttl?: number;
 }
 
@@ -22,6 +22,54 @@ interface ToastItem extends ToastInput {
 }
 
 const ToastContext = createContext<{ push: (toast: ToastInput) => void } | null>(null);
+
+/** How long a toast stays: reading time grows with the text (never under 6 seconds), and an error stays until it is dismissed. */
+export function toastTtl(toast: ToastInput): number {
+  if (toast.ttl !== undefined) return toast.ttl;
+  if (toast.tone === "danger") return 0;
+  return Math.max(6000, toast.text.length * 80);
+}
+
+/** One toast. The clock stops while the pointer is over it or focus is inside it, and picks up where it stopped. */
+function ToastCard({ item, onDismiss }: { item: ToastItem; onDismiss: (id: number) => void }) {
+  const ttl = toastTtl(item);
+  const [paused, setPaused] = useState(false);
+  const left = useRef(ttl);
+  useEffect(() => {
+    if (ttl <= 0 || paused) return;
+    const startedAt = Date.now();
+    const id = window.setTimeout(() => onDismiss(item.id), left.current);
+    return () => {
+      window.clearTimeout(id);
+      left.current = Math.max(1000, left.current - (Date.now() - startedAt));
+    };
+  }, [ttl, paused, item.id, onDismiss]);
+  return (
+    // The pointer and focus handlers only stop a clock; they trigger no action, so the box needs no role of its own.
+    // eslint-disable-next-line jsx-a11y/no-static-element-interactions
+    <div
+      className="toast"
+      data-tone={item.tone ?? "neutral"}
+      onMouseEnter={() => setPaused(true)}
+      onMouseLeave={() => setPaused(false)}
+      onFocus={() => setPaused(true)}
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setPaused(false);
+      }}
+    >
+      {item.tone === "good" ? <CheckCircle2 size={18} aria-hidden="true" /> : null}
+      <span className="toast-text">{item.text}</span>
+      {item.actionLabel ? (
+        <button type="button" className="btn-ghost" onClick={() => { item.onAction?.(); onDismiss(item.id); }}>
+          {item.actionLabel}
+        </button>
+      ) : null}
+      <button type="button" className="btn-ghost" aria-label={t("undo.bar.dismiss")} onClick={() => onDismiss(item.id)}>
+        <X size={16} aria-hidden="true" />
+      </button>
+    </div>
+  );
+}
 
 export function ToastProvider({ children }: { children: ReactNode }) {
   const [items, setItems] = useState<ToastItem[]>([]);
@@ -32,10 +80,8 @@ export function ToastProvider({ children }: { children: ReactNode }) {
       counter.current += 1;
       const id = counter.current;
       setItems((list) => [...list.slice(-3), { ...toast, id }]);
-      const ttl = toast.ttl ?? 6000;
-      if (ttl > 0) window.setTimeout(() => dismiss(id), ttl);
     },
-    [dismiss],
+    [],
   );
   const value = useMemo(() => ({ push }), [push]);
   return (
@@ -43,18 +89,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
       {children}
       <div className="toast-region" role="status" aria-live="polite" aria-label={t("a11y.toast")}>
         {items.map((item) => (
-          <div className="toast" data-tone={item.tone ?? "neutral"} key={item.id}>
-            {item.tone === "good" ? <CheckCircle2 size={18} aria-hidden="true" /> : null}
-            <span className="toast-text">{item.text}</span>
-            {item.actionLabel ? (
-              <button type="button" className="btn-ghost" onClick={() => { item.onAction?.(); dismiss(item.id); }}>
-                {item.actionLabel}
-              </button>
-            ) : null}
-            <button type="button" className="btn-ghost" aria-label={t("undo.bar.dismiss")} onClick={() => dismiss(item.id)}>
-              <X size={16} aria-hidden="true" />
-            </button>
-          </div>
+          <ToastCard key={item.id} item={item} onDismiss={dismiss} />
         ))}
       </div>
     </ToastContext.Provider>

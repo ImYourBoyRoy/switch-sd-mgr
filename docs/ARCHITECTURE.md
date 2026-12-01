@@ -140,6 +140,7 @@ external tool is required to use any feature; shell scripts exist only for build
 | `src/app-types.ts` | Shared React view contracts and portable workspace data shapes. |
 | `src/App.css` | Style entry point: imports the stylesheets in order. |
 | `src/App.tsx` | Application shell: navigation, theme and the routes of every view. |
+| `src/App.test.tsx` | The shell against the mock engine: one window title per screen, nav sections that are not headings, the clone preview mark, the sidebar badge from the games plan, the Waiting list only when something waits, and Wipe and Reset behind a typed word. |
 | `src/main.tsx` | Front-end entry point (also mounts the hidden loader gallery for `?mock=1&gallery=1`). |
 | `src/theme.test.ts` | Tests for the theme choice (system by default). |
 | `src/theme.ts` | The colour theme: system, light or dark, resolved onto `data-theme` before the first paint. |
@@ -374,8 +375,8 @@ external tool is required to use any feature; shell scripts exist only for build
 | File | What it does |
 | --- | --- |
 | `src/components/kit/basics.tsx` | Small building blocks: Badge, StorageChip, GameArt, EmptyState, Term (glossary tooltip). |
-| `src/components/kit/Dialogs.tsx` | Accessible modal pieces: focus trap hook, ConfirmDialog (typed-name for destructive actions), the side Drawer and Modal (the older tool dialogs). |
-| `src/components/kit/Feedback.tsx` | Toasts, the three-part ErrorPanel (what happened / what is still safe / what to do) and the UndoBar. |
+| `src/components/kit/Dialogs.tsx` | Accessible modal pieces: focus trap hook, ConfirmDialog (typed-name for destructive actions), the side Drawer (lockable while a job runs) and Modal (the older tool dialogs). |
+| `src/components/kit/Feedback.tsx` | Toasts (they wait while hovered or focused), the three-part ErrorPanel (what happened / what is still safe / what to do) and the UndoBar. |
 | `src/components/kit/GameViews.tsx` | The list rows (default) and picture tiles of My Games, status marks with their legend, and the hand-windowed GameGrid (renders only what is on screen, so 1000+ games stay smooth). |
 | `src/components/kit/index.ts` | The kit: friendly, accessible building blocks for every game-management screen. |
 | `src/components/kit/JobProgress.tsx` | Calm progress for long jobs: a staged picture (or a quiet orbit), a real bar, one sentence, reassurance, and a safe Stop button. |
@@ -387,6 +388,7 @@ external tool is required to use any feature; shell scripts exist only for build
 | `src/components/kit/loaderModel.ts` | The state behind the loading scenes (pure functions and small hooks): progress snapshots, card segments, game tiles, update tiles, stages, counter and spoken sentences, throttling, reduced-motion and hidden-window switches. |
 | `src/components/kit/LoadingPanel.tsx` | What a screen shows while it reads for the selected card: a scene fed by the engine's progress for its topic, then placeholder rows. |
 | `src/components/kit/Search.tsx` | SearchBox, FilterMenu, SortSelect and ViewToggle: the one quiet toolbar above any list of games. |
+| `src/components/kit/Toast.test.tsx` | Toasts wait while read (pointer or focus), scale with their text and keep an error until dismissed; a locked drawer has no close button. |
 | `src/components/kit/Skeletons.tsx` | The inline ring and the skeleton rows, built from the real rows' own grid and classes (My Games, Add games, folders, plain) with a soft sheen. |
 | `src/components/kit/SpaceBar.tsx` | Segmented space map: one segment per game (series colours from the tokens), "other" and free space, with a plain legend. |
 | `src/components/kit/SpaceCheck.tsx` | Space bar: needed, free and over by, with deselect suggestions (install, export and clone wording). |
@@ -417,6 +419,7 @@ external tool is required to use any feature; shell scripts exist only for build
 | File | What it does |
 | --- | --- |
 | `src/locales/en.json` | English strings for the whole app. |
+| `src/locales/copy.test.ts` | Keeps banned words out of the strings: roadmap promises, "Do it" and "Fix it" buttons, a bare "Try again", emoji, a second product name. |
 
 ### `src/styles`
 
@@ -448,6 +451,7 @@ external tool is required to use any feature; shell scripts exist only for build
 | `src/styles/utilities.css` | Small layout and text helpers used by the older tool screens. |
 | `src/styles/styles.test.ts` | Tests for the stylesheet rules: no animation or transition outside `prefers-reduced-motion: no-preference`, loader keyframes that only move transform and opacity, and the still version of every loader. |
 | `src/styles/care.css` | My SD: the card summary surface and freshness states, list rows on one grid shared with skeleton rows, groups and narrow-window layout. |
+| `src/styles/care-areas.css` | The status rows of My SD (name, verdict, plain line, buttons on one grid), the look-only banner and the starter list; the narrow layout stacks them. |
 | `src/styles/care-change.css` | Changing a card from My SD: the plan panel, the result list, the bar for an Undo or a stopped change. |
 | `src/styles/loader-shelf.css` | The library shelf, the named package tiles and the calm endings (done, error, cancelled) of every loader. |
 | `src/styles/loader-strip.css` | The slim loading strip and the cells of a row that is still being read. |
@@ -459,6 +463,8 @@ external tool is required to use any feature; shell scripts exist only for build
 | --- | --- |
 | `src/utils/diff.test.ts` | Tests for the diff helper. |
 | `src/utils/diff.ts` | Text diff helper. |
+| `src/utils/pageTitle.test.ts` | Tests for the window title: every screen has a name, one product name, the title follows the screen. |
+| `src/utils/pageTitle.ts` | One product name and one window title per screen ("My Games - Switch SD Manager"). |
 | `src/utils/updates.test.ts` | Tests for update helpers. |
 | `src/utils/updates.ts` | Status, not the legacy has_update flag, authorizes automatic installation. |
 
@@ -486,17 +492,18 @@ external tool is required to use any feature; shell scripts exist only for build
 
 | File | What it does |
 | --- | --- |
-| `src/views/care/AllCards.tsx` | "All cards": every attached card classified by what is ON it (`care_cards`), choosing one shows it. |
+| `src/views/care/AllCards.tsx` | "All cards": every attached card classified by what is ON it (`care_cards`), read again after every change; **Use this card** chooses one. |
 | `src/views/care/care.test.tsx` | My SD against the mock engine: the five states, disabled actions that say why, Look again, rate-limit wording, rows that keep their place. |
 | `src/views/care/careChange.test.tsx` | Making a card current against the mock engine: the plan first, nothing written until confirmed, the work, the result and Undo, one row at a time, errors, a stopped change. |
-| `src/views/care/CareGames.tsx` | The Games line of My SD: what the library holds and, on request, how the card compares. |
-| `src/views/care/CareChange.tsx` | The panel of one change: the plan, the staged work, the result with Undo, the three-part error. |
+| `src/views/care/CareGames.tsx` | The Games row of My SD: what the library holds and, on request, how the card compares (with the "extra content" glossary tooltip). |
+| `src/views/care/CareChange.tsx` | The panel of one change: the plan, the staged work (locked: no close button), the result with one Undo and the way to take the card out, the three-part error. |
+| `src/views/care/CareAreas.tsx` | The status rows of My SD: one row per area with a verdict and a plain line, details folded behind start-up files and apps, the look-only banner, the card checks and the read-only starter set. |
 | `src/views/care/CareIcon.tsx` | An app's picture: its own file's icon, then the store's picture after a Look again, then a plain letter; visible rows only, six at a time. |
-| `src/views/care/careModel.ts` | The pure side of My SD: the page mood, version and state words, grouping and filters, the plan preview sentence, ages and the online line. |
+| `src/views/care/careModel.ts` | The pure side of My SD: the page mood, version and state words, the verdict and plain line of every status row (start-up files, system software, apps, checks), grouping and filters, the plan preview sentence, ages and the online line. |
 | `src/views/care/CareReview.tsx` | The plan review (say before): the sentence, the themes named in advance, the steps with where each file comes from, the space, what was left out. |
-| `src/views/care/CareRows.tsx` | The rows of My SD (start-up files, system software, apps) on one grid; each action opens a plan on a card this app may change, and is unavailable with a reason on a look-only card. |
+| `src/views/care/CareRows.tsx` | The rows inside the folded areas of My SD (start-up files, apps) on one grid and the status mark; each action opens a plan on a card this app may change, and a look-only card has none. |
 | `src/views/care/CareRunsBar.tsx` | The bar at the top of My SD for a change that can still be undone, or one that was stopped half way (finish it or put the card back). |
-| `src/views/care/MySdView.tsx` | My SD: the chosen-card home, its current or saved-check summary, what is on it and what is behind, safe change actions and look-only reasons. |
+| `src/views/care/MySdView.tsx` | My SD: the chosen-card home: the verdict and its one primary, the look-only banner, one status row per area, the change flow and the All cards list. |
 | `src/views/care/useCare.ts` | Loads the care status of the chosen card, looks again on request, feeds progress to the strip, never lets an old answer land on a new card. |
 | `src/views/care/useCareChange.ts` | The state of one change: plan, review, work, result, undo and the three-part error. |
 
@@ -505,6 +512,7 @@ external tool is required to use any feature; shell scripts exist only for build
 | File | What it does |
 | --- | --- |
 | `src/views/games/ActionFlow.tsx` | Runs a plan with progress, cancel, result and undo; the shared flow of the game screens. |
+| `src/views/games/actionLabels.ts` | The words of a confirm button: every one names its act and object ("Move Castle Builders", "Remove 4 empty folders"), never "Do it" or "Fix it". |
 | `src/views/games/AddGamesView.tsx` | Add games wizard: where from (the Game library's folders, looked through here), choose (per game, see AddPicker), check, add, done. Plain words, one primary button per step. |
 | `src/views/games/AddPicker.tsx` | The "Choose what to add" step as a per-GAME list from `library_list` with the card: filter chips with counts, the games chosen with their default parts, "Choose parts" in the drawer, "Choose everything new" and "Clear choices". |
 | `src/views/games/BackupsView.tsx` | Backups and undo: undo files that are still valid. |
@@ -521,7 +529,7 @@ external tool is required to use any feature; shell scripts exist only for build
 | `src/views/games/GameParts.tsx` | The parts of a game in the Game details panel: the game and its update with copyable ids, and every extra on its own row with a count header, search, state filter, sort, paging, select-many and the removal actions. |
 | `src/views/games/GameLibrary.test.tsx` | The Game library screen and the Add games step against the mock engine: folders, a scan that fills the list, the 2,000-game DOM budget, search, filters with live counts, grouping, the drawer, choosing and the parts. |
 | `src/views/games/GameLibraryView.tsx` | The Game library: collection totals, folders, scan progress, shared search/filter/sort/group controls, art-led windowed game rows, detail drawer and "Add to card". |
-| `src/views/games/GamesContext.tsx` | Shared state for the game screens: connected cards, the selected card, a job runner and local favourites. |
+| `src/views/games/GamesContext.tsx` | Shared state for the game screens: connected cards, the selected card, the update count the games plan found (the sidebar badge), a job runner and local favourites. |
 | `src/views/games/GamesShell.tsx` | Wires the game-management screens into the app: nav model, onboarding and the routed views. |
 | `src/views/games/LibraryDrawer.tsx` | The detail drawer of one library game (parts with their numbers, names and ids, what the folders are missing, the card, every file with its folder); tickable parts in the Add games step. |
 | `src/views/games/LibraryFolders.tsx` | The game folders section (state in words, counts, a menu to look again, pause or remove from the list) and the centred empty state. |
@@ -535,12 +543,16 @@ external tool is required to use any feature; shell scripts exist only for build
 | `src/views/games/partsModel.test.ts` | Tests for the extras list: numbers, stand-ins, search, state filter, sort and "remove all extras" over a game with 6 and one with 99 extras. |
 | `src/views/games/partsModel.ts` | Pure search, filter, sort and summary of a game's extras (kept separate so it is unit tested); numbers and names are the engine's. |
 | `src/views/games/QueueView.tsx` | Waiting list: queued installs, removals and moves with plain states and retry. |
+| `src/views/games/primaries.test.tsx` | Sweeps every game screen (and the My SD states) for "no screen has two filled primary buttons". |
 | `src/views/games/RepairFlow.tsx` | A game whose move was left half done: the plain two-choice screen, then the usual review, progress and checks. |
 | `src/views/games/RemoveFlow.tsx` | Remove games: multi-select, confirmation by name, optional NSP copy first; archived games are removed as leftover entries (own words, no copy option). |
 | `src/views/games/useClonePlan.ts` | Keeps the clone plan current: asks the engine again after a short pause when the choices change, one question at a time, and drops an answer that is no longer about the current choices. |
 | `src/views/games/UpdateGamesView.tsx` | Update my games: what is newer in the library, one button, and the saved update policy. |
 | `src/views/games/gamesStream.test.tsx` | My Games read in stages: rows first, names filling in, no flash back to placeholders, the final list and the Done strip. |
 | `src/views/games/useGamesList.ts` | The card's games arriving in stages: rows from the console's list, filled in as each name is read, replaced by the final list. |
+| `src/views/games/useQueueCount.ts` | How many jobs wait in the Waiting list; the sidebar shows the entry only when something waits. |
+| `src/views/games/versionWords.test.ts` | Tests for the one version vocabulary of both drawers. |
+| `src/views/games/versionWords.ts` | One vocabulary for versions (Original release, Release n, Version n, Update 1.4.7) used by every list and both detail drawers. |
 
 ### `src/views/utilities`
 

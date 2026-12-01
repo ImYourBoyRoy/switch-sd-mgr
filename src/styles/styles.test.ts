@@ -59,3 +59,14 @@ describe("motion only when the person allows it", () => {
     }
   });
 });
+
+describe("forced colours (Windows High Contrast)", () => {
+  it("draws the focus ring as a real outline in the system's own colour, because box-shadows are dropped in that mode", () => {
+    const base = strip(sheet("base.css"));
+    expect(base).toMatch(/:focus-visible\s*\{[^}]*box-shadow: var\(--focus-ring\)/);
+    const forced = base.slice(base.indexOf("@media (forced-colors: active)"));
+    expect(forced).toContain("@media (forced-colors: active)");
+    expect(forced).toMatch(/:focus-visible\s*\{[^}]*outline: 2px solid Highlight/);
+    expect(forced).toMatch(/\.nav-item\[aria-current="page"\]\s*\{[^}]*text-decoration: underline/);
+  });
+});

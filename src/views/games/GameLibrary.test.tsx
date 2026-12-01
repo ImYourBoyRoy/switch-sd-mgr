@@ -272,7 +272,7 @@ describe("Add games: one row per game", () => {
     fireEvent.change(await screen.findByPlaceholderText(t("library.search")), { target: { value: game.label } });
     fireEvent.click(await screen.findByRole("button", { name: `${t("add.pick.parts")}: ${game.label}` }));
     const drawer = await screen.findByRole("dialog");
-    const update = await within(drawer).findByRole("checkbox", { name: new RegExp(t("library.part.select", { name: t("library.part.update", { n: game.update?.release ?? 0 }) })) });
+    const update = await within(drawer).findByRole("checkbox", { name: new RegExp(t("library.part.select", { name: t("drawer.update.release", { n: game.update?.release ?? 0 }) })) });
     expect((update as HTMLInputElement).checked).toBe(true);
     // Untick everything but the update: the choice becomes exactly those parts.
     for (const box of within(drawer).getAllByRole("checkbox")) if (box !== update && (box as HTMLInputElement).checked) fireEvent.click(box);

@@ -174,7 +174,8 @@ export function cloneButton(plan: ClonePlan | null, state: { stale: boolean; loa
 /** The first choices: copy from the main card when it is there (the usual case), else the card being looked at; copy to the first card that may be written, else just plan a size. */
 export function initialChoices(cards: CardInfo[], current: CardInfo | null): CloneChoices {
   const sources = cloneSourceCards(cards);
-  const source = (sources.find((c) => c.reason === "main") ?? sources.find((c) => c.id === current?.id) ?? sources[0])?.id ?? null;
+  // The card the person is looking at is the card they most likely want to copy; the main card is the next best source (it is only ever read).
+  const source = (sources.find((c) => c.id === current?.id) ?? sources.find((c) => c.reason === "main") ?? sources[0])?.id ?? null;
   const dests = cloneDestinationCards(cards, source);
   return { ...EMPTY_CHOICES, source, destMode: dests.length > 0 ? "card" : "size", destCardId: dests[0]?.id ?? null };
 }

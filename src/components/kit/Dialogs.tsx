@@ -92,18 +92,27 @@ export function ConfirmDialog({ title, body, confirmLabel, cancelLabel, requireT
   );
 }
 
-/** The side panel: a header bar with the title and a close button, a scrolling body, and room for a footer bar that stays in view. */
-export function Drawer({ label, onClose, children }: { label: string; onClose: () => void; children: ReactNode }) {
+/**
+ * The side panel: a header bar with the title and a close button, a scrolling body, and room for a footer bar that stays in view.
+ * `locked` is for a job that must not be walked away from (files are going onto a card): there is no close button, Escape and a click on the
+ * background do nothing, and the panel says it is busy.
+ */
+export function Drawer({ label, onClose, locked = false, children }: { label: string; onClose: () => void; locked?: boolean; children: ReactNode }) {
   const ref = useRef<HTMLElement>(null);
-  useFocusTrap(ref, onClose);
+  const close = () => {
+    if (!locked) onClose();
+  };
+  useFocusTrap(ref, close);
   return (
-    <div className="drawer-overlay" role="presentation" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <aside className="drawer" role="dialog" aria-modal="true" aria-label={label} ref={ref}>
+    <div className="drawer-overlay" role="presentation" onMouseDown={(e) => e.target === e.currentTarget && close()}>
+      <aside className="drawer" role="dialog" aria-modal="true" aria-label={label} aria-busy={locked ? "true" : undefined} ref={ref}>
         <header className="drawer-bar">
           <h2>{label}</h2>
-          <button type="button" className="btn-ghost icon-only" onClick={onClose} aria-label={t("drawer.close")}>
-            <X size={18} aria-hidden="true" />
-          </button>
+          {locked ? null : (
+            <button type="button" className="btn-ghost icon-only" onClick={onClose} aria-label={t("drawer.close")}>
+              <X size={18} aria-hidden="true" />
+            </button>
+          )}
         </header>
         <div className="drawer-body">{children}</div>
       </aside>

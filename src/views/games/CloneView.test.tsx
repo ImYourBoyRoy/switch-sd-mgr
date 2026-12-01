@@ -41,7 +41,11 @@ function Providers({ api, children }: { api: GamesApi; children: ReactNode }) {
   );
 }
 
+/** Looking at the main card (the usual start of a clone: it is only read). */
+const lookAtMain = () => window.localStorage.setItem("ssm.selectedCard", "card-main");
+
 const open = async (api: GamesApi) => {
+  lookAtMain();
   render(
     <Providers api={api}>
       <CloneView debounceMs={0} />
@@ -60,6 +64,7 @@ describe("Clone to a new SD", () => {
   it("shows the engine's refusal of the main card as a destination in three parts and in its own words, with Clone still grey", async () => {
     const refusal = "The main card (SWITCH SD) is never offered as a clone destination. It can be chosen only in an Advanced step.";
     const api: GamesApi = { ...createMockApi({ delayMs: 0 }), clonePlan: async () => { throw new UiErrorException(mapCloneError({ code: "refused", message: refusal, hint: "choose another card" })); } };
+    lookAtMain();
     render(
       <Providers api={api}>
         <CloneView debounceMs={0} />
@@ -71,6 +76,17 @@ describe("Clone to a new SD", () => {
     expect(screen.getAllByText(refusal).length).toBeGreaterThan(0);
     expect(cloneButton().disabled).toBe(true);
     expect(screen.getByText(t("clone.button.error"))).toBeTruthy();
+  });
+
+  it("starts from the card the person is looking at, not always the main card", async () => {
+    // Nothing chosen: the default card is the one that may be written (the test card), and that is the source.
+    render(
+      <Providers api={spied().api}>
+        <CloneView debounceMs={0} />
+      </Providers>,
+    );
+    await screen.findByText(t("clone.parts.title"), undefined, { timeout: 3000 });
+    expect((screen.getByLabelText(t("clone.source.label")) as HTMLSelectElement).value).toBe("card-test");
   });
 
   it("copies from the main card (only read) and never offers it as the new card", async () => {

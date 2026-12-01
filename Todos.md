@@ -14,7 +14,9 @@ Open work for Switch SD Manager. Status words: **next**, **in progress**, **late
 
 ## UX audit (2026-11-30)
 
-- **next** `docs/UX_AUDIT.md` Part 2 lists findings 11 to 53 and a phased backlog (A trust sweep, B My SD, C retire the legacy screens, D Games workspace, E Card care and Recent work, F accessibility, G language, H premium features, I native verification). Start with the quick wins and phase A; phase C needs the owner's go. Audit only: no source was changed.
+- **done in the working tree (not committed)** Phase A (trust sweep and the 15 quick wins) and Phase B (My SD front page: status row per area, apps folded, one primary, look-only banner, result with the eject words, All cards reload, Use this card, Term tooltips). Per-finding status is at the end of `docs/UX_AUDIT.md`.
+- **next** Phase C needs the owner's go (retire the legacy screens and SSH), then D Games workspace, E Card care and Recent work, F accessibility, G language, H premium features, I native verification (see `docs/UX_AUDIT.md`).
+- **needs an engine change (not done, on purpose)** "Install the starter set" for an empty card: `core::carecurrent::plan_for` and `WritableCard::open` refuse a `blank` card (`not_a_switch_card`); it belongs to the owner's blank-card setup phase. An **eject by label** command (the result says "eject it from your computer first" in words; `cmd_eject_storage_target` takes a path and is legacy).
 
 ## Requested
 

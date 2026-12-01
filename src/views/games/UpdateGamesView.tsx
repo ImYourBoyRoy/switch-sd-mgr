@@ -1,6 +1,6 @@
 // ./src/views/games/UpdateGamesView.tsx
 /** Update my games: what is newer in the library, one button, and the saved update policy. */
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { RefreshCw } from "lucide-react";
 import { t } from "../../i18n";
 import { useGamesApi } from "../../api/gamesApi";
@@ -28,7 +28,7 @@ function loadPolicy(): Policy {
 
 export function UpdateGamesView() {
   const api = useGamesApi();
-  const { card } = useGames();
+  const { card, reportUpdateCount } = useGames();
   const toast = useToast();
   const job = useJob();
   const [excluded, setExcluded] = useState<string[]>([]);
@@ -36,6 +36,11 @@ export function UpdateGamesView() {
   const [policy, setPolicy] = useState<Policy>(loadPolicy);
   const [undoId, setUndoId] = useState<string | null>(null);
   const plan: Plan | undefined = data?.plan;
+  // The sidebar badge says how many updates this plan holds (none left out by hand: the badge counts what is there, not what was skipped).
+  const known = excluded.length === 0 && plan ? plan.items.length : null;
+  useEffect(() => {
+    if (card && known !== null) reportUpdateCount(card.id, known);
+  }, [card, known, reportUpdateCount]);
 
   const setFlag = (key: keyof Policy) => {
     const next = { ...policy, [key]: !policy[key] };

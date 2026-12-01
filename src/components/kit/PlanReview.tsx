@@ -49,7 +49,7 @@ export function planHeadline(plan: Plan): string {
 /** A plan of many items (a game with 99 extras) shows the first lines and a button for the rest. */
 const ITEM_LINES = 12;
 
-export function PlanReview({ plan, confirmLabel, confirmTone = "primary", confirmDisabled, onConfirm, onBack, onDeselect, busy }: { plan: Plan; confirmLabel?: string; confirmTone?: "primary" | "danger"; confirmDisabled?: boolean; onConfirm: () => void; onBack?: () => void; onDeselect?: (ids: string[]) => void; busy?: boolean }) {
+export function PlanReview({ plan, confirmLabel, confirmTone = "primary", confirmDisabled, onConfirm, onBack, onDeselect, busy }: { plan: Plan; confirmLabel: string; confirmTone?: "primary" | "danger"; confirmDisabled?: boolean; onConfirm: () => void; onBack?: () => void; onDeselect?: (ids: string[]) => void; busy?: boolean }) {
   const [showAll, setShowAll] = useState(false);
   const blocked = plan.refusals.length > 0;
   const items = showAll ? plan.items : plan.items.slice(0, ITEM_LINES);
@@ -134,7 +134,7 @@ export function PlanReview({ plan, confirmLabel, confirmTone = "primary", confir
         )}
         <button type="button" className={confirmTone === "danger" ? "btn-danger" : "btn-primary"} onClick={onConfirm} disabled={blocked || nothing || busy || confirmDisabled}>
           <CheckCircle2 size={18} aria-hidden="true" />
-          {confirmLabel ?? t("plan.confirm")}
+          {confirmLabel}
         </button>
       </div>
     </section>

@@ -1,7 +1,7 @@
 // ./src/views/games/CardHealthView.tsx
 /**
  * Card health: one summary, then every finding in three plain parts (what happened, what is still safe,
- * what to do), written by the engine and shown as written. A "Fix it" button appears only when the engine
+ * what to do), written by the engine and shown as written. A fix button (named for what it removes) appears only when the engine
  * can actually apply the fix; otherwise the finding says what to do.
  */
 import { AlertTriangle, CheckCircle2, Info, Lightbulb, XCircle } from "lucide-react";
@@ -15,6 +15,7 @@ import { Badge, Disclosure, ErrorPanel, LoadingPanel } from "../../components/ki
 import { ActionFlow } from "./ActionFlow";
 import { RepairFlow } from "./RepairFlow";
 import { useMemo, useState } from "react";
+import { fixLabel } from "./actionLabels";
 import { useCardData, useGames } from "./GamesContext";
 
 const ICONS: Record<Severity, typeof Info> = { ok: CheckCircle2, info: Info, advice: Lightbulb, warning: AlertTriangle, problem: XCircle };
@@ -77,7 +78,7 @@ function FindingItem({ finding, canFix, onFix, names, onRepair }: { finding: Hea
       </div>
       {finding.fixId && canFix ? (
         <button type="button" className="btn-secondary" onClick={onFix}>
-          {t("health.fix")}
+          {fixLabel(finding)}
         </button>
       ) : null}
     </li>

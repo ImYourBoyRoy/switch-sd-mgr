@@ -220,8 +220,8 @@ console-side step in Hekate), does not partition, and does not format; it says s
 
 ### 5.1 Principles
 
-- One card, one page, one primary button. The primary button is always the next obvious step: **Make this card current**, **Set up this card**, or (nothing to
-  do) **Look again**.
+- One card, one page, one primary button. The primary button is always the next obvious step: **Make this card current**, or (nothing to
+  do) **Look again**. **Set up this card** is not offered until blank-card setup exists (the engine refuses a `blank` card on purpose, `not_a_switch_card`); an empty card says so and Look again is its primary.
 - Rows are things, not packages: a name, a small real icon, "what it is" in a few words, the version and one status word with a mark.
 - Everything not needing attention is quiet and collapsed. Nothing red unless something is truly wrong.
 - Every screen string goes through `t()` (keys under `care.*`); every error is the three-part message.
@@ -373,8 +373,7 @@ After: "Done. 4 things updated, 1 added. Your card is checked." with an **Undo**
   counted as "1 left alone".
 - **Individual actions** (Install, Update, Uninstall) are the same engine plan with a single item and the same review, so there is exactly one way to change a
   card. Uninstall of an app deletes only files recorded for it (section 10) and says which.
-- **Look-only cards** show the same page; all buttons that would change the card are disabled with a plain reason; **Save the update to a folder** is the
-  action.
+- **Look-only cards** show the same page, with one banner that says why (UX audit finding 43, built 2026-11-30): the one change button in the hero is disabled and points at the banner, and the rows and areas carry no change buttons at all, so nothing pretends to work; **Save the update to a folder** is the action.
 - **Keyboard and screen readers:** the group titles are headings, each row is a list item with a button group, status is words plus a mark, the review is the
   shared dialog.
 
