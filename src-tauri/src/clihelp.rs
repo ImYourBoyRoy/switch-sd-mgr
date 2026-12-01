@@ -247,6 +247,63 @@ pub const TABLE: &[Entry] = &[
         ],
     ),
     e(
+        "lab-files-capture",
+        "List every file of a test card or folder with its hash into a manifest (read-only)",
+        &[
+            "switch-sd-mgr lab-files-capture --card card:SWITCHTEST --out lab-before.json",
+            "switch-sd-mgr lab-files-capture --dir lab-card --out lab-before.json --include-nintendo",
+        ],
+    ),
+    e(
+        "lab-files-diff",
+        "Compare two file manifests: added, removed and changed files (exit 1 when different)",
+        &[
+            "switch-sd-mgr lab-files-diff lab-before.json lab-after.json",
+            "switch-sd-mgr lab-files-diff lab-before.json lab-after.json --json",
+        ],
+    ),
+    e(
+        "lab-fake-card",
+        "Write a generated lab card for the fake-source scenarios",
+        &[
+            "switch-sd-mgr lab-fake-card --out lab-card",
+            "switch-sd-mgr lab-fake-card --out lab-card --behind",
+        ],
+    ),
+    e(
+        "lab-fixture-older",
+        "Install an app on a test card as an older build, so the next plan says update",
+        &[
+            "switch-sd-mgr lab-fixture-older --card card:SWITCHTEST --item tegraexplorer --yes",
+            "switch-sd-mgr lab-fixture-older --dir lab-card --item labpad",
+        ],
+    ),
+    e(
+        "lab-fixture-modified",
+        "Change one byte of an installed app's file, so the engine must keep it",
+        &[
+            "switch-sd-mgr lab-fixture-modified --card card:SWITCHTEST --item tegraexplorer --yes",
+            "switch-sd-mgr lab-fixture-modified --dir lab-card --item labpad",
+        ],
+    ),
+    e(
+        "lab-fixture-clean",
+        "Put back everything the lab made and check the card equals its baseline",
+        &[
+            "switch-sd-mgr lab-fixture-clean --card card:SWITCHTEST --yes",
+            "switch-sd-mgr lab-fixture-clean --dir lab-card",
+        ],
+    ),
+    e(
+        "lab-run",
+        "Run a whole hardware lab as a scenario with every step checked",
+        &[
+            "switch-sd-mgr lab-run all --dir lab-cards --fake-sources",
+            "switch-sd-mgr lab-run care-install --dir lab-card --report lab-report.json",
+            "switch-sd-mgr lab-run care-replace --target card:SWITCHTEST --real --yes --item tegraexplorer",
+        ],
+    ),
+    e(
         "installed-titles",
         "List the games installed on a card, marking archived ones (read-only)",
         &["switch-sd-mgr installed-titles --image card:SWITCHTEST --keys prod.keys"],

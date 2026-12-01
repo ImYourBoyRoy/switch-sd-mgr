@@ -4,7 +4,7 @@ Scope: installing, listing, moving and removing games, updates and DLC on a modd
 other tools people use. Everything about other projects is sourced in section 5; claims I could not confirm
 are marked **(unverified)**.
 
-**Update, 2026-11-27 (later the same day).** The table and sections below were written in the morning, when the GUI had no
+**Historical update, 2026-11-27.** The table and sections below were written in the morning, when the GUI had no
 game screens and there was no MCP server. Since then: the game manager screens exist and run on the real Tauri commands (My
 Games with names, icons, search, sort and filter; Add games; Update my games; Make room; Card health; Waiting list), the MCP
 server exists (21 read-only and 10 write tools), compressed packages install, there is a persistent queue, move is built and
@@ -12,6 +12,11 @@ proven on the real console, uninstall has export-first and bulk selection, and t
 project today" and "Gap" cells below were updated to match; the older wording of a row is kept where it still explains the
 gap. "Hardware-proven" is used only where a console lab confirmed it; everything else is implemented and replay-tested. Open
 items are in `Todos.md`.
+
+**Current implementation evidence (2026-11-30):** the Rust range writer was used on `SWITCHTEST` for install and uninstall
+deltas on 2026-11-28; the separate care-file writer was proven for add, replace, verify, exact undo and changed-byte refusal on
+2026-11-29. The browser UX audit used mock data; first-run/native presentation and the supplied share's 541-path completeness
+remain to be checked.
 
 Priority: **P0** must have for a premium release, **P1** should have, **P2** nice to have.
 
@@ -83,7 +88,7 @@ Status (2026-11-27): 1 (game manager with metadata), 2 (library index and diff),
 
 ## 4. Platform issue: writing the card
 
-**Status (2026-11-27):** option C below was implemented as the `delta-apply` / `delta-undo` commands (Rust, `core/deltaapply.rs`, `core/cardapply.rs`, `platform/`) with the platform code for Linux, Windows and macOS; the Windows and macOS parts are compiled only. The GUI, MCP server and queue now apply through the same Rust writer (passwordless on Linux after `sudo switch-sd-mgr helper-install`, the operating system prompt elsewhere); the shell helper was removed. The original problem statement follows.
+**Status (2026-11-30):** option C below is implemented as `delta-apply` / `delta-undo` (`core/deltaapply.rs`, `core/cardapply.rs`, `platform/`) for Linux, Windows and macOS. The Rust writer was exercised on Linux `SWITCHTEST` on 2026-11-28; Windows and macOS remain compiled only. The separate card-file care writer also has focused real-FAT proof (2026-11-29). The original problem statement follows.
 
 Raw writing began Linux only, with a shell script that needed a block device, `sudo` and Linux `lsblk`/sysfs. The CI builds Windows and macOS too, so a GUI that wants to apply installs needs an answer there.
 

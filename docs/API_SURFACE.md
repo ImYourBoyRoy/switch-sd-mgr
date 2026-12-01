@@ -676,6 +676,23 @@ when `<data>/sources.defaults.json` is not there. `cmd_restore_default_sources` 
 for everything the disk refuses (`sources_failed`); `src/api/errors.ts` (`mapSourcesError`, `mapSetupError`) turns them into the three-part messages. A missing
 `sources.json` reads as an empty list.
 
+## Lab tools (developer tools, command line only)
+
+The hardware-lab tools are command-line commands over `core::api` and the lab modules (`labfiles`, `labfake`, `labengine`, `labfixture`,
+`labrun`); they have no MCP tool and no app command, on purpose: they are for the people who test the product, not for its users, and they
+write only test cards or generated folders. The parity matrix below therefore does not list them. Writes go through
+`api::lab_open` (the one gate, `open_writable`, which asks `guard`), `api::lab_apply` and `api::lab_undo`; `api::LabCard` is a test card by label
+or a generated lab card in a folder (only a folder with the marker `labfake` writes). Also in `api`: `lab_read_root` (the folder a lab reads;
+the main card is refused), `lab_data_dir`, `lab_reports_dir` and `lab_journal_dir`.
+
+| Command | Reads / writes | Result |
+| --- | --- | --- |
+| `lab-files-capture --card card:LABEL\|--dir FOLDER --out FILE [--include-nintendo]` | reads the card; writes one new file | manifest `{version, excluded, files[{path,size,sha256}], dirs[], skipped[], files_total, bytes_total}`; a key file has `sha256: null` and is never read |
+| `lab-files-diff BEFORE AFTER [--json]` | reads two files | `{identical, added[], removed[], changed[{path,before,after}], dirs_added[], dirs_removed[]}`; exit 1 when different |
+| `lab-fake-card --out FOLDER [--behind]` | writes a new generated folder | the card's label `LABFAKE` and its fake app `labpad` |
+| `lab-fixture-older / -modified --card\|--dir --item ID [--yes]`, `lab-fixture-clean --card\|--dir [--yes]` | a care run on a test card (a real card needs `--yes`) | `{kind, run, item, path, detail, recorded_version}`; clean: `{had_journal, undone[], equals_baseline, difference}` |
+| `lab-run SCENARIO\|all --dir FOLDER [--fake-sources] \| --target card:LABEL --real --yes --item ID [--report FILE]` | a generated card, or a test card | `{passed, mode, reports[{scenario, steps[{n,name,passed,detail}], ...}]}`; exit 0 all passed, 1 a step failed |
+
 ## Parity matrix
 
 Every capability exists as an MCP tool, a `games` command and a Tauri command, with the same JSON (a test,
@@ -765,7 +782,7 @@ local storage) is not read by anything: the front end should show `update_check`
 
 ## Limits
 
-* Raw card writing (apply, undo) is the Rust writer on every platform: passwordless on Linux after the one-time `helper-install`, the operating system's own prompt otherwise (UAC and the macOS dialog are compiled, never run); build steps work everywhere.
+* The emuMMC range writer (`delta-apply` / `delta-undo`) and the journaled card-file care writer (`care-apply` / `care-undo`) are distinct Rust write paths. Linux range apply/undo and focused file-care add/replace/verify/undo were proven on `SWITCHTEST`; Windows and macOS are compiled but not run.
 * A move writes the memory card's files directly while building; a delta applies the console side. Run
   `move_finish` after the delta was applied (the queue does it for a queued move). Moving back is the undo.
 * The same holds for removing a game stored on the memory card: its files are deleted by
@@ -780,7 +797,9 @@ local storage) is not read by anything: the front end should show `update_check`
 * Only on the older flat command line: `repair-content-folders`, the Rust `delta-apply` / `delta-undo` card writer, and all
   read-only research commands.
 * Status of the claims above: install, move, `move-repair` (proven with the former `forward` / `back` words), export-first
-  removal and the memory-card removal finish were proven on a real console with a test card (2026-11-27); the Windows and macOS
-  card layers are compiled but never run; `apply_delta` / `undo` through the Rust writer are covered by tests and dry runs, not yet by a real-card lab (the labs before it used a shell helper that has been removed).
+  removal and the memory-card removal finish were proven on a real console with a test card (2026-11-27). The Rust range writer
+  applied an install and an uninstall delta on `SWITCHTEST` (2026-11-28); undo of the uninstall matched the card byte-for-byte,
+  and undo of the older install was refused after the console changed bytes. The care writer's real-FAT add/replace/verify/undo
+  and changed-byte refusal were proven on `SWITCHTEST` (2026-11-29). Windows and macOS remain compiled only.
   The `games` commands, the work queue tools and the self-update are new and covered by tests, not yet by a hardware lab or a
   real release.

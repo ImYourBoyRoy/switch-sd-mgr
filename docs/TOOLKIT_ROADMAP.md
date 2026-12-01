@@ -34,7 +34,7 @@ same engine. Status key: **done** (in the tree and tested), **partial**, **plann
 | Updates | Overlay safety: `preflight` warns about overlays Ultrahand flags for Atmosphere 1.10+, `plan` lists `overlay_warnings` before a release installs, `update` warns afterwards; the manifest records `source_repo` so `check` reports a changed source at an equal version | done |
 | Catalog | `catalog-audit`: ok / aging / stale / dead rating of every source and alternate, uncovered sources, fork suggestions | done (CLI) |
 | Cards | `--image card:LABEL` for every nand/firmware command; `nand-snapshot` / `nand-snapshot-diff` | done (CLI) |
-| Cards | Install via overlay and delta: `install --delta-out`, `delta-info`, `delta-verify`, apply with undo (`delta-apply`) | done; proven on the real test card on 2026-11-27 through the shell helper that preceded the Rust writer (installs, moves, removals); the Rust `delta-apply` has not yet been the writer in a real-card lab |
+| Cards | Install via overlay and delta: `install --delta-out`, `delta-info`, `delta-verify`, apply with undo (`delta-apply`) | Rust `delta-apply` / `delta-undo` proven on `SWITCHTEST` (2026-11-28); stale-byte undo is refused after console use |
 | Games | `installed-titles`: applications, updates, DLC, content and tickets read from an emuMMC and cross-checked (ns records, content DB, version lists, ES) | done (CLI, NAND storage; SD-stored titles need the SD seed) |
 | Games | `nsp-inspect` / `package-survey`: NSP, NSZ, XCI, XCZ headers, tickets and meta NCAs; surveyed 530 packages | done (CLI) |
 | Games | `install-plan` and `uninstall-plan`: refusal rules and removal planning (read-only); dry run over 530 library packages | done (CLI, API, MCP, GUI) |
@@ -60,8 +60,8 @@ same engine. Status key: **done** (in the tree and tested), **partial**, **plann
 | Firmware | Catalog, SHA-256-verified download to `SD/firmware`, comparison with the installed version, quoted Atmosphere notes: `firmware list/check/download` | done (CLI; GUI still uses its own catalog) |
 | Firmware | Offline install into an emuMMC from the PC (instead of Daybreak) | done on an image file: all five stages proven on real hardware (see below); not offered for a card in the GUI, API or MCP (the app can plan it and read the installed version); on the delta writer: planned |
 | Firmware | CLI parity and a pre-flight for the update path (emuMMC first, fuse awareness, Daybreak option for the card's filesystem) | planned |
-| Remote | SSH transfer (needs an SSH server on the console) | done |
-| Remote | FTP/SFTP transport for the common `sys-ftpd`/ftpd setups | planned |
+| Remote | Legacy SSH/SFTP transfer | Exists for a host running SSH; it is not a Switch 1 feature |
+| Remote | FTP file transfer to a Switch 1 homebrew server | Owner-approved direction (2026-11-29), not implemented; choose one maintained default and keep setup copy brief |
 | Remote | Switch-side companion (sysmodule or overlay) exposing status and file operations over network/USB | exploratory |
 | Automation | CLI with stable `--json` and exit codes | done |
 | Automation | MCP server (`switch-sd-mgr mcp`) over the shared `core/api.rs` layer: 21 read-only tools (cards, installed titles, plans, library, card health, package and delta inspection) and, with `--allow-write`, 10 plan-confirmed tools (install, uninstall, bulk uninstall and its finish, fix, move, half-move repair and the move finish, helper-based apply, NSP export); path allow-list. Exact list in docs/API_SURFACE.md | done (CLI/stdio); no queue tool |

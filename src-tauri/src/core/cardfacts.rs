@@ -1090,10 +1090,14 @@ mod tests {
     #[ignore = "reads the real cards or the real file copy under scratch/; prints versions only"]
     fn real_card_versions() {
         let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
+        // The mount points come from the account running the test, never from a name written in the repository.
+        let user = std::env::var("USER")
+            .or_else(|_| std::env::var("USERNAME"))
+            .unwrap_or_default();
         let default_roots = [
             manifest.join("../scratch/ws-rcm/SD"),
-            Path::new("/run/media/v1x0r/SWITCHTEST").to_path_buf(),
-            Path::new("/run/media/v1x0r/SWITCH SD").to_path_buf(),
+            Path::new("/run/media").join(&user).join("SWITCHTEST"),
+            Path::new("/run/media").join(&user).join("SWITCH SD"),
         ];
         let roots: Vec<std::path::PathBuf> = match std::env::var("SSM_REAL_CARD_ROOTS") {
             Ok(list) => list.split(':').map(std::path::PathBuf::from).collect(),

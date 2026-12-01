@@ -77,6 +77,11 @@ export const LibraryRow = memo(function LibraryRow({ game, mode, cardLabel, sele
   const sub = [game.publisher].filter(Boolean).join(" · ");
   const card = game.card;
   const adds = card?.addBytes ?? 0;
+  const badges = tags.map((tag) => (
+    <Badge key={tag} tone={TAG_TONE[tag]}>
+      {tagText(tag, cardLabel)}
+    </Badge>
+  ));
   return (
     <div className="lib-row" role="listitem" data-mode={mode} data-selectable={selectable ? "true" : undefined} data-selected={selected ? "true" : undefined} data-damaged={game.tags.includes("damaged") ? "true" : undefined} style={{ height: `${LIBRARY_ROW_REM}rem` }}>
       {selectable ? <input type="checkbox" className="select-box lib-check" checked={Boolean(selected)} disabled={disabled} onChange={() => onToggle?.(game)} aria-label={t(mode === "add" ? "add.pick.select" : "select.one", { name: game.label })} /> : null}
@@ -86,30 +91,37 @@ export const LibraryRow = memo(function LibraryRow({ game, mode, cardLabel, sele
         <span className="lib-sub">{sub || t("library.none")}</span>
         <span className="lib-summary">{summaryText(game)}</span>
       </button>
-      <span className="lib-cell lib-col-base">
-        <span className="lib-value">{baseText(game.base)}</span>
-        {mode === "add" ? <span className="lib-note">{cardLine(game, "base")}</span> : null}
-      </span>
-      <span className="lib-cell lib-col-update">
-        <span className="lib-value">{updateText(game.update)}</span>
-        {mode === "add" ? <span className="lib-note">{cardLine(game, "update")}</span> : null}
-      </span>
-      <span className="lib-cell lib-col-extras">
-        <span className="lib-value">{extrasText(game)}</span>
-        {mode === "add" && card && card.extrasToAdd > 0 ? <span className="lib-note">{t("library.extras.adds", { count: card.extrasToAdd })}</span> : null}
-      </span>
-      <span className="lib-cell lib-col-size num">
-        <span className="lib-value">{formatBytes(mode === "add" ? adds : game.sizeBytes)}</span>
-        {mode === "add" ? <span className="lib-note">{t("add.pick.adds.label")}</span> : null}
-      </span>
-      <span className="lib-cell lib-col-tags">
-        {tags.map((tag) => (
-          <Badge key={tag} tone={TAG_TONE[tag]}>
-            {tagText(tag, cardLabel)}
-          </Badge>
-        ))}
-        {mode === "add" && game.card?.cantAdd ? <span className="lib-note">{t(game.card.cantAdd === "damaged" ? "library.cant.damaged" : "library.cant.no_game")}</span> : null}
-      </span>
+      {mode === "add" ? (
+        <>
+          <span className="lib-cell lib-col-base">
+            <span className="lib-value">{baseText(game.base)}</span>
+            <span className="lib-note">{cardLine(game, "base")}</span>
+          </span>
+          <span className="lib-cell lib-col-update">
+            <span className="lib-value">{updateText(game.update)}</span>
+            <span className="lib-note">{cardLine(game, "update")}</span>
+          </span>
+          <span className="lib-cell lib-col-extras">
+            <span className="lib-value">{extrasText(game)}</span>
+            {card && card.extrasToAdd > 0 ? <span className="lib-note">{t("library.extras.adds", { count: card.extrasToAdd })}</span> : null}
+          </span>
+          <span className="lib-cell lib-col-size num">
+            <span className="lib-value">{formatBytes(adds)}</span>
+            <span className="lib-note">{t("add.pick.adds.label")}</span>
+          </span>
+          <span className="lib-cell lib-col-tags">
+            {badges}
+            {game.card?.cantAdd ? <span className="lib-note">{t(game.card.cantAdd === "damaged" ? "library.cant.damaged" : "library.cant.no_game")}</span> : null}
+          </span>
+        </>
+      ) : (
+        <>
+          <span className="lib-cell lib-col-size num">
+            <span className="lib-value">{formatBytes(game.sizeBytes)}</span>
+          </span>
+          <span className="lib-cell lib-col-tags">{badges}</span>
+        </>
+      )}
       {mode === "add" && onParts ? (
         <button type="button" className="btn-ghost lib-parts" onClick={() => onParts(game)} aria-label={`${t("add.pick.parts")}: ${game.label}`} title={t("add.pick.parts")} disabled={Boolean(game.card?.cantAdd)}>
           <SlidersHorizontal size={16} aria-hidden="true" />

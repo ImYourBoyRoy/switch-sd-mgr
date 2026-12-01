@@ -27,7 +27,7 @@ import { useCareChange } from "./useCareChange";
 
 const RECOMMENDED_SHOWN = 12;
 
-function Hero({ status, mood, why, cardName, canChange, onMakeCurrent }: { status: CardStatus; mood: CareMood; why: string; cardName: string; canChange: boolean; onMakeCurrent: () => void }) {
+function Hero({ status, mood, why, cardName, fresh, canChange, onMakeCurrent }: { status: CardStatus; mood: CareMood; why: string; cardName: string; fresh: boolean; canChange: boolean; onMakeCurrent: () => void }) {
   const preview = planPreview(status);
   const sentence = planSentence(preview);
   const behind = preview.updates;
@@ -41,8 +41,8 @@ function Hero({ status, mood, why, cardName, canChange, onMakeCurrent }: { statu
       detail = sentence;
       break;
     case "current":
-      title = t("care.hero.current");
-      detail = t("care.hero.current.detail", { atmosphere: ams ?? t("care.all.none"), hekate: hekate ?? t("care.all.none"), count: status.apps.counts.current });
+      title = t(fresh ? "care.hero.current" : "care.hero.current.saved");
+      detail = t(fresh ? "care.hero.current.detail" : "care.hero.current.saved.detail", { atmosphere: ams ?? t("care.all.none"), hekate: hekate ?? t("care.all.none"), count: status.apps.counts.current });
       break;
     case "blank":
       title = t("care.hero.blank");
@@ -62,7 +62,7 @@ function Hero({ status, mood, why, cardName, canChange, onMakeCurrent }: { statu
   }
   const action = mood === "behind" || mood === "current" ? t("care.action.makeCurrent") : mood === "blank" ? t("care.action.setUp") : null;
   return (
-    <section className="care-hero" data-mood={mood} aria-labelledby="care-hero-title">
+    <section className="care-hero" data-mood={mood} data-fresh={fresh ? "true" : "false"} aria-labelledby="care-hero-title">
       <div className="care-hero-copy">
         <h2 id="care-hero-title">{title}</h2>
         {detail ? <p>{detail}</p> : null}
@@ -224,6 +224,7 @@ export function MySdView({ openGames, openLibrary, openHealth }: { openGames: ()
   const canChange = Boolean(card?.writable) && status?.card.kind === "switch_card" && status.card.writable && !status.card.is_main;
   const why = card?.reason === "main" || status?.card.is_main ? t("care.why.main") : lookOnly ? t("care.why.lookOnly") : t("care.why.setup");
   const online = care.view ? onlineLine(care.view.online) : null;
+  const fresh = care.view?.online.state === "checked";
   const network = care.view ? care.view.online.state === "checked" || care.view.online.state === "partial" : false;
   const [runsVersion, setRunsVersion] = useState(0);
   const changed = useCallback(() => {
@@ -283,7 +284,7 @@ export function MySdView({ openGames, openLibrary, openHealth }: { openGames: ()
       ) : null}
       {status && mood ? (
         <div className="care-body" data-busy={care.working ? "true" : undefined}>
-          <Hero status={status} mood={mood} why={why} cardName={cardName} canChange={canChange} onMakeCurrent={() => change.start(t("care.action.makeCurrent"))} />
+          <Hero status={status} mood={mood} why={why} cardName={cardName} fresh={fresh} canChange={canChange} onMakeCurrent={() => change.start(t("care.action.makeCurrent"))} />
           {switchy ? (
             <section className="care-group">
               <GroupTitle

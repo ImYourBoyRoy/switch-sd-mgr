@@ -409,6 +409,34 @@ impl StageDir {
         Ok(self.files_root().join(rel))
     }
 
+    /// Starts the staging folder afresh (the old one of the same name is removed). The staging area is on this computer, never on a card.
+    pub fn reset(&self) -> Result<(), String> {
+        if self.root.exists() {
+            fs::remove_dir_all(&self.root)
+                .map_err(|e| format!("the old staging folder could not be removed: {e}"))?;
+        }
+        fs::create_dir_all(self.files_root())
+            .map_err(|e| format!("the staging folder could not be made: {e}"))
+    }
+
+    /// Writes one staged file (its folders are made). Used by the lab fixtures, which stage a hand-made change; a build writes through
+    /// the same layout.
+    pub fn write_file(&self, stage_file: &str, bytes: &[u8]) -> Result<(), String> {
+        let path = self.file_path(stage_file)?;
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)
+                .map_err(|e| format!("the staging folder could not be made: {e}"))?;
+        }
+        fs::write(&path, bytes).map_err(|e| format!("{stage_file} could not be staged: {e}"))
+    }
+
+    /// Saves a sealed manifest as `stage.json`.
+    pub fn save_manifest(&self, manifest: &StageManifest) -> Result<(), String> {
+        let text = serde_json::to_string_pretty(manifest).map_err(|e| e.to_string())?;
+        utils::atomic_write(&self.manifest_path(), text.as_bytes())
+            .map_err(|e| format!("the staged manifest could not be saved: {e}"))
+    }
+
     /// Reads and checks the manifest: it parses, it is version 1, its hash matches and every staged file is there with its size.
     pub fn load(&self) -> Result<StageManifest, String> {
         let text = fs::read_to_string(self.manifest_path())

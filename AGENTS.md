@@ -50,8 +50,24 @@ python -m remote_build rb task run <slug> generic-make --param target=ci --param
 ```
 
 `make ci` runs format, clippy with warnings as errors, all Rust tests, and the front end (typecheck, lint, styles, tests).
-Other targets: `ci-build` (CLI only), `ci-frontend`, `ci-clippy`, `ci-test`. Run one agent at a time; parallel Rust builds
+Other targets: `ci-build` (CLI only), `ci-frontend`, `ci-clippy`, `ci-test`, `ci-labs` (the fake-card lab scenarios). How to run every test layer, the
+real-card labs and the secrets policy: `docs/TESTING.md`. Run one agent at a time; parallel Rust builds
 exhaust the laptop's RAM. Keep toolchains and dependencies at their latest stable versions (see `docs/UPDATE_AUDIT.md`).
+
+Reuse the remote project's warm build cache across ordinary changes; do not
+request a cold build after each edit. The generic-make ci target verifies code
+but does not collect portable release packages; package artifacts come from
+the reviewed release workflow. A cold rebuild or cache purge is for a
+toolchain/lockfile change, a confirmed cache fault, the configured
+age/high-water policy, or release acceptance. Purge only the exact project
+slug's target through Remote_Build's guarded cache policy. Never clear shared
+Cargo/sccache state or use a broad full-clean command as routine maintenance.
+
+For old local outputs, target/debug is compiler/test output and may be
+recreated only after related processes have stopped and any needed artifacts
+are verified elsewhere. Preserve /build, /build_portable, /scratch, keys,
+portable packages, and user card/workspace data. Do not remove release bundles
+or archives as part of target-cache cleanup.
 
 ## Version policy
 
@@ -64,5 +80,5 @@ ESLint 9 and TypeScript 6 until the lint plugins support the next majors).
 
 ## Hardware labs
 
-Console behaviour is proven on a test card, not assumed. Follow `.claude/skills/card-lab/SKILL.md`: capture, plan, apply with
-an undo file, verify, then the user checks on the console. Record what a lab proves in `docs/FORMATS.md` and `Todos.md`.
+Console behaviour is proven on a test card, not assumed. Follow `.claude/skills/card-lab/SKILL.md` (use `lab-run`, `lab-files-capture` and the `lab-fixture-*` commands, never hand-typed
+shell steps): capture, plan, apply with an undo file, verify, then the user checks on the console. Record what a lab proves in `docs/FORMATS.md` and `Todos.md`.

@@ -73,9 +73,12 @@
   grid-template-columns: minmax(0, 1fr) auto;
   gap: var(--space-2) var(--space-4);
   align-items: center;
-  padding: var(--space-4) 0;
-  border-top: 1px solid var(--border);
-  border-bottom: 1px solid var(--border);
+  padding: var(--space-4);
+  border: 1px solid var(--border);
+  border-inline-start-width: var(--space-1);
+  border-inline-start-color: var(--accent);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
 }
 
 .care-hero h2 {
@@ -91,6 +94,22 @@
 
 .care-hero[data-mood="current"] h2 {
   color: var(--good);
+}
+
+.care-hero[data-mood="current"][data-fresh="false"] {
+  border-inline-start-color: var(--border);
+}
+
+.care-hero[data-mood="current"][data-fresh="false"] h2 {
+  color: var(--text);
+}
+
+.care-hero[data-mood="behind"] {
+  border-inline-start-color: var(--warn);
+}
+
+.care-hero[data-mood="current"][data-fresh="true"] {
+  border-inline-start-color: var(--good);
 }
 
 .care-why {

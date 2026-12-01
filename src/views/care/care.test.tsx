@@ -132,6 +132,13 @@ describe("the other states", () => {
   it("nothing to do (D): one calm sentence, no call to action, everything folded", async () => {
     choose("card-test");
     view(mock({ careScenario: "current" }));
+    // Nothing was asked online yet, so the page says what the saved check found, never a plain "up to date".
+    expect(await screen.findByRole("heading", { name: t("care.hero.current.saved") })).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: t("care.hero.current") })).toBeNull();
+    expect(screen.queryByRole("button", { name: t("care.action.makeCurrent") })).toBeNull();
+    expect(screen.getByText(t("care.hero.current.saved.detail", { atmosphere: "1.12.2", hekate: "6.5.5", count: 10 }))).toBeTruthy();
+    // After Look again the answers are fresh, and only then does the card claim to be up to date.
+    fireEvent.click(screen.getByRole("button", { name: t("care.lookAgain") }));
     expect(await screen.findByRole("heading", { name: t("care.hero.current") })).toBeTruthy();
     expect(screen.queryByRole("button", { name: t("care.action.makeCurrent") })).toBeNull();
     expect(screen.getByText(t("care.hero.current.detail", { atmosphere: "1.12.2", hekate: "6.5.5", count: 10 }))).toBeTruthy();

@@ -43,7 +43,7 @@ external tool is required to use any feature; shell scripts exist only for build
   delta files, undo files and the finish journal (`finish-journal.json`): `~/switch-sd-backups/`. Each library folder has a `purpose` (`games` by default) and the index also holds each game's name, maker, version label and artwork file (`icons/` in the same cache folder), read once per package at a scan.
 - The optional online name list for extras (`blawar/titledb`'s `US.en.json` reduced to id and name, only when the lookup is on): `title-names.json` in the user cache folder (`core/titlenames.rs`). The card care status's online answers (NinUpdates feed, Atmosphere and Hekate releases, the firmware source's catalogue) and their validators for conditional requests: `care-online.json` in the user cache folder (`core/careonline.rs`). A card's own records live on the card (`switch/switch-sd-mgr/installed.json`, read only for now); libget's are in `switch/.get`.
 - "Make this card current" work (`core/api.rs` `care_dirs`): saved plans, proven downloads and staged files under `care/` in the user cache folder (`plans/<hash>.json`, `downloads/`, `stage/<hash>/`), the release answers in `care-releases.json` and the package file lists in `care-packages.json` there, and one folder per run in `~/switch-sd-backups/care/<run>/` (the saved old files in `blobs/` and the undo record `run.json`). On the card itself: the record `switch/switch-sd-mgr/installed.json`, and, only while a run is in progress or stopped, its journal `switch/switch-sd-mgr/journal/<run>.jsonl` and temporary files `switch/switch-sd-mgr/tmp/<run>/`.
-- Lab captures and scratch: `scratch/` (git-ignored).
+- Lab captures and scratch: `scratch/` (git-ignored). The file-level lab tools keep their journal and baseline manifest of a real card in `lab-journal/` and their reports in `lab-reports/` under the per-user data folder (`switch-sd-mgr/`); nothing there is part of the repository (`docs/TESTING.md`).
 
 ## File index
 
@@ -52,10 +52,11 @@ external tool is required to use any feature; shell scripts exist only for build
 | File | What it does |
 | --- | --- |
 | `AGENTS.md` | Agent guide: the contract, hard rules, safety, how to build and test. |
+| `BRAND_GUIDE.md` | Product promise, voice, visual direction, game hierarchy and NXVault reference boundary. |
 | `Build.bat` | Windows double-click build script that runs the full build. |
 | `CLAUDE.md` | Claude Code notes; imports AGENTS.md. |
 | `eslint.config.js` | ESLint flat configuration for the front end and scripts. |
-| `Makefile` | Developer checks (fmt, clippy, tests, front end, CLI build), run locally or on the build server. |
+| `Makefile` | Developer checks (fmt, clippy, tests, fake-card scenarios, front end, CLI build), real-card lab target and Linux portable artifact target. |
 | `package.json` | Front-end package manifest and npm scripts. |
 | `rust-toolchain.toml` | Pins the Rust toolchain used locally, in CI and on the build server. |
 | `vite.config.ts` | Vite build configuration. |
@@ -99,8 +100,10 @@ external tool is required to use any feature; shell scripts exist only for build
 | `docs/PARITY.md` | Feature parity and gaps: console content management |
 | `docs/PRODUCT_DESIGN.md` | Product design: the Switch SD Manager |
 | `docs/PUBLIC_REPOSITORY_AUDIT.md` | Repository completeness review — 2026-11-25 |
+| `docs/TESTING.md` | Testing layers, Remote_Build flow, hardware-lab safeguards, secrets and privacy policy. |
+| `docs/UX_AUDIT.md` | Preliminary browser UX audit, evidence and prioritized roadmap; records native and real-data limits. |
 | `docs/TOOLKIT_ROADMAP.md` | Toolkit roadmap: maintaining a modded Switch end to end |
-| `docs/UPDATE_AUDIT.md` | Update audit, 2026-11-27 (standard tier) |
+| `docs/UPDATE_AUDIT.md` | Dependency and toolchain audit, refreshed 2026-11-30. |
 | `docs/UX.md` | UX: how the app talks and behaves |
 
 ### `scripts`
@@ -109,6 +112,7 @@ external tool is required to use any feature; shell scripts exist only for build
 | --- | --- |
 | `scripts/build.ps1` | PowerShell helper: build. |
 | `scripts/build.sh` | Shell build helper. |
+| `scripts/build-linux-portable.sh` | Linux-only build, portable package assembly, artifact verification and SHA-256 output. |
 | `scripts/Check-Env.ps1` | PowerShell helper: Check-Env. |
 | `scripts/check-release-metadata.mjs` | Checks that versions agree across package, Cargo and Tauri config before a release. |
 | `scripts/check-styles.mjs` | Style check: design tokens only, no stray colours, and no `animation` or `transition` outside `prefers-reduced-motion: no-preference` (npm run styles:check). |
@@ -156,6 +160,7 @@ external tool is required to use any feature; shell scripts exist only for build
 | --- | --- |
 | `src-tauri/src/clihelp.rs` | The one-line description and the examples of every command-line command, in one table; tests parse every example and check every command, flag and file named in any help text. |
 | `src-tauri/src/gamescli.rs` | The command line face of the game manager: `games <tool>` generated from the MCP tool list (same names, arguments and JSON), exit codes, the three-part error, and `self-update`. |
+| `src-tauri/src/labcli.rs` | The command line face of the hardware-lab tools: `lab-files-capture`, `lab-files-diff`, `lab-fake-card`, `lab-fixture-older`, `lab-fixture-modified`, `lab-fixture-clean` and `lab-run` (thin: target, call, print, exit code; a real card needs `--yes`). |
 | `src-tauri/src/lib.rs` | Tauri application state, update orchestration, and shared command services. |
 | `src-tauri/src/main.rs` | Command-line and desktop entry point for Switch SD Manager. |
 
@@ -225,6 +230,11 @@ external tool is required to use any feature; shell scripts exist only for build
 | `src-tauri/src/core/installplan.rs` | Read-only install planning: what an offline install of a package into an emuMMC would write, |
 | `src-tauri/src/core/keyfile.rs` | Finds the console keys file (`prod.keys`: the keys folder, the card in use, every plugged-in card read in place, `~/.switch`) and reports what it holds, without ever exposing a key; counts the entries of a `title.keys` beside it. |
 | `src-tauri/src/core/lab.rs` | Hardware-lab tooling in Rust: a read-only "light snapshot" of a test card (`lab-capture`) and a |
+| `src-tauri/src/core/labengine.rs` | The one interface the lab fixtures and scenarios use to make a card current (plan, build, apply, verify, undo): `FakeEngine` (a generated card, the fake sources, the care engine called directly) and `RealEngine` (a real test card, the same API functions the app calls); writes only through `api::lab_apply` and `api::lab_undo`. |
+| `src-tauri/src/core/labfake.rs` | The deterministic fake world of the lab scenarios: `FakeSources` (releases and downloads with no network, shared with the care tests), the generated Switch-card-shaped folder with its marker, the fake app `labpad`, the fake Atmosphere and Hekate releases, and the removal of generated folders only. |
+| `src-tauri/src/core/labfiles.rs` | File-level lab manifests: every file of a card folder with size and SHA-256 and every folder, sorted and deterministic (console data left out, key files listed by size and never read), and the comparison of two manifests (added, removed, changed). |
+| `src-tauri/src/core/labfixture.rs` | Lab fixtures and the lab journal: the older-build state of an app, a file changed after its install, and `clean`, which puts back exactly what the lab made and checks the card against the baseline manifest. Fixtures are ordinary care runs. |
+| `src-tauri/src/core/labrun.rs` | The scenario runner: `care-install`, `care-replace`, `care-refuse-changed`, `care-nothing-to-do`, `care-themes` and `care-interrupt` as numbered PASS or FAIL steps with a JSON report, on a generated card with the fake sources or on a real test card. |
 | `src-tauri/src/core/library.rs` | Multi-source package library: an on-disk index of every game package below one or more folders (each folder has a `purpose`; only `games` folders are scanned), the scan that STREAMS (`found` counts and `discovered` items per event, a short friendly name instead of a path, the walk reports files seen) and reads each game's name, maker, version label and artwork once from its Control content (`IndexedControl`, a sidecar of the index that does not change its format), and the planner against an emuMMC. |
 | `src-tauri/src/core/manifest.rs` | Persistent package manifest with durable writes and rollback-friendly updates. |
 | `src-tauri/src/core/mcp.rs` | A Model Context Protocol server (stdio transport) over the console-content API. |
@@ -304,8 +314,8 @@ external tool is required to use any feature; shell scripts exist only for build
 
 | File | What it does |
 | --- | --- |
-| `src-tauri/tests/cli_contract.rs` | The command-line contract on the real binary: exit codes 0, 1 and 2 and the three-part error for old and new commands; nothing writes a card. |
-| `src-tauri/tests/repo_policy.rs` | Repository policy guard (runs in `cargo test --all-targets`, so in CI and in scripts/Run-Tests.ps1). |
+| `src-tauri/tests/cli_contract.rs` | The command-line contract on the real binary: exit codes 0, 1 and 2 and the three-part error for old and new commands, the lab commands on generated cards, and the MCP server over standard input and output; nothing writes a real card. |
+| `src-tauri/tests/repo_policy.rs` | Repository policy guard (runs in `cargo test --all-targets`, so in CI and in scripts/Run-Tests.ps1): no Python, scripts only for building, the architecture index, the one main-card guard, the care and lab writers, and the secret and privacy scan. |
 
 ### `src/api`
 
@@ -420,7 +430,7 @@ external tool is required to use any feature; shell scripts exist only for build
 | `src/styles/library-panels.css` | My Games continued: filter menu, bulk bar, detail panel and the narrow-list rules. |
 | `src/styles/library-add.css` | Add games, Choose: the per-game list, one toolbar row with compact chips, a slim summary and the running total pinned above Back and Next; the sticky library toolbar; the parts-drawer and phone rules. |
 | `src/styles/library-folders.css` | The game folders of the Game library: the compact strip (a chip per folder, Manage folders) and the managed rows with their menu. |
-| `src/styles/library-screen.css` | The Game library screen and the per-game Add games list: the list filling the page, the sticky toolbar, the windowed rows, group headers, the sticky bar, the narrow rules, the parts drawer and the Add games bar pinned above Back and Next. |
+| `src/styles/library-screen.css` | The Game library collection overview, art-led windowed rows, grouped list, shared toolbar, narrow rules and details drawer, plus the per-game Add games list. |
 | `src/styles/library.css` | My Games: art tile, list rows, picture tiles, status marks. |
 | `src/styles/loader-gallery.css` | The hidden loader gallery page: a reading column with every loading scene in a grid. |
 | `src/styles/loader-motion.css` | The moving version of the loading scenes: every animation, only inside `prefers-reduced-motion: no-preference` and only for `data-motion="alive"`, transform and opacity only. |
@@ -437,7 +447,7 @@ external tool is required to use any feature; shell scripts exist only for build
 | `src/styles/tools.css` | Tool screens: Dashboard and Updates. |
 | `src/styles/utilities.css` | Small layout and text helpers used by the older tool screens. |
 | `src/styles/styles.test.ts` | Tests for the stylesheet rules: no animation or transition outside `prefers-reduced-motion: no-preference`, loader keyframes that only move transform and opacity, and the still version of every loader. |
-| `src/styles/care.css` | My SD: one reading column, list rows on one grid shared with the skeleton rows, the hero sentence, groups, narrow-window layout. |
+| `src/styles/care.css` | My SD: the card summary surface and freshness states, list rows on one grid shared with skeleton rows, groups and narrow-window layout. |
 | `src/styles/care-change.css` | Changing a card from My SD: the plan panel, the result list, the bar for an Undo or a stopped change. |
 | `src/styles/loader-shelf.css` | The library shelf, the named package tiles and the calm endings (done, error, cancelled) of every loader. |
 | `src/styles/loader-strip.css` | The slim loading strip and the cells of a row that is still being read. |
@@ -486,7 +496,7 @@ external tool is required to use any feature; shell scripts exist only for build
 | `src/views/care/CareReview.tsx` | The plan review (say before): the sentence, the themes named in advance, the steps with where each file comes from, the space, what was left out. |
 | `src/views/care/CareRows.tsx` | The rows of My SD (start-up files, system software, apps) on one grid; each action opens a plan on a card this app may change, and is unavailable with a reason on a look-only card. |
 | `src/views/care/CareRunsBar.tsx` | The bar at the top of My SD for a change that can still be undone, or one that was stopped half way (finish it or put the card back). |
-| `src/views/care/MySdView.tsx` | My SD: the front page for the chosen card (what is on it, what is behind) with Make this card current, Update, Install and Update all on a card this app may change, and look-only reasons on the main card. |
+| `src/views/care/MySdView.tsx` | My SD: the chosen-card home, its current or saved-check summary, what is on it and what is behind, safe change actions and look-only reasons. |
 | `src/views/care/useCare.ts` | Loads the care status of the chosen card, looks again on request, feeds progress to the strip, never lets an old answer land on a new card. |
 | `src/views/care/useCareChange.ts` | The state of one change: plan, review, work, result, undo and the three-part error. |
 
@@ -510,7 +520,7 @@ external tool is required to use any feature; shell scripts exist only for build
 | `src/views/games/gameFilters.ts` | Pure search, filter and sort for the My Games screen (kept separate so it is unit tested); archived games are their own list. |
 | `src/views/games/GameParts.tsx` | The parts of a game in the Game details panel: the game and its update with copyable ids, and every extra on its own row with a count header, search, state filter, sort, paging, select-many and the removal actions. |
 | `src/views/games/GameLibrary.test.tsx` | The Game library screen and the Add games step against the mock engine: folders, a scan that fills the list, the 2,000-game DOM budget, search, filters with live counts, grouping, the drawer, choosing and the parts. |
-| `src/views/games/GameLibraryView.tsx` | The Game library screen: folders (centred "Add a folder" when empty), one "Look for games", the scan filling a windowed list, search, filters, sort, grouping, the detail drawer and "Add to card". |
+| `src/views/games/GameLibraryView.tsx` | The Game library: collection totals, folders, scan progress, shared search/filter/sort/group controls, art-led windowed game rows, detail drawer and "Add to card". |
 | `src/views/games/GamesContext.tsx` | Shared state for the game screens: connected cards, the selected card, a job runner and local favourites. |
 | `src/views/games/GamesShell.tsx` | Wires the game-management screens into the app: nav model, onboarding and the routed views. |
 | `src/views/games/LibraryDrawer.tsx` | The detail drawer of one library game (parts with their numbers, names and ids, what the folders are missing, the card, every file with its folder); tickable parts in the Add games step. |

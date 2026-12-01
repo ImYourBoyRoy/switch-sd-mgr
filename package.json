@@ -19,6 +19,7 @@
     "security:cargo": "cargo audit --file src-tauri/Cargo.lock",
     "security": "npm run security:npm && npm run security:cargo",
     "portable:verify": "node ./scripts/verify-portable.mjs --build-dir ./build_portable",
+    "portable:linux": "bash ./scripts/build-linux-portable.sh",
     "tauri": "tauri",
     "check": "npm run typecheck",
     "clean": "pwsh -ExecutionPolicy Bypass -File .\\scripts\\Clear-Cache.ps1",
@@ -40,16 +41,16 @@
     "sync:deps:fix": "pwsh -ExecutionPolicy Bypass -File .\\scripts\\Sync-Dependencies.ps1 -Fix"
   },
   "dependencies": {
-    "@tauri-apps/api": "^2.12.5",
+    "@tauri-apps/api": "^2.13.0",
     "@tauri-apps/plugin-dialog": "^2.8.4",
     "@tauri-apps/plugin-opener": "^2.7.3",
-    "lucide-react": "^1.82.0",
+    "lucide-react": "^1.84.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.5",
-    "@tauri-apps/cli": "^2.12.6",
+    "@tauri-apps/cli": "^2.13.0",
     "@testing-library/dom": "^10.4.2",
     "@testing-library/react": "^16.3.3",
     "@types/react": "^19.3.3",

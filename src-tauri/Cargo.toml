@@ -29,8 +29,8 @@ reqwest = { version = "0.13.5", default-features = false, features = [
 ] }
 scraper = "0.29.0"
 clap = { version = "4.6.10", features = ["derive", "string"] }
-zip = "9.8.2"
-sha2 = "0.11.2"
+zip = "9.9.0"
+sha2 = "0.11.3"
 chrono = { version = "0.4.45", features = ["serde"] }
 tracing = "0.1.44"
 futures-util = "0.3.34"
@@ -60,10 +60,10 @@ strip = "symbols"
 panic = "abort"
 
 [target.'cfg(target_os = "macos")'.dependencies]
-ssh2 = { version = "0.9.6", features = ["vendored-openssl"] }
+ssh2 = { version = "0.9.7", features = ["vendored-openssl"] }
 
 [target.'cfg(not(target_os = "macos"))'.dependencies]
-ssh2 = { version = "0.9.6" }
+ssh2 = { version = "0.9.7" }
 
 # Raw card access (src/platform): libc for fsync/fadvise/seteuid/O_DIRECT on unix, windows-sys for the
 # Win32 disk and elevation APIs. Both are target-gated, so no platform pulls the other's crate.

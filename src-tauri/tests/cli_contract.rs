@@ -792,3 +792,325 @@ fn the_library_commands_report_folders_and_an_empty_library_read_only_and_refuse
     );
     let _ = std::fs::remove_dir_all(dir);
 }
+
+// ---------------------------------------------------------------------------------------------
+// The hardware-lab commands (docs/TESTING.md): they run on generated lab cards here, never on a card.
+
+/// Runs a command with the user's data, cache and home pointed at a throwaway folder, so a lab never reads or writes the real ones.
+fn lab(dir: &std::path::Path, args: &[&str]) -> Output {
+    program()
+        .env("XDG_DATA_HOME", dir.join("data"))
+        .env("XDG_CACHE_HOME", dir.join("cache"))
+        .env("HOME", dir)
+        .env_remove("GITHUB_TOKEN")
+        .args(args)
+        .output()
+        .expect("the program starts")
+}
+
+fn path_arg(path: &std::path::Path) -> String {
+    path.display().to_string()
+}
+
+#[test]
+fn every_lab_scenario_passes_on_generated_cards_from_the_command_line() {
+    let dir = scratch("lab-run");
+    let report = dir.join("report.json");
+    let cards = dir.join("cards");
+    let out = lab(
+        &dir,
+        &[
+            "lab-run",
+            "all",
+            "--dir",
+            &path_arg(&cards),
+            "--fake-sources",
+            "--report",
+            &path_arg(&report),
+        ],
+    );
+    let stderr = text(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "{stderr}");
+    assert!(
+        stderr.contains("PASS") && !stderr.contains("FAIL"),
+        "{stderr}"
+    );
+    let json: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&report).unwrap()).unwrap();
+    assert_eq!(json["passed"], true);
+    assert_eq!(json["mode"], "fake");
+    let names: Vec<&str> = json["reports"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["scenario"].as_str().unwrap())
+        .collect();
+    for scenario in [
+        "care-install",
+        "care-replace",
+        "care-refuse-changed",
+        "care-nothing-to-do",
+        "care-themes",
+        "care-interrupt",
+    ] {
+        assert!(
+            names.contains(&scenario),
+            "{scenario} is missing: {names:?}"
+        );
+    }
+    // A report is never overwritten, and the run printed one RESULT line per scenario.
+    assert_eq!(stderr.matches("RESULT: PASS").count(), 6, "{stderr}");
+    let again = lab(
+        &dir,
+        &[
+            "lab-run",
+            "care-install",
+            "--dir",
+            &path_arg(&dir.join("again")),
+            "--report",
+            &path_arg(&report),
+        ],
+    );
+    assert_eq!(again.status.code(), Some(1));
+    assert_three_parts(&again);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn lab_run_refuses_what_could_touch_a_real_card_in_three_parts_and_wrong_arguments_exit_2() {
+    let dir = scratch("lab-run-refuse");
+    let card = path_arg(&dir.join("card"));
+    // A real card needs --real, --yes and an item; the fake sources never run on a card; a folder is never a real card.
+    for (args, code) in [
+        (
+            vec!["lab-run", "care-install", "--target", "card:SWITCHTEST"],
+            1,
+        ),
+        (
+            vec![
+                "lab-run",
+                "care-install",
+                "--target",
+                "card:SWITCHTEST",
+                "--fake-sources",
+            ],
+            1,
+        ),
+        (
+            vec![
+                "lab-run",
+                "care-install",
+                "--target",
+                "card:SWITCHTEST",
+                "--real",
+            ],
+            1,
+        ),
+        (
+            vec!["lab-run", "care-install", "--dir", card.as_str(), "--real"],
+            1,
+        ),
+        (
+            vec![
+                "lab-run",
+                "care-install",
+                "--dir",
+                card.as_str(),
+                "--real",
+                "--fake-sources",
+            ],
+            2,
+        ),
+        (
+            vec!["lab-run", "no-such-scenario", "--dir", card.as_str()],
+            2,
+        ),
+        (vec!["lab-run", "care-install"], 2),
+        (
+            vec![
+                "lab-run",
+                "care-install",
+                "--target",
+                "SWITCHTEST",
+                "--real",
+            ],
+            2,
+        ),
+    ] {
+        let out = lab(&dir, &args);
+        assert_eq!(
+            out.status.code(),
+            Some(code),
+            "{args:?}: {}",
+            text(&out.stderr)
+        );
+        assert_three_parts(&out);
+    }
+    // Nothing was made by any of them.
+    assert!(!dir.join("card").exists());
+    // A fixture on a real card needs --yes and writes nothing without it.
+    let out = lab(
+        &dir,
+        &[
+            "lab-fixture-older",
+            "--card",
+            "card:SWITCHTEST",
+            "--item",
+            "x",
+        ],
+    );
+    assert_eq!(out.status.code(), Some(1));
+    assert!(assert_three_parts(&out).contains("--yes"));
+    let out = lab(&dir, &["lab-fixture-older", "--dir", card.as_str()]);
+    assert_eq!(out.status.code(), Some(2), "an item is needed");
+    // A folder that is not a generated lab card is never written.
+    let plain = dir.join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let out = lab(
+        &dir,
+        &[
+            "lab-fixture-older",
+            "--dir",
+            &path_arg(&plain),
+            "--item",
+            "labpad",
+        ],
+    );
+    assert_eq!(out.status.code(), Some(1));
+    assert!(assert_three_parts(&out).contains("generated lab card"));
+    assert!(files_below(&plain).is_empty());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn manifests_and_fixtures_make_the_hand_made_lab_steps_a_command_each() {
+    let dir = scratch("lab-fixtures");
+    let card = dir.join("card");
+    let card_arg = path_arg(&card);
+    let ok = |args: &[&str]| {
+        let out = lab(&dir, args);
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "{args:?}: {}",
+            text(&out.stderr)
+        );
+        out
+    };
+    ok(&["lab-fake-card", "--out", &card_arg]);
+    // A second card in the same place is refused.
+    let again = lab(&dir, &["lab-fake-card", "--out", &card_arg]);
+    assert_eq!(again.status.code(), Some(1));
+    assert_three_parts(&again);
+    let before = path_arg(&dir.join("before.json"));
+    let after = path_arg(&dir.join("after.json"));
+    ok(&["lab-files-capture", "--dir", &card_arg, "--out", &before]);
+    // The same card gives the same bytes, and a manifest is never overwritten.
+    let twin = path_arg(&dir.join("twin.json"));
+    ok(&["lab-files-capture", "--dir", &card_arg, "--out", &twin]);
+    assert_eq!(
+        std::fs::read(&before).unwrap(),
+        std::fs::read(&twin).unwrap()
+    );
+    let refused = lab(
+        &dir,
+        &["lab-files-capture", "--dir", &card_arg, "--out", &before],
+    );
+    assert_eq!(refused.status.code(), Some(1));
+    assert_three_parts(&refused);
+    // Console data is left out: nothing under Nintendo/ is in the manifest.
+    assert!(
+        !std::fs::read_to_string(&before)
+            .unwrap()
+            .contains("Nintendo/")
+    );
+    ok(&["lab-files-diff", &before, &twin]);
+    // The older-build fixture adds files; the diff says which and exits 1; clean puts the card back exactly.
+    let fixture = ok(&["lab-fixture-older", "--dir", &card_arg, "--item", "labpad"]);
+    assert!(text(&fixture.stdout).contains("older build"));
+    ok(&["lab-files-capture", "--dir", &card_arg, "--out", &after]);
+    let diff = lab(&dir, &["lab-files-diff", &before, &after]);
+    assert_eq!(diff.status.code(), Some(1));
+    let said = text(&diff.stdout);
+    assert!(
+        said.contains("+ LabPad.bin") && said.contains("+ switch/switch-sd-mgr/installed.json"),
+        "{said}"
+    );
+    let json = lab(&dir, &["lab-files-diff", &before, &after, "--json"]);
+    let value: serde_json::Value = serde_json::from_slice(&json.stdout).unwrap();
+    assert_eq!(value["identical"], false);
+    assert!(value["added"].as_array().unwrap().len() >= 3);
+    ok(&[
+        "lab-fixture-modified",
+        "--dir",
+        &card_arg,
+        "--item",
+        "labpad",
+    ]);
+    let cleaned = ok(&["lab-fixture-clean", "--dir", &card_arg]);
+    assert!(text(&cleaned.stdout).contains("equals the baseline"));
+    let restored = path_arg(&dir.join("restored.json"));
+    ok(&["lab-files-capture", "--dir", &card_arg, "--out", &restored]);
+    ok(&["lab-files-diff", &before, &restored]);
+    // With nothing left to put back, clean says so.
+    let nothing = ok(&["lab-fixture-clean", "--dir", &card_arg]);
+    assert!(text(&nothing.stdout).contains("nothing to put back"));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// The MCP server over standard input and output, driven the way a client does: one JSON message per line. This is the product's own
+/// replacement for a hand-written one-shot driver script (`initialize`, then `tools/call`): a flow that needs the MCP surface is
+/// tested with these few lines, and any single call from a shell is `switch-sd-mgr games <tool>`.
+#[test]
+fn the_mcp_server_answers_over_stdio_to_initialize_list_and_a_read_only_call() {
+    use std::io::{BufRead, BufReader, Write};
+    use std::process::Stdio;
+    let dir = scratch("mcp-stdio");
+    let mut child = program()
+        .env("XDG_DATA_HOME", dir.join("data"))
+        .env("XDG_CACHE_HOME", dir.join("cache"))
+        .env("HOME", &dir)
+        .arg("mcp")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("the server starts");
+    let mut stdin = child.stdin.take().unwrap();
+    let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+    let mut ask = |message: serde_json::Value| -> serde_json::Value {
+        writeln!(stdin, "{message}").unwrap();
+        stdin.flush().unwrap();
+        // A notification (no id) gets no answer.
+        if message.get("id").is_none() {
+            return serde_json::Value::Null;
+        }
+        serde_json::from_str(&lines.next().expect("an answer").unwrap()).unwrap()
+    };
+    let init = ask(
+        serde_json::json!({"jsonrpc": "2.0", "id": 1, "method": "initialize",
+        "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "contract-test", "version": "1"}}}),
+    );
+    assert!(init["result"]["serverInfo"]["name"].is_string(), "{init}");
+    ask(serde_json::json!({"jsonrpc": "2.0", "method": "notifications/initialized"}));
+    let list = ask(serde_json::json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}));
+    let names: Vec<&str> = list["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["name"].as_str().unwrap())
+        .collect();
+    assert!(names.contains(&"care_plan") && names.contains(&"helper_status"));
+    assert!(
+        !names.contains(&"care_apply"),
+        "a server started without --allow-write offers no write tool"
+    );
+    let call = ask(
+        serde_json::json!({"jsonrpc": "2.0", "id": 3, "method": "tools/call",
+        "params": {"name": "helper_status", "arguments": {}}}),
+    );
+    assert_eq!(call["result"]["isError"], false, "{call}");
+    drop(stdin);
+    let _ = child.wait();
+    let _ = std::fs::remove_dir_all(dir);
+}

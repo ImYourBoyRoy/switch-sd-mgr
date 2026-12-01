@@ -10,6 +10,41 @@
   flex-shrink: 0;
 }
 
+.library-overview {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+}
+
+.library-overview-stat {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+  padding: var(--space-3) var(--space-4);
+}
+
+.library-overview-stat + .library-overview-stat {
+  border-left: 1px solid var(--border);
+}
+
+.library-overview-stat strong {
+  font-size: var(--text-title);
+  font-weight: var(--weight-strong);
+  font-variant-numeric: tabular-nums;
+  line-height: var(--leading-tight);
+}
+
+.library-overview-stat span {
+  overflow: hidden;
+  color: var(--muted);
+  font-size: var(--text-caption);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* The list is the hero: it takes all the height the header, folder strip and toolbar leave, and scrolls inside the page. */
 .library-view > .lib-scroll {
   flex: 1 1 0;
@@ -72,6 +107,28 @@
 .lib-row[data-mode="add"] {
   grid-template-columns: 1.5rem var(--art-md) minmax(9rem, 1fr) 6.5rem 6.5rem 5rem 5rem minmax(8rem, 11rem) 2.25rem;
   column-gap: var(--space-3);
+}
+
+.lib-head[data-mode="library"] {
+  display: none;
+}
+
+.lib-row[data-mode="library"] {
+  grid-template-columns: var(--art-md) minmax(0, 1fr) 5.5rem minmax(8rem, 12rem);
+}
+
+.lib-row[data-mode="library"][data-selectable="true"] {
+  grid-template-columns: 1.5rem var(--art-md) minmax(0, 1fr) 5.5rem minmax(8rem, 12rem);
+}
+
+.lib-row[data-mode="library"] .lib-summary {
+  display: block;
+}
+
+.lib-row[data-mode="library"] .lib-col-tags {
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
 }
 
 .lib-head {
@@ -252,6 +309,14 @@
     grid-template-columns: 1.5rem var(--art-md) minmax(8rem, 1fr) 5rem minmax(8rem, 10rem) 2.5rem;
   }
 
+  .lib-row[data-mode="library"] {
+    grid-template-columns: var(--art-md) minmax(0, 1fr) 5rem minmax(6rem, 9rem);
+  }
+
+  .lib-row[data-mode="library"][data-selectable="true"] {
+    grid-template-columns: 1.5rem var(--art-md) minmax(0, 1fr) 5rem minmax(6rem, 9rem);
+  }
+
   .lib-col-base,
   .lib-col-update,
   .lib-col-extras {
@@ -280,6 +345,22 @@
     grid-template-columns: 1.5rem var(--art-md) minmax(0, 1fr) minmax(5.5rem, 7rem) 2.25rem;
   }
 
+  .lib-row[data-mode="library"] {
+    grid-template-columns: var(--art-sm) minmax(0, 1fr) minmax(4.75rem, 5.5rem);
+  }
+
+  .lib-row[data-mode="library"][data-selectable="true"] {
+    grid-template-columns: 1.5rem var(--art-sm) minmax(0, 1fr) minmax(4.75rem, 5.5rem);
+  }
+
+  .lib-row[data-mode="library"] .lib-col-tags {
+    grid-column: -2;
+  }
+
+  .lib-row[data-mode="library"] .lib-col-size {
+    display: none;
+  }
+
   .lib-col-size,
   .lib-sub {
     display: none;
@@ -288,6 +369,12 @@
   /* One tag is enough on a phone: the most important one. */
   .lib-col-tags > :nth-child(n + 2) {
     display: none;
+  }
+}
+
+@media (max-width: 560px) {
+  .library-overview-stat {
+    padding: var(--space-3);
   }
 }
 

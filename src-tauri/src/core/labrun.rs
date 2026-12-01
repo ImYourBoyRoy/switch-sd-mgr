@@ -1,0 +1,1293 @@
+// ./src-tauri/src/core/labrun.rs
+//! The scenario runner: a whole hardware lab, end to end, with every step asserted.
+//! Operational Notes: a lab used to be a list of hand-typed commands and a person comparing hash listings. A scenario is the same lab as code:
+//! capture the card, plan, build, apply, verify, compare the card's files with what the plan promised, undo, and compare with the baseline,
+//! each as a numbered step that is PASS or FAIL in plain words. The scenarios run on a generated lab card with the fake sources (no network, no
+//! hardware, the same result everywhere: `run_fake`) or on a real test card with the real sources (`run_real`, which only the person asks for).
+//! * `care-install`: install an app the card lacks; exactly the planned files appear; undo returns the exact baseline.
+//! * `care-replace`: an older build is placed by the fixture; the plan says "update"; the apply replaces the file; undo returns the fixture state exactly.
+//! * `care-refuse-changed`: a program file that no longer matches the card's record is kept (`different_build`), never replaced.
+//! * `care-nothing-to-do`: after an install the next plan says there is nothing to change.
+//! * `care-themes`: Home Menu themes are switched off by a move (nothing deleted) and switched back on by the undo (generated card only).
+//! * `care-interrupt`: the apply is stopped at every boundary; it then resumes to the same card as an uninterrupted run, or rolls back to the
+//!   exact baseline (generated card only: a crash is simulated in code).
+//!
+//! Every scenario ends by putting the lab's changes back (the lab journal on this computer) and checking the card's manifest equals the baseline,
+//! also after a failed step. Nothing here opens a card for writing: the engine does, through the one gate (`labengine`, `api::lab_apply`).
+use super::carewrite::{self, Boundary, Hooks, RECORD_REL};
+use super::labengine::{EngineError, FakeEngine, LabEngine, RealEngine};
+use super::labfake::{self, CardAge};
+use super::labfiles::{self, Manifest};
+use super::labfixture;
+use serde::Serialize;
+use std::cell::Cell;
+use std::path::Path;
+
+/// One checked step of a scenario.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct StepReport {
+    pub n: usize,
+    pub name: String,
+    pub passed: bool,
+    pub detail: String,
+}
+
+/// The line a person reads for one step.
+pub fn format_step(step: &StepReport) -> String {
+    format!(
+        "{}  {:>2}. {}{}",
+        if step.passed { "PASS" } else { "FAIL" },
+        step.n,
+        step.name,
+        if step.detail.is_empty() {
+            String::new()
+        } else {
+            format!(" - {}", step.detail)
+        }
+    )
+}
+
+/// The result of one scenario.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct Report {
+    pub scenario: String,
+    pub about: String,
+    /// `fake` (generated card, fake sources) or `real` (a test card, the real sources).
+    pub mode: String,
+    pub target: String,
+    pub item: String,
+    pub passed: bool,
+    pub steps: Vec<StepReport>,
+    pub started_at: String,
+    pub finished_at: String,
+    pub tool: String,
+}
+
+impl Report {
+    /// `PASS` or `FAIL` with the counts, in one line.
+    pub fn summary(&self) -> String {
+        let failed = self.steps.iter().filter(|s| !s.passed).count();
+        if self.passed {
+            format!(
+                "RESULT: PASS - {} ({} steps, {} mode)",
+                self.scenario,
+                self.steps.len(),
+                self.mode
+            )
+        } else {
+            format!(
+                "RESULT: FAIL - {} ({failed} of {} steps failed, {} mode)",
+                self.scenario,
+                self.steps.len(),
+                self.mode
+            )
+        }
+    }
+}
+
+/// The scenario stopped after a failed step (the step is already recorded).
+pub struct Stop;
+
+/// Records the steps of one scenario and tells a sink about each as it happens.
+pub struct Rec<'a> {
+    steps: Vec<StepReport>,
+    sink: &'a mut dyn FnMut(&StepReport),
+}
+
+impl<'a> Rec<'a> {
+    pub fn new(sink: &'a mut dyn FnMut(&StepReport)) -> Self {
+        Self {
+            steps: Vec::new(),
+            sink,
+        }
+    }
+
+    fn add(&mut self, name: &str, passed: bool, detail: String) {
+        let step = StepReport {
+            n: self.steps.len() + 1,
+            name: name.to_string(),
+            passed,
+            detail,
+        };
+        (self.sink)(&step);
+        self.steps.push(step);
+    }
+
+    /// A step that produced a value: `Ok((value, detail))` is a PASS, `Err(detail)` a FAIL that stops the scenario.
+    pub fn run<T>(&mut self, name: &str, result: Result<(T, String), String>) -> Result<T, Stop> {
+        match result {
+            Ok((value, detail)) => {
+                self.add(name, true, detail);
+                Ok(value)
+            }
+            Err(detail) => {
+                self.add(name, false, detail);
+                Err(Stop)
+            }
+        }
+    }
+
+    /// A step with no value.
+    pub fn check(&mut self, name: &str, result: Result<String, String>) -> Result<(), Stop> {
+        self.run(name, result.map(|detail| ((), detail)))
+    }
+}
+
+fn eng(error: EngineError) -> String {
+    error.message
+}
+
+fn tidy(text: &str) -> String {
+    text.trim().replace('\n', "; ")
+}
+
+// ---------------------------------------------------------------------------------------------
+// Comparisons used by the scenarios
+
+/// The card now equals `expected` (every file, every hash, every folder).
+fn same_as(engine: &dyn LabEngine, expected: &Manifest, what: &str) -> Result<String, String> {
+    let now = labfixture::snapshot(engine).map_err(eng)?;
+    let diff = labfiles::diff(expected, &now);
+    if diff.identical {
+        Ok(format!(
+            "{what}: identical ({} files, every hash equal)",
+            now.files.len()
+        ))
+    } else {
+        Err(format!(
+            "{what} differs: {}",
+            tidy(&labfiles::render_text(&diff))
+        ))
+    }
+}
+
+/// `after` differs from `before` by exactly what the build listed: the created, replaced and removed files, and the theme folders moved
+/// intact (the same bytes under `contents_quarantine`).
+fn expect_changes(
+    before: &Manifest,
+    after: &Manifest,
+    build: &super::labengine::BuildView,
+) -> Result<String, String> {
+    let mut added = build.paths("create");
+    let mut removed = build.paths("remove");
+    let replaced = build.paths("replace");
+    let mut moved = 0usize;
+    for id in build.paths("switch_off") {
+        let id = id.to_ascii_uppercase();
+        let live = format!("atmosphere/contents/{id}/");
+        let parked = format!("atmosphere/contents_quarantine/{id}/");
+        for file in before.files.iter().filter(|f| f.path.starts_with(&live)) {
+            let new_path = format!("{parked}{}", &file.path[live.len()..]);
+            match after.files.iter().find(|a| a.path == new_path) {
+                Some(a) if a.sha256 == file.sha256 && a.size == file.size => {}
+                _ => {
+                    return Err(format!(
+                        "{} was not moved intact to {new_path} (a theme is switched off by moving it, never by deleting it)",
+                        file.path
+                    ));
+                }
+            }
+            removed.push(file.path.clone());
+            added.push(new_path);
+            moved += 1;
+        }
+    }
+    added.sort();
+    removed.sort();
+    let diff = labfiles::diff(before, after);
+    let (got_added, got_removed, got_changed) = diff.paths();
+    let mut problems = Vec::new();
+    for (what, wanted, got) in [
+        ("added", &added, &got_added),
+        ("removed", &removed, &got_removed),
+        ("changed", &replaced, &got_changed),
+    ] {
+        if wanted != got {
+            problems.push(format!(
+                "the card shows {what} files {got:?} but the plan promised {wanted:?}"
+            ));
+        }
+    }
+    if problems.is_empty() {
+        Ok(format!(
+            "exactly the planned files changed: {} added, {} replaced, {} removed{}",
+            added.len() - moved,
+            replaced.len(),
+            removed.len() - moved,
+            if moved > 0 {
+                format!(", {moved} theme files moved intact")
+            } else {
+                String::new()
+            }
+        ))
+    } else {
+        Err(problems.join("; "))
+    }
+}
+
+/// What a scenario works with.
+pub struct Ctx<'a> {
+    pub engine: &'a mut dyn LabEngine,
+    pub item: String,
+    pub base: Manifest,
+}
+
+type ScenarioFn = fn(&mut Ctx, &mut Rec) -> Result<(), Stop>;
+
+// ---------------------------------------------------------------------------------------------
+// Shared steps
+
+/// Plan the install of the item and check it is one executable install step. Returns the plan.
+fn plan_install(c: &mut Ctx, rec: &mut Rec) -> Result<super::labengine::PlanView, Stop> {
+    let item = c.item.clone();
+    let result = (|| {
+        let plan = c.engine.plan(std::slice::from_ref(&item)).map_err(eng)?;
+        match plan.step(&item) {
+            Some(step) if step.action == "install" && plan.executable => {
+                let detail = format!(
+                    "the plan says: install {item} {} ({} files)",
+                    step.to.clone().unwrap_or_default(),
+                    step.changes.len()
+                );
+                Ok((plan.clone(), detail))
+            }
+            Some(step) => Err(format!(
+                "the plan for {item} is \"{}\" (executable: {}); this scenario needs a card that does not have {item} yet",
+                step.action, plan.executable
+            )),
+            None => Err(format!(
+                "the plan has no step for {item}: {}",
+                plan.left_out_code(&item).map_or_else(
+                    || plan.sentence.clone(),
+                    |l| format!("{} ({})", l.what_happened, l.code)
+                )
+            )),
+        }
+    })();
+    rec.run(&format!("Plan the install of {item}"), result)
+}
+
+/// Build the plan's files on this computer and check the card was not touched by planning and building.
+fn build_untouched(
+    c: &mut Ctx,
+    rec: &mut Rec,
+    plan_hash: &str,
+    expected: &Manifest,
+) -> Result<super::labengine::BuildView, Stop> {
+    let result = (|| {
+        let build = c.engine.build(plan_hash).map_err(eng)?;
+        if build.ops.is_empty() {
+            return Err("the build staged nothing".to_string());
+        }
+        let detail = format!(
+            "staged {} files on this computer: {} to create, {} to replace, {} to remove",
+            build.ops.len(),
+            build.paths("create").len(),
+            build.paths("replace").len(),
+            build.paths("remove").len()
+        );
+        Ok((build, detail))
+    })();
+    let build = rec.run(
+        "Build the files on this computer (download, prove, unpack)",
+        result,
+    )?;
+    rec.check(
+        "Planning and building changed nothing on the card",
+        same_as(&*c.engine, expected, "the card"),
+    )?;
+    Ok(build)
+}
+
+/// Apply the plan, remember the run in the lab journal, and check the writer did what the build listed.
+fn apply_checked(
+    c: &mut Ctx,
+    rec: &mut Rec,
+    plan_hash: &str,
+    build: &super::labengine::BuildView,
+) -> Result<String, Stop> {
+    let item = c.item.clone();
+    let result = (|| {
+        let applied = c.engine.apply(plan_hash).map_err(eng)?;
+        labfixture::note_run(
+            &*c.engine,
+            "apply",
+            &applied.run,
+            &item,
+            None,
+            "the plan was applied",
+        )
+        .map_err(eng)?;
+        let wanted = build.paths("create").len() + build.paths("replace").len();
+        if applied.files_written != wanted || applied.files_removed != build.paths("remove").len() {
+            return Err(format!(
+                "the writer reports {} files written and {} removed, but the build listed {} and {}",
+                applied.files_written,
+                applied.files_removed,
+                wanted,
+                build.paths("remove").len()
+            ));
+        }
+        let detail = format!(
+            "run {}: {} files written, {} removed, {} themes switched off",
+            applied.run, applied.files_written, applied.files_removed, applied.themes_switched_off
+        );
+        Ok((applied.run.clone(), detail))
+    })();
+    rec.run(
+        "Apply the plan to the card (journal first, every replaced file saved first)",
+        result,
+    )
+}
+
+/// Verify a run: every file is as the run made it.
+fn verify_checked(c: &mut Ctx, rec: &mut Rec, run: &str) -> Result<(), Stop> {
+    let result = (|| {
+        let view = c.engine.verify(run).map_err(eng)?;
+        if !view.mismatches.is_empty() {
+            return Err(format!(
+                "not as the update made them: {}",
+                view.mismatches.join(", ")
+            ));
+        }
+        if view.now_current == Some(false) {
+            return Err(
+                "every file is right, but the card's status does not show the item current"
+                    .to_string(),
+            );
+        }
+        Ok(format!(
+            "{} of {} checks ok{}",
+            view.ok,
+            view.checked,
+            match view.now_current {
+                Some(true) => ", and the card's status shows it current",
+                _ => "",
+            }
+        ))
+    })();
+    rec.check(
+        "Verify the card against the run (every file's hash)",
+        result,
+    )
+}
+
+/// Undo a run and remember it in the lab journal.
+fn undo_checked(c: &mut Ctx, rec: &mut Rec, run: &str, what: &str) -> Result<(), Stop> {
+    let result = (|| {
+        let undone = c.engine.undo(run).map_err(eng)?;
+        labfixture::note_undone(&*c.engine, run).map_err(eng)?;
+        if undone.state != "undone" {
+            return Err(format!(
+                "the undo ended as \"{}\", not \"undone\"",
+                undone.state
+            ));
+        }
+        Ok(format!(
+            "{} files restored, {} added files removed, {} themes switched back on",
+            undone.files_restored, undone.files_removed, undone.themes_switched_on
+        ))
+    })();
+    rec.check(what, result)
+}
+
+fn snapshot_of(c: &Ctx) -> Result<Manifest, String> {
+    labfixture::snapshot(&*c.engine).map_err(eng)
+}
+
+// ---------------------------------------------------------------------------------------------
+// The scenarios
+
+fn care_install(c: &mut Ctx, rec: &mut Rec) -> Result<(), Stop> {
+    let before = c.base.clone();
+    let plan = plan_install(c, rec)?;
+    let build = build_untouched(c, rec, &plan.plan_hash, &before)?;
+    rec.check(
+        "The build only creates files (and the card's record)",
+        if build.paths("remove").is_empty()
+            && build.paths("replace").iter().all(|p| p == RECORD_REL)
+        {
+            Ok(format!("{} files to create", build.paths("create").len()))
+        } else {
+            Err(format!(
+                "an install must not replace or remove files, but the build lists replace {:?} and remove {:?}",
+                build.paths("replace"),
+                build.paths("remove")
+            ))
+        },
+    )?;
+    let run = apply_checked(c, rec, &plan.plan_hash, &build)?;
+    verify_checked(c, rec, &run)?;
+    let after = rec.run(
+        "Look at the card again",
+        snapshot_of(c).map(|m| {
+            let detail = format!("{} files", m.files.len());
+            (m, detail)
+        }),
+    )?;
+    rec.check(
+        "The card shows exactly the planned files and nothing else",
+        expect_changes(&before, &after, &build),
+    )?;
+    undo_checked(
+        c,
+        rec,
+        &run,
+        "Undo the apply (every added file removed, folders pruned)",
+    )?;
+    rec.check(
+        "After the undo the card equals the baseline",
+        same_as(&*c.engine, &before, "the card"),
+    )
+}
+
+fn care_replace(c: &mut Ctx, rec: &mut Rec) -> Result<(), Stop> {
+    let item = c.item.clone();
+    let fixture = rec.run(
+        &format!("Place an older build of {item} (the lab fixture)"),
+        labfixture::older(&mut *c.engine, &item)
+            .map_err(eng)
+            .map(|f| {
+                let detail = f.detail.clone();
+                (f, detail)
+            }),
+    )?;
+    let state = rec.run(
+        "Look at the card with the older build on it",
+        snapshot_of(c).and_then(|m| {
+            let diff = labfiles::diff(&c.base, &m);
+            if diff.added.is_empty() || !diff.removed.is_empty() || !diff.changed.is_empty() {
+                Err(format!(
+                    "the fixture should only add files: {}",
+                    tidy(&labfiles::render_text(&diff))
+                ))
+            } else {
+                let detail = format!("the fixture added {} files", diff.added.len());
+                Ok((m, detail))
+            }
+        }),
+    )?;
+    let plan = {
+        let result = (|| {
+            let plan = c.engine.plan(std::slice::from_ref(&item)).map_err(eng)?;
+            let step = plan
+                .step(&item)
+                .ok_or_else(|| format!("the plan has no step for {item}: {}", plan.sentence))?;
+            if step.action != "update" || !plan.executable {
+                return Err(format!(
+                    "the plan says \"{}\" (executable: {}), not an update",
+                    step.action, plan.executable
+                ));
+            }
+            if step.from != fixture.recorded_version {
+                return Err(format!(
+                    "the plan updates from {:?}, but the card's record says {:?}",
+                    step.from, fixture.recorded_version
+                ));
+            }
+            if !step
+                .changes
+                .iter()
+                .any(|(path, action)| *path == fixture.path && action == "replace")
+            {
+                return Err(format!(
+                    "the plan does not replace {} (it lists {:?})",
+                    fixture.path, step.changes
+                ));
+            }
+            let detail = format!(
+                "the plan says: update {item} {} to {} (replaces {})",
+                step.from.clone().unwrap_or_default(),
+                step.to.clone().unwrap_or_default(),
+                fixture.path
+            );
+            Ok((plan.clone(), detail))
+        })();
+        rec.run(&format!("Plan again: it must say update {item}"), result)?
+    };
+    let build = build_untouched(c, rec, &plan.plan_hash, &state)?;
+    let run = apply_checked(c, rec, &plan.plan_hash, &build)?;
+    verify_checked(c, rec, &run)?;
+    let after = rec.run(
+        "Look at the card again",
+        snapshot_of(c).map(|m| {
+            let detail = format!("{} files", m.files.len());
+            (m, detail)
+        }),
+    )?;
+    rec.check(
+        "The card shows exactly the planned changes (the program file replaced, the record updated)",
+        expect_changes(&state, &after, &build),
+    )?;
+    undo_checked(c, rec, &run, "Undo the update")?;
+    rec.check(
+        "After the undo the card equals the older-build state exactly",
+        same_as(&*c.engine, &state, "the card"),
+    )
+}
+
+fn care_refuse_changed(c: &mut Ctx, rec: &mut Rec) -> Result<(), Stop> {
+    let item = c.item.clone();
+    rec.check(
+        &format!("Place an older build of {item} (the lab fixture)"),
+        labfixture::older(&mut *c.engine, &item)
+            .map_err(eng)
+            .map(|f| f.detail),
+    )?;
+    let modified = rec.run(
+        "Change the program file by one byte, so it no longer matches the card's record",
+        labfixture::modified(&mut *c.engine, &item)
+            .map_err(eng)
+            .map(|f| {
+                let detail = f.detail.clone();
+                (f, detail)
+            }),
+    )?;
+    let state = rec.run(
+        "Look at the card with the changed file on it",
+        snapshot_of(c).map(|m| {
+            let detail = format!("{} files", m.files.len());
+            (m, detail)
+        }),
+    )?;
+    let result = (|| {
+        let plan = c.engine.plan(std::slice::from_ref(&item)).map_err(eng)?;
+        if plan.executable || plan.step(&item).is_some() {
+            return Err(format!(
+                "the plan would change {item} although {} was changed by someone (steps: {:?})",
+                modified.path, plan.steps
+            ));
+        }
+        match plan.left_out_code(&item) {
+            Some(left) if left.code == "different_build" => Ok((
+                (),
+                format!(
+                    "left out as \"different_build\": {}",
+                    tidy(&left.what_happened)
+                ),
+            )),
+            Some(left) => Err(format!(
+                "{item} was left out, but as \"{}\" and not as a different build: {}",
+                left.code,
+                tidy(&left.what_happened)
+            )),
+            None => Err(format!(
+                "{item} is neither planned nor explained: {}",
+                plan.sentence
+            )),
+        }
+    })();
+    rec.run(
+        "Plan: the changed file must be kept, with the reason (different_build)",
+        result,
+    )?;
+    rec.check(
+        "Planning changed nothing on the card",
+        same_as(&*c.engine, &state, "the card"),
+    )
+}
+
+fn care_nothing_to_do(c: &mut Ctx, rec: &mut Rec) -> Result<(), Stop> {
+    let item = c.item.clone();
+    let before = c.base.clone();
+    let plan = plan_install(c, rec)?;
+    let build = build_untouched(c, rec, &plan.plan_hash, &before)?;
+    let run = apply_checked(c, rec, &plan.plan_hash, &build)?;
+    verify_checked(c, rec, &run)?;
+    let installed = rec.run(
+        "Look at the card with the item installed",
+        snapshot_of(c).map(|m| {
+            let detail = format!("{} files", m.files.len());
+            (m, detail)
+        }),
+    )?;
+    let result = (|| {
+        let again = c.engine.plan(std::slice::from_ref(&item)).map_err(eng)?;
+        if again.executable || !again.steps.is_empty() {
+            return Err(format!(
+                "the second plan still wants to change something: {:?}",
+                again.steps
+            ));
+        }
+        if again.sentence != "Nothing to change: everything checks out." {
+            return Err(format!("the second plan says \"{}\"", again.sentence));
+        }
+        let why = again
+            .left_out_code(&item)
+            .map_or_else(|| "no reason listed".to_string(), |l| l.code.clone());
+        Ok(((), format!("\"{}\" (reason: {why})", again.sentence)))
+    })();
+    rec.run("Plan again: there must be nothing to change", result)?;
+    rec.check(
+        "The second plan changed nothing on the card",
+        same_as(&*c.engine, &installed, "the card"),
+    )?;
+    undo_checked(c, rec, &run, "Undo the install")?;
+    rec.check(
+        "After the undo the card equals the baseline",
+        same_as(&*c.engine, &before, "the card"),
+    )
+}
+
+fn care_themes(c: &mut Ctx, rec: &mut Rec) -> Result<(), Stop> {
+    let before = c.base.clone();
+    rec.check(
+        "The card has a Home Menu theme",
+        if before.files.iter().any(|f| {
+            f.path
+                .starts_with(&format!("atmosphere/contents/{}/", labfake::THEME_ID))
+        }) {
+            Ok(format!("theme {} is on the card", labfake::THEME_ID))
+        } else {
+            Err("the card has no theme folder to switch off".to_string())
+        },
+    )?;
+    let plan = {
+        let result = (|| {
+            let plan = c.engine.plan(&[]).map_err(eng)?;
+            let ids: Vec<&str> = plan.steps.iter().map(|s| s.id.as_str()).collect();
+            if !plan.executable
+                || ids.first() != Some(&"themes")
+                || !ids.contains(&"atmosphere")
+                || !ids.contains(&"hekate")
+                || plan.themes != 1
+            {
+                return Err(format!(
+                    "expected themes first, then Atmosphere and Hekate, with one theme switched off; the plan has steps {ids:?} and {} themes (executable: {})",
+                    plan.themes, plan.executable
+                ));
+            }
+            Ok((
+                plan.clone(),
+                format!("steps {ids:?}; {} theme is switched off first", plan.themes),
+            ))
+        })();
+        rec.run(
+            "Plan: the theme is switched off first, then Atmosphere and Hekate are updated",
+            result,
+        )?
+    };
+    let build = build_untouched(c, rec, &plan.plan_hash, &before)?;
+    rec.check(
+        "The build lists the theme as switched off",
+        if build.paths("switch_off") == vec![labfake::THEME_ID.to_string()] {
+            Ok(format!("{} files in all", build.ops.len()))
+        } else {
+            Err(format!(
+                "the build's theme operations are {:?}",
+                build.paths("switch_off")
+            ))
+        },
+    )?;
+    let run = apply_checked(c, rec, &plan.plan_hash, &build)?;
+    verify_checked(c, rec, &run)?;
+    let after = rec.run(
+        "Look at the card again",
+        snapshot_of(c).map(|m| {
+            let detail = format!("{} files", m.files.len());
+            (m, detail)
+        }),
+    )?;
+    rec.check(
+        "The theme was moved to contents_quarantine intact (nothing deleted) and the update changed what was planned",
+        expect_changes(&before, &after, &build),
+    )?;
+    undo_checked(c, rec, &run, "Undo: the theme is switched back on")?;
+    rec.check(
+        "After the undo the card equals the baseline",
+        same_as(&*c.engine, &before, "the card"),
+    )
+}
+
+/// A fresh generated card with a prepared (planned and built) default plan, in its own folders below `base`.
+fn prepared(base: &Path, tag: &str) -> Result<(FakeEngine, String), String> {
+    let root = base.join(format!("{tag}-card"));
+    labfake::build_card(&root, CardAge::Behind)?;
+    let mut engine = FakeEngine::new(&root, &base.join(format!("{tag}-work"))).map_err(eng)?;
+    let plan = engine.plan(&[]).map_err(eng)?;
+    if !plan.executable {
+        return Err(format!("the plan is not executable: {}", plan.sentence));
+    }
+    engine.build(&plan.plan_hash).map_err(eng)?;
+    Ok((engine, plan.plan_hash))
+}
+
+fn stopping_at(counter: &Cell<usize>, k: usize) -> impl Fn(Boundary) -> bool + '_ {
+    move |_boundary| {
+        let n = counter.get();
+        counter.set(n + 1);
+        n == k
+    }
+}
+
+fn interrupt_steps(rec: &mut Rec) -> Result<(), Stop> {
+    let base = rec.run(
+        "Make a work folder for the generated cards",
+        labfake::work_dir("interrupt").map(|dir| {
+            let detail = "a new folder below the system's temporary folder".to_string();
+            (dir, detail)
+        }),
+    )?;
+    let outcome = interrupt_body(rec, &base);
+    let _ = labfake::remove_generated(&base);
+    outcome
+}
+
+fn interrupt_body(rec: &mut Rec, base: &Path) -> Result<(), Stop> {
+    // The uninterrupted run: how many places a run can be stopped at, and what the card looks like when it finishes.
+    let (boundaries, finished, baseline) = rec.run(
+        "Run the apply without a stop and count the places it can be stopped at",
+        (|| {
+            let (mut engine, hash) = prepared(base, "reference")?;
+            let baseline = labfixture::snapshot(&engine).map_err(eng)?;
+            let counter = Cell::new(0usize);
+            let counting = |_b: Boundary| {
+                counter.set(counter.get() + 1);
+                false
+            };
+            let stage = engine.stage(&hash);
+            engine
+                .apply_stage(
+                    &stage,
+                    &Hooks {
+                        stop_at: Some(&counting),
+                    },
+                )
+                .map_err(eng)?;
+            let finished = labfixture::snapshot(&engine).map_err(eng)?;
+            if counter.get() < 10 {
+                return Err(format!("only {} stop points were counted", counter.get()));
+            }
+            Ok((
+                (counter.get(), finished, baseline),
+                format!("{} stop points", counter.get()),
+            ))
+        })(),
+    )?;
+    // Stopped at every point, then run again: it finishes to the same card, verifies and can still be undone exactly.
+    rec.check(
+        "Stop at every point, then run the same plan again: the card ends exactly as an uninterrupted run, verifies, and undoes to the baseline",
+        (|| {
+            for k in 0..boundaries {
+                let tag = format!("resume-{k}");
+                let (mut engine, hash) = prepared(base, &tag)?;
+                let stage = engine.stage(&hash);
+                let counter = Cell::new(0usize);
+                let stop = stopping_at(&counter, k);
+                match engine.apply_stage(&stage, &Hooks { stop_at: Some(&stop) }) {
+                    Err(e) if e.code == "interrupted" => {}
+                    other => return Err(format!("stop point {k}: expected a stop, got {other:?}")),
+                }
+                let root = engine.root().map_err(eng)?;
+                if carewrite::unfinished_runs(&root).len() != 1 {
+                    return Err(format!("stop point {k}: the card's journal does not name the stopped run"));
+                }
+                let resumed = engine
+                    .apply_stage(&stage, &Hooks::none())
+                    .map_err(|e| format!("stop point {k}: running again failed: {e}"))?;
+                if !resumed.resumed {
+                    return Err(format!("stop point {k}: the second run did not resume the first"));
+                }
+                same_as(&engine, &finished, &format!("stop point {k}: the resumed card"))?;
+                let view = engine.verify(&resumed.run).map_err(eng)?;
+                if !view.mismatches.is_empty() {
+                    return Err(format!("stop point {k}: after resuming, {}", view.mismatches.join(", ")));
+                }
+                if !carewrite::unfinished_runs(&root).is_empty() {
+                    return Err(format!("stop point {k}: a journal is left on the card"));
+                }
+                engine.undo(&resumed.run).map_err(eng)?;
+                same_as(&engine, &baseline, &format!("stop point {k}: the card after undoing the resumed run"))?;
+                labfake::remove_generated(&base.join(format!("{tag}-card")))?;
+                labfake::remove_generated(&base.join(format!("{tag}-work")))?;
+            }
+            Ok(format!("{boundaries} of {boundaries} stop points resume and undo exactly"))
+        })(),
+    )?;
+    // Stopped at every point, then put back: the card is exactly the baseline.
+    rec.check(
+        "Stop at every point, then put the card back: the card equals the baseline",
+        (|| {
+            for k in 0..boundaries {
+                let tag = format!("rollback-{k}");
+                let (mut engine, hash) = prepared(base, &tag)?;
+                let stage = engine.stage(&hash);
+                let counter = Cell::new(0usize);
+                let stop = stopping_at(&counter, k);
+                match engine.apply_stage(
+                    &stage,
+                    &Hooks {
+                        stop_at: Some(&stop),
+                    },
+                ) {
+                    Err(e) if e.code == "interrupted" => {}
+                    other => return Err(format!("stop point {k}: expected a stop, got {other:?}")),
+                }
+                let root = engine.root().map_err(eng)?;
+                let run = carewrite::unfinished_runs(&root)
+                    .first()
+                    .map(|u| u.run.clone())
+                    .ok_or_else(|| {
+                        format!("stop point {k}: no stopped run is named on the card")
+                    })?;
+                let undone = engine.undo(&run).map_err(eng)?;
+                if undone.state != "rolled_back" {
+                    return Err(format!(
+                        "stop point {k}: the put-back ended as \"{}\"",
+                        undone.state
+                    ));
+                }
+                same_as(
+                    &engine,
+                    &baseline,
+                    &format!("stop point {k}: the card after the put-back"),
+                )?;
+                if !carewrite::unfinished_runs(&root).is_empty() {
+                    return Err(format!("stop point {k}: a journal is left on the card"));
+                }
+                labfake::remove_generated(&base.join(format!("{tag}-card")))?;
+                labfake::remove_generated(&base.join(format!("{tag}-work")))?;
+            }
+            Ok(format!(
+                "{boundaries} of {boundaries} stop points roll back exactly"
+            ))
+        })(),
+    )
+}
+
+// ---------------------------------------------------------------------------------------------
+// The list, and running
+
+/// One scenario.
+pub struct Scenario {
+    pub name: &'static str,
+    pub about: &'static str,
+    /// May run on a real card (the others need the generated card).
+    pub real_ok: bool,
+    /// The age of the generated card it needs.
+    age: CardAge,
+    /// None for the scenario that makes its own cards (`care-interrupt`).
+    run: Option<ScenarioFn>,
+}
+
+pub const SCENARIOS: &[Scenario] = &[
+    Scenario {
+        name: "care-install",
+        about: "Install an app the card lacks: the card shows exactly the planned files, and the undo returns the baseline.",
+        real_ok: true,
+        age: CardAge::Current,
+        run: Some(care_install),
+    },
+    Scenario {
+        name: "care-replace",
+        about: "Update an older build: the fixture places it, the plan says update, the apply replaces the file, the undo returns the older state exactly.",
+        real_ok: true,
+        age: CardAge::Current,
+        run: Some(care_replace),
+    },
+    Scenario {
+        name: "care-refuse-changed",
+        about: "A program file changed after its install is kept, never replaced (different_build).",
+        real_ok: true,
+        age: CardAge::Current,
+        run: Some(care_refuse_changed),
+    },
+    Scenario {
+        name: "care-nothing-to-do",
+        about: "After an install the next plan says there is nothing to change.",
+        real_ok: true,
+        age: CardAge::Current,
+        run: Some(care_nothing_to_do),
+    },
+    Scenario {
+        name: "care-themes",
+        about: "Home Menu themes are switched off by a move (nothing deleted) and back on by the undo. Generated card only.",
+        real_ok: false,
+        age: CardAge::Behind,
+        run: Some(care_themes),
+    },
+    Scenario {
+        name: "care-interrupt",
+        about: "The apply is stopped at every step, then resumes to the same card or rolls back to the baseline. Generated card only.",
+        real_ok: false,
+        age: CardAge::Behind,
+        run: None,
+    },
+];
+
+pub fn find(name: &str) -> Option<&'static Scenario> {
+    SCENARIOS.iter().find(|s| s.name == name)
+}
+
+fn names() -> String {
+    SCENARIOS
+        .iter()
+        .map(|s| s.name)
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+fn unknown(name: &str) -> String {
+    format!(
+        "\"{name}\" is not a scenario. The scenarios are: {names} (or `all`).",
+        names = names()
+    )
+}
+
+fn tool() -> String {
+    format!("switch-sd-mgr {}", env!("CARGO_PKG_VERSION"))
+}
+
+/// Puts back what the lab left and checks the card equals the baseline. Returns whether it did.
+fn finish(engine: &mut dyn LabEngine, rec: &mut Rec, earlier_ok: bool) -> bool {
+    let name = if earlier_ok {
+        "Remove what the lab left and check the card equals the baseline"
+    } else {
+        "After the failure: put the card back and check it equals the baseline"
+    };
+    match labfixture::clean(engine) {
+        Ok(clean) if clean.equals_baseline == Some(true) => {
+            rec.add(
+                name,
+                true,
+                format!(
+                    "{} run(s) put back; the card equals the baseline and the lab journal is removed",
+                    clean.undone.len()
+                ),
+            );
+            true
+        }
+        Ok(clean) if !clean.had_journal => {
+            rec.add(name, true, "there was nothing to put back".to_string());
+            true
+        }
+        Ok(clean) => {
+            let difference = clean
+                .difference
+                .as_ref()
+                .map(|d| tidy(&labfiles::render_text(d)))
+                .unwrap_or_default();
+            rec.add(
+                name,
+                false,
+                format!("the card still differs from the baseline: {difference} (the lab journal is kept; run lab-fixture-clean)"),
+            );
+            false
+        }
+        Err(e) => {
+            rec.add(name, false, e.message);
+            false
+        }
+    }
+}
+
+fn execute(
+    engine: &mut dyn LabEngine,
+    scenario: &Scenario,
+    item: &str,
+    mode: &str,
+    sink: &mut dyn FnMut(&StepReport),
+) -> Report {
+    let started_at = chrono::Utc::now().to_rfc3339();
+    let mut rec = Rec::new(sink);
+    let target = engine.describe();
+    let passed = (|| {
+        // Step 1: nothing may be left over from an earlier lab; the baseline is taken before anything is changed.
+        let base = {
+            let result = (|| {
+                if super::labfixture::Journal::load(&engine.journal_path())?.is_some() {
+                    return Err("an earlier lab left its journal for this card; put it back first with lab-fixture-clean".to_string());
+                }
+                labfixture::open_journal(&*engine).map_err(eng)?;
+                let base = labfixture::snapshot(&*engine).map_err(eng)?;
+                let detail = format!(
+                    "{} files, {} folders, {} bytes (Nintendo/ is left out)",
+                    base.files_total,
+                    base.dirs.len(),
+                    base.bytes_total
+                );
+                Ok((base, detail))
+            })();
+            match rec.run(
+                "Look at the card and remember every file on it (the baseline)",
+                result,
+            ) {
+                Ok(base) => base,
+                Err(Stop) => return false,
+            }
+        };
+        let Some(run) = scenario.run else {
+            return false;
+        };
+        let outcome = run(
+            &mut Ctx {
+                engine: &mut *engine,
+                item: item.to_string(),
+                base,
+            },
+            &mut rec,
+        );
+        let finished = finish(engine, &mut rec, outcome.is_ok());
+        outcome.is_ok() && finished
+    })();
+    Report {
+        scenario: scenario.name.to_string(),
+        about: scenario.about.to_string(),
+        mode: mode.to_string(),
+        target,
+        item: item.to_string(),
+        passed,
+        steps: rec.steps,
+        started_at,
+        finished_at: chrono::Utc::now().to_rfc3339(),
+        tool: tool(),
+    }
+}
+
+fn interrupt_report(sink: &mut dyn FnMut(&StepReport)) -> Report {
+    let started_at = chrono::Utc::now().to_rfc3339();
+    let mut rec = Rec::new(sink);
+    let passed = interrupt_steps(&mut rec).is_ok();
+    let scenario = find("care-interrupt").expect("the scenario is listed");
+    Report {
+        scenario: scenario.name.to_string(),
+        about: scenario.about.to_string(),
+        mode: "fake".to_string(),
+        target: "generated cards in a temporary folder".to_string(),
+        item: String::new(),
+        passed,
+        steps: rec.steps,
+        started_at,
+        finished_at: chrono::Utc::now().to_rfc3339(),
+        tool: tool(),
+    }
+}
+
+/// Runs one scenario on a generated lab card in `dir` with the fake sources. A missing or empty `dir` gets a new generated card; a folder that
+/// already holds a generated card is used as it is; any other folder is refused.
+pub fn run_fake(
+    name: &str,
+    dir: &Path,
+    sink: &mut dyn FnMut(&StepReport),
+) -> Result<Report, String> {
+    let scenario = find(name).ok_or_else(|| unknown(name))?;
+    if scenario.run.is_none() {
+        return Ok(interrupt_report(sink));
+    }
+    let empty = match std::fs::read_dir(dir) {
+        Ok(mut entries) => entries.next().is_none(),
+        Err(_) => true,
+    };
+    if empty {
+        labfake::build_card(dir, scenario.age)?;
+    }
+    let work = labfake::work_dir("run")?;
+    let result = (|| {
+        let mut engine = FakeEngine::new(dir, &work).map_err(eng)?;
+        Ok(execute(
+            &mut engine,
+            scenario,
+            labfake::ITEM_ID,
+            "fake",
+            sink,
+        ))
+    })();
+    let _ = labfake::remove_generated(&work);
+    result
+}
+
+/// Runs one scenario on a real test card (by label) with the real sources. `item` is the app the lab installs and updates.
+pub fn run_real(
+    name: &str,
+    label: &str,
+    item: &str,
+    verbose: bool,
+    sink: &mut dyn FnMut(&StepReport),
+) -> Result<Report, String> {
+    let scenario = find(name).ok_or_else(|| unknown(name))?;
+    if !scenario.real_ok {
+        return Err(format!(
+            "{name} runs only on a generated lab card (use --dir with the fake sources): it simulates a crash or changes the Home Menu themes, which no real card is put through."
+        ));
+    }
+    if item.trim().is_empty() {
+        return Err(
+            "a real run needs --item, the app to install and update (its id as My SD shows it)."
+                .to_string(),
+        );
+    }
+    let mut engine = RealEngine::new(label, verbose).map_err(eng)?;
+    Ok(execute(&mut engine, scenario, item.trim(), "real", sink))
+}
+
+/// Runs every scenario on generated cards: each in its own folder below `base`.
+pub fn run_all_fake(base: &Path, sink: &mut dyn FnMut(&StepReport)) -> Result<Vec<Report>, String> {
+    SCENARIOS
+        .iter()
+        .map(|s| run_fake(s.name, &base.join(s.name), sink))
+        .collect()
+}
+
+/// Runs every scenario a real card may be put through, one after another.
+pub fn run_all_real(
+    label: &str,
+    item: &str,
+    verbose: bool,
+    sink: &mut dyn FnMut(&StepReport),
+) -> Result<Vec<Report>, String> {
+    SCENARIOS
+        .iter()
+        .filter(|s| s.real_ok)
+        .map(|s| run_real(s.name, label, item, verbose, sink))
+        .collect()
+}
+
+/// What `lab-run` will write on a real card, in words (shown before `--yes` is asked for).
+pub fn real_plan_text(name: &str, label: &str, item: &str) -> String {
+    let which: Vec<&str> = if name == "all" {
+        SCENARIOS
+            .iter()
+            .filter(|s| s.real_ok)
+            .map(|s| s.name)
+            .collect()
+    } else {
+        vec![name]
+    };
+    format!(
+        "This will run {} on card:{label}, installing and updating \"{item}\" from the real online sources.\n\
+         It writes to the card: the files of that app and the card's record (switch/switch-sd-mgr/installed.json), through the journaled writer, \
+         and for care-replace a stand-in older build of the app's main file. Every change is saved first and put back by the end of each scenario; \
+         the lab then checks that every file on the card equals what it was before (Nintendo/ is not looked at). Nothing outside the app's own files is touched, \
+         the main card is refused, and a failed step still puts the card back.",
+        which.join(", ")
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn run(name: &str) -> Report {
+        let base = labfake::work_dir(&format!("scenario-{name}")).unwrap();
+        let mut lines = Vec::new();
+        let report = run_fake(name, &base.join("card"), &mut |s| {
+            lines.push(format_step(s))
+        })
+        .unwrap();
+        let _ = labfake::remove_generated(&base);
+        assert!(report.passed, "{name} failed:\n{}", lines.join("\n"));
+        assert!(report.steps.len() >= 4, "{name}: {lines:?}");
+        assert!(report.steps.iter().all(|s| s.passed));
+        report
+    }
+
+    #[test]
+    fn care_install_passes_on_a_generated_card() {
+        let report = run("care-install");
+        assert_eq!(report.mode, "fake");
+        assert!(report.summary().starts_with("RESULT: PASS"));
+    }
+
+    #[test]
+    fn care_replace_passes_on_a_generated_card() {
+        run("care-replace");
+    }
+
+    #[test]
+    fn care_refuse_changed_passes_on_a_generated_card() {
+        run("care-refuse-changed");
+    }
+
+    #[test]
+    fn care_nothing_to_do_passes_on_a_generated_card() {
+        run("care-nothing-to-do");
+    }
+
+    #[test]
+    fn care_themes_passes_on_a_generated_card() {
+        run("care-themes");
+    }
+
+    #[test]
+    fn care_interrupt_passes_at_every_stop_point() {
+        let report = run("care-interrupt");
+        assert!(
+            report
+                .steps
+                .iter()
+                .any(|s| s.detail.contains("stop points"))
+        );
+    }
+
+    #[test]
+    fn a_failed_step_is_reported_and_the_card_is_put_back() {
+        // A card that already has the item makes care-install fail at its second step; the finish step still runs and the card equals the baseline.
+        let base = labfake::work_dir("scenario-fail").unwrap();
+        let card = base.join("card");
+        let mut lines = Vec::new();
+        run_fake("care-install", &card, &mut |s| lines.push(format_step(s))).unwrap();
+        // The generated card is clean again after a passing run; install the item by hand through the same scenario with the item named wrongly.
+        let work = labfake::work_dir("scenario-fail-work").unwrap();
+        let mut engine = FakeEngine::new(&card, &work).unwrap();
+        let report = execute(
+            &mut engine,
+            find("care-install").unwrap(),
+            "no-such-item",
+            "fake",
+            &mut |_| {},
+        );
+        assert!(!report.passed);
+        assert!(
+            report
+                .steps
+                .iter()
+                .any(|s| !s.passed && s.name.starts_with("Plan the install"))
+        );
+        let last = report.steps.last().unwrap();
+        assert!(
+            last.passed && last.name.starts_with("After the failure"),
+            "{last:?}"
+        );
+        assert!(report.summary().starts_with("RESULT: FAIL"));
+        let _ = labfake::remove_generated(&work);
+        let _ = labfake::remove_generated(&base);
+    }
+
+    #[test]
+    fn an_unknown_scenario_a_real_run_of_a_fake_only_scenario_and_a_missing_item_are_refused_in_words()
+     {
+        let base = labfake::work_dir("scenario-refuse").unwrap();
+        assert!(
+            run_fake("nope", &base.join("c"), &mut |_| {})
+                .unwrap_err()
+                .contains("care-install")
+        );
+        assert!(
+            run_real("care-themes", "SWITCHTEST", "x", false, &mut |_| {})
+                .unwrap_err()
+                .contains("generated lab card")
+        );
+        assert!(
+            run_real("care-install", "SWITCHTEST", " ", false, &mut |_| {})
+                .unwrap_err()
+                .contains("--item")
+        );
+        // A folder that is not a generated card is never used for the fake sources.
+        let other = base.join("other");
+        std::fs::create_dir_all(&other).unwrap();
+        std::fs::write(other.join("file"), b"x").unwrap();
+        let error = run_fake("care-install", &other, &mut |_| {}).unwrap_err();
+        assert!(error.contains("generated lab card"), "{error}");
+        let _ = labfake::remove_generated(&base);
+    }
+
+    #[test]
+    fn the_main_card_is_refused_before_anything_is_planned() {
+        // Whether the computer shows no such card at all or shows the main card, the lab refuses it with words and plans nothing.
+        let error = match RealEngine::new(crate::core::api::MAIN_CARD_LABEL, false) {
+            Err(e) => e.message,
+            Ok(_) => panic!("the main card must be refused"),
+        };
+        assert!(!error.is_empty());
+    }
+}

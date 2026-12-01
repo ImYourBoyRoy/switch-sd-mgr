@@ -3,75 +3,62 @@
 
 This document is the operational companion to [README.md](README.md). It describes the reproducible Node, Rust, Tauri, and portable packaging workflow for Switch SD Manager.
 
-## Prerequisites
+## Default maintainer workflow
 
-- Node.js `>=24` and npm. The repository uses `npm ci` for reproducible installs.
-- Rust `1.98.1` with `rustfmt` and `clippy`; `rust-toolchain.toml` pins the channel.
-- Tauri desktop prerequisites for the host platform. On Debian/Ubuntu, install the WebKitGTK/GTK development packages documented by the current Tauri guide before building.
-
-Linux example:
+Build and test on the remote build server as described in [AGENTS.md](AGENTS.md):
 
 ```bash
-sudo apt-get update
-sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
+python -m remote_build upload <slug> <repo>
+python -m remote_build rb task run <slug> generic-make --param target=ci --param jobs=3 --wait
 ```
+
+The generic-make CI target runs formatting, Clippy, Rust tests, and frontend
+checks. It does not collect portable release packages. Actual multi-platform
+release packages are assembled by the reviewed release workflow in
+.github/workflows/release.yml; do not treat a CI-only task as a release build.
+For an owner-requested Linux-only artifact, `make portable-linux` runs the
+Linux release build and portable-package verification without running test
+suites or publishing a release. It writes a unique directory under
+`build_portable/linux-<UTC timestamp>/`, with the archive and `.sha256` file.
+On Remote_Build, fetch that exact archive from
+`/srv/2tb/projects/switch_sd_mgr/src/build_portable/` with the documented
+`scp` route and store the local copy under `build_portable/`.
+The current toolchain policy is in rust-toolchain.toml, package manifests, and
+docs/UPDATE_AUDIT.md.
+
+## Build-cache and temporary-file lifecycle
+
+Reuse the warm remote cache for ordinary edits. A cold build is for
+toolchain/lockfile changes, a confirmed cache fault, the configured
+age/high-water threshold, or release acceptance. Purge only the exact
+project-slug target through Remote_Build's guarded cache policy, after
+required artifacts have been verified. Do not use Run-Tests.ps1 -FullClean,
+scripts/build.sh --mode clean, scripts/build.ps1 -Mode Clean, cargo clean, or
+a global temporary-directory purge as routine maintenance.
+
+Old local src-tauri/target/debug contents are generated compiler and test
+outputs, but stop related processes and verify any needed artifacts before
+removing them. Preserve /build, /build_portable, /scratch, keys, user card data,
+and already assembled portable packages. Generic cache cleanup must not
+remove release bundles or archives.
 
 ## Local development
 
-```bash
-npm ci
-npm run tauri dev
-```
-
-The frontend-only build is `npm run build`. Do not treat it as a release check; it does not compile or package the Rust desktop application.
-
-## Quality gate
-
-Run the full Windows gate from the repository root:
-
-```powershell
-powershell -ExecutionPolicy Bypass -File .\scripts\Run-Tests.ps1
-```
-
-For a clean dependency/cache run:
-
-```powershell
-powershell -ExecutionPolicy Bypass -File .\scripts\Run-Tests.ps1 -FullClean
-```
-
-The gate runs Rust formatting/check/Clippy/tests, frontend typecheck/lint/tests/build, stylesheet checks, npm/Cargo audits, metadata consistency, and the production portable smoke build. `cargo audit` can report non-fatal upstream GTK/GLib maintenance advisories from Tauri's native dependency graph; review the output rather than treating it as zero advisories.
+Use npm run dev for browser UI work. A native Tauri dev window is a manual
+interactive QA exception; close it when the walkthrough is complete. The
+frontend-only npm run build does not compile or package the Rust application.
 
 ## Portable release pipeline
 
-All release paths use `scripts/package-portable.mjs` as the single assembler. It receives an exact compiled target binary, reads only the six reviewed JSON inputs in `configs/`, creates empty workspace directories, and generates an empty `configs/manifest.lock`. It never copies private build seeds, custom content or installed state. Existing output is refused, not deleted; move old `build_portable/` aside explicitly before rebuilding.
+All release paths use scripts/package-portable.mjs as the single assembler.
+It receives an exact compiled target binary, reads only the six reviewed JSON
+inputs in configs/, creates empty workspace directories, and generates an
+empty configs/manifest.lock. It never copies private build seeds, custom
+content or installed state. Existing output is refused, not deleted; move an
+old build_portable/ aside explicitly before rebuilding.
 
-### Windows
-
-```powershell
-.\scripts\build.ps1
-.\scripts\build.ps1 -Mode Clean
-.\scripts\build.ps1 -Mode Smoke
-```
-
-### macOS/Linux
-
-```bash
-chmod +x ./scripts/build.sh
-./scripts/build.sh
-./scripts/build.sh --mode clean
-./scripts/build.sh --mode smoke
-```
-
-`Smoke` launches the packaged executable from the OS temporary directory with `--help`, `--version`, and `doctor --json`, then checks the fresh workspace layout. The Windows CI artifact is a ZIP; macOS/Linux artifacts are tarballs. Installer bundles remain disabled by design.
-
-### Direct packaging and verification
-
-```powershell
-node .\scripts\package-portable.mjs --binary .\src-tauri\target\release\switch-sd-mgr.exe --build-dir .\build_portable
-node .\scripts\verify-portable.mjs --build-dir .\build_portable
-```
-
-The binary name is `switch-sd-mgr.exe` on Windows and `switch-sd-mgr` on Unix before packaging; the portable names are `Switch_SD_Manager.exe` and `Switch_SD_Manager`.
+The Windows CI artifact is a ZIP; macOS/Linux artifacts are tarballs. Installer
+bundles remain disabled by design.
 
 ## CI/release contract
 

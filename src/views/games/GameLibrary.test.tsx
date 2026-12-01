@@ -26,6 +26,8 @@ function Providers({ api, children }: { api: GamesApi; children: ReactNode }) {
 
 const mock = (options: MockOptions = {}) => createMockApi({ delayMs: 0, ...options });
 const items = () => document.querySelectorAll('[role="listitem"]');
+/** The number shown above a label in the collection overview. */
+const overviewStat = (overview: HTMLElement, label: string) => within(overview).getByText(label).previousElementSibling?.textContent;
 
 beforeEach(() => window.localStorage.clear());
 afterEach(cleanup);
@@ -99,14 +101,14 @@ describe("the list", () => {
     expect(await screen.findByText(t("library.nothing.title"))).toBeTruthy();
     fireEvent.click(screen.getAllByRole("button", { name: t("library.look") })[0]);
     await waitFor(() => expect(items().length).toBeGreaterThan(5));
-    expect(await screen.findByText(/^\d+ games in your folders$/)).toBeTruthy();
+    expect(Number(overviewStat(await screen.findByLabelText(t("library.summary.label")), t("library.summary.games")))).toBeGreaterThan(0);
     const row = items()[0] as HTMLElement;
     expect(row.querySelector(".kit-art")).not.toBeNull();
     expect(row.querySelector(".lib-name")?.textContent).toBeTruthy();
     expect(row.querySelector(".lib-sub")?.textContent).toBeTruthy();
-    expect(row.querySelector(".lib-col-base")?.textContent).toBeTruthy();
-    expect(row.querySelector(".lib-col-update")?.textContent).toBeTruthy();
-    expect(row.querySelector(".lib-col-extras")?.textContent).toBeTruthy();
+    // The versions and extras read as one line under the name (the per-column layout is only for the Add games picker).
+    expect(row.querySelector(".lib-summary")?.textContent).toBeTruthy();
+    expect(row.querySelector(".lib-col-base")).toBeNull();
     expect(row.querySelector(".lib-col-size")?.textContent).toMatch(/B$/);
     // Never a raw file name as a name.
     for (const name of document.querySelectorAll(".lib-name")) expect(name.textContent).not.toMatch(/\.nsp|\[01|\[v\d/);
@@ -119,7 +121,7 @@ describe("the list", () => {
       </Providers>,
     );
     await waitFor(() => expect(items().length).toBeGreaterThan(5), { timeout: 5000 });
-    expect(await screen.findByText(t("library.subtitle.count", { count: 2000 }))).toBeTruthy();
+    expect(overviewStat(await screen.findByLabelText(t("library.summary.label")), t("library.summary.games"))).toBe("2000");
     expect(items().length).toBeLessThan(60);
     // Letters head the groups.
     expect(document.querySelectorAll(".lib-group h3").length).toBeGreaterThan(0);

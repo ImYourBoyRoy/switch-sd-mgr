@@ -5730,6 +5730,160 @@ pub fn care_undo_with(
     })
 }
 
+// ---------------------------------------------------------------------------------------------
+// Lab tooling (developer tools for the hardware labs: file manifests, fixtures, scenarios)
+//
+// The lab modules (`labfiles`, `labengine`, `labfixture`, `labrun`) never open the card gate themselves: a card is written only through
+// `lab_apply` and `lab_undo` below, which open it through `open_writable` (the one gate, which asks `guard`), exactly as the care commands do.
+// A lab works on a real test card (`LabCard::Label`, a card named by label) or on a generated lab card in a folder (`LabCard::Dir`, only a
+// folder that carries the marker `labfake` writes, so a real card's folder is never taken for one).
+
+/// Where a lab works.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LabCard {
+    /// A real card, by label (`SWITCHTEST`).
+    Label(String),
+    /// A generated lab card in this folder.
+    Dir(PathBuf),
+}
+
+impl LabCard {
+    /// `card:LABEL` or the folder, in words.
+    pub fn describe(&self) -> String {
+        match self {
+            LabCard::Label(label) => format!("card:{label}"),
+            LabCard::Dir(dir) => format!("the lab card in {}", dir.display()),
+        }
+    }
+}
+
+/// The folder where the lab tools keep what they must remember between commands (the journal of a lab) and their reports.
+pub fn lab_data_dir() -> PathBuf {
+    userdata::per_user_dir().unwrap_or_else(|| PathBuf::from(".").join("switch-sd-mgr"))
+}
+
+/// Where `lab-run` saves its reports by default (not part of the repository).
+pub fn lab_reports_dir() -> PathBuf {
+    lab_data_dir().join("lab-reports")
+}
+
+/// Where the journal of a real card's lab and its baseline manifest are kept.
+pub fn lab_journal_dir() -> PathBuf {
+    lab_data_dir().join("lab-journal")
+}
+
+/// The folder a lab READS: the mounted folder of a test card (never the main card) or an existing folder.
+pub fn lab_read_root(card: &LabCard, main_label: &str) -> ApiResult<PathBuf> {
+    match card {
+        LabCard::Dir(dir) => {
+            if dir.is_dir() {
+                Ok(dir.clone())
+            } else {
+                Err(ApiError::new(
+                    ErrorCode::NotFound,
+                    format!("{} is not a folder.", dir.display()),
+                )
+                .hint("pass an existing folder, or make a lab card with lab-fake-card")
+                .safe("Nothing was read or changed."))
+            }
+        }
+        LabCard::Label(label) => {
+            let (found, label) = care_find(main_label, &format!("card:{label}"))?;
+            let looked = care::care_card(&found, &care_time());
+            if looked.is_main {
+                return Err(ApiError::refused(format!(
+                    "{label} is the main card; the lab tools work only on test cards."
+                ))
+                .hint("name the test card, for example card:SWITCHTEST")
+                .safe("Nothing was read or changed."));
+            }
+            looked
+                .mount
+                .map(PathBuf::from)
+                .ok_or_else(|| care_not_mounted(&label))
+        }
+    }
+}
+
+/// The card as the writer sees it, for a lab. A generated card must carry its marker; a real card is looked up by label.
+fn lab_handle(card: &LabCard, main_label: &str) -> ApiResult<carewrite::CardHandle> {
+    match card {
+        LabCard::Label(label) => {
+            let (found, label) = care_find(main_label, &format!("card:{label}"))?;
+            care_handle(&found, &label)
+        }
+        LabCard::Dir(dir) => {
+            if !super::labfake::is_fake_card(dir) {
+                return Err(ApiError::refused(format!(
+                    "{} is not a generated lab card (it has no {}), so no lab writes there.",
+                    dir.display(),
+                    super::labfake::MARKER
+                ))
+                .hint("make one with lab-fake-card --out FOLDER")
+                .safe("Nothing was changed."));
+            }
+            care_handle(
+                &super::labfake::card_of_dir(dir),
+                super::labfake::FAKE_LABEL,
+            )
+        }
+    }
+}
+
+/// Opens a lab's card for writing through the one gate (`open_writable`): the main card, a card that is not a Switch card and a card that
+/// is not open are refused there.
+pub fn lab_open(card: &LabCard, main_label: &str) -> ApiResult<carewrite::WritableCard> {
+    open_writable(&lab_handle(card, main_label)?)
+}
+
+/// Why a lab write did not happen: the gate refused, or the writer stopped.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LabWriteError {
+    Gate(ApiError),
+    Writer(carewrite::ApplyError),
+}
+
+/// Applies a staged change to a lab's card (the journaled care writer).
+pub fn lab_apply(
+    card: &LabCard,
+    main_label: &str,
+    stage: &carewrite::StageDir,
+    dirs: &carewrite::CareDirs,
+    hooks: &carewrite::Hooks,
+    progress: &mut dyn FnMut(carewrite::Step),
+) -> Result<carewrite::ApplyOutcome, LabWriteError> {
+    let wc = lab_open(card, main_label).map_err(LabWriteError::Gate)?;
+    carewrite::apply(&wc, stage, dirs, hooks, progress).map_err(LabWriteError::Writer)
+}
+
+/// Puts a run of a lab's card back exactly.
+pub fn lab_undo(
+    card: &LabCard,
+    main_label: &str,
+    dirs: &carewrite::CareDirs,
+    run: &str,
+    hooks: &carewrite::Hooks,
+    progress: &mut dyn FnMut(carewrite::Step),
+) -> Result<carewrite::UndoOutcome, LabWriteError> {
+    let wc = lab_open(card, main_label).map_err(LabWriteError::Gate)?;
+    carewrite::undo_run(&wc, dirs, run, hooks, progress).map_err(LabWriteError::Writer)
+}
+
+/// The writer's refusal or failure as one plain sentence (what happened, what is safe, what to do) for a lab report.
+pub fn lab_write_error_text(error: &LabWriteError) -> String {
+    match error {
+        LabWriteError::Gate(e) => {
+            let p = e.plain();
+            format!("{} {} {}", p.what_happened, p.still_safe, p.what_to_do)
+        }
+        LabWriteError::Writer(e) => {
+            let e = care_apply_error(e.clone());
+            let p = e.plain();
+            format!("{} {} {}", p.what_happened, p.still_safe, p.what_to_do)
+        }
+    }
+}
+
 /// Read-only health check of an emuMMC and its memory card: what is wrong, what is safe, what to do.
 /// `verify` hashes that many of the smallest content files (0 = none). The report carries plain
 /// sentences for people and the technical details under `details`.

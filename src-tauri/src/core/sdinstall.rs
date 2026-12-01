@@ -1132,9 +1132,11 @@ mod tests {
             return;
         };
         let keys = lab_keys();
-        let nsp = PathBuf::from(
-            "/home/v1x0r/Shares/r510/6tb/Games/Switch_Moved/Big Pharma/BASE/Big Pharma [010077e00f30e000][v0].nsp",
-        );
+        // The package is the owner's own copy of the game; its place comes from the environment, never from the repository.
+        let Some(nsp) = std::env::var_os("SSM_LAB_BIG_PHARMA_NSP").map(PathBuf::from) else {
+            eprintln!("SSM_LAB_BIG_PHARMA_NSP is not set: skipping");
+            return;
+        };
         let before = lab.join("0-before");
         let after = lab.join("1-after");
         let raw = raw_from_saves(&before);

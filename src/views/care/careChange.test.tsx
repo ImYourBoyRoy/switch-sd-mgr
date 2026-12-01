@@ -147,8 +147,8 @@ describe("the change (working, then show after)", () => {
     expect(within(after).getByText(t("care.done.themes", { count: 2 }))).toBeTruthy();
     expect(within(after).getByText(t("care.done.undoKept"))).toBeTruthy();
     fireEvent.click(within(after).getByRole("button", { name: t("common.done") }));
-    // The page was read again: nothing is behind, and the card says how to take it back.
-    expect(await screen.findByRole("heading", { name: t("care.hero.current") })).toBeTruthy();
+    // The page was read again from the saved answers: nothing is behind (it says "saved check", not a fresh "up to date"), and the card says how to take it back.
+    expect(await screen.findByRole("heading", { name: t("care.hero.current.saved") })).toBeTruthy();
     expect(await screen.findByText(new RegExp(t("care.runs.undo", { when: "" }).slice(0, 18)))).toBeTruthy();
   });
 

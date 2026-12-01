@@ -953,7 +953,7 @@ mod tests {
             assert!(!valid_user_name(bad), "{bad:?} must be refused");
             assert!(render_sudoers(bad, Path::new(HELPER_BINARY)).is_err());
         }
-        for good in ["kid", "v1x0r", "_svc", "first.last", "a-b"] {
+        for good in ["kid", "k1d0r", "_svc", "first.last", "a-b"] {
             assert!(valid_user_name(good), "{good}");
         }
         for bad in [

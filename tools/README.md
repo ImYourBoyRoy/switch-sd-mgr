@@ -30,6 +30,15 @@ written and verified first, read-back verification afterwards) lives in the Rust
 | `prepare-testsd.sh` | Obsolete for the product | Wiping, partitioning and formatting a card is hekate's "Partition SD card" (or the operating system's disk tool); the product never wipes a card. Building a card from an image is the planned "Clone to a new SD card" (see `docs/PRODUCT_DESIGN.md`), which will do it with the same gates and a typed confirmation. |
 | `repair-sd-fat.sh` | Obsolete as a script; **no replacement yet** | It ran the external `fsck.fat`. The product has no FAT32 repair (card health checks the content, not the FAT tables). Until a Rust check and repair is designed (open question in `docs/PRODUCT_DESIGN.md`), use the operating system's own disk check (`chkdsk`, Disk Utility First Aid, `fsck.fat`) on the card. |
 
+## Former throwaway helpers
+
+| Helper (never in the repository) | Replaced by |
+| --- | --- |
+| A one-shot script that sent `initialize` and `tools/call` to the MCP server | `switch-sd-mgr games <tool>`; the stdio test in `src-tauri/tests/cli_contract.rs` for the protocol |
+| `find \| sha256sum`, `diff` captures | `lab-files-capture`, `lab-files-diff` |
+| `cp`/`dd` and a `jq` edit of `installed.json` for an older build | `lab-fixture-older` |
+| `rm` clean-up after a lab | `lab-fixture-clean` |
+
 ## Conventions for every command that touches a card or an image
 
 1. **Read first.** Every workflow starts with a read-only step; writes are a separate, explicit step
@@ -135,5 +144,9 @@ external tool. The procedure is `.claude/skills/card-lab/SKILL.md`.
 
 | Command | Writes | What it does |
 | --- | --- | --- |
+| `lab-files-capture`, `lab-files-diff` | a new manifest file only | The file-level capture of a card or folder (path, size, SHA-256, sorted; `Nintendo/` left out; key files never read) and the comparison of two manifests, exit 1 when they differ: what `find`, `sha256sum` and `diff` did by hand. |
+| `lab-fake-card` | a new generated folder only | A Switch-card-shaped folder with a marker, for scenarios and fixtures that use the fake sources. |
+| `lab-fixture-older`, `lab-fixture-modified`, `lab-fixture-clean` | a test card, through the journaled care writer; `--yes` on a real card | The states a lab needs (an older build, a changed file) and the clean-up that puts back exactly what the lab made and checks the baseline: what `cp`, `dd`, a `jq` edit and `rm` did by hand. |
+| `lab-run` | a generated card, or with `--real --yes` a test card | A whole care lab as a scenario with every step asserted and a JSON report (`docs/TESTING.md`). |
 | `lab-capture --image card:LABEL --keys FILE --out DIR [--sd ROOT]` | a new owner-only folder only | Read-only "light snapshot" of a test card for hardware labs, in about two minutes (no game data is hashed): all SYSTEM saves of the emuMMC (`saves/`), the names in the USER partition's `Contents/registered` (`user-registered.txt`), the card's `Nintendo` folder (`sd/tree.txt`, `sd/save`, `sd/private*`; the SD root is found from the card label, or pass `--sd`) and the `installed-titles` inventory. Addressed by label, refuses the main card label and an existing output folder. |
 | `lab-diff --before DIR --after DIR [--json]` | no | Decoded comparison of two captures: changed saves, ns application records and index, version list, required versions, ES ticket list, NAND content database, USER content and the SD tree. The text output is the format the lab notes in `docs/FORMATS.md` use; `--json` gives the same data. |

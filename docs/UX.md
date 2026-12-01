@@ -2,7 +2,8 @@
 
 > Kid friendly, mother approved. This document turns `docs/PRODUCT_DESIGN.md` section 2 into screens, flows
 > and exact words. Strings live in `src/locales/en.json`; screens live in `src/views/games/`; reusable parts
-> in `src/components/kit/`. If a screen needs a word that is not in the glossary below, add it there first.
+> in `src/components/kit/`. The current visual direction is in [`BRAND_GUIDE.md`](../BRAND_GUIDE.md), and evidence
+> and limits are in [`UX_AUDIT.md`](UX_AUDIT.md). If a screen needs a word that is not in the glossary below, add it there first.
 
 ## 1. Information architecture
 
@@ -10,14 +11,16 @@
 Sidebar (top to bottom)                      What the person wants
   Card selector (one compact dropdown)       "Which card am I looking at?"  (space left, health in words, Look only)
   My SD                 (default)            "Is my card up to date? Make it current." (docs/DESIGN_SD_CARE.md 24 and 25)
-  My Games                                   "What games are on my card?"
-  Game library                               "What do my game folders hold?" (needs no card; reads, never writes)
-  Add games                                  "Put games on my card"
-  Update my games      (count)               "Make everything current"
-  Make room                                  "I am running out of space"
-  Card health                                "Is my card OK?"
-  Backups and undo                           "Put it back" (installs, updates, tidy-ups)
-  Clone to a new SD                          "Copy my card to a new one" (plan only for now)
+  Games                  (group)
+    My Games                                 "What games are on my card?"
+    Game library                             "What do my game folders hold?" (reads, never writes)
+    Add games                                "Put games on my card"
+    Update my games    (count)               "Make everything current"
+  Card care              (group)
+    Make room                                 "I am running out of space"
+    Card health                               "Is my card OK?"
+    Backups and undo                          "Put it back" (supported installs and updates)
+    Clone to a new SD                         "Copy my card to a new one" (plan only for now)
   Waiting list                               "Run the jobs I lined up"
   ---
   Advanced              (collapsible group)  the older tool screens, unchanged and still reachable until My SD replaces
@@ -27,6 +30,12 @@ Sidebar (top to bottom)                      What the person wants
   Settings                                   appearance (light / dark / match my computer), the app's own updates, folders
   Help                                       how it works, and the support link
 ```
+
+**Current UI versus accepted direction:** these are still separate destinations inside the groups. The owner wants one compact
+Games workspace with **On your card** and **In your folders** views, grouping a title's base, update and extra content and showing
+missing updates/DLC beside it. Keep one vertical scroll owner and avoid a long dashboard. The merge is planned, not implemented.
+The owner also selected FTP as the Switch 1 remote direction; the current SSH/SFTP screen is not a Switch feature and remains
+legacy until that replacement is built. FTP guidance should fit in one short instruction, address and **Connect**.
 
 - The card selector shows the chosen card's role and name, a thin space bar, "41.2 GB free of 62.5 GB", its health in words ("Healthy") and,
   for cards we never change, "Look only". The main card is always look-only. Every connected card is one option in the dropdown.
@@ -496,9 +505,10 @@ Checked on the screens in mock mode (`npm run dev`, `?mock=1`; the older tool sc
 - A native `<select>` replaced the three big card chips; it is one tab stop with a label, and says "Look only" in words.
 
 ### 8.7 What remains
-- **Planned redesign (2026-11-28):** the older tool screens named below are to be replaced by one My SD screen and a Game library screen; the design, the wireframes, the loading-state and icon rules are in `docs/DESIGN_SD_CARE.md`. Until it is built, the rules in this file apply to what exists.
+- **Current direction (2026-11-30):** My SD and the Games/Card care navigation groups exist. My Games and Game library are still separate destinations; the accepted next step is one compact Games workspace with **On your card** and **In your folders** views. See `BRAND_GUIDE.md` and `UX_AUDIT.md`.
 - The older tool screens (Dashboard, Updates, Sources, Config, Apps, App Store, SSH, Utilities, Firmware, Logs) share the visual language but still carry hard-coded English text and
   some inline layout styles (`display:flex` and spacing, no colours); moving them to `t()` and to classes is the next clean-up.
+- The first-run setup flow exists, but the native Tauri first-run experience has not been audited. The UX audit also has not run the current GUI against the supplied real package share.
 - Right-to-left layouts are not designed yet.
 - The dark and light palettes were judged in the browser preview and by contrast numbers, not on every real display; check them on the console-side screens (gloss, low brightness).
 - The picture grid has not been scrolled with a real 1000-game library on a slow machine; the windowing is unit tested and uses the same code as the list.

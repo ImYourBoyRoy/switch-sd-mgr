@@ -1174,11 +1174,10 @@ tried (unverified).
 `origin.kind` is `builtin`, `appstore`, `github` or `file`; `mode` is `U` or `G` as in libget; `left_alone` keeps an item out of every plan. Rules
 the reader enforces: at most 4 MiB and 5000 items; unknown fields are ignored (a newer program may add some); a `version` above 1 is
 `newer_format` and is not interpreted; a file path that is absolute, has `..`, an empty part or a drive is dropped and counted in `problems`
-(so a later uninstall can never be pointed outside the card). The location `switch/switch-sd-mgr/` is **not yet confirmed on a card** that
-holds it (owner decision 2 asks for a check on `SWITCHTEST` first): the care apply writes it now, and the lab on `SWITCHTEST` (DESIGN_SD_CARE section 25) is the check. Written pretty-printed with a closing newline; `tool` is `switch-sd-mgr <version>`; each item's `files` are the files the update put there with their final SHA-256 and mode (`G` for the person's own settings that were written once); `asset` carries the downloaded archive's SHA-256 (and the store's MD5 for a store package); an item the update did not touch is kept as it was, with `left_alone`.
+(so a later uninstall can never be pointed outside the card). The location and basic write/undo behavior were confirmed on `SWITCHTEST` in the 2026-11-29 care-writer labs. The example below describes the record shape, not a production install. Written pretty-printed with a closing newline; `tool` is `switch-sd-mgr <version>`; each item's `files` are the files the update put there with their final SHA-256 and mode (`G` for the person's own settings that were written once); `asset` carries the downloaded archive's SHA-256 (and the store's MD5 for a store package); an item the update did not touch is kept as it was, with `left_alone`.
 
 
-**The care journal, the run record and the staged update (phase 3; defined here, replayed by tests on temporary folders, not yet seen on a real card).**
+**The care journal, the run record and the staged update (phase 3; add/replace/verify/undo behavior proven on real FAT on 2026-11-29; large updates and console boot remain open).**
 
 * *Staged update* (`<cache>/care/stage/<plan hash>/stage.json` and `files/<card path>`): `{ version: 1, plan_hash, card: { label, size_bytes, model }, created_at, ops, bytes_new, bytes_needed, notes, steps,
   stage_hash }`. `ops` are `{ "op": "put", path, item, stage_file, new: { sha256, size }, old: { sha256, size } | null, mode: "U"|"G" }`, `{ "op": "remove", path, item, old, reason }` (only a file the install

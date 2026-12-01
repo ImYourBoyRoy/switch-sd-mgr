@@ -8,7 +8,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { ChevronDown, ChevronRight, Folder, HardDrive, Palette } from "lucide-react";
-import { GAME_NAV, GamesRoutes, isGameTab } from "./views/games/GamesShell";
+import { GAME_NAV_GROUPS, GamesRoutes, isGameTab, PRIMARY_NAV, WORK_NAV } from "./views/games/GamesShell";
 import { CardSwitcher } from "./views/games/CardSwitcher";
 import { ConfirmDialog } from "./components/kit";
 import { t } from "./i18n";
@@ -503,12 +503,23 @@ function App() {
           <CardSwitcher />
           <nav className="sidebar-nav" aria-label={t("nav.main")}>
             <div className="nav-list">
-              {GAME_NAV.map(({ id, label }) => (
-                <button key={id} type="button" className="nav-item" aria-current={activeTab === id ? "page" : undefined} onClick={() => goTo(id)}>
-                  <span>{t(label)}</span>
-                  {id === "updategames" && stats.updateCount ? <span className="count-badge">{stats.updateCount}</span> : null}
-                </button>
+              <button type="button" className="nav-item" aria-current={activeTab === PRIMARY_NAV.id ? "page" : undefined} onClick={() => goTo(PRIMARY_NAV.id)}>
+                <span>{t(PRIMARY_NAV.label)}</span>
+              </button>
+              {GAME_NAV_GROUPS.map((group) => (
+                <section key={group.id} className="nav-section" role="group" aria-label={t(group.label)}>
+                  <h2 className="nav-section-label">{t(group.label)}</h2>
+                  {group.items.map(({ id, label }) => (
+                    <button key={id} type="button" className="nav-item nav-section-item" aria-current={activeTab === id ? "page" : undefined} onClick={() => goTo(id)}>
+                      <span>{t(label)}</span>
+                      {id === "updategames" && stats.updateCount ? <span className="count-badge">{stats.updateCount}</span> : null}
+                    </button>
+                  ))}
+                </section>
               ))}
+              <button type="button" className="nav-item" aria-current={activeTab === WORK_NAV.id ? "page" : undefined} onClick={() => goTo(WORK_NAV.id)}>
+                <span>{t(WORK_NAV.label)}</span>
+              </button>
               <div className="nav-divider" role="separator" />
               <button type="button" className="nav-item nav-group-toggle" aria-expanded={toolsShown} aria-controls="nav-tools-group" onClick={() => setToolsOpen(!toolsShown)}>
                 <span>{t("nav.advanced")}</span>

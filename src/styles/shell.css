@@ -158,6 +158,24 @@
   background: var(--sunken);
 }
 
+.nav-section {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: var(--space-2);
+}
+
+.nav-section-label {
+  margin: var(--space-2) var(--space-3) var(--space-1);
+  color: var(--muted);
+  font-size: var(--text-caption);
+  font-weight: var(--weight-strong);
+}
+
+.nav-section-item {
+  padding-left: var(--space-5);
+}
+
 .nav-item[aria-current="page"] {
   background: var(--tint);
   color: var(--accent);

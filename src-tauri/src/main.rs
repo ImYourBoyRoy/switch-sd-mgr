@@ -13,6 +13,7 @@ use switch_sd_mgr_lib as lib;
 
 mod clihelp;
 mod gamescli;
+mod labcli;
 
 #[derive(Parser)]
 #[command(
@@ -721,6 +722,123 @@ enum Commands {
         /// The capture folder from after.
         #[arg(long)]
         after: PathBuf,
+    },
+    /// Read-only: lists every file of a test card (`--card card:LABEL`) or of a folder (`--dir`) with its size and
+    /// SHA-256, and every folder, sorted, into a new JSON file: the product's replacement for `find | sha256sum`.
+    /// `Nintendo/` (console data) and operating-system junk are left out unless `--include-nintendo`; a key file
+    /// (`*.keys`) is listed by size and never read. The same card state always gives the same file. The main card is refused.
+    LabFilesCapture {
+        /// The test card: `card:LABEL`.
+        #[arg(long)]
+        card: Option<String>,
+        /// A folder instead of a card (a generated lab card, or a copy of one).
+        #[arg(long)]
+        dir: Option<PathBuf>,
+        /// The manifest file to write (it must not exist).
+        #[arg(long)]
+        out: PathBuf,
+        /// Also list `Nintendo/`.
+        #[arg(long)]
+        include_nintendo: bool,
+    },
+    /// Read-only: compares two `lab-files-capture` manifests and says which files were added, removed or changed (with
+    /// both hashes) and which folders appeared or vanished. Exit code 0 when they are equal, 1 when they differ.
+    LabFilesDiff {
+        /// The manifest from before.
+        before: PathBuf,
+        /// The manifest from after.
+        after: PathBuf,
+    },
+    /// Writes a generated lab card, a Switch-card-shaped folder (Atmosphere, Hekate, a Home Menu theme, the person's own
+    /// settings, console data) with a marker file, for the scenarios and fixtures that use the fake sources. It refuses a
+    /// folder that is not empty and the main card's folder.
+    LabFakeCard {
+        /// The new folder.
+        #[arg(long)]
+        out: PathBuf,
+        /// Atmosphere and Hekate one release behind (default: current).
+        #[arg(long)]
+        behind: bool,
+    },
+    /// Lab fixture: installs an app on a test card as an OLDER build (a few bytes of its main file changed, and a record
+    /// that says an older version), through the journaled writer, so the next plan says update. Written to the lab
+    /// journal so `lab-fixture-clean` puts it back. On a real card it needs `--yes`; the main card is refused.
+    LabFixtureOlder {
+        /// The test card: `card:LABEL`.
+        #[arg(long)]
+        card: Option<String>,
+        /// A generated lab card (fake sources).
+        #[arg(long)]
+        dir: Option<PathBuf>,
+        /// The app (its id as My SD shows it; `labpad` on a generated card).
+        #[arg(long)]
+        item: Option<String>,
+        /// Confirm the write on a real card.
+        #[arg(long)]
+        yes: bool,
+    },
+    /// Lab fixture: appends one byte to a file the card's record names for the app, so it no longer matches the record and
+    /// the engine must keep it. Journaled like `lab-fixture-older`; needs `--yes` on a real card.
+    LabFixtureModified {
+        /// The test card: `card:LABEL`.
+        #[arg(long)]
+        card: Option<String>,
+        /// A generated lab card (fake sources).
+        #[arg(long)]
+        dir: Option<PathBuf>,
+        /// The app.
+        #[arg(long)]
+        item: Option<String>,
+        /// Confirm the write on a real card.
+        #[arg(long)]
+        yes: bool,
+    },
+    /// Lab fixture: puts back, newest first, exactly the runs the lab made (the lab journal on this computer lists them),
+    /// checks that the card's file manifest equals the baseline taken before the first fixture, and removes the journal.
+    /// Exit code 1 when the card differs from the baseline. Needs `--yes` on a real card.
+    LabFixtureClean {
+        /// The test card: `card:LABEL`.
+        #[arg(long)]
+        card: Option<String>,
+        /// A generated lab card (fake sources).
+        #[arg(long)]
+        dir: Option<PathBuf>,
+        /// Confirm the write on a real card.
+        #[arg(long)]
+        yes: bool,
+    },
+    /// Runs a whole hardware lab as a scenario with every step asserted (PASS or FAIL in plain words on standard error, a
+    /// JSON report saved): `care-install`, `care-replace`, `care-refuse-changed`, `care-nothing-to-do`, `care-themes`,
+    /// `care-interrupt`, or `all`. With `--dir FOLDER` it runs on a generated lab card with the fake sources (no network,
+    /// no hardware: what CI runs). With `--target card:LABEL --real --yes --item ID` it runs the same steps on a real test
+    /// card with the real sources; the main card is refused and the card is put back at the end of every scenario.
+    LabRun {
+        /// The scenario, or `all`.
+        scenario: String,
+        /// A real test card: `card:LABEL` (needs `--real`).
+        #[arg(long)]
+        target: Option<String>,
+        /// A folder for a generated lab card (fake sources).
+        #[arg(long)]
+        dir: Option<PathBuf>,
+        /// The app to install and update on a real card (the fake app on a generated card).
+        #[arg(long)]
+        item: Option<String>,
+        /// Use the in-process fake release source (the default with `--dir`).
+        #[arg(long)]
+        fake_sources: bool,
+        /// Run on a real card with the real online sources.
+        #[arg(long)]
+        real: bool,
+        /// Where to save the JSON report (a new file; default: the lab reports folder in the app's data folder).
+        #[arg(long)]
+        report: Option<PathBuf>,
+        /// Confirm that a real card may be written.
+        #[arg(long)]
+        yes: bool,
+        /// Show the engine's progress lines on a real run.
+        #[arg(long)]
+        verbose: bool,
     },
     /// Read-only: lists the games installed in an emuMMC (applications, updates, DLC, their content,
     /// tickets and registration), decoded from the console's own system saves and cross-checked.
@@ -4631,6 +4749,78 @@ fn run_workspace_free(command: Commands, json: bool) -> Result<i32, Commands> {
         Commands::ImageVerify { emummc_image, card } => {
             Ok(image_verify_command(emummc_image, card, json))
         }
+        Commands::LabFilesCapture {
+            card,
+            dir,
+            out,
+            include_nintendo,
+        } => Ok(labcli::files_capture(
+            card,
+            dir,
+            out,
+            include_nintendo,
+            json,
+        )),
+        Commands::LabFilesDiff { before, after } => Ok(labcli::files_diff(before, after, json)),
+        Commands::LabFakeCard { out, behind } => Ok(labcli::fake_card(out, behind, json)),
+        Commands::LabFixtureOlder {
+            card,
+            dir,
+            item,
+            yes,
+        } => Ok(labcli::fixture(
+            labcli::Fixture::Older,
+            card,
+            dir,
+            item,
+            yes,
+            json,
+        )),
+        Commands::LabFixtureModified {
+            card,
+            dir,
+            item,
+            yes,
+        } => Ok(labcli::fixture(
+            labcli::Fixture::Modified,
+            card,
+            dir,
+            item,
+            yes,
+            json,
+        )),
+        Commands::LabFixtureClean { card, dir, yes } => Ok(labcli::fixture(
+            labcli::Fixture::Clean,
+            card,
+            dir,
+            None,
+            yes,
+            json,
+        )),
+        Commands::LabRun {
+            scenario,
+            target,
+            dir,
+            item,
+            fake_sources,
+            real,
+            report,
+            yes,
+            verbose,
+        } => Ok(labcli::run(
+            labcli::RunArgs {
+                scenario,
+                target,
+                dir,
+                item,
+                fake_sources,
+                real,
+                report,
+                yes,
+                verbose,
+            },
+            json,
+        )),
         other => Err(other),
     }
 }
@@ -6688,7 +6878,14 @@ async fn main() {
         | Commands::HelperUninstall
         | Commands::HelperStatus
         | Commands::ImageCopy { .. }
-        | Commands::ImageVerify { .. } => unreachable!("handled by run_workspace_free"),
+        | Commands::ImageVerify { .. }
+        | Commands::LabFilesCapture { .. }
+        | Commands::LabFilesDiff { .. }
+        | Commands::LabFakeCard { .. }
+        | Commands::LabFixtureOlder { .. }
+        | Commands::LabFixtureModified { .. }
+        | Commands::LabFixtureClean { .. }
+        | Commands::LabRun { .. } => unreachable!("handled by run_workspace_free"),
         Commands::DeltaVerify { file, image } => match delta_verify(&file, &image) {
             Ok((value, ready)) => {
                 print_json(&value);
@@ -7813,7 +8010,19 @@ mod cli_help_tests {
     }
 
     /// Words that look like a command of this program but are ordinary names (never commands).
-    const KEBAB_NOT_COMMANDS: [&str; 4] = ["sd-mgr", "sd-manager", "sd-backups", "title-id"];
+    /// Hyphenated words in help text that are not commands (the lab scenarios are named like commands but are arguments of `lab-run`).
+    const KEBAB_NOT_COMMANDS: [&str; 10] = [
+        "sd-mgr",
+        "sd-manager",
+        "sd-backups",
+        "title-id",
+        "care-install",
+        "care-replace",
+        "care-refuse-changed",
+        "care-nothing-to-do",
+        "care-themes",
+        "care-interrupt",
+    ];
 
     #[test]
     fn no_help_text_names_a_command_flag_file_or_script_that_does_not_exist() {

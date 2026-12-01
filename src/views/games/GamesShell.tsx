@@ -30,19 +30,31 @@ export interface NavEntry {
   label: StringKey;
 }
 
-/** The friendly front door: what a person actually wants to do. */
-export const GAME_NAV: NavEntry[] = [
-  { id: "mysd", label: "nav.mysd" },
-  { id: "mygames", label: "nav.games" },
-  { id: "library", label: "nav.library" },
-  { id: "addgames", label: "nav.add" },
-  { id: "updategames", label: "nav.update" },
-  { id: "makeroom", label: "nav.room" },
-  { id: "cardhealth", label: "nav.health" },
-  { id: "backups", label: "nav.backups" },
-  { id: "clone", label: "nav.clone" },
-  { id: "queue", label: "nav.queue" },
+/** The card home stays first; related game and card-care tasks read as compact workspaces. */
+export const PRIMARY_NAV: NavEntry = { id: "mysd", label: "nav.mysd" };
+export const GAME_NAV_GROUPS: Array<{ id: string; label: StringKey; items: NavEntry[] }> = [
+  {
+    id: "games",
+    label: "nav.section.games",
+    items: [
+      { id: "mygames", label: "nav.games" },
+      { id: "library", label: "nav.library" },
+      { id: "addgames", label: "nav.add" },
+      { id: "updategames", label: "nav.update" },
+    ],
+  },
+  {
+    id: "care",
+    label: "nav.section.care",
+    items: [
+      { id: "makeroom", label: "nav.room" },
+      { id: "cardhealth", label: "nav.health" },
+      { id: "backups", label: "nav.backups" },
+      { id: "clone", label: "nav.clone" },
+    ],
+  },
 ];
+export const WORK_NAV: NavEntry = { id: "queue", label: "nav.queue" };
 
 function Onboarding({ onRefresh }: { onRefresh: () => void }) {
   return (

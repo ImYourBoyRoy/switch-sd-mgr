@@ -120,3 +120,6 @@ MEMORY.md
 
 # Private keys folder used by the app (never committed or uploaded)
 keys/
+
+# Browser-automation scratch (screenshots, page dumps)
+.playwright-cli/

@@ -110,9 +110,9 @@ packages.
   49 apps) is planned for the SD root given with `--sd`, which does not hold that game's content.
 - NAND free space is measured by the API and MCP plan (read from the card's USER partition) but not by the command line
   `library-plan` (a warning there); SD free space comes from the mounted root.
-- Compressed sources (NSZ/XCZ): the installer and `install-plan` accept them, but the library planner's policy flag
-  `compressed_supported` is still off in both `library-plan` and the API, so a compressed package is listed and then blocked in
-  the plan. Turning the flag on is an open item.
+- Compressed sources (NSZ/XCZ): the installer and the default library planner accept them. The package is streamed through the
+  NCZ reader and the decoded bytes are checked against the content id. Real-data install proof is an NSP repacked as NSZ on a
+  rehearsal image; NSZ/XCZ/XCI header/plan coverage does not establish a real-card install for every format.
 - Version comparison of DLC and updates is numeric on the meta version; there is no online catalogue of the
   newest release (the planner only knows what the sources and the console's records show).
 - Entries of a source that is offline stay in the index (it keeps planning from them).

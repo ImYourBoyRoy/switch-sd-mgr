@@ -141,7 +141,7 @@ export function GameLibraryView({ openAdd }: { openAdd: (applicationIds: string[
   const filtered = query.trim() !== "" || filters.size > 0 || folder !== "";
   const rows = list?.rows ?? [];
   const counts = list?.counts;
-  const subtitle = list && list.total > 0 ? t("library.subtitle.count", { count: list.total }) : t("library.subtitle");
+  const subtitle = t("library.subtitle");
   const cardLabel = card?.label;
   const withCard = Boolean(cardId && list?.card);
   const chosenAddable = useMemo(() => [...selected], [selected]);
@@ -169,6 +169,22 @@ export function GameLibraryView({ openAdd }: { openAdd: (applicationIds: string[
           </>
         }
       />
+      {hasFolders && list && list.total > 0 ? (
+        <section className="library-overview" aria-label={t("library.summary.label")}>
+          <div className="library-overview-stat">
+            <strong>{list.total}</strong>
+            <span>{t("library.summary.games")}</span>
+          </div>
+          <div className="library-overview-stat">
+            <strong>{list.packages}</strong>
+            <span>{t("library.summary.packages")}</span>
+          </div>
+          <div className="library-overview-stat">
+            <strong>{gameFolders.length}</strong>
+            <span>{t("library.summary.folders")}</span>
+          </div>
+        </section>
+      ) : null}
       {errors ? <ErrorPanel error={errors} onRetry={() => { setError(null); folders.clearError(); scan.clearError(); setTick((n) => n + 1); }} /> : null}
       {folders.data === null && !folders.error ? <SkeletonRows kind="sources" count={2} /> : null}
       {noFolders ? <AddFolderEmpty busy={false} onAdd={() => void folders.add("games")} /> : null}
