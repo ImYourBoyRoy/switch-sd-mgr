@@ -12,6 +12,10 @@ Open work for Switch SD Manager. Status words: **next**, **in progress**, **late
 - The native first-run experience, complete screen-reader/contrast pass and full current UI click-through remain open. The recent UX report used Vite mocks.
 - The owner requested a cache-purged Linux-only portable build and local Git commit. Lockfiles were regenerated; the exact `switch_sd_mgr` build cache is the only cache authorized for purge. Do not tag, publish or push.
 
+## UX audit (2026-11-30)
+
+- **next** `docs/UX_AUDIT.md` Part 2 lists findings 11 to 53 and a phased backlog (A trust sweep, B My SD, C retire the legacy screens, D Games workspace, E Card care and Recent work, F accessibility, G language, H premium features, I native verification). Start with the quick wins and phase A; phase C needs the owner's go. Audit only: no source was changed.
+
 ## Requested
 
 - **done** Create an NSP from an installed application: `nsp-export` rebuilds base, update and DLC with tickets and certificates, streams NCAs read-only and verifies every hash; every NCA is byte-identical to the library NSPs for Pokemon Quest and Cafe Mix, but the NSP file as a whole is not (see Lab findings). SD-stored titles are exported with `--sd`.

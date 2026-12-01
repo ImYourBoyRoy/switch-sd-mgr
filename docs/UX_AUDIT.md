@@ -2,6 +2,7 @@
 
 **Started:** 2026-11-29 · **Reviewed:** 2026-11-30
 **Status:** Preliminary browser audit and first frontend design pass complete. Real-engine, real-card and full accessibility validation remain open.
+**Part 2 (agent audit 2, 2026-11-30):** a second, deeper browser audit is appended below ("Part 2"). It keeps the ten findings above unchanged and continues the numbering at 11. It adds the screens x viewports x themes matrix, measured contrast and target sizes, the hard-coded-string inventory, a glossary, a simplification list, ranked missing features, per-screen notes, a phased backlog and quick wins. Nothing in the source tree was changed by it.
 
 ## Summary
 
@@ -144,3 +145,305 @@ Each phase is scoped for one agent. Keep phases sequential because the repositor
 - The follow-up frontend pass was reviewed in the same browser. Not checked: native Tauri window, first-run setup, real artwork through Switch SD Manager, real SD scan, complete keyboard/screen-reader flow, measured contrast/target sizes, all error/empty states, or behavior on Windows/macOS. No application tests or builds were run.
 - Rechecked the supplied network share on 2026-11-29: 530 package paths were enumerable (519 NSP, 9 XCI, 1 NSZ, 1 XCZ); this was a file listing, not a Switch SD Manager scan. The laptop’s `SWITCHTEST` card is mounted read/write and held open by Nautilus, and the laptop PeriWire daemon is not running. I left the mount alone; the card was not forwarded or read.
 - PeriWire’s server binary and root systemd daemon now report **0.1.6** after a targeted restart through Remote_Build’s sudo helper. The service is active with zero attachments and sessions. To finish hardware validation, arrange a safe local PeriWire share for label `SWITCHTEST`, attach it read-only on the server, and keep `SWITCH SD` read-only.
+
+---
+
+# Part 2: deeper audit (agent audit 2, 2026-11-30)
+
+Origin of every row below: **agent audit 2**. The ten findings above are untouched; the ids here continue from 11. Evidence is marked **observed** (seen or measured in the browser mock at `?mock=1`), **code** (read in `src/`, not seen running) or **docs** (stated in a design document). Nothing here was run in the native Tauri window, with a real engine or on a real card, so a mock-only observation can be a fixture problem; where that is likely it says so.
+
+Severity follows the preliminary audit: **P1** can break the contract or trust, **P2** adds real confusion or blocks a workflow, **P3** is polish. Effort: XS under 1 hour, S up to 1 day, M 2 to 3 days, L 4 days or more, each for one agent.
+
+## Part 2 summary: the ten things that matter most, in plain words
+
+1. **A button that deletes Atmosphere and the boot menu hides in Settings.** "Wipe the targets" (Settings, Advanced) deletes `atmosphere/`, `bootloader/` and more through a plain English dialog full of paths, with no plan, no undo and no check that it is the card the person chose (finding 14).
+2. **The app still has two ideas of "the card".** The selector in the sidebar chooses a card; Settings "Card folder", the Dashboard "Active SD / Boot Bin" and Utilities use a different, older folder (15). Numbers on the old screens disagree with My SD (16), and the "Update my games" badge in the sidebar is fed by that older data, not by games (13).
+3. **The front page has two blue primary buttons** ("Look again" and "Make this card current"), and on a blank card the *primary* button is "Look again" while the real action ("Set up this card") is a dead button that says it is coming later (11, 12).
+4. **Dead promises on everyday screens:** "coming in a later version" and "coming next" on My SD, a Clone button that can never be pressed, a Waiting list the app cannot add to, a "Set up this card" that does nothing (12, 32, 33).
+5. **The first thing a real owner meets is the developer's vocabulary.** Cards are labelled "Test card", "Memory card" (the main card) and "Other drive"; first-run copy tells everyone to use "your test card for changes"; the main card, which is the owner's real card, is look-only. Fine while testing, a release blocker after (18).
+6. **Card health contradicts itself.** The sidebar says "Healthy" beside a page that lists two problems; one finding is "One game is broken" without naming the game or offering a button; "Fix it" appears twice with no object (19, 20).
+7. **The same job has a different button every time:** "Make this card current", "Update all", "Update everything", "Install updates", "Do it", "Fix it", "Tidy up", "Remove it", "Try again". Undo appears twice at once after a change. The drawer's close button is dead while a job runs (27 to 30).
+8. **Roughly 365 pieces of visible English and 90 labels bypass `t()`, 256 inline styles, in 19 files**, all in the legacy screens (36, and the inventory below). The Glossary tooltip component `Term` exists and is used on no screen (35).
+9. **Accessibility gaps the numbers do not show:** the focus ring is a box-shadow only, so it disappears in Windows High Contrast; there is no `forced-colors` rule, no `:active` state, no in-app text size, six SSH fields without labels, and headings out of order (39 to 42). Colour contrast itself is good: every text sample measured at 5.4:1 or better in both themes.
+10. **A new defect in the Game library:** at scroll top the sticky group header is drawn a second time on top of the first row, hiding the first game's name (24). The wizard in Add games makes a person stop at "Where from" even when the folders are ready (23).
+
+## Method and coverage
+
+Server: `npx vite --port 1610 --strictPort` (earlier pass on 1600), `?mock=1`, plus `&care=current`, `&online=offline`, `&library=empty`, `&library=scanned` and `&gallery=1`. The built-in browser pane, one tab, one server, stopped by PID afterwards. Port 1420 was not used. Viewports were emulated at 1280x900, 1920x1080 and 375x812.
+
+Three kinds of check were used: **V** = looked at and read (screenshot and page text), **A** = an automated sweep run in the page on the finished DOM (text contrast computed from the real computed colours and alpha-blended backgrounds against 4.5:1, or 3:1 for large text; controls without an accessible name; controls under 32 px, and under 40 px at 375; page-wide horizontal overflow; count of `btn-primary` per screen), **C** = code and CSS read only. The measured part of the first pass (rows 1 to 10) was not repeated.
+
+| Screen | 1280 dark | 1280 light | 1920 | 375 | Notes |
+| --- | --- | --- | --- | --- | --- |
+| My SD (five states: behind, current, offline, empty card, main card look-only) | V + A | V + A | - | V + A | all five states seen; "current" and "offline" were seen before the first pass changed their wording |
+| My Games (list, pictures, filter, archived, select mode, detail drawer, move review, remove review) | V + A | A | - | A | reading stage seen loading; drawer Esc and focus return verified |
+| Game library (empty, scanning, scanned, drawer) | V + A | A | V | A | duplicate sticky header seen after the first pass |
+| Add games (step 1, step 2, space check, empty library) | V | A | - | A | steps 3 to 5 (check, add, done) not walked |
+| Update my games | V + A | A | - | A | applying not run |
+| Make room | V + A | A | - | A | Remove and Tidy up reviews not opened |
+| Card health | V + A | A | - | A | "Choose what to do" (repair) not opened |
+| Backups and undo (empty) | V + A | A | - | A | a populated list was not seen |
+| Clone to a new SD | V + A | A | - | A | plan only; no write exists |
+| Waiting list | V + A | A | - | A | |
+| Advanced: Dashboard, Updates, Apps, App Store, System software, Sources, Config, SSH, Utilities, Logs | V + A | A | - | A | dialogs behind these screens (source editor, config diff, utility panels) were not opened |
+| Settings, Help | V + A | A (Settings only) | - | A | |
+| Make this card current (review, working, result, undo, all cards) | V | - | - | - | the mock finished too fast to see the "working" state |
+| Loader gallery | V | - | - | - | |
+| First-run setup (`SetupModal`) | - | - | - | - | **not checked**: `App.tsx` only opens it when not in mock mode |
+| Keyboard only | first Tab stops, focus ring, Esc and focus return on a drawer | | | | no full keyboard-only walk of every flow; trap and Esc read in `Dialogs.tsx` |
+| Reduced motion | C only | | | | the browser tool here has no emulation switch; read in `tokens.css`, `motion.css` and the `styles:check` rule. The first pass says it emulated it; treat that as the stronger evidence |
+
+**Could not be checked:** the native window (the real minimum size is 1180 x 760 in `tauri.conf.json`, see finding 7 correction), Windows and macOS rendering, High Contrast, a screen reader, a real engine or card, real artwork, first-run, the many-games timing on a slow machine, the card list's 5-second polling for flicker, any state that needs a real failure (card removed mid-job, helper missing, damaged package).
+
+## Part 2 findings
+
+| # | Screen | Pri | Category | Evidence | Contract risk | Recommendation | Effort |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 11 | My SD, every state | P2 | Hierarchy | Observed: two `btn-primary` on screen at once, "Look again" (header, always primary, `MySdView.tsx` `care-head-actions`) and "Make this card current" (hero). Same at 375. | "Exactly one filled primary per screen section" (UX.md 8.3). | Make "Look again" a secondary or ghost button whenever the hero has a primary. It is the primary only when nothing else is to do. | XS |
+| 12 | My SD, empty card | P1 | Dead promise | Observed (NEWCARD): the header primary is "Look again"; "Set up this card" is `aria-disabled` with no tooltip and the reason ("coming in a later version") sits in a paragraph above it. The card then lists 16 single Install buttons (14 apps plus Atmosphere and Hekate) and no "install the starter set" action. | One obvious next step; nothing surprising. | Until blank-card setup is built (owner round 2, point 3) hide the button and the roadmap text; offer one "Install the starter set" that uses the Phase 3 install path already built. After it is built, make it the only primary. | S now, M for the setup |
+| 13 | Sidebar badge | P2 | Wrong data | Code: `App.tsx` (about line 509) shows `stats.updateCount` on "Update my games". `stats` comes from `utils/updates.ts`, which counts homebrew from the workspace manifest, not game updates. The mock shows "1" on both "Update my games" and the legacy "Updates" because they share that value. My SD says "3 things behind" and has no badge. | The number must mean what the label says. | Feed the badge from the games plan count; give My SD a badge or dot for "things behind"; delete the manifest count with the legacy screens. | XS |
+| 14 | Settings, Advanced | P1 | Destructive, no plan | Observed: red "Wipe the targets" and "Reset the records". Code: `useWorkspace.ts` `wipeTargets` asks through a native dialog written in English with raw paths (`sd:/atmosphere/`, `sd:/bootloader/`, `boot_bin:/...`, `hekate_ctcaer_*.bin`) and deletes them in the legacy `sd_root`, not the card chosen in the selector. The screen shows no plan, no card name and no undo. Todos.md records that the legacy entry points now ask the engine's main-card guard per entry point; whether this path is covered was not verified. | Say before, show after; safe by default; undo; plain words. | Remove both buttons with the legacy screens. Until then hide them behind Advanced > Maintenance, route Wipe through the care plan (named card, list of what goes, undo) or delete the feature. | XS to hide, M to rebuild |
+| 15 | Settings, Dashboard, Utilities | P2 | Two models of "the card" | Observed: Settings "Card folder /media/demo/SWITCHTEST", "Boot Bin folder", Dashboard "Active SD / Active Boot Bin / Use as SD target", Utilities "Active SD Target", beside the sidebar selector. Known since `DESIGN_SD_CARE.md` 1.1; still true in the running app. | One idea of "the card". | Remove the legacy target concept with those screens; one selected card everywhere. | part of Phase C |
+| 16 | Dashboard, Updates vs My SD | P2 | Contradiction | Observed (mock data, but from different sources): Dashboard/Updates show Atmosphere 1.9.1 to 1.9.2 and Hekate 6.3.0; My SD shows 1.12.1 to 1.12.2 and 6.5.5. Dashboard "Sources 4"; My SD "518 apps in the catalogue". Dashboard offers five install buttons (Check, Install all, Install updates, Apply post-install files, Run post-install actions). | Nothing surprising; one source of truth. | Retire Dashboard, Updates, Apps and App Store (My SD replaces all four); no merge work needed beyond rows already on My SD. | part of Phase C |
+| 17 | System software (legacy) | P1 | Honesty | Observed: "Environment Safety Guard" prints "No verified Atmosphere minimum is published for this catalog entry; review the release notes" for both Atmosphere and Hekate; code: `minAtmosphere` and `minHekate` are never filled, so this verdict is constant. Extends finding 3. | An honest verdict. | Remove with finding 3; My SD's engine verdict replaces it. The "Daybreak" and "Firmware Downloader" wording goes too. | with 3 |
+| 18 | Card selector, first-run, everywhere | P2 now, P1 at release | Vocabulary, release blocker | Observed: selector reads "Test card . SWITCHTEST" (truncated at the sidebar width) and "Memory card . SWITCH SD"; `card.role.*` = "Memory card" (main), "Test card", "Other drive". Code: first-run copy `setup.card.lead` says "We suggest your main card for looking and your test card for changes". The owner's real card is the look-only one. | Plain words; nothing surprising. | Name cards by what they are to the person ("Your card", the label, size) and drop role words; hide look-only wording once the owner lifts the guard (`DESIGN_SD_CARE.md` 21.1). Show the full label, let the selector grow or wrap. Rewrite the setup lead for one card. | M, with the guard change |
+| 19 | Sidebar health vs Card health | P2 | Contradiction | Observed: sidebar "Healthy" beside a Card health page headed "A few things to look at" with two Problems; the "Good" item "Your files are all in the right places" sits above "One game is broken" (no game named, no button). Code: the adapter's `mapCard` defaults health to `unknown`, so the real sidebar may say "Not checked yet" instead; the mock says Healthy. | Errors that help; one truth. | One health source for sidebar, My SD and Card health. Sort findings by severity, collapse "Good" items to one line, name the game in every finding, give every Problem a button. Three-part text for a "Good" row is noise: one line is enough. | S |
+| 20 | Card health, Make room | P3 | Duplicate path | Observed: two "Fix it" buttons with no object; the same leftovers appear as "Tidy up" on Make room and as findings on Card health. | One obvious next step. | Name the object ("Remove 4 empty folders"); one place offers the fix, the other links to it. | S |
+| 21 | Make room | P2 | Missing action | Observed: the suggestions list offers only "Remove" for Cooking Carnival, Pixel Farm Days, Cafe Cuddles; no "Move to console storage" although moving frees the card without losing anything. The space bar has a large grey segment (appears to be everything else) not in the legend. | Safe by default: the gentler action should come first. | Offer "Move" before "Remove" on each suggestion; add "Everything else" to the legend. Verify the grey segment against the real engine. | S |
+| 22 | Remove flow | P2 | Safety default | Observed: "Save a copy of each game first (NSP)" is unticked; the question comes before the sentence that says what will be removed; the part is named "Everything"; "NSP" on a main path. Code: `RemoveFlow.tsx` `exportFirst` starts false. Owner decision 2026-11-27 made the copy optional; this asks only whether the default should change. | Safe by default; plain words. | Default on once a copy folder is remembered (ask once); lead with "This removes X and frees Y"; say "a copy you can add back later" instead of NSP; name parts "The game, its update, 3 extras". | S |
+| 23 | Add games | P2 | Complexity | Observed: step 1 "Where from" lists folders already ready and offers three footer buttons (Change folders, Choose games, Look again then choose); with no folders the wizard sends the person to another screen ("then come back"). Step 2 uses a filter chip row (Ready to add / New / Updates / Extras / Can't add / All), against UX.md 8.5. "Choose everything new" selected 508 games = 1.10 TB and printed a wall of "deselect these games" names; with the space panel only about 5 rows are visible at 1280x900. | One obvious next step; no wall of text. | Start at "Choose" when any folder is ready (step 1 only when none); embed "Add a folder" instead of leaving; replace chips with the existing Show menu; replace "Choose everything new" with "Choose what fits"; make the list the tallest thing on the page (fold the space bar into the footer). | M |
+| 24 | Game library | P2 | Defect (new) | Observed after the first pass at 1280x900, scroll top 0: the in-list group header `lib-group` "A 15 games" and the sticky bar `lib-sticky-bar` "A 15 games" are both drawn, and the sticky bar covers the first row's name. The column header row (Game, Base version, Update, Extras, Size, State) is gone, so "Base" and "Complete" lose their header. Not seen at other widths: verify at 1920 and in the native window. | Hierarchy; no overlap. | Do not render the sticky bar until the first group header scrolls out; restore a header row or write the labels into each row. | S |
+| 25 | Game library, My Games drawers | P2 | Wording | Observed: version shown as "Base", "Release 6", "Update 6" and "1.4.7" in one drawer; tag "Complete" has no object; tag "Not on SWITCHTEST" prints the card label in upper case; the part ids ("...0000", "...1000") are on the main path of both drawers (My Games has "Show every id", the library one does not). | Plain words; ids behind Details. | One version vocabulary ("version 1.4.7", "update 1.4.7"); "Has everything" or "Missing: update"; "Not on your card"; ids only under Details in both drawers. | S |
+| 26 | Game library | P3 | Hierarchy | Observed (empty scan state): folder management (select "Used for: Games", "Add a folder", three folder rows, an "Other folders" block that lists "Firmware downloads") fills the top of the screen; two "Look for games" primaries (header and empty state). | One primary. | Collapse folders to the summary chips once one folder exists; drop the legacy "Other folders" block; one Look button. | S |
+| 27 | My SD, Update my games, Dashboard | P2 | Duplicate paths, verbs | Observed: "Make this card current", "Update all", "Update everything", "Install updates", "Install all" and My SD's Games group "Compare with this card" all mean "make things current" at different scopes. "Update my games" repeats what My SD's Games group does. Code: the policy checkboxes ("Also add missing extra content", "Ask me before anything bigger than 2 GB") live in browser `localStorage` (`ssm.updatePolicy`), so the CLI and MCP do not see them. | One obvious next step; one engine, three faces. | One "Make everything current" review with scopes (start-up files, apps, system software, games) as ticks in the review; keep "Update my games" as a view of the games scope only. Store the policy in the engine config. | M |
+| 28 | Make-current result | P2 | Undo and result | Observed: after "Done", the drawer shows an Undo bar and the page behind it shows a second Undo bar, "Undo is available until the console uses the card" twice, and no next step ("Eject the card safely"). The review says "updates 3 things (39.4 MB)" but "Needed: 43.6 MB". | Show after; one way back. | Show one Undo (in the drawer; the page bar appears after the drawer closes); add "You can safely remove the card now" with the eject action; say why two sizes differ ("43.6 MB with the files saved first"). | S |
+| 29 | Care drawer while working | P3 | Dead control | Code: `CareChange.tsx` passes a no-op `onClose` while working but `Drawer` still draws the X close button. Calm-progress copy says "keep the card plugged in", which is right, but the job blocks the whole app behind a modal. | Calm progress; no dead controls. | Hide the X while working; consider a docked progress strip so the person can keep browsing (the engine already holds one operation lock). | S |
+| 30 | Drawers | P3 | Consistency | Observed: "Go back" on the move and remove reviews closes the whole drawer instead of returning to the game's detail; code: `Drawer` closes on a mouse press on the scrim even in review state (typed text and ticks are lost). | Nothing surprising. | Back returns to the detail; ignore scrim presses once a review has input. | S |
+| 31 | Confirm labels | P2 | Pattern drift | Observed buttons that confirm a change: "Do it" (move), "Remove..." then "Remove it" (remove), "Make this card current", "Update everything", "Add", "Tidy up", "Fix it", "Try again" (waiting list, errors), "Choose what to do" (repair). | Every flow looks the same. | One rule: the confirm names the act and its object ("Move Castle Builders", "Remove 2 games", "Update 3 things"); "Try again" only for retries. Put the rule in `UX.md` 8.3 and test labels for a banned list ("Do it", "Fix it"). | S |
+| 32 | Clone | P2 | Dead promise | Observed: nav item "Clone to a new SD"; the Clone button is permanently disabled ("It does not fit yet" or "plan only"); the default source is the main card `SWITCH SD` although SWITCHTEST is the selected card; "Hekate", "Atmosphere", "emuMMC (a partition)" in plain view. | A screen must be able to do its job; the selected card means the selected card. | Mark the entry "(preview)" or move it under Advanced until `clone_write` exists; default the source to the selected card. | XS |
+| 33 | Waiting list | P2 | Dead end | `UX.md` 7 states no screen can add jobs. Observed: a list the app cannot fill; primary "Try again" means "run". Extends finding 10. | A job center people can use. | Until GUI entry points exist, show it only when it is non-empty (a badge on Activity); rename "Try again" to "Run these jobs". | XS |
+| 34 | Backups and undo | P3 | Empty state | Observed: "Nothing to undo / Every change you make is saved here so you can put it back" and nothing else. Whether care changes (My SD) appear here was not verified. | Guidance. | Say which changes appear, link to My SD, show the retention rule. Verify that care runs are listed. | XS |
+| 35 | Everywhere | P2 | Glossary unused | Code: `Term` (`kit/basics.tsx`) is the glossary tooltip and no screen uses it (seven `glossary.*` keys exist). UX.md 4 and the contract's rule 1 promise a tooltip for each term. | Plain words with one tooltip each. | Use `Term` for memory card, console storage, extra content, system software, undo and permission at first use on each screen; add Atmosphere, Hekate, emuMMC, theme. | S |
+| 36 | Legacy screens | P2 | i18n, style | Observed and counted: see "Hard-coded string inventory" (365 visible text runs, 90 labels, about 75 log and dialog strings, 256 inline `style={{}}`). Also tile grids (Utilities, App Store), a chip row (App Store), raw ids ("ID: atmosphere", "Order #10"), paths on the main path ("/switch/tinfoil/tinfoil.nro"), "Reinstall" on an up-to-date item, `confirm()` and `prompt()` (`RemoteView.tsx`). | Plain words; one component language. | Retire rather than translate: Dashboard, Updates, Apps, App Store, System software, SSH, Utilities (preflight and sysmodules move into My SD). Translate and restyle only what survives (Sources, Config, Logs). | L, mostly deletion |
+| 37 | SSH | P1 | a11y, honesty | Extends finding 1. Observed: six inputs (address, user, password, mount root, remote path, editor) have only placeholders and no label association; "Save Overwrite" writes straight to the console file system; native `confirm()` and `prompt()` for delete and new folder. | Never a password; accessible names. | Covered by the FTP replacement; do not polish the current screen. | with 1 |
+| 38 | Legacy errors | P2 | Three-part errors | Code: legacy hooks report failures through `addLog(\`...: ${error}\`)` (about 56 call sites in `useUpdates.ts`, `useSources.ts`, `useConfigs.ts`, `useSsh.ts`, `useWorkspace.ts`, `useUtilities.ts`), the raw error ends up in the Logs screen, which has no copy or save button. Not seen as a visible failure in the mock. | Errors in three parts; raw text under Details. | Route survivors through `ErrorPanel`; add "Copy details for support" to Logs and to every `ErrorPanel` Details block. | S |
+| 39 | All screens | P2 | a11y, Windows | Code: `base.css` sets `:focus-visible { outline: none; box-shadow: var(--focus-ring) }` and no `forced-colors` rule exists anywhere, so in Windows High Contrast the focus ring and control borders can vanish. Zero `:active` rules in 7,413 lines of CSS. | Keyboard complete; Windows is first class. | Add `@media (forced-colors: active)` with a real `outline: 2px solid Highlight`; keep the ring for normal mode; add pressed states. | XS to S |
+| 40 | Sidebar, My SD | P3 | a11y, headings | Observed: the new nav sections render `h2 "Games"` and `h2 "Card care"` before the page `h1` in DOM order; "Games" is an h2 in the nav and again an h2 and an h3 on My SD; My SD repeats "Apps" as h2 then h3 and "Games" as h2 then h3. | Screen-reader outline makes sense. | Use `p` or `div` with `aria-label` for nav section labels; one heading per section. | XS |
+| 41 | Controls | P3 | a11y, targets | Measured: at desktop the only controls under 32 px are legacy checkboxes (Apps, Sources, 20x20, the label is on `aria-label` but the box is the target), clone radios (20x20 inside a larger label), and one 152x20 link ("Configure path in Settings"). At 375 with a 40 px threshold: Update, Install and Look closer buttons are 36 px high, List and Pictures toggles 38, favourite stars 32x32, all disclosure buttons ("Details", "Technical details", "What is inside", "Hide folder options", "All cards") 32 px. `UX.md` 6 promises 44 px for primary controls and 40 for the rest. | Large, touch-friendly targets. | Raise row buttons and toggles to `--target-min` (2.75 rem) or correct the doc to the 32 px reality (WCAG 2.2 AA asks 24 px, so this is a polish and doc-truth item). | S |
+| 42 | App | P3 | a11y, text size | Code: `tauri.conf.json` has no `zoomHotkeysEnabled`, and Settings has no text-size control, although `UX.md` 6 and 8.4 rely on "the person's text size setting". Text only scales with operating-system scaling. | Text scales. | Add a Text size setting (root font size 100 / 115 / 130 %) or enable webview zoom; test 200 %. | S |
+| 43 | Look-only card | P2 | State styles | Observed: disabled is `opacity 0.6` only. On the main card eight buttons (Make this card current, 3 Update, 4 Install) look nearly live, the reason is only a tooltip plus a paragraph. Muted text at 60 percent is 2.73:1 light and 3.37:1 dark (disabled is exempt, but unreadable). | Disabled, not hidden, with a plain reason, without noise. | One banner "Your main card is look-only" at the top and fewer disabled buttons (show one disabled primary, drop the row buttons); stronger disabled style (no shadow, hatched or grey fill). | S |
+| 44 | Branding | P3 | Consistency | Observed: browser/title `Switch SD Card Updater Next` (`index.html`), window title `Switch SD Manager` (`tauri.conf.json`), sidebar "Switch SD Manager", package `switch-sd-mgr`; the document title never changes per screen. | One name. | One product name in all four; set `document.title` to "My Games - Switch SD Manager". | XS |
+| 45 | Toasts | P3 | a11y, timing | Code: `Feedback.tsx` dismisses every toast after 6 s, with no pause on hover or focus, whatever its length. | Calm; never the only copy. | Pause on hover/focus, scale time with length, keep errors until dismissed. | XS |
+| 46 | My SD | P2 | Hierarchy, density | Observed: the two things most people ask ("are my games OK, is the card healthy") are the last two blocks, below a 15-row Apps list that grows with the 518-app catalogue; "Games" and "Card checks" are one-line afterthoughts. Roadmap lines: "Browse more apps ... coming next", "Setting up an empty card is coming in a later version". | What needs attention first. | Open with one status row per area (Start-up files, System software, Apps, Games, Card checks), each with a verdict and a jump; fold Apps behind its row; remove roadmap lines. | M |
+| 47 | First-run setup | P2 | Complexity (docs and code) | Code: `SetupModal` has five steps (card, keys, folders, sources, ready) and three of them ask for decisions with sensible defaults; copy names "Lockpick_RCM", "prod.keys", "Data folder", "Your own files folder". Not seen running. | One obvious next step; nothing to decide that the app can decide. | Two screens at most: card, keys (with the plain how-to). Folders and sources get defaults and live under Settings. Make the modal visible in mock mode so it can be tested (`App.tsx` hides it when mocked). | M |
+| 48 | Library, status | P3 | Fixture | Observed in the mock: the toast says "Found 519 games" while the header says "520 games"; "Move to console storage" says "After this, 41.2 GB will be free" although it moves 3.69 GB off a card that already has 41.2 GB free. May be fixture values; check against the engine. Extends finding 8. | Consistency. | Fix the mock model, then assert in tests. | XS |
+| 49 | My SD "All cards" | P2 | Staleness | Observed: after "Make this card current" the page says Atmosphere 1.12.2 while the "All cards" row for the same card still says "Atmosphere 1.12.1, Hekate 6.5.5". Possibly mock only. | Show after. | Reload the card list after a change; verify in the native app. | XS |
+| 50 | Settings | P2 | Settings that should not exist | Observed and counted: Boot Bin output, File name pattern (`{folder}`, `{file_name}`), Card folder, Boot Bin folder, Data folder, Your own files folder, Files to skip, "Keep a backup of a settings file", Wipe, Reset; "blawar/titledb on GitHub" in the main text; a Save button on a page where other switches apply at once. | Nothing to decide that the app can decide. | Keep Appearance, Updates, Names lookup, Folders (backups, downloads only), Run setup again. Move the rest to Advanced or delete. Make every control either apply at once or all go through Save. | S |
+| 51 | Help | P2 | Truth | Extends finding 4. Observed: Help teaches "Choose an SD target ... Boot Bin ... Install all ... SSH" and mentions none of My SD, Game library, Make this card current or Undo; the support block prints a personal payment handle. | Help tells the truth. | Rewrite around five tasks; keep a short support block with a link rather than a handle. | M |
+| 52 | Loading, gallery | P3 | Complexity | Observed in `?gallery=1`: five scene families (card, shelf, update tiles, stages, orbit) with washes and glow, while `UX.md` 8.1 forbids gradients and glow; counters such as "8 of 32" carry no noun. Cheap, calm strips are what the main screens actually use. | Calm progress; one look. | Keep the strip and the stepper; retire two scenes (orbit, tiles) unless a real screen needs them; add the noun to every counter. | M |
+| 53 | Offline, My SD | (resolved by the first pass) | Honesty | Observed before the pass: green "Your card is up to date" above "showing what was found 3 hours ago". The first pass changed the wording (`care.hero.current.saved`). Not re-checked in the native app. | | Verify with genuinely stale data. | - |
+
+### Corrections and additions to the preliminary findings
+
+- **Finding 7 (375 px).** The native window cannot be that narrow: `src-tauri/tauri.conf.json` sets `minWidth` 1180 and `minHeight` 760, and the `max-width: 800px` layout is unreachable there. The 375 px results are useful for text scaling and any future web build, not as native evidence. At 375 the legacy Sources screen has content 710 px wide in a 375 px column (hidden overflow); no other screen overflowed.
+- **Finding 6 (two "Look again").** In code the sidebar one is an icon-only refresh button named "Look again" (`onboarding.refresh`) beside the card select; the My SD one is the labelled primary. Rename the icon button "Refresh the card list" and drop its text name. See finding 11 for the primary clash.
+- **Finding 10 (Waiting list).** See 33.
+- **Method note on reduced motion.** The first pass says emulation was confirmed. This pass could not emulate it and read the CSS only. `tokens.css` zeroes durations and `styles:check` enforces the rule; both agree.
+- **Positive confirmations.** Windowing holds: with 520 library games the DOM held 333 nodes (16 rows) and about 47 MB of JS heap. The skip link is the first Tab stop, the card select second, the focus ring is clearly visible, Esc closes a drawer and focus returns to the row that opened it. My Games remembers List or Pictures. Content stays capped at 1248 px on 1920 wide.
+
+## Measured accessibility results
+
+### Contrast (WCAG 2.2 AA: 4.5:1 text, 3:1 large text and controls)
+
+Computed from `src/styles/tokens.css` (script run in the scratchpad, ratios rounded):
+
+| Pair | Light | Dark |
+| --- | --- | --- |
+| Text on page / surface / sunken / tint | 15.9 / 17.2 / 14.7 / 14.4 | 14.3 / 12.9 / 11.6 / 10.4 |
+| Muted text on page / surface / sunken / tint | 6.8 / 7.3 / 6.3 / 6.1 | 7.0 / 6.3 / 5.7 / 5.1 |
+| Accent text on page / surface / tint | 6.3 / 6.8 / 5.7 | 8.0 / 7.3 / 5.8 |
+| Good, warn, danger text on page | 6.1 / 6.7 / 6.1 | 8.6 / 9.0 / 7.8 |
+| Good, warn, danger on their tint | 5.6 / 6.3 / 5.4 | 6.6 / 6.8 / 6.4 |
+| Text on filled accent, on filled danger | 6.8 / 6.5 | 7.7 / 7.5 |
+| Control border vs page / surface / sunken / tint | 4.0 / 4.3 / 3.7 / 3.6 | 4.8 / 4.3 / 3.9 / 3.5 |
+| Focus ring (accent) vs page | 6.3 | 8.0 |
+| Chart series 1 to 8 vs page | 4.4 4.7 4.0 3.1 3.4 3.1 3.1 4.0 | 6.9 6.4 6.8 8.0 8.3 8.7 9.2 7.2 |
+| Hairline `--border` vs page / surface (decoration) | 1.3 / 1.4 | 1.4 / 1.3 |
+| Art tile placeholder vs page | 1.2 | 1.3 |
+| Disabled (opacity 0.6): text on surface / muted on page | 4.5 / 2.7 | 5.6 / 3.4 |
+
+Reading: every text pair passes AA with room. Weak spots are non-text: light series 4, 5, 6 and 7 are 3.1 to 3.4:1 against the page (they pass 3:1 by 0.1; the bars need the 2 px gaps and the legend, which they have); the placeholder art tile has almost no edge (1.2:1) so a game without a cover sits on the page without a border; rows are separated only by 1.3:1 hairlines, which is a design choice, not a failure, because nothing relies on them being found.
+
+In the page, with real computed colours (alpha-blended backgrounds, opacity included): **no text under 4.5:1** on My SD in dark and light, on the nine game screens in light, on the legacy screens Dashboard to Settings in light, on the new Game library in both themes at 1280x900, and on all 22 screens at 375 in dark. The lowest value seen on My SD is 5.5:1 (the monogram letters) and 5.7 (count badge). Not measured: Help in light, the loader gallery, any dialog other than the make-current drawer (visually only), dark theme at 1280 on screens other than My SD and the library.
+
+### Hit targets, names, structure
+
+- Controls without a programmatic name: **none** on any new screen; six on SSH (placeholder only).
+- One `h1` per screen everywhere; heading order problems in finding 40; landmarks present (`aside`, `nav` "Main menu", `main`, `header`).
+- `aria-current="page"` on the current nav item; `aria-live` regions present on My SD and Game library; the toast region is polite.
+- Targets: see finding 41.
+- Focus: visible ring on every control tried; skip link first; trap, Esc and return to opener verified on the game drawer; Esc closes the Filter menu (code).
+- Not verified: screen-reader output (the tree and tests only), focus order inside every dialog, Windows High Contrast (finding 39).
+
+## Hard-coded string inventory (i18n leaks)
+
+`src/locales/en.json` holds 1,536 keys; `care` (237), `library` (158), `clone` (100), `error` (99), `loader` (94), `setup` (83), `games` (75), `add` (75) and `settings` (70) are the big groups. The new screens go through `t()`; the leaks are all in the legacy screens and shared legacy modals. Counted with a TypeScript AST walk over every `.tsx` outside tests: JSX text that contains letters, string attributes `title`, `aria-label`, `placeholder`, `alt`, `label`, `description`, and first-argument literals of `addLog`, `confirm`, `prompt`, `alert`.
+
+| File | Visible text runs | Labelled attributes | Log or dialog strings |
+| --- | --- | --- | --- |
+| `src/views/utilities/UtilitiesPanel.tsx` (946 lines, 100 inline styles) | 133 | 2 | 0 |
+| `src/views/DashboardView.tsx` | 48 | 23 | 0 |
+| `src/views/RemoteView.tsx` | 30 | 16 | 4 (`confirm`, `prompt`) |
+| `src/views/FirmwareView.tsx` | 27 | 2 | 0 |
+| `src/views/ConfigView.tsx` | 23 | 6 | 0 |
+| `src/views/HelpView.tsx` | 26 | 1 | 0 |
+| `src/views/AppsView.tsx` | 19 | 7 | 0 |
+| `src/components/SourceEditorModal.tsx` | 15 | 10 | 0 |
+| `src/views/UpdatesView.tsx` | 12 | 7 | 0 |
+| `src/views/SourcesView.tsx` | 8 | 6 | 0 |
+| `src/views/CatalogView.tsx` | 7 | 5 | 0 |
+| `src/views/LogsView.tsx` | 4 | 3 | 0 |
+| `RawConfigDiffModal`, `RawSourcesModal`, `StructuredConfigPreviewModal` | 4 each | 0 | 0 |
+| `src/App.tsx` | 0 | 0 | 13 (`addLog` template strings) |
+| `src/views/SettingsView.tsx`, `UtilitiesView.tsx`, `UtilitiesDashboard.tsx` | 1 | 2 | 0 |
+| **Total (19 files)** | **365** | **90** | **17** |
+
+Not in that count, because they are `.ts`: about 56 more `addLog(...)` and `notify(...)` call sites in `hooks/useUpdates.ts` (26), `useSources.ts` (11), `useConfigs.ts` (9), `useSsh.ts` (6), `useWorkspace.ts` (2), `useUiSettings.ts` (1), `views/utilities/useUtilities.ts` (1), and the long English confirmation text in `useWorkspace.ts` `wipeTargets` (native dialog). Strings that only reach the Logs screen are low risk; the ones that reach a dialog or notification (`notify` in utilities, `wipeTargets`) are not.
+
+**How to make this policy-testable.** Add a vitest `i18n-leaks.test.ts` that runs the same TypeScript AST walk and compares per-file counts with a committed allowlist (the table above). The test fails when a file's count goes up or a new file appears, and the list only shrinks. Ignore `*.test.tsx`, `LoaderGallery.tsx` (already on `t()`), and tag or symbol-only text. Retiring the legacy screens (Phase C) deletes about 90 percent of the list; what remains (Sources, Config, Logs and three modals) is about 65 runs.
+
+Other mixed-in language: 256 `style={{...}}` props in `.tsx` (UtilitiesPanel 100, FirmwareView 54, ConfigView 27, CatalogView 20, DashboardView 14, UpdatesView 10), against the "no inline decoration" rule (UX.md 8.5). The CSS is tidy otherwise: font sizes use five tokens (caption is 87 of 115 uses, so the app is mostly 13 px text; consider 14 px for secondary text), radii use tokens, the only non-token shadows are `none`; z-index has eleven ad hoc values (1 to 2000) with no scale.
+
+## Terminology and tone: counts and glossary proposal
+
+Counted in `en.json` values (number of strings): card "the card" 80 vs "memory card" 18 vs bare "SD" 5 vs "SD target" 2; extras 57 vs "extra content" 13 (the legacy and drawer rows say "Extra pack" in places, the games list says "Extra content", the filter says "Has extra content", archived says "Extra archived"); "system software" 28, "console software" 1, "firmware" 4 plus the legacy screen titles ("Firmware Downloader", "Download Firmware 23.5.0"); "Look again" 14, "Check again" 5, "Check for updates", "Scan", "Look for games", "Look closer"; "catalogue" 2 vs the legacy "App Store Catalog"; "console storage" 7 vs "On the console" 6; game vs "title" 9; roles "Memory card", "Test card", "Other drive".
+
+| Say (one word everywhere) | Not | Reason and rule |
+| --- | --- | --- |
+| **memory card**, or "your card" in a sentence about the selected one | the card, SD, SD target, volume, drive, Test card | Name a card by its label and size; roles are internal. |
+| **console storage**; badge "On the console" | NAND, system memory | One pair: "On the card" and "On the console". |
+| **game**, **update**, **extra content** | title, base, patch, DLC, add-on, "Extra pack" | Drop "base" from visible text: "the game". |
+| **system software** | firmware, console software, Daybreak | The row on My SD says "System software". |
+| **start-up files** (Atmosphere, Hekate named once) | CFW, payload, bootloader, "Boot Bin" | Show the names in parentheses only where the person needs to recognise them. |
+| **apps** | homebrew, NRO, sysmodule, overlay, "background module" | Group heading "Apps"; kind words ("overlay", "background module") only as a small hint. |
+| **Look again** (a read, nothing changes) | Check again, Scan, Refresh, Rescan | One label for every re-read of the same thing; the icon-only refresh is "Refresh the card list". |
+| **Make current** (bring things up to date) | Update everything, Install all, Install updates | One verb family: "Update 3 things", "Make this card current". |
+| **Remove** (final) / **Move** (reversible) / **Undo** | Delete, Uninstall, Wipe, Reset, Rollback | Remove is final and says so; Move says "you can move it back". |
+| **catalogue** (British spelling already in `en.json`) | catalog, store | Pick one spelling for the whole app. |
+| **Details** (the one disclosure label) | Technical details, What is inside, Show every id | One label, same place, in every drawer. |
+| **Waiting list** or **Recent work** | Queue | Decide with the Activity merge (see Simplify). |
+
+Tone: the new screens speak in short second-person sentences ("Nothing was changed."); the legacy screens speak in product copy ("Phased sequencing", "Premium Utilities", "Clean setup + maintenance", "Security Shield ... prevent telemetry ban risks"). The contract wants the first voice everywhere; an audit-wide rule for tests is "no sentence over 25 words on a main path, no Title Case buttons, no marketing adjectives".
+
+## Per-screen notes (what was seen, beyond the findings)
+
+- **My SD.** Strong core: one sentence says what would happen ("update 3 things, switch off 2 Home Menu themes first, because the system software changes"), per-row state words, "Can't tell which is newer" instead of a guess, the make-current review is the best screen in the app (steps, sources, sizes, safe-first, themes in advance, Undo, check after). Weak: two primaries (11), order (46), dead promises (12), "Look closer" for system software is an extra click for a read the app could do on attach, descriptions cut to one line with no way to read them ("Works with system software ..."), "installed by this app" and "background module" on a row, host names (`switch.cdn.fortheusers.org`) in the review, "Show" as the button that selects a card in "All cards" (use "Use this card"). The empty card shows 16 single Installs; the main card shows eight greyed buttons.
+- **My Games.** List and Pictures both good; archived games are handled calmly and the cleanup button is correctly danger-styled. Weak: the status column says "Update archived", "Extra archived" (jargon; say "Update no longer on the card"), "Needs attention" is not explained on the row, select mode offers only Remove (no bulk Move, Update, Export, Check), sort has three options (no "Smallest" or "Recently added"), the first load shows "Reading your games" strip plus "15 games" in three places (subtitle, strip, counter). The Pictures grid leaves a visible gap under each label (fixed row height).
+- **Game library.** Good empty state ("Where are your game files?"), a calm scan with counts and Stop, a windowed list (333 nodes for 520 games). Weak: defect 24, wording 25, folder block weight 26, "Complete" and "Not on SWITCHTEST" stacking two tags per row doubles the row height, no "Add to card" on the row itself (only in the drawer and in Add games), no bulk "Add selected to card" from here (the flow lives in Add games step 2, which repeats the same list).
+- **Add games.** Safe flow with a space check that names how far over; weak points in 23. "Put new games on: the memory card / console storage" is a decision the app can make (put them where they fit, say so, allow change).
+- **Update my games.** Clear and honest ("This updates Magic Library and uses 371 MB more. Nothing else changes."); good Details disclosure. The two policy ticks are below the fold and are stored only in the web view (27). "Check automatically" is not shown (good).
+- **Make room.** Calm, one primary ("Tidy up"), space map with names and sizes. Weak: 21; "Leftovers" section lists categories with counts but no list and no action; the legend colours repeat in the bar without patterns, so the bar relies on colour plus the legend text (acceptable here).
+- **Card health.** Best text in the app (three parts). Weak: 19 and 20; every finding repeats three labelled blocks, so five findings read as 15 paragraphs; the "Good" finding deserves one line.
+- **Backups and undo, Waiting list.** See 33 and 34. Waiting list "Almost done: finishing up on the memory card" is a good plain-language state; "Technical details" disclosure is right.
+- **Clone.** The "this screen only looks and plans" banner is honest; the plan itself is clear (what to copy, how much, over by); see 32. Eight category tiles each with "What is inside" is dense; collapse to one list with checkboxes.
+- **Dashboard (legacy).** Eight overlapping calls to action, "Reset manifest" on the front page of Advanced, no relation to the selected card (15, 16).
+- **Updates (legacy).** "Batch install preview", "Phased sequencing", "Order #10", "Reinstall" on current items; replaced by My SD.
+- **Apps (legacy).** Red "Uninstall" on every row, file paths in plain view, unlabelled 20 px checkboxes; replaced by My SD row actions.
+- **App Store (legacy).** Tile grid with "ID: atmosphere", filter chips, "Sync Catalog", "Download & Install" and "Upgrade App": the three words differ from My SD's.
+- **System software (legacy).** 17 and finding 3.
+- **Sources (legacy).** "Raw JSON", "blacklist roles", "smart path", "#10"; delete without undo (a red "Delete" on each row; the confirmation exists per UX.md 8.6); content 710 px wide at 375.
+- **Config (legacy).** Two cards, "Hekate settings hekate_ipl.ini" and "Exosphere settings exosphere.ini": raw file names on the main path.
+- **SSH (legacy).** Finding 1 and 37.
+- **Utilities (legacy).** Tile grid of eight unrelated tools, "Premium Utilities", "Logo Customizer", "Security Shield", "Emulation Doctor", 946 lines and 100 inline styles in one panel; preflight and sysmodules belong in My SD, the rest in Advanced > Tools or out.
+- **Logs.** Terminal look is fine for Advanced; needs copy and save, a level filter, and a plain "nothing to report" state (it shows "1 line").
+- **Settings.** 50.
+- **Help.** 51; also no shortcut list (there are none), no glossary, no "what is new".
+- **Loader gallery.** Good internal tool; see 52. It is the only place with a Reduced motion switch.
+- **First-run.** Not seen (47).
+
+## Cross-cutting issues
+
+1. **Confirm pattern.** Three real patterns exist: a review drawer (move, remove, make current, update), a modal `ConfirmDialog` with a typed name (remove), and native `confirm()` and `prompt()` (legacy). Buttons differ (31). Recommendation: one `PlanReview` + one confirm label rule; delete the third pattern.
+2. **Progress pattern.** Good: `JobProgress` with stages, real bar, "keep the card plugged in", Stop only while safe. Gaps: the job blocks the app behind a modal drawer (29); progress disappears when the drawer closes (no tray); the engine has one lock, so a docked tray is feasible.
+3. **Undo pattern.** Update has an `UndoBar` on its page; make-current shows one in the drawer and one on the page at once (28); move says "move it back"; remove says final. `Backups and undo` is empty and its relation to My SD's undo is unclear. A single "Recent work" list that shows each change with its Undo or Move back button would make visibility consistent (Simplify).
+4. **Loading pattern.** Strip, skeleton rows, scenes: good. Staged results never jump; the 5 s card polling and the "Look again" flows did not visibly flicker in the mock (not tested against a real card).
+5. **Empty and error states.** Empty library and empty undo list exist; empty card is half built (12); the first-run and failure states could not be seen (no real failure in the mock, `online=offline` only).
+6. **Persistence.** Remembered: theme, selected card, My Games view, library grouping, update policy, favourites, the undo journal's friendly names (all in web view `localStorage`). Risky: favourites, update policy and the journal are lost with the web view's data, and the CLI and MCP never see them; they belong in the engine's config.
+7. **Layout.** One page width and one header pattern on the new screens; the legacy screens have no page-title pattern and nested boxes.
+8. **Platform.** Nothing here was seen on Windows or macOS; focus and forced-colours behaviour is the first risk (39).
+
+## Simplify: remove, merge, automate
+
+**Remove** (after the My SD replacements, `DESIGN_SD_CARE.md` 16 and 27): Dashboard, Updates, Apps, App Store, System software (the row on My SD stays), SSH (the FTP page replaces it), the workspace target concept (Card folder, Boot Bin, Active SD), Wipe and Reset, the Order numbers, "Reinstall" on current items, `confirm()` and `prompt()`, the Waiting list entry until it can be filled, the Clone entry until it can write, the tip handle in Help, Premium Utilities tiles that duplicate My SD (Preflight, Sysmodules).
+
+**Merge:**
+- My Games + Game library into one **Games** workspace (owner-approved in finding 5); keep one drawer component for both.
+- Card health + Make room into **Card care**, one report and one page with two sections (Space, Health); one place to remove leftovers.
+- Backups and undo + Waiting list + Logs summary into **Recent work** (queued, running, finished, with Undo or Move back); Logs stays in Advanced as diagnostics.
+- "Update my games", My SD Games group and the make-current review into one **Make everything current** with scopes as ticks.
+- The two drawers (My Games detail, Library detail) and the three pickers (Add games step 2, Library list, Make room suggestions) onto one row and one state vocabulary.
+
+**Automate (the app decides, the person can change it later):**
+- Open the last used writable card on start; when exactly one writable card is attached, select it and say so.
+- Look at a card when it is attached (a read) and again when the window regains focus after a long time, instead of "Look again" and "Look closer".
+- Choose where new games go (card or console storage) from free space and say why.
+- Skip Add games step 1 when folders are ready; remember the copy-before-remove folder; default the policy ticks.
+- Folders and sources in first-run: defaults, never a question.
+- Safe-eject reminder after any write; offer "Make current" when a known-behind card is attached.
+
+## What is missing, ranked
+
+Ranked by value to a first-time owner, then by cost.
+
+1. **Install the starter set / blank-card setup** in one review (owner round 2, point 3). The engine already installs; the screen offers 16 single buttons.
+2. **One "Make everything current"** for start-up files, apps, system software and games, for one card and then for all writable cards.
+3. **Recent work with visible undo** (a history that shows what changed on which card and when, with Undo or Move back per row).
+4. **Safe-eject and card-attached awareness**: auto-open or toast when a known card is plugged in; "safe to remove" after a write; an opt-in desktop notification when a long job finishes.
+5. **Drag and drop**: a folder onto the window adds a game folder; files onto Add games stage them.
+6. **Keyboard shortcuts and quick search**: today only Esc and the skip link exist. Add `/` to focus search, `g` then a letter to go to a screen, and a command palette (Ctrl+K) that searches games, apps and actions.
+7. **Bulk actions beyond Remove** in My Games and the library: Move selected, Update selected, Export selected, Check selected.
+8. **Help in context**: the `Term` tooltips (35), a "What does this mean?" link in every plan review, a five-task Help page, a first-use tour on My SD that shows once.
+9. **Diagnostics for support**: "Copy details" on every error and in Logs; an export of the last run's report (the update policy design already plans reports).
+10. **Docked job tray** so a long job does not freeze navigation, with the Stop button and plain words.
+11. **Offline mode as a state**, not a line of small text: a banner "Working offline, using information from 3 hours ago" and disabled online actions with reasons.
+12. **A text size setting and a high-contrast pass** (39, 42).
+13. **Update policy and schedule** with a report (the 9.1 design), after the above.
+14. **Sort and filter memory per screen**, "recently added" and "smallest" sorts, saved filters.
+
+## Prioritised backlog (phases for one agent each)
+
+Order follows the owner's round 2 sequence (`DESIGN_SD_CARE.md` 27.7: UX audit, then a visual-consistency pass including removal of the legacy screens and SSH). Phases are sequential unless noted; none touches `src-tauri/` except where stated.
+
+| Phase | Work | Findings | Acceptance | Effort |
+| --- | --- | --- | --- | --- |
+| A. Trust sweep (one day, can start now) | The quick wins below, plus hide Wipe and Reset, hide "Set up this card" and every "coming ..." line, the Clone and Waiting list entries marked or hidden, one Undo in the result, badge source fixed. | 11, 12, 13, 14, 28, 32, 33, 44, 45, 53 | No screen has two primaries; no dead button without a reason in the label; no roadmap copy on a main path; unit tests for each | S |
+| B. My SD, the front page | Status row per area, Apps folded, one primary, empty-card starter set, look-only banner, result with eject, "All cards" reload, Term tooltips, Use this card. | 11, 12, 28, 35, 43, 46, 49 | A first-time person can state in one sentence what the page asks them to do; screenshot set in both themes | M |
+| C. Retire the legacy screens (needs the owner's go) | Delete Dashboard, Updates, Apps, App Store, System software, SSH, Utilities (fold preflight and sysmodules), workspace target settings, Wipe, Reset; keep Sources, Config, Logs restyled and translated; remove `useUpdates`, `useSsh`, `utils/updates.ts` if unused. Add the FTP page as a separate phase. | 14, 15, 16, 17, 36, 37, 38, 50 | `i18n-leaks` allowlist at 65 runs or fewer; zero inline `style` in surviving screens; policy test still passes; `repo_policy` rows updated | L |
+| D. Games workspace | One Games workspace (On your card / In your folders), one drawer, wizard starting at Choose, Choose what fits, chips replaced, bulk Move and Update, column header and sticky fix, wording of versions. | 5, 21, 22, 23, 24, 25, 26 | Defect 24 fixed and tested at 1280 and 1920; every row has one next action; one drawer component | M |
+| E. Card care and Recent work | Card health + Make room merged, one health source, named findings, one confirm label rule, Recent work list with Undo and Move back, dock for running jobs. | 19, 20, 27, 29, 30, 31, 33, 34 | One place for each fix; every change appears in Recent work with its way back; label rule tested | M |
+| F. Accessibility pass | Forced colours, `:active`, heading order, target sizes or doc correction, text size setting, toast timing, drawer `inert` behind, a vitest axe sweep per screen. | 39, 40, 41, 42, 45 | Sweep passes on every screen in both themes; High Contrast checked on Windows by the owner | M |
+| G. Language pass | Rename to the glossary, `Term` everywhere, tone rules as tests, Help rewrite, Settings trimmed, first-run reduced to two screens and visible in mock mode. | 18, 35, 47, 50, 51 | `i18n-leaks` and a vocabulary test (banned words list) in CI | M |
+| H. Premium features | Notifications (opt-in), drag and drop, shortcuts and Ctrl+K, offline banner, diagnostics copy, bulk actions. | missing list 4 to 11 | Each has a plain description in Help and a test | L, split across two agents |
+| I. Native and real-data verification | Click through every screen in the Tauri window on Linux, then Windows and macOS: first-run, High Contrast, scaling, real artwork, 530-package share, a real failure of each kind. | all unverified rows | A short signed-off checklist in this file | M, needs the owner |
+
+## Quick wins (each under one hour)
+
+1. Make "Look again" in the My SD header secondary whenever the hero has a primary (11).
+2. Hide the dead "Set up this card" button and the two "coming ..." lines (12, 46).
+3. Feed the "Update my games" badge from the games plan (13).
+4. Hide "Wipe the targets" and "Reset the records" behind a typed confirmation until Phase C (14).
+5. Add `@media (forced-colors: active) { :focus-visible { outline: 2px solid Highlight } }` (39).
+6. Use `p` with `aria-label` for the nav section labels instead of `h2` (40).
+7. Set one product name and a per-screen `document.title` (44).
+8. Pause toasts on hover and focus (45).
+9. Show one Undo, not two, after a change (28).
+10. Rename "Do it" to "Move [game]", "Fix it" to the object ("Remove 4 empty folders"), "Try again" on the Waiting list to "Run these jobs" (31, 33, 20).
+11. Change "Show" in the All cards list to "Use this card".
+12. Hide the drawer's close X while a job runs (29).
+13. Default the Clone source to the selected card (32).
+14. Wrap `Term` around "memory card", "extra content" and "system software" on My SD (35).
+15. Write the "Base / Release / Update" vocabulary into one helper used by both drawers (25).
+
+## What this pass could not verify
+
+Native window behaviour and sizing, Windows and macOS, High Contrast, any screen reader, first-run setup, real engine failures and the three-part errors they produce, real artwork and the 530-package share, a populated Backups list, the working state of make-current (the mock finishes too fast), steps 3 to 5 of Add games, the Remove and Tidy up reviews on Make room, keyboard-only use of every dialog, the card list polling for flicker, reduced motion emulation (read in code only), 1920x1080 for any screen except the library, and light theme for Help and the loader gallery.

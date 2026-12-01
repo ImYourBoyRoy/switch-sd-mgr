@@ -101,7 +101,7 @@ external tool is required to use any feature; shell scripts exist only for build
 | `docs/PRODUCT_DESIGN.md` | Product design: the Switch SD Manager |
 | `docs/PUBLIC_REPOSITORY_AUDIT.md` | Repository completeness review — 2026-11-25 |
 | `docs/TESTING.md` | Testing layers, Remote_Build flow, hardware-lab safeguards, secrets and privacy policy. |
-| `docs/UX_AUDIT.md` | Preliminary browser UX audit, evidence and prioritized roadmap; records native and real-data limits. |
+| `docs/UX_AUDIT.md` | UX audit: preliminary browser audit (findings 1 to 10) and the deeper second pass (findings 11 to 53, screens x viewports x themes matrix, measured contrast and targets, hard-coded string inventory, glossary, simplify and missing lists, phased backlog, quick wins); records native and real-data limits. |
 | `docs/TOOLKIT_ROADMAP.md` | Toolkit roadmap: maintaining a modded Switch end to end |
 | `docs/UPDATE_AUDIT.md` | Dependency and toolchain audit, refreshed 2026-11-30. |
 | `docs/UX.md` | UX: how the app talks and behaves |
