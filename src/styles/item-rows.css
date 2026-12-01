@@ -1,0 +1,134 @@
+/* ./src/styles/item-rows.css */
+/*
+ * The item row (src/components/kit/ItemRow.tsx): a thing you can look after, as a card. One column of cards, or two for the long lists; the picture, the name and the
+ * action stay on top and the version and the status move under the name when the row is narrow. Tokens only.
+ */
+/* ---- Item row: a thing you can look after, as a card ---- */
+.item-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.item-list[data-columns="2"] {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.item-row {
+  display: grid;
+  grid-template-columns: var(--art-sm) minmax(0, 1fr) auto 9rem 5.5rem;
+  grid-template-areas: "art main meta status action";
+  align-items: center;
+  gap: var(--space-2) var(--space-4);
+  min-height: var(--art-md);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  box-shadow: var(--shadow-card);
+}
+
+.item-row[data-lean="update"] {
+  border-color: var(--tint-border);
+}
+
+.item-row > .care-icon {
+  grid-area: art;
+}
+
+.item-main {
+  display: flex;
+  flex-direction: column;
+  grid-area: main;
+  min-width: 0;
+}
+
+.item-name {
+  overflow: hidden;
+  font-weight: var(--weight-strong);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.item-sub {
+  overflow: hidden;
+  color: var(--muted);
+  font-size: var(--text-caption);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.item-meta {
+  display: flex;
+  grid-area: meta;
+  justify-content: flex-end;
+}
+
+.item-version {
+  color: var(--muted);
+  font-size: var(--text-caption);
+}
+
+.item-status {
+  display: flex;
+  grid-area: status;
+  min-width: 0;
+}
+
+.item-action {
+  display: flex;
+  grid-area: action;
+  justify-content: flex-end;
+}
+
+/* Two columns, or a narrow window: the picture, the name and the action stay on top; the version and the status go under the name. */
+.item-list[data-columns="2"] .item-row,
+.item-list[data-compact] .item-row {
+  grid-template-columns: var(--art-sm) minmax(0, 1fr) auto;
+  grid-template-areas:
+    "art main action"
+    ". meta status";
+}
+
+.item-list[data-columns="2"] .item-meta,
+.item-list[data-compact] .item-meta {
+  justify-content: flex-start;
+}
+
+.item-list[data-columns="2"] .item-status,
+.item-list[data-compact] .item-status {
+  justify-content: flex-end;
+}
+
+@media (max-width: 62rem) {
+  .item-sub {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    white-space: normal;
+  }
+
+  .item-list[data-columns="2"] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .item-row {
+    grid-template-columns: var(--art-sm) minmax(0, 1fr) auto;
+    grid-template-areas:
+      "art main action"
+      ". meta status";
+  }
+
+  .item-meta {
+    justify-content: flex-start;
+  }
+
+  .item-status {
+    justify-content: flex-end;
+  }
+}
+

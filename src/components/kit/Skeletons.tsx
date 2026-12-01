@@ -89,42 +89,37 @@ function SourceRow({ row }: { row: number }) {
   );
 }
 
-/** A My SD row: the same grid as `.care-row` (picture, two lines, version, status, action), so the real row lands exactly where the bars were. */
+/** An item row (Homebrew): the same grid as `.item-row` (picture, two lines, version, status, action), so the real row lands exactly where the bars were. */
 function CareRow({ row }: { row: number }) {
   return (
-    <li className="care-row sk-row" aria-hidden="true" style={{ ["--sk-i" as string]: row }}>
+    <li className="item-row sk-row" aria-hidden="true" style={{ ["--sk-i" as string]: row }}>
       <span className="care-icon sk-bar" />
-      <span className="care-main">
+      <span className="item-main">
         <span className="sk-bar sk-line" style={bar(row)} />
         <span className="sk-bar sk-line sk-line-sub" style={bar(row, 3)} />
       </span>
-      <span className="care-version">
+      <span className="item-meta">
         <span className="sk-bar sk-line sk-short" />
       </span>
-      <span className="care-status">
-        <span className="sk-bar sk-line sk-mid" />
+      <span className="item-status">
+        <span className="sk-bar sk-pill" />
       </span>
-      <span className="care-action" />
+      <span className="item-action" />
     </li>
   );
 }
 
-/** A My SD status row: the same grid as `.care-area-head` (name, one line, verdict, button), so the real row lands exactly where the bars were. */
+/** A My SD tile: the same parts as `.stat-tile` (icon, name, pill, a line, a button), so the real tile lands where the bars were. */
 function AreaSkeleton({ row }: { row: number }) {
   return (
-    <li className="care-area sk-row" aria-hidden="true" style={{ ["--sk-i" as string]: row }}>
-      <div className="care-area-head">
-        <span className="care-area-name">
-          <span className="sk-bar sk-line sk-mid" />
-        </span>
-        <span className="care-area-state">
-          <span className="sk-bar sk-line sk-mid" />
-        </span>
-        <span className="care-area-sum">
-          <span className="sk-bar sk-line" style={bar(row)} />
-        </span>
-        <span className="care-area-act" />
+    <li className="stat-tile sk-row" aria-hidden="true" style={{ ["--sk-i" as string]: row }}>
+      <div className="stat-head">
+        <span className="tile-icon sk-bar" />
+        <span className="sk-bar sk-line sk-mid" />
       </div>
+      <span className="sk-bar sk-line" style={bar(row)} />
+      <span className="sk-bar sk-line sk-line-sub" style={bar(row, 3)} />
+      <span className="sk-bar sk-button" />
     </li>
   );
 }
@@ -156,7 +151,7 @@ export function SkeletonRows({ kind = "plain", count = 6, label }: { kind?: Skel
   }
   if (kind === "care") {
     return (
-      <ul className="care-list sk-list" data-kind="care" role="status" aria-label={name} aria-busy="true" {...attrs}>
+      <ul className="item-list sk-list" data-kind="care" role="status" aria-label={name} aria-busy="true" {...attrs}>
         {rows.map((row) => (
           <CareRow key={row} row={row} />
         ))}
@@ -165,7 +160,7 @@ export function SkeletonRows({ kind = "plain", count = 6, label }: { kind?: Skel
   }
   if (kind === "areas") {
     return (
-      <ul className="care-areas sk-list" data-kind="areas" role="status" aria-label={name} aria-busy="true" {...attrs}>
+      <ul className="stat-grid sk-list" data-kind="areas" role="status" aria-label={name} aria-busy="true" {...attrs}>
         {rows.map((row) => (
           <AreaSkeleton key={row} row={row} />
         ))}

@@ -1,0 +1,472 @@
+/* ./src/styles/kit-panels.css */
+/*
+ * The pieces a card screen is built from (src/components/kit): StatusPill, VersionChip, SummaryPanel, StatTile, StepTrack, Fold and FilterChips. The item row
+ * is in item-rows.css. Cards are lifted by --shadow-card in light and by a lighter surface in dark. Mood colours are written out per mood (not through a
+ * variable) so src/styles/contrast.test.ts can read every text colour and the background it sits on.
+ */
+
+/* ---- Status pill and version chip ---- */
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 2px var(--space-3) 2px var(--space-2);
+  border-radius: var(--radius-pill);
+  background: var(--sunken);
+  color: var(--muted);
+  font-size: var(--text-caption);
+  font-weight: var(--weight-strong);
+  line-height: 1.5;
+  white-space: nowrap;
+}
+
+.pill[data-tone="good"] {
+  background: var(--good-tint);
+  color: var(--good);
+}
+
+.pill[data-tone="accent"] {
+  background: var(--tint);
+  color: var(--accent);
+}
+
+.pill[data-tone="warn"] {
+  background: var(--warn-tint);
+  color: var(--warn);
+}
+
+.pill[data-tone="danger"] {
+  background: var(--danger-tint);
+  color: var(--danger);
+}
+
+.version-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 2px var(--space-2);
+  border-radius: var(--radius-sm);
+  background: var(--tint);
+  color: var(--accent);
+  font-size: var(--text-caption);
+  font-weight: var(--weight-strong);
+  line-height: 1.5;
+  white-space: nowrap;
+}
+
+/* ---- The icon in its rounded square ---- */
+.tile-icon,
+.mood-icon {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: var(--tile-icon);
+  height: var(--tile-icon);
+  border-radius: var(--radius-lg);
+  background: var(--sunken);
+  color: var(--muted);
+}
+
+.mood-icon[data-size="lg"] {
+  width: var(--tile-icon-lg);
+  height: var(--tile-icon-lg);
+  border-radius: var(--radius-xl);
+}
+
+.mood-icon[data-mood="behind"] {
+  background: var(--accent);
+  color: var(--accent-on);
+}
+
+.mood-icon[data-mood="current"] {
+  background: var(--good);
+  color: var(--good-on);
+}
+
+.mood-icon[data-mood="attention"] {
+  background: var(--warn);
+  color: var(--warn-on);
+}
+
+/* ---- The summary panel: the card's one sentence, what it means, the one button ---- */
+.summary-panel {
+  --mood-edge: var(--border);
+  --mood-wash: var(--surface);
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-4) var(--space-5);
+  padding: var(--space-5);
+  border: 1px solid var(--mood-edge);
+  border-radius: var(--radius-xl);
+  background: linear-gradient(150deg, var(--mood-wash) 0%, var(--surface) 80%);
+  box-shadow: var(--shadow-card);
+}
+
+.summary-panel[data-mood="behind"] {
+  --mood-edge: var(--tint-border);
+  --mood-wash: var(--tint);
+}
+
+.summary-panel[data-mood="current"] {
+  --mood-edge: var(--good-tint);
+  --mood-wash: var(--good-tint);
+}
+
+.summary-panel[data-mood="attention"] {
+  --mood-edge: var(--warn-tint);
+  --mood-wash: var(--warn-tint);
+}
+
+/* The saved answers are shown and the online check has not run: the panel is quieter (no colour wash). */
+.summary-panel[data-stale="true"] {
+  --mood-edge: var(--border);
+  --mood-wash: var(--surface);
+}
+
+.summary-copy {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.summary-copy h2 {
+  font-size: var(--text-headline);
+  font-weight: var(--weight-bold);
+  letter-spacing: var(--tracking-title);
+}
+
+.summary-text {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  max-width: 60ch;
+  color: var(--muted);
+  font-size: var(--text-lead);
+  line-height: var(--leading-body);
+}
+
+.summary-text p {
+  margin: 0;
+}
+
+.summary-note {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--text-caption);
+}
+
+.summary-action {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.summary-action .btn-primary[aria-disabled="true"],
+.summary-action .btn-secondary[aria-disabled="true"] {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+/* ---- Stat tile: one area of the card ---- */
+.stat-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.stat-tile {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+  padding: var(--space-5);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  box-shadow: var(--shadow-card);
+}
+
+.stat-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.stat-head h3 {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--text-lead);
+  line-height: var(--leading-heading);
+}
+
+.stat-status {
+  flex: none;
+}
+
+.stat-tile[data-tone="good"] .tile-icon {
+  background: var(--good-tint);
+  color: var(--good);
+}
+
+.stat-tile[data-tone="accent"] .tile-icon {
+  background: var(--tint);
+  color: var(--accent);
+}
+
+.stat-tile[data-tone="warn"] .tile-icon {
+  background: var(--warn-tint);
+  color: var(--warn);
+}
+
+.stat-value {
+  margin: 0;
+  font-size: var(--text-headline);
+  font-weight: var(--weight-bold);
+  letter-spacing: var(--tracking-title);
+  line-height: var(--leading-heading);
+}
+
+.stat-line {
+  margin: 0;
+  color: var(--muted);
+}
+
+.stat-action {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin-top: auto;
+  padding-top: var(--space-1);
+}
+
+/* ---- Step track: where a thing stands, in boxes joined by arrows ---- */
+.step-track {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-6);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.step-cell {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+  padding: var(--space-4) var(--space-5);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  box-shadow: var(--shadow-card);
+}
+
+.step-label {
+  color: var(--muted);
+  font-size: var(--text-caption);
+  font-weight: var(--weight-strong);
+}
+
+.step-value {
+  font-size: var(--text-headline);
+  font-weight: var(--weight-bold);
+  letter-spacing: var(--tracking-title);
+  line-height: var(--leading-heading);
+  overflow-wrap: anywhere;
+}
+
+.step-sub {
+  color: var(--muted);
+  font-size: var(--text-caption);
+}
+
+.step-cell[data-state="current"] {
+  border-color: var(--accent);
+}
+
+.step-cell[data-state="next"] {
+  border-color: var(--tint-border);
+  background: var(--tint);
+}
+
+.step-cell[data-state="next"] .step-value {
+  color: var(--accent);
+}
+
+.step-cell[data-state="unknown"] {
+  border-style: dashed;
+  border-color: var(--control-border);
+  box-shadow: none;
+}
+
+.step-cell[data-state="unknown"] .step-value {
+  color: var(--muted);
+  font-size: var(--text-lead);
+  font-weight: var(--weight-strong);
+}
+
+.step-arrow {
+  position: absolute;
+  top: 50%;
+  right: calc(var(--space-6) / -2);
+  color: var(--muted);
+  transform: translate(50%, -50%);
+}
+
+/* ---- Fold: a short title that opens a few plain lines ---- */
+.fold-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.fold {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+}
+
+.fold-toggle {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  min-height: var(--target-min);
+  padding: 0 var(--space-4);
+  border: 0;
+  border-radius: var(--radius-lg);
+  background: transparent;
+  color: var(--text);
+  font-weight: var(--weight-strong);
+  text-align: left;
+}
+
+.fold-toggle:hover {
+  background: var(--sunken);
+}
+
+.fold-toggle:focus-visible {
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+
+.fold-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: 0 var(--space-4) var(--space-4) calc(var(--space-4) + var(--space-5));
+  color: var(--muted);
+}
+
+.fold-body p {
+  margin: 0;
+}
+
+/* ---- Filter chips ---- */
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 2.25rem;
+  padding: 0 var(--space-3);
+  border: 1px solid var(--control-border);
+  border-radius: var(--radius-pill);
+  background: var(--surface);
+  color: var(--text);
+  font-weight: var(--weight-medium);
+  white-space: nowrap;
+}
+
+.chip:hover {
+  background: var(--sunken);
+}
+
+.chip[aria-checked="true"] {
+  border-color: var(--accent);
+  background: var(--tint);
+  color: var(--accent);
+  font-weight: var(--weight-strong);
+}
+
+.chip-count {
+  color: var(--muted);
+  font-size: var(--text-caption);
+}
+
+/* A quiet button inside a tile is a link: accent text, no padding, so it lines up with the text above it. */
+.stat-action .btn-quiet,
+.check-strip .btn-quiet {
+  padding-inline: var(--space-1);
+  color: var(--accent);
+}
+
+.stat-action .btn-quiet:hover:not(:disabled),
+.check-strip .btn-quiet:hover:not(:disabled) {
+  background: transparent;
+  color: var(--accent-hover);
+  text-decoration: underline;
+}
+
+@media (max-width: 46rem) {
+  .summary-panel {
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: start;
+    gap: var(--space-3) var(--space-4);
+    padding: var(--space-4);
+  }
+
+  .summary-panel .mood-icon[data-size="lg"] {
+    width: var(--tile-icon);
+    height: var(--tile-icon);
+    border-radius: var(--radius-lg);
+  }
+
+  .summary-copy h2 {
+    font-size: var(--text-section);
+  }
+
+  .summary-text {
+    font-size: var(--text-body);
+  }
+
+  .summary-action {
+    grid-column: 1 / -1;
+  }
+
+  .summary-action .btn-primary,
+  .summary-action .btn-secondary {
+    flex: 1;
+  }
+
+  .stat-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .stat-tile {
+    padding: var(--space-4);
+  }
+
+  .step-track {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-5);
+  }
+
+  .step-arrow {
+    top: auto;
+    right: 50%;
+    bottom: calc(var(--space-5) / -2);
+    transform: translate(50%, 50%) rotate(90deg);
+  }
+}

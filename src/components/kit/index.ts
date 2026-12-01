@@ -1,6 +1,11 @@
 // ./src/components/kit/index.ts
 /** The kit: friendly, accessible building blocks for every game-management screen. */
 export * from "./basics";
+export * from "./Button";
+export * from "./StatusPill";
+export * from "./Panels";
+export * from "./ItemRow";
+export * from "./CardTile";
 export * from "./GameViews";
 export * from "./SpaceBar";
 export * from "./JobProgress";

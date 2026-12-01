@@ -6,7 +6,7 @@ import { t } from "../../i18n";
 import type { StringKey } from "../../i18n";
 import type { CardStatus, CareStatusView } from "../../api/careTypes";
 import { formatBytes } from "../../api/format";
-import { EmptyState, InlineLoader, Term } from "../../components/kit";
+import { Button, EmptyState, Term } from "../../components/kit";
 import { moodOf, onlineLine } from "./careModel";
 
 /** "SWITCHTEST · Memory card · 238 GB, 120 GB free": which card this screen is about. */
@@ -23,7 +23,7 @@ export function cardLine(status: CardStatus | null, cardName: string, fallback: 
   );
 }
 
-export function CareHeader({ title, subtitle, lookAgain, working, loading, disabled, primary }: { title: string; subtitle: ReactNode; lookAgain: () => void; working: boolean; loading: boolean; disabled: boolean; /** The screen has a filled button of its own, so Look again steps back. */ primary: boolean }) {
+export function CareHeader({ title, subtitle, lookAgain, working, loading, disabled, primary }: { title: string; subtitle: ReactNode; lookAgain: () => void; working: boolean; loading: boolean; disabled: boolean; /** The screen has a filled button of its own (its panel's); then Look again steps back to outlined. Otherwise it is the one next step. */ primary: boolean }) {
   return (
     <header className="care-head">
       <div className="care-head-copy">
@@ -31,27 +31,23 @@ export function CareHeader({ title, subtitle, lookAgain, working, loading, disab
         <p className="subtitle">{subtitle}</p>
       </div>
       <div className="care-head-actions">
-        <button type="button" className={primary ? "btn-secondary" : "btn-primary"} onClick={lookAgain} disabled={disabled || working}>
-          {working && !loading ? <InlineLoader hideLabel size="sm" /> : <RefreshCw size={16} aria-hidden="true" />} {t("care.lookAgain")}
-        </button>
+        <Button variant={primary ? "secondary" : "primary"} icon={<RefreshCw size={16} aria-hidden="true" />} busy={working && !loading} onClick={lookAgain} disabled={disabled || working}>
+          {t("care.lookAgain")}
+        </Button>
       </div>
     </header>
   );
 }
 
-/** How fresh the online answers are, in one calm line. */
+/** How fresh the online answers are, in one calm line with a small dot (the words carry the meaning, the dot only the mood). */
 export function CareFresh({ view }: { view: CareStatusView | null }) {
   const online = view ? onlineLine(view.online) : null;
+  if (!online) return null;
   return (
-    <div className="care-meta">
-      {online ? (
-        <span className="care-fresh" data-tone={online.tone}>
-          {online.text}
-        </span>
-      ) : (
-        <span />
-      )}
-    </div>
+    <p className="care-fresh" data-tone={online.tone}>
+      <span className="care-fresh-dot" aria-hidden="true" />
+      {online.text}
+    </p>
   );
 }
 

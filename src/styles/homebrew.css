@@ -1,22 +1,38 @@
 /* ./src/styles/homebrew.css */
 /*
- * Homebrew and System software: they reuse the card-care rows, hero and buttons (care.css), so this only adds the section headings, the
- * "where updates come from" list and the facts of the system software. Tokens only; no motion.
+ * Homebrew and System software: they reuse the card screens' header, panels and item rows (care.css, kit-panels.css), so this only adds the section
+ * headings with their counts and the "where updates come from" list. Tokens only; no motion.
  */
 .hb-section {
   display: flex;
   flex-direction: column;
+  gap: var(--space-3);
+}
+
+.hb-head {
+  display: flex;
+  align-items: center;
   gap: var(--space-2);
 }
 
-.hb-title {
-  margin: 0;
-  font-size: var(--text-lead);
+.hb-head h2 {
+  font-size: var(--text-section);
 }
 
-.hb-where {
-  padding-top: var(--space-4);
-  border-top: 1px solid var(--border);
+.hb-aside {
+  margin-inline-start: auto;
+}
+
+.hb-count {
+  min-width: 1.5rem;
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-pill);
+  background: var(--sunken);
+  color: var(--muted);
+  font-size: var(--text-caption);
+  font-weight: var(--weight-strong);
+  line-height: 1.5rem;
+  text-align: center;
 }
 
 .hb-where-list {
@@ -39,40 +55,11 @@
   border-top: 0;
 }
 
-.sys-facts {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(20rem, 1fr));
-  gap: var(--space-4);
-  margin: 0;
-}
-
-.sys-facts > div {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-  padding-top: var(--space-3);
-  border-top: 1px solid var(--border);
-}
-
-.sys-facts dt {
-  color: var(--muted);
-  font-size: var(--text-caption);
-}
-
-.sys-facts dd {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: var(--space-1);
-  margin: 0;
-}
-
-.sys-facts dd strong {
-  font-size: var(--text-lead);
-}
-
 /* These are sentences, not table cells: they wrap instead of being cut off. */
-.hb-where-list .care-sub,
-.sys-facts .care-sub {
+.hb-where-list .care-sub {
   white-space: normal;
+}
+
+.hb-where-list .care-name {
+  color: var(--text);
 }

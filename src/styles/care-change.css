@@ -3,14 +3,6 @@
  * Changing a card from My SD: the plan panel ("say before"), the staged work, the result ("show after") and the bar that remembers an Undo or a
  * stopped change. Same rules as the rest of My SD: hairlines, one filled button per area, tokens only, no motion of its own.
  */
-.care-group-action {
-  margin-left: auto;
-}
-
-.care-group-action .btn-secondary {
-  min-height: 2rem;
-}
-
 .care-review {
   gap: var(--space-3);
 }
@@ -268,9 +260,4 @@
 .care-stages .job-note,
 .care-stage-actions .job-note {
   margin: 0;
-}
-
-.care-area-act .care-act {
-  white-space: normal;
-  text-align: center;
 }

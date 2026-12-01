@@ -1,6 +1,8 @@
 // ./src/views/games/GamesShell.tsx
 /** Wires the card screens into the app: the navigation model (what the sidebar holds, in order) and the routed views. */
 import { useState } from "react";
+import { Boxes, Copy, Cpu, Gamepad2, HeartPulse, History, Hourglass, MemoryStick, PackageMinus } from "lucide-react";
+import type { LucideIcon } from "lucide-react";
 import type { StringKey } from "../../i18n";
 import type { ActiveTab } from "../../app-types";
 import { BackupsView } from "./BackupsView";
@@ -26,6 +28,9 @@ export function isGameTab(tab: ActiveTab): tab is GameTab {
 export interface NavEntry {
   id: ActiveTab;
   label: StringKey;
+  icon: LucideIcon;
+  /** A quiet "Preview" tag beside the label (a feature that works but is still being proven on hardware). */
+  preview?: boolean;
 }
 
 /**
@@ -33,21 +38,21 @@ export interface NavEntry {
  * (the shell adds them). There is no "Advanced": every entry is a feature a person can name.
  */
 export const MAIN_NAV: NavEntry[] = [
-  { id: "mysd", label: "nav.mysd" },
-  { id: "homebrew", label: "nav.homebrew" },
-  { id: "system", label: "nav.system" },
-  { id: "games", label: "nav.games" },
+  { id: "mysd", label: "nav.mysd", icon: MemoryStick },
+  { id: "homebrew", label: "nav.homebrew", icon: Boxes },
+  { id: "system", label: "nav.system", icon: Cpu },
+  { id: "games", label: "nav.games", icon: Gamepad2 },
 ];
 export const CARE_NAV: { label: StringKey; items: NavEntry[] } = {
   label: "nav.section.care",
   items: [
-    { id: "makeroom", label: "nav.room" },
-    { id: "cardhealth", label: "nav.health" },
-    { id: "backups", label: "nav.backups" },
-    { id: "clone", label: "nav.clone" },
+    { id: "makeroom", label: "nav.room", icon: PackageMinus },
+    { id: "cardhealth", label: "nav.health", icon: HeartPulse },
+    { id: "backups", label: "nav.backups", icon: History },
+    { id: "clone", label: "nav.clone", icon: Copy, preview: true },
   ],
 };
-export const WORK_NAV: NavEntry = { id: "queue", label: "nav.queue" };
+export const WORK_NAV: NavEntry = { id: "queue", label: "nav.queue", icon: Hourglass };
 
 export function GamesRoutes({ tab, setTab }: { tab: GameTab; setTab: (tab: ActiveTab) => void }) {
   const { cards, cardsLoaded, refreshCards, card } = useGames();
@@ -66,7 +71,7 @@ export function GamesRoutes({ tab, setTab }: { tab: GameTab; setTab: (tab: Activ
   const key = card.id;
   return (
     <>
-      {tab === "mysd" ? <MySdView key={key} openGames={() => openGames("card")} openLibrary={() => openGames("folders")} openHealth={() => setTab("cardhealth")} /> : null}
+      {tab === "mysd" ? <MySdView key={key} openGames={() => openGames("card")} openLibrary={() => openGames("folders")} openHealth={() => setTab("cardhealth")} openHomebrew={() => setTab("homebrew")} openSystem={() => setTab("system")} /> : null}
       {tab === "homebrew" ? <HomebrewView key={key} openSystem={() => setTab("system")} /> : null}
       {tab === "system" ? <SystemSoftwareView key={key} openHomebrew={() => setTab("homebrew")} /> : null}
       {tab === "makeroom" ? <MakeRoomView key={key} /> : null}

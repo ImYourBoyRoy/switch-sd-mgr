@@ -6,8 +6,10 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
+import { CircleQuestionMark, Menu, Settings, X } from "lucide-react";
 import { invoke } from "@tauri-apps/api/core";
 import { CARE_NAV, GamesRoutes, isGameTab, MAIN_NAV, WORK_NAV } from "./views/games/GamesShell";
+import type { NavEntry } from "./views/games/GamesShell";
 import { CardSwitcher } from "./views/games/CardSwitcher";
 import { useGames } from "./views/games/GamesContext";
 import { useQueueCount } from "./views/games/useQueueCount";
@@ -144,9 +146,13 @@ function App() {
     }
   };
 
-  const navButton = (id: ActiveTab, label: Parameters<typeof t>[0], className = "nav-item") => (
-    <button key={id} type="button" className={className} aria-current={activeTab === id ? "page" : undefined} onClick={() => goTo(id)}>
-      <span>{t(label)}</span>
+  const navButton = ({ id, label, icon: Icon, preview }: NavEntry) => (
+    <button key={id} type="button" className="nav-item" aria-current={activeTab === id ? "page" : undefined} onClick={() => goTo(id)}>
+      <Icon size={20} aria-hidden="true" />
+      <span className="nav-label">
+        {t(label)}
+        {preview ? <span className="kit-badge">{t("nav.preview")}</span> : null}
+      </span>
       {id === "games" && gameUpdates > 0 ? (
         <span className="count-badge" aria-label={t("nav.update.count", { count: gameUpdates })}>
           {gameUpdates}
@@ -164,6 +170,8 @@ function App() {
       ) : null}
     </button>
   );
+  const SETTINGS: NavEntry = { id: "settings", label: "nav.settings", icon: Settings };
+  const HELP: NavEntry = { id: "help", label: "nav.help", icon: CircleQuestionMark };
 
   return (
     <>
@@ -178,6 +186,7 @@ function App() {
               <span className="brand-name">{t("app.name")}</span>
             </div>
             <button type="button" className="btn-secondary nav-toggle" aria-expanded={navOpen} aria-controls="sidebar-body" onClick={() => setNavOpen(!navOpen)}>
+              {navOpen ? <X size={18} aria-hidden="true" /> : <Menu size={18} aria-hidden="true" />}
               {t("nav.menu")}
             </button>
           </div>
@@ -186,16 +195,16 @@ function App() {
             <CardSwitcher />
             <nav className="sidebar-nav" aria-label={t("nav.main")}>
               <div className="nav-list">
-                {MAIN_NAV.map(({ id, label }) => navButton(id, label))}
+                {MAIN_NAV.map(navButton)}
                 <section className="nav-section" role="group" aria-label={t(CARE_NAV.label)}>
                   <p className="nav-section-label">{t(CARE_NAV.label)}</p>
-                  {CARE_NAV.items.map(({ id, label }) => navButton(id, label, "nav-item nav-section-item"))}
+                  {CARE_NAV.items.map(navButton)}
                 </section>
-                {waiting > 0 || activeTab === WORK_NAV.id ? navButton(WORK_NAV.id, WORK_NAV.label) : null}
+                {waiting > 0 || activeTab === WORK_NAV.id ? navButton(WORK_NAV) : null}
               </div>
               <div className="sidebar-foot">
-                {navButton("settings", "nav.settings")}
-                {navButton("help", "nav.help")}
+                {navButton(SETTINGS)}
+                {navButton(HELP)}
               </div>
             </nav>
           </div>

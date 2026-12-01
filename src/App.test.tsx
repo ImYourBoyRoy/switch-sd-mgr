@@ -58,12 +58,23 @@ describe("the sidebar", () => {
     api.listQueue = async () => [];
     shell(api);
     const nav = await screen.findByRole("navigation", { name: t("nav.main") });
-    const names = within(nav).getAllByRole("button").map((b) => (b.textContent ?? "").replace(/\d+$/, "").trim());
-    expect(names).toEqual(["My SD", "Homebrew", "System software", "Games", "Make room", "Card health", "Backups and undo", "Clone to a new SD (preview)", "Settings", "Help"]);
+    const names = within(nav).getAllByRole("button").map((b) => (b.textContent ?? "").replace(/Preview$/, "").replace(/\d+$/, "").trim());
+    expect(names).toEqual(["My SD", "Homebrew", "System software", "Games", "Make room", "Card health", "Backups and undo", "Clone card", "Settings", "Help"]);
     expect(within(nav).getByRole("group", { name: t("nav.section.care") })).toBeTruthy();
     for (const retired of ["Advanced", "Dashboard", "Updates", "Sources", "Config", "Apps", "App Store", "SSH", "Utilities", "Logs", "Game library", "Add games", "Update my games"]) {
       expect(within(nav).queryByRole("button", { name: new RegExp(`^${retired}`) }), retired).toBeNull();
     }
+  });
+
+  it("gives every destination an icon and marks the current page with aria-current", async () => {
+    shell(mock());
+    const nav = await screen.findByRole("navigation", { name: t("nav.main") });
+    const buttons = within(nav).getAllByRole("button");
+    for (const button of buttons) expect(button.querySelector("svg"), button.textContent ?? "").not.toBeNull();
+    expect(buttons.filter((b) => b.getAttribute("aria-current") === "page").map((b) => b.textContent)).toEqual(["My SD"]);
+    // The card is shown as an object at the top of the sidebar, with its picker inside it.
+    const tile = screen.getByRole("region", { name: t("card.tile.label") });
+    expect(within(tile).getByRole("combobox", { name: t("card.switcher.label") })).toBeTruthy();
   });
 
   it("labels its sections without making them headings (the page's own heading is the first one a screen reader finds)", async () => {
@@ -84,7 +95,7 @@ describe("the sidebar", () => {
   it("marks the clone entry as a preview", async () => {
     shell(mock());
     const nav = await screen.findByRole("navigation", { name: t("nav.main") });
-    expect(within(nav).getByRole("button", { name: t("nav.clone") }).textContent).toContain("(preview)");
+    expect(within(nav).getByRole("button", { name: new RegExp(`^${t("nav.clone")}`) }).textContent).toContain(t("nav.preview"));
   });
 
   it("shows how many game updates the games plan found on the Games entry and its tab, after the plan has been looked at", async () => {

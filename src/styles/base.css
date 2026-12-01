@@ -40,15 +40,16 @@ figure {
 
 h1 {
   font-size: var(--text-title);
-  font-weight: var(--weight-strong);
-  line-height: var(--leading-tight);
-  letter-spacing: -0.01em;
+  font-weight: var(--weight-bold);
+  line-height: var(--leading-heading);
+  letter-spacing: var(--tracking-title);
 }
 
 h2 {
   font-size: var(--text-section);
   font-weight: var(--weight-strong);
-  line-height: var(--leading-tight);
+  line-height: var(--leading-heading);
+  letter-spacing: var(--tracking-heading);
 }
 
 h3,

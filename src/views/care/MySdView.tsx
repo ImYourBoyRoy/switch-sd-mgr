@@ -1,176 +1,119 @@
 // ./src/views/care/MySdView.tsx
 /**
- * My SD: one page for the card you chose. It opens with the answer (is the card up to date, and the one thing to do about it), then one status row
- * per area: start-up files, system software, apps, games and card checks, each with a verdict and a plain line; the long ones fold their details
- * behind the row. On a card this app may change, "Make this card current", "Update" and "Install" open the plan (say before), the staged work, and
- * the result with an Undo (show after); the main card is look only: a banner says so once and no button pretends otherwise. The page shows what it
- * knows at once (the engine's last answers with their age), then settles row by row as the engine's progress arrives; one slim strip says what is happening.
+ * My SD: the card at a glance. It opens with the answer (a panel with the one sentence about the card and the one button), then four tiles (start-up
+ * files, system software, homebrew, games), each with a status pill, one plain line and one action, then a slim strip for the card checks. The long lists
+ * live on Homebrew and System software. On a card this app may change, "Update all" and "Update" open the plan (say before), the staged work, and the result
+ * with an Undo (show after); the main card is look only: a banner says so once and no button pretends otherwise. The page shows what it knows at once (the
+ * engine's last answers with their age), then settles as the engine's progress arrives; one slim strip says what is happening.
  */
-import { useCallback, useState } from "react";
-import { ChevronDown, ChevronRight, RefreshCw } from "lucide-react";
+import { useState } from "react";
+import { ChevronDown, ChevronRight } from "lucide-react";
 import { t } from "../../i18n";
 import type { StringKey } from "../../i18n";
-import { formatBytes } from "../../api/format";
-import { ErrorPanel, InlineLoader, LoadingStrip, SkeletonRows, Term } from "../../components/kit";
+import { Button, ErrorPanel, LoadingStrip, SkeletonRows, SummaryPanel } from "../../components/kit";
 import { useGames } from "../games/GamesContext";
 import { AllCards } from "./AllCards";
 import type { RowContext } from "./CareRows";
-import { AppsArea, ChecksArea, LookOnlyBanner, StarterArea, StartUpArea, SystemArea } from "./CareAreas";
-import { GamesGroup } from "./CareGames";
-import { moodOf, onlineLine, planPreview, planSentence } from "./careModel";
+import { CareChange } from "./CareChange";
+import { CareFresh, CareHeader, cardLine } from "./CareHeader";
+import { CareRunsBar } from "./CareRunsBar";
+import { GamesTile } from "./CareGames";
+import { ChecksStrip, HomebrewTile, LookOnlyBanner, StarterPanel, StartUpTile, SystemTile } from "./CareTiles";
+import { moodOf, panelMood, planPreview, planSentence } from "./careModel";
 import type { CareMood } from "./careModel";
 import type { CardStatus } from "../../api/careTypes";
-import { useCare } from "./useCare";
-import { CareChange } from "./CareChange";
-import { CareRunsBar } from "./CareRunsBar";
-import { useCareChange } from "./useCareChange";
+import { useCareScreen } from "./useCareScreen";
 
-function Hero({ status, mood, cardName, fresh, canChange, onMakeCurrent }: { status: CardStatus; mood: CareMood; cardName: string; fresh: boolean; canChange: boolean; onMakeCurrent: () => void }) {
+/** The panel's sentence and the lines under it, for each mood of the card. */
+function panelWords(status: CardStatus, mood: CareMood, cardName: string, fresh: boolean): { title: string; detail: string | null } {
   const preview = planPreview(status);
-  const sentence = planSentence(preview);
-  const behind = preview.updates;
-  const ams = status.start_up.atmosphere.installed;
-  const hekate = status.start_up.hekate.installed;
-  let title: string;
-  let detail: string | null;
   switch (mood) {
     case "behind":
-      title = t("care.hero.behind", { count: behind });
-      detail = sentence;
-      break;
+      return { title: t("care.hero.behind", { count: preview.updates }), detail: planSentence(preview) };
     case "current":
-      title = t(fresh ? "care.hero.current" : "care.hero.current.saved");
-      detail = t(fresh ? "care.hero.current.detail" : "care.hero.current.saved.detail", { atmosphere: ams ?? t("care.all.none"), hekate: hekate ?? t("care.all.none"), count: status.apps.counts.current });
-      break;
+      return {
+        title: t(fresh ? "care.hero.current" : "care.hero.current.saved"),
+        detail: t(fresh ? "care.hero.current.detail" : "care.hero.current.saved.detail", { atmosphere: status.start_up.atmosphere.installed ?? t("care.all.none"), hekate: status.start_up.hekate.installed ?? t("care.all.none"), count: status.apps.counts.current }),
+      };
     case "blank":
-      title = t("care.hero.blank");
-      detail = t("care.hero.blank.detail");
-      break;
+      return { title: t("care.hero.blank"), detail: t("care.hero.blank.detail") };
     case "format":
-      title = t("care.hero.format");
-      detail = t("care.hero.format.detail");
-      break;
+      return { title: t("care.hero.format"), detail: t("care.hero.format.detail") };
     case "closed":
-      title = t("care.hero.closed", { name: cardName });
-      detail = t("care.hero.closed.detail");
-      break;
+      return { title: t("care.hero.closed", { name: cardName }), detail: t("care.hero.closed.detail") };
     default:
-      title = t(`care.hero.other.${status.card.kind}` as StringKey);
-      detail = t("care.hero.other.detail");
+      return { title: t(`care.hero.other.${status.card.kind}` as StringKey), detail: t("care.hero.other.detail") };
   }
-  // Only a card that is behind has a button here; an empty card or a card with nothing to do has nothing to press (the page's Look again is the one action).
-  const action = mood === "behind" ? t("care.action.makeCurrent") : null;
-  return (
-    <section className="care-hero" data-mood={mood} data-fresh={fresh ? "true" : "false"} aria-labelledby="care-hero-title">
-      <div className="care-hero-copy">
-        <h2 id="care-hero-title">{title}</h2>
-        {detail ? <p>{detail}</p> : null}
-      </div>
-      {action ? (
-        <div className="care-hero-act">
-          {canChange ? (
-            <button type="button" className="btn-primary care-make" onClick={onMakeCurrent}>
-              {action}
-            </button>
-          ) : (
-            <button type="button" className="btn-secondary care-make" aria-disabled="true" aria-describedby="care-why" onClick={(event) => event.preventDefault()}>
-              {action}
-            </button>
-          )}
-        </div>
-      ) : null}
-    </section>
-  );
 }
 
-export function MySdView({ openGames, openLibrary, openHealth }: { openGames: () => void; openLibrary: () => void; openHealth: () => void }) {
+export function MySdView({ openGames, openLibrary, openHealth, openHomebrew, openSystem }: { openGames: () => void; openLibrary: () => void; openHealth: () => void; openHomebrew: () => void; openSystem: () => void }) {
   const { card, cards, selectCard } = useGames();
-  const cardRef = card ? `card:${card.label}` : null;
-  const care = useCare(cardRef);
+  const { cardRef, cardName, care, change, canChange, lookOnly, why, network, runsVersion } = useCareScreen();
   const [showCards, setShowCards] = useState(false);
   const status = care.status;
   const mood = status ? moodOf(status) : null;
-  const cardName = card?.label ?? "";
-  const lookOnly = card ? !card.writable : false;
-  // This app may change a Switch card that is not look only. The engine refuses anything else again, whatever this page shows.
-  const canChange = Boolean(card?.writable) && status?.card.kind === "switch_card" && status.card.writable && !status.card.is_main;
-  const why = card?.reason === "main" || status?.card.is_main ? t("care.why.main") : lookOnly ? t("care.why.lookOnly") : t("care.why.other");
-  // The page has one filled button: the hero's, when a card that may be changed is behind. Otherwise Look again is the one next step.
-  const heroPrimary = mood === "behind" && canChange;
-  const online = care.view ? onlineLine(care.view.online) : null;
   const fresh = care.view?.online.state === "checked";
-  const network = care.view ? care.view.online.state === "checked" || care.view.online.state === "partial" : false;
-  const [runsVersion, setRunsVersion] = useState(0);
-  const changed = useCallback(() => {
-    care.reload();
-    setRunsVersion((v) => v + 1);
-  }, [care.reload]); // eslint-disable-line react-hooks/exhaustive-deps
-  const change = useCareChange(cardRef, changed);
-  const ctx: RowContext = { card: cardRef ?? "", cardName, network, canChange, onChange: (label, items) => change.start(label, items) };
-  const kindText = status ? t(`care.kind.${status.card.kind}` as StringKey) : "";
-  const sizeText = status ? [status.card.size_bytes > 0 ? formatBytes(status.card.size_bytes) : null, status.card.free_bytes !== null ? t("common.free", { size: formatBytes(status.card.free_bytes) }) : null].filter(Boolean).join(", ") : "";
   const finished = care.justFinished && !care.working ? t("care.loading.done") : null;
+  const ctx: RowContext = { card: cardRef ?? "", cardName, network, canChange, onChange: (label, items) => change.start(label, items) };
+  const words = status && mood ? panelWords(status, mood, cardName, fresh) : null;
+  const behind = status ? planPreview(status).updates : 0;
+  const action =
+    mood === "behind" ? (
+      canChange ? (
+        <Button variant="primary" size="lg" onClick={() => change.start(t("care.action.makeCurrent"))}>
+          {t("care.hero.action", { count: behind })}
+        </Button>
+      ) : (
+        // The change is not available on this card: the button is there so the page does not look broken, says why when it is reached, and does nothing.
+        <Button variant="secondary" size="lg" aria-disabled="true" aria-describedby="care-why" onClick={(event) => event.preventDefault()}>
+          {t("care.hero.action", { count: behind })}
+        </Button>
+      )
+    ) : null;
   return (
     <div className="view care-view">
-      <header className="care-head">
-        <div className="care-head-copy">
-          <h1>{t("care.title")}</h1>
-          <p className="subtitle">
-            {status ? (
-              <>
-                {cardName} · {status.card.kind === "switch_card" ? <Term glossary="glossary.card">{t("care.kind.memoryCard")}</Term> : kindText}
-                {sizeText ? ` · ${sizeText}` : ""}
-                {lookOnly && status.card.is_main ? ` · ${t("care.lookOnly.short")}` : ""}
-              </>
-            ) : (
-              t("care.subtitle")
-            )}
-          </p>
-        </div>
-        <div className="care-head-actions">
-          <button type="button" className={heroPrimary ? "btn-secondary" : "btn-primary"} onClick={care.lookAgain} disabled={care.working || !cardRef}>
-            {care.working && !care.loading ? <InlineLoader hideLabel size="sm" /> : <RefreshCw size={16} aria-hidden="true" />} {t("care.lookAgain")}
-          </button>
-        </div>
-      </header>
-      <div className="care-meta">
-        {online ? (
-          <span className="care-fresh" data-tone={online.tone}>
-            {online.text}
-          </span>
-        ) : (
-          <span />
-        )}
-        {cards.length > 1 ? (
-          <button type="button" className="care-fold" aria-expanded={showCards} onClick={() => setShowCards(!showCards)}>
-            {showCards ? <ChevronDown size={16} aria-hidden="true" /> : <ChevronRight size={16} aria-hidden="true" />}
-            {t("care.all.toggle", { count: cards.length })}
-          </button>
-        ) : null}
-      </div>
-      {showCards ? <AllCards selectedLabel={card?.label ?? null} version={runsVersion} onChoose={(label) => { const found = cards.find((c) => c.label === label); if (found) selectCard(found.id); }} /> : null}
+      <CareHeader title={t("care.title")} subtitle={cardLine(status, cardName, t("care.subtitle"))} lookAgain={care.lookAgain} working={care.working} loading={care.loading} disabled={!cardRef} primary={mood === "behind" && Boolean(canChange)} />
+      <CareFresh view={care.view} />
       {care.error ? <ErrorPanel error={care.error} onRetry={care.lookAgain} /> : null}
       {status && lookOnly ? <LookOnlyBanner text={why} /> : null}
       {canChange && change.state.phase === "idle" ? <CareRunsBar cardRef={cardRef} version={runsVersion} onUndo={(run) => change.undo(run, t("care.undo.title"))} onFinish={(hash) => change.resume(hash, t("care.action.makeCurrent"))} /> : null}
       {care.working ? <LoadingStrip snapshot={care.snapshot} title={t("care.loading.title", { name: cardName })} slowNote={t("care.loading.slow")} /> : null}
       {finished ? <LoadingStrip snapshot={care.snapshot} title="" finished={finished} onGone={care.clearFinished} /> : null}
-      {care.loading && !status ? <SkeletonRows kind="areas" count={5} /> : null}
-      {status && mood ? (
+      {care.loading && !status ? <SkeletonRows kind="areas" count={4} /> : null}
+      {status && mood && words ? (
         <div className="care-body" data-busy={care.working ? "true" : undefined}>
-          <Hero status={status} mood={mood} cardName={cardName} fresh={fresh} canChange={canChange} onMakeCurrent={() => change.start(t("care.action.makeCurrent"))} />
-          {status.card.kind === "blank" ? (
-            <ul className="care-areas">
-              <StarterArea status={status} />
-            </ul>
-          ) : null}
+          <SummaryPanel mood={panelMood(mood, fresh)} title={words.title} action={action} id="care-hero-title">
+            {words.detail ? <p>{words.detail}</p> : null}
+          </SummaryPanel>
+          {status.card.kind === "blank" ? <StarterPanel status={status} /> : null}
           {status.card.kind === "switch_card" ? (
-            <ul className="care-areas">
-              <StartUpArea status={status} ctx={ctx} />
-              <SystemArea status={status} ctx={ctx} onLookCloser={care.lookCloser} closerBusy={care.working} />
-              <AppsArea status={status} ctx={ctx} />
-              <GamesGroup cardRef={cardRef ?? ""} cardId={card?.id ?? ""} openGames={openGames} openLibrary={openLibrary} />
-              <ChecksArea status={status} openHealth={openHealth} />
-            </ul>
+            <>
+              <div className="stat-grid">
+                <StartUpTile status={status} ctx={ctx} openHomebrew={openHomebrew} />
+                <SystemTile status={status} ctx={ctx} onLookCloser={care.lookCloser} closerBusy={care.working} openSystem={openSystem} />
+                <HomebrewTile status={status} ctx={ctx} openHomebrew={openHomebrew} />
+                <GamesTile cardRef={cardRef ?? ""} cardId={card?.id ?? ""} openGames={openGames} openLibrary={openLibrary} />
+              </div>
+              <ChecksStrip status={status} openHealth={openHealth} />
+            </>
+          ) : null}
+        </div>
+      ) : null}
+      {cards.length > 1 ? (
+        <div className="care-all-wrap">
+          <button type="button" className="care-fold" aria-expanded={showCards} onClick={() => setShowCards(!showCards)}>
+            {showCards ? <ChevronDown size={16} aria-hidden="true" /> : <ChevronRight size={16} aria-hidden="true" />}
+            {t("care.all.toggle", { count: cards.length })}
+          </button>
+          {showCards ? (
+            <AllCards
+              selectedLabel={card?.label ?? null}
+              version={runsVersion}
+              onChoose={(label) => {
+                const found = cards.find((c) => c.label === label);
+                if (found) selectCard(found.id);
+              }}
+            />
           ) : null}
         </div>
       ) : null}

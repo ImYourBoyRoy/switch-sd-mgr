@@ -357,6 +357,13 @@
   border-radius: var(--radius-pill);
 }
 
+.sk-button {
+  width: 6rem;
+  height: var(--control-h);
+  margin-top: var(--space-2);
+  border-radius: var(--radius);
+}
+
 .sk-box {
   flex: none;
   width: 1.125rem;

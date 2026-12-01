@@ -1,18 +1,16 @@
-// ./src/views/care/CareGames.tsx
 /**
- * The Games row of My SD: what the game library holds and, only when the person asks, how this card compares with it (that comparison reads the
+ * The Games tile of My SD: what the game library holds and, only when the person asks, how this card compares with it (that comparison reads the
  * card's game list, which takes a while, so it is never started by opening the page). It links to the screens that do the work.
  */
 import { useEffect, useState } from "react";
 import type { ReactNode } from "react";
+import { Gamepad2 } from "lucide-react";
 import { t } from "../../i18n";
 import { toUiError, useGamesApi } from "../../api/gamesApi";
 import type { LibraryFolders, LibraryList } from "../../api/types";
-import { InlineLoader, Term } from "../../components/kit";
-import { AreaRow } from "./CareAreas";
-import type { AreaVerdict } from "./careModel";
+import { Button, StatTile, StatusPill, Term } from "../../components/kit";
 
-export function GamesGroup({ cardRef, cardId, openGames, openLibrary }: { cardRef: string; cardId: string; openGames: () => void; openLibrary: () => void }) {
+export function GamesTile({ cardRef, cardId, openGames, openLibrary }: { cardRef: string; cardId: string; openGames: () => void; openLibrary: () => void }) {
   const api = useGamesApi();
   const [folders, setFolders] = useState<LibraryFolders | null>(null);
   const [compare, setCompare] = useState<LibraryList | null>(null);
@@ -46,13 +44,15 @@ export function GamesGroup({ cardRef, cardId, openGames, openLibrary }: { cardRe
   };
   const enabled = folders?.folders.filter((f) => f.enabled) ?? [];
   let line: ReactNode;
-  let verdict: AreaVerdict | null = null;
+  let status: ReactNode = null;
+  let tone: "good" | "accent" | "neutral" = "neutral";
   if (compare) {
     const updates = compare.counts.update_ready ?? 0;
     const extras = compare.counts.extras_ready ?? 0;
     if (updates + extras === 0) {
       line = t("care.games.complete");
-      verdict = { tone: "good", word: t("care.state.current") };
+      status = <StatusPill tone="good">{t("care.state.current")}</StatusPill>;
+      tone = "good";
     } else {
       // "extra content" is a glossary word: its definition is one hover or focus away.
       const [before, after] = t("care.games.ready", { updates, extras, count: extras, term: "\u0000" }).split("\u0000");
@@ -63,28 +63,31 @@ export function GamesGroup({ cardRef, cardId, openGames, openLibrary }: { cardRe
           {after}
         </>
       );
-      verdict = { tone: "warn", word: t("care.state.behind") };
+      status = <StatusPill tone="accent">{t("care.state.behind")}</StatusPill>;
+      tone = "accent";
     }
   } else if (folders === null) line = t("care.games.checking");
   else if (enabled.length === 0) line = t("care.games.noFolders");
   else if (folders.packages === 0) line = t("care.games.notScanned");
   else line = t("care.games.library", { count: folders.packages, folders: enabled.length });
+  const open = enabled.length === 0 ? openLibrary : openGames;
   return (
-    <AreaRow
-      name={t("care.group.games")}
-      summary={failed ? t("care.games.failed") : line}
-      verdict={verdict}
+    <StatTile
+      icon={Gamepad2}
+      title={t("care.group.games")}
+      tone={tone}
+      status={status}
+      line={failed ? t("care.games.failed") : line}
       action={
         <>
-          {comparing ? <InlineLoader label={t("care.games.comparing")} size="sm" /> : null}
-          {enabled.length > 0 && !compare && !comparing ? (
-            <button type="button" className="btn-secondary care-act" onClick={run}>
-              {t("care.games.compare")}
-            </button>
+          {enabled.length > 0 && !compare ? (
+            <Button busy={comparing} disabled={comparing} onClick={run}>
+              {comparing ? t("care.games.comparing") : t("care.games.compare")}
+            </Button>
           ) : null}
-          <button type="button" className="btn-secondary care-act" onClick={enabled.length === 0 ? openLibrary : openGames}>
+          <Button variant="quiet" onClick={open}>
             {enabled.length === 0 ? t("care.games.addFolder") : t("care.games.see")}
-          </button>
+          </Button>
         </>
       }
     />

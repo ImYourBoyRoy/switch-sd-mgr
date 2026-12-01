@@ -7,6 +7,7 @@
 import { t } from "../../i18n";
 import type { StringKey } from "../../i18n";
 import type { AppState, CardStatus, CareApp, CareKind, OnlineState, StartUpItem } from "../../api/careTypes";
+import type { Mood, PillTone } from "../../components/kit";
 
 /** What the page is about, in one word: the card is a Switch card with things to update, nothing to do, empty, or something else. */
 export type CareMood = "behind" | "current" | "blank" | "format" | "closed" | "other";
@@ -46,6 +47,45 @@ export function stateWord(state: AppState | StartUpItem["status"]): string {
 }
 
 export type Tone = "good" | "warn" | "neutral" | "info";
+
+/** The pill word of a state: short enough for one line ("Check this one"); the row's own line says why. */
+const PILL_WORD: Record<AppState | StartUpItem["status"], StringKey> = {
+  current: "care.pill.current",
+  behind: "care.pill.behind",
+  not_installed: "care.pill.not_installed",
+  not_on_card: "care.pill.not_installed",
+  different: "care.pill.look",
+  version_unknown: "care.pill.look",
+  unknown_version: "care.pill.look",
+  latest_unknown: "care.pill.latest_unknown",
+  ahead: "care.pill.ahead",
+  by_hand: "care.pill.by_hand",
+};
+
+export function pillWord(state: AppState | StartUpItem["status"]): string {
+  return t(PILL_WORD[state]);
+}
+
+/** Update ready is the accent (something to do, nothing wrong), up to date is good, a version that cannot be read is worth a look, the rest is information. */
+export function pillToneOf(state: AppState | StartUpItem["status"]): PillTone {
+  if (state === "current") return "good";
+  if (state === "behind") return "accent";
+  if (state === "different" || state === "version_unknown" || state === "unknown_version") return "warn";
+  return "neutral";
+}
+
+/** An area's verdict tone as a pill tone. */
+export function verdictPill(tone: Tone): PillTone {
+  return tone === "good" ? "good" : tone === "warn" ? "accent" : "neutral";
+}
+
+/** How a card screen's panel feels, from the card's mood. */
+export function panelMood(mood: CareMood, fresh: boolean): Mood {
+  if (mood === "behind") return "behind";
+  if (mood === "current") return fresh ? "current" : "neutral";
+  if (mood === "format" || mood === "closed") return "attention";
+  return "neutral";
+}
 
 export function toneOf(state: AppState | StartUpItem["status"]): Tone {
   if (state === "current") return "good";

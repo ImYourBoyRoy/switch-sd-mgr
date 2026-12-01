@@ -1,11 +1,12 @@
 /* ./src/styles/controls.css */
 /* Controls: buttons, tags, toggles, search, disclosure, empty and loading states. Shared by every screen. */
 
-/* ---- Buttons: rectangles. One filled primary; secondary is outlined; ghost is text; danger is red and only for removing. ---- */
+/* ---- Buttons: three levels. Primary is the one filled next step of a section; secondary is outlined; quiet is text that gets a fill on hover. Danger is for removing only. ---- */
 .btn-primary,
 .btn-secondary,
 .btn-danger,
 .btn-ghost,
+.btn-quiet,
 .btn-accent,
 .btn {
   display: inline-flex;
@@ -18,10 +19,23 @@
   border-radius: var(--radius);
   background: transparent;
   color: var(--text);
-  font-weight: var(--weight-medium);
+  font-weight: var(--weight-strong);
   line-height: 1.2;
   text-align: center;
   text-decoration: none;
+  white-space: nowrap; /* a label is a short verb ("Update", "Update all 3"); the long sentence belongs in the panel text */
+}
+
+.btn-lg {
+  min-height: var(--control-h-lg);
+  padding-inline: var(--space-5);
+  font-size: var(--text-lead);
+}
+
+.btn-sm {
+  min-height: var(--control-h-sm);
+  padding-inline: var(--space-3);
+  font-size: var(--text-caption);
 }
 
 .btn-primary,
@@ -29,6 +43,7 @@
   background: var(--accent);
   border-color: var(--accent);
   color: var(--accent-on);
+  box-shadow: var(--shadow-card);
 }
 
 .btn-primary:hover:not(:disabled),
@@ -52,7 +67,13 @@
   color: var(--accent);
 }
 
-.btn-ghost:hover:not(:disabled) {
+.btn-ghost,
+.btn-quiet {
+  font-weight: var(--weight-medium);
+}
+
+.btn-ghost:hover:not(:disabled),
+.btn-quiet:hover:not(:disabled) {
   background: var(--sunken);
 }
 
@@ -83,11 +104,26 @@
 .btn-secondary:disabled,
 .btn-danger:disabled,
 .btn-ghost:disabled,
+.btn-quiet:disabled,
 .btn-accent:disabled,
 .btn:disabled {
   background: var(--sunken);
   border-color: var(--border);
+  box-shadow: none;
   color: var(--muted);
+}
+
+/* Narrow windows: a label may wrap rather than push the page sideways. */
+@media (max-width: 30rem) {
+  .btn-primary,
+  .btn-secondary,
+  .btn-danger,
+  .btn-ghost,
+  .btn-quiet,
+  .btn-accent,
+  .btn {
+    white-space: normal;
+  }
 }
 
 .btn-xs,

@@ -38,11 +38,20 @@ const mockEmummc = () => createMockApi({ delayMs: 0, extraCards: true });
 const view = (api: GamesApi) =>
   render(
     <Providers api={api}>
-      <MySdView openGames={() => undefined} openLibrary={() => undefined} openHealth={() => undefined} />
+      <MySdView openGames={() => undefined} openLibrary={() => undefined} openHealth={() => undefined} openHomebrew={() => undefined} openSystem={() => undefined} />
     </Providers>,
   );
 const choose = (cardId: string) => window.localStorage.setItem("ssm.selectedCard", cardId);
-const GET = t("care.action.getFirmware", { version: "23.5.0" });
+/** The System software tile of My SD, and its Update button (the card has to be readable: a card with an emuMMC is read first with "Read it"). */
+const systemTile = () => screen.getByRole("heading", { level: 3, name: t("care.group.system") }).closest("article") as HTMLElement;
+const systemUpdate = async () => {
+  await screen.findByRole("heading", { level: 3, name: t("care.group.system") });
+  // The card's own version is read only when asked: "Read it" first, then the tile can name the change.
+  const read = within(systemTile()).queryByRole("button", { name: t("care.action.readSystem") });
+  if (read) fireEvent.click(read);
+  return within(systemTile()).findByRole("button", { name: t("care.action.update") });
+};
+const systemUpdateGone = () => within(systemTile()).queryByRole("button", { name: t("care.action.update") });
 const TITLE = t("care.change.firmware", { version: "23.5.0" });
 
 beforeEach(() => window.localStorage.clear());
@@ -65,7 +74,7 @@ describe("the System software row", () => {
       return originalMake(...args);
     };
     view(api);
-    fireEvent.click(await screen.findByRole("button", { name: GET }));
+    fireEvent.click(await systemUpdate());
     const dialog = await screen.findByRole("dialog", { name: TITLE });
     expect(asked).toEqual([{ card: "card:SWITCHTEST", refresh: true, items: ["system_software"] }]);
     expect(await within(dialog).findByRole("heading", { name: t("care.review.sentence", { what: t("care.review.part.system", { version: "23.5.0" }), size: formatBytes(340_474_472) }) })).toBeTruthy();
@@ -101,7 +110,7 @@ describe("the System software row", () => {
       onProgress?.(event);
     });
     view(api);
-    fireEvent.click(await screen.findByRole("button", { name: GET }));
+    fireEvent.click(await systemUpdate());
     const dialog = await screen.findByRole("dialog", { name: TITLE });
     fireEvent.click(await within(dialog).findByRole("button", { name: TITLE }));
     // The result: what changed and checked, that the console has not changed, the steps, and Undo.
@@ -117,7 +126,7 @@ describe("the System software row", () => {
     expect(events.some((e) => e.found?.bytes_total === 340_474_472)).toBe(true);
     fireEvent.click(within(dialog).getByRole("button", { name: t("common.done") }));
     // The row now says it is ready, and the button is gone.
-    await waitFor(() => expect(screen.queryByRole("button", { name: GET })).toBeNull());
+    await waitFor(() => expect(systemUpdateGone()).toBeNull());
     expect(await screen.findByText(new RegExp(t("care.system.ready", { version: "23.5.0" }).slice(0, 40)))).toBeTruthy();
   });
 
@@ -137,7 +146,7 @@ describe("the System software row", () => {
       return originalMake(...args);
     };
     view(api);
-    fireEvent.click(await screen.findByRole("button", { name: GET }));
+    fireEvent.click(await systemUpdate());
     const dialog = await screen.findByRole("dialog", { name: TITLE });
     // The refusal is in three parts and the only next step is the approval; nothing is written.
     expect(await within(dialog).findByText(/The card's firmware folder is not empty/)).toBeTruthy();
@@ -154,7 +163,7 @@ describe("the System software row", () => {
     choose("card-test");
     const api = mock();
     view(api);
-    fireEvent.click(await screen.findByRole("button", { name: GET }));
+    fireEvent.click(await systemUpdate());
     const dialog = await screen.findByRole("dialog", { name: TITLE });
     fireEvent.click(await within(dialog).findByRole("button", { name: TITLE }));
     await within(dialog).findByRole("heading", { name: t("care.done.headline") });
@@ -171,7 +180,7 @@ describe("the System software row", () => {
     choose("card-main");
     view(api);
     await screen.findAllByText(t("care.group.system"));
-    expect(screen.queryByRole("button", { name: GET })).toBeNull();
+    expect(systemUpdateGone()).toBeNull();
   });
 });
 
@@ -180,9 +189,11 @@ describe("the System software row on a card with an emuMMC", () => {
     choose("card-test");
     const api = mockEmummc();
     view(api);
-    const update = t("care.action.updateEmummc", { version: "23.5.0" });
     const title = t("care.change.emummc", { version: "23.5.0" });
-    fireEvent.click(await screen.findByRole("button", { name: update }));
+    // The version inside the emuMMC has not been read: the tile says so and offers "Read it"; then it offers the update.
+    await screen.findByRole("heading", { name: /thing/ });
+    fireEvent.click(within(systemTile()).getByRole("button", { name: t("care.action.readSystem") }));
+    fireEvent.click(await systemUpdate());
     const dialog = await screen.findByRole("dialog", { name: title });
     expect(await within(dialog).findByRole("heading", { name: t("care.review.sentence", { what: t("care.review.part.systemEmummc", { version: "23.5.0" }), size: formatBytes(340_474_472) }) })).toBeTruthy();
     const steps = within(dialog).getAllByRole("listitem").filter((li) => li.classList.contains("care-step"));
@@ -196,7 +207,7 @@ describe("the System software row on a card with an emuMMC", () => {
     expect(within(dialog).getByText(t("care.done.emummc.next"))).toBeTruthy();
     fireEvent.click(within(dialog).getByRole("button", { name: t("common.done") }));
     // The row now shows the update as done: no button again.
-    await waitFor(() => expect(screen.queryByRole("button", { name: update })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("button", { name: title })).toBeNull());
   });
 });
 

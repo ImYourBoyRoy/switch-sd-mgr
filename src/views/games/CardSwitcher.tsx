@@ -1,13 +1,15 @@
 /**
- * The card you are looking at: a compact selector at the top of the sidebar and one quiet line about the chosen card
- * (space left, health in words, look-only). The main card is always shown as look-only.
+ * The card you are looking at, shown as an object at the top of the sidebar: a card picture in a capacity ring, its name (the picker itself), how much room
+ * is left in plain words, a health chip and, for a card this app only looks at, a "Look only" chip. The main card is always look only.
  */
-import { CircleAlert, CircleCheck, CircleHelp, RefreshCw } from "lucide-react";
+import { ChevronsUpDown, Lock, RefreshCw } from "lucide-react";
 import { useId } from "react";
 import { t } from "../../i18n";
 import type { StringKey } from "../../i18n";
 import { formatBytes } from "../../api/format";
 import type { CardInfo, Health } from "../../api/types";
+import { CardTile, StatusPill } from "../../components/kit";
+import type { PillTone } from "../../components/kit";
 import { useGames } from "./GamesContext";
 
 export function cardReasonText(card: CardInfo): string | null {
@@ -17,37 +19,46 @@ export function cardReasonText(card: CardInfo): string | null {
   return t("card.switcher.lookOnly");
 }
 
-function HealthMark({ health }: { health: Health }) {
-  const Icon = health === "ok" ? CircleCheck : health === "unknown" ? CircleHelp : CircleAlert;
-  return <Icon size={14} aria-hidden="true" />;
-}
+const HEALTH_TONE: Record<Health, PillTone> = { ok: "good", attention: "warn", problem: "danger", unknown: "neutral" };
 
 function optionText(c: CardInfo): string {
-  return `${t(`card.role.${c.role}` as StringKey)} · ${c.label}${c.writable ? "" : ` (${t("card.switcher.lookOnly")})`}`;
+  return `${c.label}${c.writable ? "" : ` (${t("card.switcher.lookOnly")})`}`;
+}
+
+function RefreshButton() {
+  const { refreshCards } = useGames();
+  return (
+    <button type="button" className="btn-quiet icon-only card-refresh" onClick={() => void refreshCards()} aria-label={t("card.refresh")} title={t("card.refresh")}>
+      <RefreshCw size={16} aria-hidden="true" />
+    </button>
+  );
 }
 
 export function CardSwitcher() {
-  const { cards, card, selectCard, refreshCards } = useGames();
+  const { cards, card, selectCard } = useGames();
   const id = useId();
   if (cards.length === 0) {
     return (
-      <div className="card-picker">
-        <span className="nav-heading">{t("card.switcher.label")}</span>
-        <div className="card-picker-row">
-          <span className="card-facts">{t("card.switcher.none")}</span>
-          <button type="button" className="btn-ghost icon-only toolbar-end" onClick={() => void refreshCards()} aria-label={t("card.refresh")} title={t("card.refresh")}>
-            <RefreshCw size={16} aria-hidden="true" />
-          </button>
+      <section className="card-tile" aria-label={t("card.tile.label")}>
+        <div className="card-tile-top">
+          <div className="card-tile-id">
+            <span className="card-tile-role">{t("card.tile.label")}</span>
+            <span className="card-tile-name">{t("card.switcher.none")}</span>
+          </div>
+          <RefreshButton />
         </div>
-      </div>
+      </section>
     );
   }
   const used = card && card.freeBytes !== null && card.sizeBytes > 0 ? Math.round(((card.sizeBytes - card.freeBytes) / card.sizeBytes) * 100) : null;
   const reason = card ? cardReasonText(card) : null;
-  return (
+  const space = card ? (card.freeBytes === null ? t("card.switcher.total", { total: formatBytes(card.sizeBytes) }) : t("card.switcher.freeOf", { free: formatBytes(card.freeBytes), total: formatBytes(card.sizeBytes) })) : "";
+  const picker = (
     <div className="card-picker">
-      <label htmlFor={id}>{t("card.switcher.label")}</label>
-      <div className="card-picker-row">
+      <label htmlFor={id} className="sr-only">
+        {t("card.switcher.label")}
+      </label>
+      <div className="card-select">
         <select id={id} value={card?.id ?? ""} onChange={(e) => selectCard(e.target.value)} title={reason ?? undefined}>
           {cards.map((c) => (
             <option key={c.id} value={c.id}>
@@ -55,27 +66,21 @@ export function CardSwitcher() {
             </option>
           ))}
         </select>
-        <button type="button" className="btn-ghost icon-only" onClick={() => void refreshCards()} aria-label={t("card.refresh")} title={t("card.refresh")}>
-          <RefreshCw size={16} aria-hidden="true" />
-        </button>
+        <ChevronsUpDown size={16} aria-hidden="true" />
       </div>
-      {card ? (
-        <>
-          {used !== null ? (
-            <div className="card-meter" role="img" aria-label={t("card.switcher.freeOf", { free: formatBytes(card.freeBytes ?? 0), total: formatBytes(card.sizeBytes) })}>
-              <span style={{ width: `${used}%` }} />
-            </div>
-          ) : null}
-          <div className="card-facts">
-            <span>{card.freeBytes === null ? t("card.switcher.total", { total: formatBytes(card.sizeBytes) }) : t("card.switcher.freeOf", { free: formatBytes(card.freeBytes), total: formatBytes(card.sizeBytes) })}</span>
-            <span className="card-state" data-health={card.health}>
-              <HealthMark health={card.health} />
-              {t(`card.health.${card.health}` as StringKey)}
-            </span>
-            {!card.writable ? <span title={reason ?? undefined}>{t("card.switcher.lookOnly")}</span> : null}
-          </div>
-        </>
-      ) : null}
+    </div>
+  );
+  return (
+    <div className="card-tile-wrap">
+      <CardTile
+        picker={picker}
+        kind={card ? t(`card.role.${card.role}` as StringKey) : t("card.tile.label")}
+        usedPercent={used}
+        space={space}
+        health={card ? <StatusPill tone={HEALTH_TONE[card.health]}>{t(`card.health.${card.health}` as StringKey)}</StatusPill> : null}
+        extra={card && !card.writable ? <StatusPill tone="neutral" icon={<Lock size={13} aria-hidden="true" />}>{t("card.switcher.lookOnly")}</StatusPill> : null}
+      />
+      <RefreshButton />
     </div>
   );
 }

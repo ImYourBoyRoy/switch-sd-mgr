@@ -6,6 +6,7 @@
  */
 import { t } from "../../i18n";
 import type { CardStatus, CareStatusView } from "../../api/careTypes";
+import { Fold } from "../../components/kit";
 import { onlineLine } from "../care/careModel";
 import { originsOf } from "./homebrewModel";
 
@@ -13,44 +14,43 @@ export function WhereFrom({ status, view }: { status: CardStatus; view: CareStat
   const o = originsOf(status);
   const online = view ? onlineLine(view.online) : null;
   return (
-    <section className="hb-section hb-where" aria-labelledby="hb-where-title">
-      <h2 id="hb-where-title" className="hb-title">
-        {t("homebrew.where.title")}
-      </h2>
-      <ul className="hb-where-list">
-        <li>
-          <span className="care-name">{t("homebrew.where.startup")}</span>
-          <span className="care-sub">{t("homebrew.where.startup.sub")}</span>
-        </li>
-        <li>
-          <span className="care-name">{t("homebrew.where.store")}</span>
-          <span className="care-sub">
-            {o.catalogue ? t(o.catalogue.from === "mirror" ? "homebrew.where.store.mirror" : "homebrew.where.store.sub", { count: o.catalogue.packages }) : t("care.apps.noCatalogue")}
-            {o.store > 0 ? ` · ${t("homebrew.where.answered", { count: o.store })}` : ""}
-          </span>
-        </li>
-        <li>
-          <span className="care-name">{t("homebrew.where.github")}</span>
-          <span className="care-sub">
-            {t("homebrew.where.github.sub")}
-            {o.github > 0 ? ` · ${t("homebrew.where.answered", { count: o.github })}` : ""}
-          </span>
-        </li>
-        {o.byHand > 0 ? (
+    <section className="hb-where" aria-label={t("homebrew.where.title")}>
+      <Fold title={t("homebrew.where.title")}>
+        <ul className="hb-where-list">
           <li>
-            <span className="care-name">{t("homebrew.where.byHand")}</span>
-            <span className="care-sub">{t("homebrew.where.byHand.sub", { count: o.byHand })}</span>
+            <span className="care-name">{t("homebrew.where.startup")}</span>
+            <span className="care-sub">{t("homebrew.where.startup.sub")}</span>
           </li>
-        ) : null}
-        {o.unchecked > 0 ? (
           <li>
-            <span className="care-name">{t("homebrew.where.unchecked")}</span>
-            <span className="care-sub">{t("homebrew.where.unchecked.sub", { count: o.unchecked })}</span>
+            <span className="care-name">{t("homebrew.where.store")}</span>
+            <span className="care-sub">
+              {o.catalogue ? t(o.catalogue.from === "mirror" ? "homebrew.where.store.mirror" : "homebrew.where.store.sub", { count: o.catalogue.packages }) : t("care.apps.noCatalogue")}
+              {o.store > 0 ? ` · ${t("homebrew.where.answered", { count: o.store })}` : ""}
+            </span>
           </li>
-        ) : null}
-      </ul>
-      {online ? <p className="care-quiet">{online.text}</p> : null}
-      <p className="job-note">{t("homebrew.where.safe")}</p>
+          <li>
+            <span className="care-name">{t("homebrew.where.github")}</span>
+            <span className="care-sub">
+              {t("homebrew.where.github.sub")}
+              {o.github > 0 ? ` · ${t("homebrew.where.answered", { count: o.github })}` : ""}
+            </span>
+          </li>
+          {o.byHand > 0 ? (
+            <li>
+              <span className="care-name">{t("homebrew.where.byHand")}</span>
+              <span className="care-sub">{t("homebrew.where.byHand.sub", { count: o.byHand })}</span>
+            </li>
+          ) : null}
+          {o.unchecked > 0 ? (
+            <li>
+              <span className="care-name">{t("homebrew.where.unchecked")}</span>
+              <span className="care-sub">{t("homebrew.where.unchecked.sub", { count: o.unchecked })}</span>
+            </li>
+          ) : null}
+        </ul>
+        {online ? <p className="care-quiet">{online.text}</p> : null}
+        <p className="job-note">{t("homebrew.where.safe")}</p>
+      </Fold>
     </section>
   );
 }

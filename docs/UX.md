@@ -426,39 +426,34 @@ The app should look designed by a person for one job: looking after a game libra
 library than to a dashboard template. Everything below is enforced where it can be: `npm run styles:check` fails on a colour written anywhere but
 `src/styles/tokens.css`, on a `var(--x)` that is not defined, and on a stylesheet over 500 lines.
 
-### 8.1 What changed and why (the review that started this)
-The first version looked "AI built": nested rounded cards inside rounded cards (even the page title sat in a boxed panel), a navy gradient with a blue
-glow, glassy see-through surfaces, pill-shaped chips, a boxed logo and theme toggle, an icon on every nav item, one size and weight for everything,
-gradient tiles with big initials and a "buy me a cocoa" card in the sidebar. Rule of thumb now: if removing a border, a fill or an icon loses no
-information, it was decoration, and it goes.
-
+### 8.1 What changed and why (the reviews that started this),The first version looked "AI built": nested rounded cards inside rounded cards, a navy gradient with a blue glow, glassy surfaces, big initials as art. The first,clean-up (2026-11) answered with a flat, text-only look: warm grey, one blue, hairlines, divider lists, no icons. The owner's next review (2026-12-01) called it,"terrible, not premium designed, dev built, 7/10": no identity, monotone, a text-only sidebar with a tiny bar for the card, long paragraphs at body size, plain divider rows with,small wrapping buttons, a dark palette that was the light one inverted, "Not read" with a stray "Look closer" that read like an error.,**Phase A of the premium pass** (tokens, shell, kit, My SD, Homebrew, System software) answers with: an indigo identity and two separately designed palettes; the card as an,object in the sidebar; an icon per destination; cards only where the content is a card (a thing to look after, an area of the card, a step); a real type scale; and one,button hierarchy. The rule of thumb stays: if removing a border, a fill or an icon loses no information, it was decoration, and it goes. Phase B (Games, Card care, Settings, Help,,dialogs, first-run setup, loader) still wears the new colours on the old structure.,
 ### 8.2 Tokens (`src/styles/tokens.css`)
-- **Two designed palettes**, light and dark, not inversions. Warm grey surfaces (`--bg`, `--sidebar`, `--surface`, `--sunken`, `--tint`), hairline
-  `--border`, a stronger `--control-border` for the edge of a control, `--text`, `--muted`. One accent (`--accent`, a blue) for the primary action, the
-  selected row and focus; nothing else is blue. Status colours only for real status: `--good`, `--warn`, `--danger` (each with a `-tint`).
-  The theme is always one of the two (`data-theme` on `<html>`), chosen by the person or by the operating system (`src/theme.ts`, applied before the first paint).
-- **Contrast (WCAG AA, checked for both themes with a script when the values were chosen):** text on every surface at least 6.2:1 in light and 5.7:1 in dark
-  (muted text: 6.2 / 5.7); accent on every surface at least 5.6:1; text on the filled accent 6.8 / 7.7; good, warn and danger text on their tints at least 5.4:1;
-  control borders (`--control-border`) 4.0:1 or more against both the page and a raised surface (the rule is 3:1 for non-text UI); the focus ring (`--accent`
-  over a 2 px gap) at least 6.3:1. Hairlines (`--border`) are decoration only; nothing relies on them to be found.
-- **Type scale** (system UI font stack, `rem` only): caption 0.8125 (13 px: metadata, column labels, hints), body 0.9375 (15 px), lead 1.0625 (dialog titles,
-  the plan sentence), section 1.125 (18 px, weight 600), page title 1.5 (24 px, weight 600). Weights 400 / 500 / 600 with intent: 600 only for headings and the current
-  item, 500 for labels and names. Sizes, versions and counts use tabular digits and are right aligned in columns.
-- **Space scale** (4 px base): 4, 8, 12, 16, 24, 32, 48 (`--space-1` to `--space-7`). Page padding 24 / 32; a section gap 24; a list row 12 vertical.
-- **Shape:** radius 4 (tags), 6 (controls, art), 8 (dialogs, panels). No pills except a counter or a true toggle. No gradients, no glow, no blur, no
-  see-through surfaces (the one exception is the loading scenes, section 8.8, which may use soft accent washes made of tokens). One shadow (`--elev`) for things that float (dialogs, the side panel, menus, toasts) and for nothing else.
-- **Size:** control height 2.5 rem, footer and header buttons 2.75 rem, list row 3.5 rem, sidebar 15.5 rem, reading width 46 rem for single-column flows.
-- **Motion:** 120 to 200 ms, opacity and position only (fade in, the side panel sliding 16 px); all of it is zero when the person asks for reduced motion. Every `animation` and `transition` is written inside `@media (prefers-reduced-motion: no-preference)` (`src/styles/motion.css` for the app, `loader-motion.css` for loading) and `npm run styles:check` fails otherwise. Loading has its own rules: section 8.8.
+- **Two designed palettes**, light and dark, each chosen on its own (not one inverted into the other). Identity: **indigo**; the neutrals lean toward the same hue.
+  Light: a cool white page (`--bg` #f4f5fb), white cards (`--surface`) lifted by a soft shadow (`--shadow-card`), near-black ink (`--text`), muted ink (`--muted`), one accent
+  (`--accent` #4a42e0) with its soft fill (`--tint`) and edge (`--tint-border`). Dark: ink blue; **elevation is lightness** (`--sidebar` < `--bg` < `--surface` < `--raised`, no card shadow), and the accent
+  is a lighter periwinkle (`--accent` #a3abff) with dark text on it (`--accent-on`). Each status (`--good`, `--warn`, `--danger`) has a tint and an "on" colour (the text on its solid fill).
+  Everything else is hairline `--border`, the edge of a control `--control-border`, quiet fill `--sunken`, `--art-bg`, skeleton and series colours. The theme is always one of the two
+  (`data-theme` on `<html>`), chosen by the person or by the operating system (`src/theme.ts`, applied before the first paint; "follow the system" is the default).
+- **Contrast is a test, not a promise** (`src/styles/contrast.test.ts`, run by `npx vitest`): it parses `tokens.css` and fails for either palette when a text colour is under 4.5:1 on any surface
+  it is used on (text, muted, accent, accent-hover, good, warn, danger and the three "on" colours), when a control edge, icon, focus ring or chart colour is under 3:1, or when a stylesheet sets a text
+  colour on a background the matrix does not cover (or a text colour that is not a tested text token). Today the lowest text pair is 5.3:1 in light and 5.7:1 in dark; control edges are 3.6:1 or more.
+- **Type scale** (system UI font, `rem` only): caption 0.8125 (13 px: metadata, labels), body 0.9375 (15 px), lead 1.0625 (17 px: item names, the sentence under a panel title), section 1.25 (20 px, 600), headline 1.5 (24 px, 700: the sentence in a panel, a big value),
+  page title 1.875 (30 px, 700, tracking -0.02em; 24 px under 800 px wide). Headings have tight leading (1.2); body 1.5. Weights 400 / 500 / 600 / 700 with intent: 700 for the title and the one sentence, 600 for headings, names and buttons, 500 for labels.
+  Versions and counts use tabular digits.
+- **Space scale** (4 px base): 4, 8, 12, 16, 24, 32, 48, 64 (`--space-1` to `--space-8`). Page padding 32 / 48 (16 / 32 narrow); a section gap 24; a card pads 16 to 24.
+- **Shape:** radius 6 (tags), 8 (controls), 12 (cards, tiles, dialogs), 16 (the panel at the top of a page), pill (status pills, filter chips, counts). Shadows: `--shadow-card` (a card at rest), `--shadow-lift`, `--elev` (things that float: dialogs, menus, toasts, the Menu panel).
+- **Size:** control height 2.5 rem (small 2, large 3), touch target 2.75 rem, item row 3.5 rem, icon tile 2.5 / 3.5 rem, capacity ring 3.5 rem, sidebar 17 rem, page 64 rem, reading width 46 rem.
+- **Motion:** 120 to 200 ms, opacity and position only; all of it is zero when the person asks for reduced motion. Every `animation` and `transition` is written inside `@media (prefers-reduced-motion: no-preference)` and `npm run styles:check` fails otherwise. Loading has its own rules: section 8.8.
 
 ### 8.3 Component rules
-- **Page:** a title (24 px text, not a panel), one muted line, the primary action on the right. Filters are one quiet toolbar. Sections are a heading, whitespace and a
+- **Page:** a title (30 px, not a panel), one lead line about the card, Look again on the right, one freshness line, then a **summary panel** (8.9). Filters are one search box and one row of chips. Sections are a heading with its count and the cards under it.
   hairline above; a card exists only where the content is a card (a picture tile, a dialog).
-- **Buttons:** rectangles. Exactly one filled primary per screen section (the next step); secondary is outlined; ghost is text; danger is red and only for removing, and is never
+- **Buttons:** three levels and danger (`Button`, 8.9). Exactly one filled **primary** per screen section (the next step); on a card screen that is the panel's button, and **Look again** is the filled one only when the page has nothing else to press. **Secondary** is outlined; **quiet** is text (accent text with no padding inside a tile). Danger is red and only for removing, never the default focus (the confirmation focuses "Keep it"). A button in a row or a tile is secondary. A label is a short verb that never wraps ("Update", "Update all 3", "Read it"); the long sentence goes in the panel text. Heights are fixed (2, 2.5, 3 rem). Disabled buttons are grey with muted text and say why where it matters.
   the default focus (the confirmation focuses "Keep it"). A danger button is solid only in a footer bar or dialog where removing is the one thing the bar is for.
   A button in a row of results is secondary. Disabled buttons are grey with muted text and say why on hover where it matters.
-- **Lists over cards:** repeated things (games, sources, updates, findings, undo entries) are rows with a hairline between them. Columns: name first, numbers right aligned.
-- **Status:** a small mark and words (never colour alone), at most two per row or tile, with a legend where the words are not written (the picture grid).
-- **Sidebar:** text rows, a rule on the left and a tint for the current one, a count where a number helps (waiting updates), no icons on rows, the card selector on top,
+- **Cards and lists:** a thing you can look after (an app, Atmosphere, a step) is an **item row card**; an area of the card is a **stat tile**; a step is a **step cell**. Games, findings, sources and undo entries stay rows with a hairline between them until phase B. No card inside a card.
+- **Status:** a **status pill** (a mark and two or three words, never colour alone): "Up to date" (good), "Update ready" (accent: something to do, nothing wrong), "Check this one" (warn), "Needs you" (danger), grey for information ("Not on card", "Not read yet"). At most two marks per row or tile.
+- **Sidebar:** the brand, the **card tile** (the chosen card as an object: capacity ring around a memory card picture, its name as the picker, "41.2 GB free of 62.5 GB", a health chip, a "Look only" chip), then one row per destination with an icon (My SD, Homebrew, System software, Games; the Card care group: Make room, Card health, Backups and undo, Clone card with a "Preview" tag; the Waiting list while something waits), Settings and Help pinned to the bottom. The current page is an accent tint with an accent icon and bold text (`aria-current="page"`). No label wraps. Under 800 px it is a top bar with a Menu button that opens the same list as a panel over the page.
   Settings and Help pinned to the bottom, the logo small.
 - **Flows:** a stepper (numbered, the current step underlined), one column, a footer bar that stays at the bottom of the window or panel with Back on the left and the one
   primary on the right. The space bar, the plan review and the confirmations carry safety, so they stay and are styled quietly.
@@ -481,8 +476,8 @@ information, it was decoration, and it goes.
 
 ### 8.5 What not to do
 - No new colour, radius, shadow or duration outside `tokens.css`; no `style={{ ... }}` for decoration (layout helpers only).
-- No card inside a card, no panel around a heading, no gradient or glow, no frosted glass, no big initials as art, no badge soup (a row shows its two most important marks).
-- No icon on every row, no filter chip rows, no `role="button"` on a `div`, no clickable `article`: native controls only.
+- No card inside a card, no panel around a heading, no glow or frosted glass, no big initials as art, no badge soup (a row shows its status pill and its version, nothing else). The one gradient is the summary panel's wash between two tokens.
+- An icon needs a job: a destination, a status, an area of the card. No decorative icons in running text, no `role="button"` on a `div`, no clickable `article`: native controls only.
 - No second primary on a screen; no red button that is not about removing; no danger button as the default focus.
 - No hard-coded user-facing text in a screen (every string is in `src/locales/en.json`); no layout that assumes English length.
 - No change of behaviour for the sake of looks: plans, confirmations, the space check and the undo bar stay exactly where the contract puts them.
@@ -564,3 +559,15 @@ percent. No emoji, and every word is in `en.json` (`loader.*`).
 
 **Judgement calls.** A fixed card and tile count instead of one per item, so cost never grows; segments fill proportionally to the engine's own counts, and without counts they fill along a calm
 curve that never reaches full by itself; a scene is shown for the first load of a screen (a reload after a change keeps the old content on screen and does not flash a loader).
+
+
+### 8.9 The card-screen kit (phase A; `src/components/kit`, styles in `kit-panels.css`, `item-rows.css`, `sidebar.css`)
+Phase B screens build from these; none of them reads or writes a card.
+- **`Button`** (`variant` primary, secondary, quiet or danger; `size` sm, md or lg; `icon`; `busy`). Never write a raw `btn-*` class in a new screen.
+- **`StatusPill`** (`tone` good, accent, warn, danger or neutral) and **`VersionChip`** (`from`, `to`: shown "1.12.1 -> 1.12.2", read as "1.12.1 to 1.12.2").
+- **`SummaryPanel`** (`mood` behind, current, attention or neutral; `title`, text, `action`, `note`, `stale`): the sentence at the top of a screen, a mood-coloured icon tile, a soft wash of two tokens, the one primary button. "behind" is the accent (there is something to do, nothing is wrong), "current" is green, "attention" is amber. `stale` (saved answers, no fresh check) drops the wash. Pick the mood with `panelMood()`.
+- **`StatTile`** (`icon`, `title`, `status`, `line`, `value`, `action`, `tone`): one area of the card; two columns on a wide screen, one on a narrow one; a quiet action is a link.
+- **`ItemRow`** inside an `ItemList` (`columns` 1 or 2): art tile, name, one line, the change chip or the version, status pill, one action; the version and status move under the name when the row is narrow.
+- **`StepTrack`** (`steps` with `state` current, next, done or unknown): boxes joined by arrows (a dashed box for "not known yet"); stacks with downward arrows on a narrow screen.
+- **`Fold`** (a title that stays the same open or closed) for a few plain lines such as "What happens"; **`FilterChips`** (a radio group with counts) for a list; **`CardTile`**, **`CapacityRing`**, **`CardArt`** for the card as an object.
+- **Skeletons** (`SkeletonRows kind="areas"` and `"care"`) have the shape of the tile and the item row, so the real ones land where the bars were.

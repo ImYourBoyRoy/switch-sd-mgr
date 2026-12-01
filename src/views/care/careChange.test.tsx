@@ -18,6 +18,7 @@ import type { CarePlanRequest } from "../../api/careTypes";
 import { ToastProvider } from "../../components/kit";
 import { GamesProvider } from "../games/GamesContext";
 import { MySdView } from "./MySdView";
+import { HomebrewView } from "../homebrew/HomebrewView";
 import { versionText } from "./careModel";
 
 function Providers({ api, children }: { api: GamesApi; children: ReactNode }) {
@@ -34,22 +35,24 @@ const mock = (options: MockOptions = {}) => createMockApi({ delayMs: 0, extraCar
 const view = (api: GamesApi) =>
   render(
     <Providers api={api}>
-      <MySdView openGames={() => undefined} openLibrary={() => undefined} openHealth={() => undefined} />
+      <MySdView openGames={() => undefined} openLibrary={() => undefined} openHealth={() => undefined} openHomebrew={() => undefined} openSystem={() => undefined} />
     </Providers>,
   );
 const choose = (cardId: string) => window.localStorage.setItem("ssm.selectedCard", cardId);
-/** The long areas of My SD are folded behind their row; open one to reach the rows inside it. */
-const openArea = async (name: string) => {
-  const toggle = await screen.findByRole("button", { name: t("care.area.show", { name }) });
-  fireEvent.click(toggle);
-};
+/** The rows of the apps live on Homebrew: the plan, the work and the result are the same flow, started from a row's own button. */
+const viewHomebrew = (api: GamesApi) =>
+  render(
+    <Providers api={api}>
+      <HomebrewView openSystem={() => undefined} />
+    </Providers>,
+  );
 const MB = 1_000_000;
 
 beforeEach(() => window.localStorage.clear());
 afterEach(cleanup);
 
 async function openWholePlan() {
-  fireEvent.click(await screen.findByRole("button", { name: t("care.action.makeCurrent") }));
+  fireEvent.click(await screen.findByRole("button", { name: t("care.hero.action", { count: 3 }) }));
   return screen.findByRole("dialog", { name: t("care.action.makeCurrent") });
 }
 
@@ -100,8 +103,7 @@ describe("the plan (say before)", () => {
       asked.push(request);
       return original(request, onProgress);
     };
-    view(api);
-    await openArea(t("care.group.apps"));
+    viewHomebrew(api);
     const row = (await screen.findByText("sys-patch")).closest("li") as HTMLElement;
     fireEvent.click(within(row).getByRole("button", { name: `${t("care.action.update")} sys-patch` }));
     const dialog = await screen.findByRole("dialog", { name: t("care.change.update", { name: "sys-patch" }) });
@@ -120,8 +122,7 @@ describe("the plan (say before)", () => {
       return original(request, onProgress);
     };
     view(api);
-    await openArea(t("care.group.apps"));
-    fireEvent.click(await screen.findByRole("button", { name: t("care.action.updateAll.apps") }));
+    fireEvent.click(await screen.findByRole("button", { name: t("care.tile.updateCount", { count: 2 }) }));
     await screen.findByRole("dialog", { name: t("care.change.apps") });
     expect(asked[0].items).toEqual(["sys_patch", "ultrahand_overlay"]);
   });
@@ -191,7 +192,7 @@ describe("the change (working, then show after)", () => {
     fireEvent.click(screen.getByRole("button", { name: t("care.all.toggle", { count: 4 }) }));
     const row = async () => (await screen.findByText("SWITCHTEST", { selector: ".care-card-row .care-name" })).closest("li") as HTMLElement;
     expect((await row()).textContent).toContain("Atmosphere 1.12.1");
-    fireEvent.click(screen.getByRole("button", { name: t("care.action.makeCurrent") }));
+    fireEvent.click(screen.getByRole("button", { name: t("care.hero.action", { count: 3 }) }));
     const dialog = await screen.findByRole("dialog", { name: t("care.action.makeCurrent") });
     fireEvent.click(await within(dialog).findByRole("button", { name: t("care.action.makeCurrent") }));
     await screen.findByRole("heading", { name: t("care.done.headline") });
@@ -270,8 +271,7 @@ describe("a change that was stopped half way", () => {
 describe("the plan tells the truth about files", () => {
   it("lists the exact net files of an item (collapsed) and says what is kept", async () => {
     choose("card-test");
-    view(mock());
-    await openArea(t("care.group.apps"));
+    viewHomebrew(mock());
     const row = (await screen.findByText("sys-patch")).closest("li") as HTMLElement;
     fireEvent.click(within(row).getByRole("button", { name: `${t("care.action.update")} sys-patch` }));
     const dialog = await screen.findByRole("dialog", { name: t("care.change.update", { name: "sys-patch" }) });
@@ -337,8 +337,7 @@ describe("a fresh install from a row", () => {
       applied.push(hash);
       return make(card, hash, onProgress);
     };
-    view(api);
-    await openArea(t("care.group.apps"));
+    viewHomebrew(api);
     const row = (await screen.findByText("sphaira")).closest("li") as HTMLElement;
     fireEvent.click(within(row).getByRole("button", { name: `${t("care.action.install")} sphaira` }));
     const dialog = await screen.findByRole("dialog", { name: t("care.change.install", { name: "sphaira" }) });

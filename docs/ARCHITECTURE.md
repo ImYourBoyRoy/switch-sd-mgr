@@ -373,10 +373,16 @@ external tool is required to use any feature; shell scripts exist only for build
 | File | What it does |
 | --- | --- |
 | `src/components/kit/basics.tsx` | Small building blocks: Badge, StorageChip, GameArt, EmptyState, Term (glossary tooltip). |
+| `src/components/kit/Button.tsx` | The button hierarchy: primary (the one filled next step), secondary, quiet and danger, in small, normal and large; a label is a short verb and never wraps, and a busy button keeps its label. |
+| `src/components/kit/StatusPill.tsx` | The status pill (words and a mark, in good, accent, warn, danger or neutral) and the version chip "1.12.1 -> 1.12.2" (read aloud as "from to to"). |
+| `src/components/kit/Panels.tsx` | The panels of a card screen: the summary panel coloured by mood (behind, current, attention, neutral), the stat tile, the step track, the fold, the filter chips and the mood icon. |
+| `src/components/kit/ItemRow.tsx` | The item row card: a picture, a name with one line, the version or the change chip, a status pill and one action. |
+| `src/components/kit/CardTile.tsx` | The card as an object: a memory card picture inside a capacity ring, its picker, the space in words and the health chip. |
+| `src/components/kit/pieces.test.tsx` | Tests for the card-screen pieces: button levels, pills, chips, panels, tiles, the step track, the fold, filter chips, the item row and the card tile. |
 | `src/components/kit/Dialogs.tsx` | Accessible modal pieces: focus trap hook, ConfirmDialog (typed-name for destructive actions), the side Drawer (lockable while a job runs) and Modal (the setup's dialog shell). |
 | `src/components/kit/Feedback.tsx` | Toasts (they wait while hovered or focused), the three-part ErrorPanel (what happened / what is still safe / what to do) and the UndoBar. |
 | `src/components/kit/GameViews.tsx` | The list rows (default) and picture tiles of My Games, status marks with their legend, and the hand-windowed GameGrid (renders only what is on screen, so 1000+ games stay smooth). |
-| `src/components/kit/index.ts` | The kit: friendly, accessible building blocks for every game-management screen. |
+| `src/components/kit/index.ts` | The kit: friendly, accessible building blocks for every game-management screen (Button, StatusPill, SummaryPanel, StatTile, StepTrack, ItemRow, CardTile and the rest). |
 | `src/components/kit/JobProgress.tsx` | Calm progress for long jobs: a staged picture (or a quiet orbit), a real bar, one sentence, reassurance, and a safe Stop button. |
 | `src/components/kit/kit.test.tsx` | Tests for the shared component kit. |
 | `src/components/kit/PlanReview.tsx` | The "say before" screen: one plain sentence, what changes, space, good-to-know notes, then one primary button. |
@@ -420,7 +426,7 @@ external tool is required to use any feature; shell scripts exist only for build
 | --- | --- |
 | `src/styles/base.css` | Reset, document type scale and native form controls. |
 | `src/styles/clone.css` | Clone to a new SD: the category tiles, the layout cards, the sticky space bar with the red overflow, the "Leave out X" buttons and the greyed-out Clone button. |
-| `src/styles/controls.css` | Buttons, tags, toggles, segmented control, search, disclosure, empty states, forms. |
+| `src/styles/controls.css` | Buttons (primary, secondary, quiet, danger; small, normal, large), tags, toggles, segmented control, search, disclosure, empty states, forms. |
 | `src/styles/dialogs.css` | Dialogs, the side panel, toasts, three-part errors and the undo bar: the only things that float. |
 | `src/styles/flows.css` | Flows: footer bar, stepper, plan review, space check and space map. |
 | `src/styles/library-panels.css` | My Games continued: filter menu, bulk bar, detail panel and the narrow-list rules. |
@@ -434,15 +440,18 @@ external tool is required to use any feature; shell scripts exist only for build
 | `src/styles/loader.css` | Loading: the LiveLoader frame (aurora, meter, counters, chips), the inline ring and the skeleton rows, plus the frame's own motion. |
 | `src/styles/motion.css` | The app's older transitions and entrance animations, all in one place and all behind `prefers-reduced-motion: no-preference`. |
 | `src/styles/screens.css` | The game screens: Add lists, card health findings, choices, onboarding. |
-| `src/styles/homebrew.css` | Homebrew and System software: section headings, the where-updates-come-from list and the system software facts (they reuse the card-care rows and hero). |
+| `src/styles/homebrew.css` | Homebrew and System software: section headings with their counts and the where-updates-come-from list (the panels, tiles and item rows are in kit-panels.css and item-rows.css). |
 | `src/styles/games-workspace.css` | Games: the heading, the row of tabs and the panel that lets the list views fill the window. |
 | `src/styles/settings-help.css` | Settings and Help: the folder rows, the what-each-page-is-for list and Activity. |
 | `src/styles/setup.css` | The first-run setup: step dots, card and folder rows, the found-keys panel, the summary and the starter result, and the modal shell it uses. |
-| `src/styles/shell.css` | The frame: sidebar, card selector, navigation, main column, page header, toolbar, narrow-window rules. |
-| `src/styles/tokens.css` | Design tokens: the only place a colour, size, radius, shadow or duration is written (light and dark palettes, type and space scales). |
+| `src/styles/shell.css` | The frame: the main column, page header, toolbar, sections and the narrow-window rules (the sidebar is in sidebar.css). |
+| `src/styles/tokens.css` | Design tokens: the only place a colour, size, radius, shadow or duration is written (a light and a dark palette designed separately, the type scale, space, shape and size scales). |
+| `src/styles/contrast.test.ts` | Parses tokens.css and proves the contrast of both palettes (text 4.5:1, edges, icons and the focus ring 3:1) for every text and surface pair, and that no stylesheet sets a text colour on a background the proof does not cover. |
+| `src/styles/sidebar.css` | The sidebar: brand, the card tile with its picker and capacity ring, navigation rows with icons and the accent tint for the current page, and the top bar with a Menu panel under 800 px. |
+| `src/styles/kit-panels.css` | The card-screen pieces: status pill, version chip, mood icon, summary panel, stat tile, step track, fold and filter chips (light: shadow; dark: lighter surface). |
+| `src/styles/item-rows.css` | The item row card: one or two columns, and the narrow layout that moves the version and the status under the name. |
 | `src/styles/styles.test.ts` | Tests for the stylesheet rules: no animation or transition outside `prefers-reduced-motion: no-preference`, loader keyframes that only move transform and opacity, and the still version of every loader. |
-| `src/styles/care.css` | My SD: the card summary surface and freshness states, list rows on one grid shared with skeleton rows, groups and narrow-window layout. |
-| `src/styles/care-areas.css` | The status rows of My SD (name, verdict, plain line, buttons on one grid), the look-only banner and the starter list; the narrow layout stacks them. |
+| `src/styles/care.css` | The card screens: header, freshness line, look-only banner, card checks strip, starter list, All cards list, search and filters, narrow-window layout. |
 | `src/styles/care-change.css` | Changing a card from My SD: the plan panel, the result list, the bar for an Undo or a stopped change. |
 | `src/styles/loader-shelf.css` | The library shelf, the named package tiles and the calm endings (done, error, cancelled) of every loader. |
 | `src/styles/loader-strip.css` | The slim loading strip and the cells of a row that is still being read. |
@@ -472,18 +481,18 @@ external tool is required to use any feature; shell scripts exist only for build
 | `src/views/care/AllCards.tsx` | "All cards": every attached card classified by what is ON it (`care_cards`), read again after every change; **Use this card** chooses one. |
 | `src/views/care/care.test.tsx` | My SD against the mock engine: the five states, disabled actions that say why, Look again, rate-limit wording, rows that keep their place. |
 | `src/views/care/careChange.test.tsx` | Making a card current against the mock engine: the plan first, nothing written until confirmed, the work, the result and Undo, one row at a time, errors, a stopped change. |
-| `src/views/care/CareGames.tsx` | The Games row of My SD: what the library holds and, on request, how the card compares (with the "extra content" glossary tooltip). |
-| `src/views/care/CareHeader.tsx` | The head of a card screen (Homebrew, System software): name, the card line, Look again, the freshness line, and the sentence for a card that is not a Switch card. |
+| `src/views/care/CareGames.tsx` | The Games tile of My SD: what the library holds and, on request, how the card compares (with the "extra content" glossary tooltip). |
+| `src/views/care/CareHeader.tsx` | The head of a card screen (My SD, Homebrew, System software): name, the card line, Look again (filled only when the screen has nothing else to press), the freshness line, and the sentence for a card that is not a Switch card. |
 | `src/views/care/careFirmware.test.tsx` | Getting the system software ready from My SD against the mock engine: the one button, the plan that says nothing on the console changes until Daybreak, the stage strip, the result, the ready row, no button on a look-only card. |
 | `src/views/care/CareStageStrip.tsx` | The progress of a change with a big download: names the stage (Downloading, Checking, Placing), draws the engine's real bytes or files on one bar, lists the three stages. |
 | `src/views/care/CareChange.tsx` | The panel of one change: the plan, the staged work (locked: no close button), the result with one Undo and the way to take the card out, the three-part error. |
-| `src/views/care/CareAreas.tsx` | The status rows of My SD: one row per area with a verdict and a plain line, details folded behind start-up files and apps, the look-only banner, the card checks and the read-only starter set. |
+| `src/views/care/CareTiles.tsx` | The tiles of My SD (start-up files, system software, homebrew), the card checks strip, the look-only banner and the read-only starter set. |
 | `src/views/care/CareIcon.tsx` | An app's picture: its own file's icon, then the store's picture after a Look again, then a plain letter; visible rows only, six at a time. |
 | `src/views/care/careModel.ts` | The pure side of My SD: the page mood, version and state words, the verdict and plain line of every status row (start-up files, system software, apps, checks), grouping and filters, the plan preview sentence, ages and the online line. |
 | `src/views/care/CareReview.tsx` | The plan review (say before): the sentence, the themes named in advance, the steps with where each file comes from, the space, what was left out. |
-| `src/views/care/CareRows.tsx` | The rows inside the folded areas of My SD (start-up files, apps) on one grid and the status mark; each action opens a plan on a card this app may change, and a look-only card has none. |
+| `src/views/care/CareRows.tsx` | The item rows of Homebrew (start-up files and apps) with their status pill and change chip; each action opens a plan on a card this app may change, and a look-only card has none. |
 | `src/views/care/CareRunsBar.tsx` | The bar at the top of My SD for a change that can still be undone, or one that was stopped half way (finish it or put the card back). |
-| `src/views/care/MySdView.tsx` | My SD: the chosen-card home: the verdict and its one primary, the look-only banner, one status row per area, the change flow and the All cards list. |
+| `src/views/care/MySdView.tsx` | My SD: the card at a glance: the summary panel with its one sentence and one button, four tiles, the card checks strip, the change flow and the All cards list. |
 | `src/views/care/useCare.ts` | Loads the care status of the chosen card, looks again on request, feeds progress to the strip, never lets an old answer land on a new card. |
 | `src/views/care/useCareChange.ts` | The state of one change: plan, review, work, result, undo and the three-part error. |
 | `src/views/care/useCareScreen.ts` | What a card screen needs in one hook: the care status, the one change at a time, whether this app may change the card and why not, and the counter that rereads the undo bar. |
@@ -492,7 +501,7 @@ external tool is required to use any feature; shell scripts exist only for build
 
 | File | What it does |
 | --- | --- |
-| `src/views/homebrew/HomebrewView.tsx` | Homebrew: what is on the card by its own files, split into updates ready, worth a look, on your card, added by you and can be added, with search and one filled button (Update everything); the same plan, work, result and Undo as My SD. |
+| `src/views/homebrew/HomebrewView.tsx` | Homebrew: what is on the card by its own files, as item row cards in ready to update, worth a look, on your card, added by you and you could add; search, filter chips, "Update 3 things" as the one primary, and a friendly empty and all-current state. |
 | `src/views/homebrew/homebrewModel.ts` | The pure side of Homebrew: the sections, what Update everything changes, the filter counts and where the newest versions came from. |
 | `src/views/homebrew/homebrew.test.tsx` | Homebrew against the mock engine: the sections and counts (never a manifest count), one filled button, the plan before any write, a row's Install, a look-only main card, search, and where updates come from. |
 | `src/views/homebrew/WhereFrom.tsx` | "Where updates come from" in plain words: the places that answer, how many apps each answered for, and that nothing is downloaded before a plan is confirmed. |
@@ -501,8 +510,8 @@ external tool is required to use any feature; shell scripts exist only for build
 
 | File | What it does |
 | --- | --- |
-| `src/views/system/SystemSoftwareView.tsx` | System software: the version on the card, the newest allowed (capped by Atmosphere and Hekate), one button, the route found from the card (emuMMC offline or the firmware folder for Daybreak), the steps to finish on the console, and the same plan, work, result and Undo. |
-| `src/views/system/systemModel.ts` | The statement at the top of System software, from the engine's verdict. |
+| `src/views/system/SystemSoftwareView.tsx` | System software: a summary panel with one button (Read it until the card's version is read, then Update), the three steps (on the card, newest you can use, newest released) and two short folds (what happens, checked before and after); the route is found from the card. |
+| `src/views/system/systemModel.ts` | The statement at the top of System software and its three steps, from the engine's verdict. |
 | `src/views/system/system.test.tsx` | System software against the mock engine: the facts, both routes, one button, the plan before any write, the result with Undo, a look-only main card and an empty card. |
 
 ### `src/views/games`
@@ -515,7 +524,7 @@ external tool is required to use any feature; shell scripts exist only for build
 | `src/views/games/AddPicker.tsx` | The "Choose what to add" step as a per-GAME list from `library_list` with the card: filter chips with counts, the games chosen with their default parts, "Choose parts" in the drawer, "Choose everything new" and "Clear choices". |
 | `src/views/games/BackupsView.tsx` | Backups and undo: undo files that are still valid. |
 | `src/views/games/CardHealthView.tsx` | Card health: findings in three parts, fixes and system software version. |
-| `src/views/games/CardSwitcher.tsx` | The compact card selector at the top of the sidebar and one line about the chosen card. The main card is always look-only. |
+| `src/views/games/CardSwitcher.tsx` | The card tile at the top of the sidebar: the chosen card as an object (capacity ring, name as the picker, space in words, health and look-only chips). The main card is always look-only. |
 | `src/views/games/CloneParts.tsx` | The pieces of the Clone screen: a category tile (tick, size, plain sentence, what is inside with a tick per folder or game), a layout choice, the one-click "Leave out X" buttons and the "Clone writing is coming next" summary. |
 | `src/views/games/cloneState.test.ts` | Tests for the Clone screen's rules: selection to request, locked tiles, the greyed-out Clone button, the over-space numbers and "Leave out X". |
 | `src/views/games/cloneState.ts` | The pure rules of the Clone screen: what the person chose becomes the engine request, which tile is locked and why, when the Clone button is greyed out, how far over the space is and what one click on "Leave out X" does. |

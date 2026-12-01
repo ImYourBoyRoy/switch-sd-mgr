@@ -32,78 +32,51 @@ const mock = (options: MockOptions = {}) => createMockApi({ delayMs: 0, extraCar
 const view = (api: GamesApi) =>
   render(
     <Providers api={api}>
-      <MySdView openGames={() => undefined} openLibrary={() => undefined} openHealth={() => undefined} />
+      <MySdView openGames={() => undefined} openLibrary={() => undefined} openHealth={() => undefined} openHomebrew={() => undefined} openSystem={() => undefined} />
     </Providers>,
   );
 const choose = (cardId: string) => window.localStorage.setItem("ssm.selectedCard", cardId);
-/** The long areas of My SD are folded behind their row; open one to reach the rows inside it. */
-const openArea = async (name: string) => fireEvent.click(await screen.findByRole("button", { name: t("care.area.show", { name }) }));
-/** The status row of one area. */
-const area = (name: string) => screen.getByRole("heading", { level: 2, name }).closest("li") as HTMLElement;
+/** One tile of My SD, by its name. */
+const tile = (name: string) => screen.getByRole("heading", { level: 3, name }).closest("article") as HTMLElement;
 
 beforeEach(() => window.localStorage.clear());
 afterEach(cleanup);
 
 describe("a card with things to update (state A)", () => {
-  it("says how far behind it is and gives every area one row with a verdict and a plain line, with the details folded behind it", async () => {
+  it("says how far behind it is, then gives four tiles and a strip: each with a status and one plain line, and no long list", async () => {
     choose("card-test");
     view(mock());
     // Atmosphere (1), the two apps with a proven newer version (2): three things.
     expect(await screen.findByRole("heading", { name: t("care.hero.behind", { count: 3 }) })).toBeTruthy();
-    const names = screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent);
-    expect(names).toEqual(expect.arrayContaining([t("care.group.startup"), t("care.group.system"), t("care.group.apps"), t("care.group.games"), t("care.group.checks")]));
-    // The area rows say where the card is behind, in words and with a mark.
-    const startUp = area(t("care.group.startup"));
+    expect(screen.getByRole("button", { name: t("care.hero.action", { count: 3 }) })).toBeTruthy();
+    const names = screen.getAllByRole("heading", { level: 3 }).map((h) => h.textContent);
+    expect(names).toEqual([t("care.group.startup"), t("care.group.system"), t("care.group.homebrew"), t("care.group.games"), t("care.group.checks")]);
+    const startUp = tile(t("care.group.startup"));
     expect(within(startUp).getByText(t("care.state.behind"))).toBeTruthy();
     expect(within(startUp).getByText(/Atmosphere 1\.12\.1 to 1\.12\.2, Hekate 6\.5\.5/)).toBeTruthy();
-    expect(within(area(t("care.group.apps"))).getByText(/2 ready to update/)).toBeTruthy();
-    expect(within(area(t("care.group.apps"))).getByText(t("care.state.behind"))).toBeTruthy();
-    // Nothing inside a folded area is on the page yet: the page opens with the answer, not with 15 rows.
+    expect(within(startUp).getByRole("button", { name: t("care.action.update") })).toBeTruthy();
+    const homebrew = tile(t("care.group.homebrew"));
+    expect(within(homebrew).getByText(/2 ready to update/)).toBeTruthy();
+    expect(within(homebrew).getByRole("button", { name: t("care.tile.updateCount", { count: 2 }) })).toBeTruthy();
+    // The page opens with the answer, not with 15 rows: the lists live on Homebrew.
     expect(screen.queryByText("sys-patch")).toBeNull();
-    expect(screen.queryByRole("button", { name: t("care.action.update") })).toBeNull();
-    expect(screen.getByRole("button", { name: t("care.area.show", { name: t("care.group.apps") }) }).getAttribute("aria-expanded")).toBe("false");
-    // Open start-up files: the rows and their real buttons (a card this app may change).
-    await openArea(t("care.group.startup"));
-    const atmosphere = screen.getByText(t("care.row.atmosphere")).closest("li") as HTMLElement;
-    expect(within(atmosphere).getByText(t("care.version.change", { from: "1.12.1", to: "1.12.2" }))).toBeTruthy();
-    expect(within(atmosphere).getByText(t("care.state.behind"))).toBeTruthy();
-    const hekate = screen.getByText(t("care.row.hekate")).closest("li") as HTMLElement;
-    expect(within(hekate).getByText(t("care.state.current"))).toBeTruthy();
-    const buttons = [screen.getByRole("button", { name: t("care.action.makeCurrent") }), ...within(atmosphere).getAllByRole("button")];
-    for (const button of buttons) expect(button.getAttribute("aria-disabled")).toBeNull();
-    // The plan sentence is a preview in words (what it would do), and names the themes in advance.
+    expect(document.querySelectorAll(".item-row")).toHaveLength(0);
+    // The system software has not been read: it says so in plain words with one clear action, not "Not read" and a stray "Look closer".
+    const system = tile(t("care.group.system"));
+    expect(within(system).getByText(t("care.pill.unread"))).toBeTruthy();
+    expect(within(system).getByText(t("care.tile.system.unread"))).toBeTruthy();
+    expect(within(system).getByRole("button", { name: t("care.action.readSystem") })).toBeTruthy();
+    // The plan sentence is a preview in words (what it would do), and names the themes in advance. Every button is live (a card this app may change).
     expect(screen.getByText(/^What it would do/)).toBeTruthy();
     expect(screen.getByText((content) => content.includes(t("care.plan.themes", { count: 2 })))).toBeTruthy();
+    for (const button of screen.getAllByRole("button")) expect(button.getAttribute("aria-disabled")).toBeNull();
+    // One filled button on the page: the panel's.
+    expect([...document.querySelectorAll(".btn-primary")].map((b) => b.textContent?.trim())).toEqual([t("care.hero.action", { count: 3 })]);
   });
 
-  it("puts the apps that need attention first, folds the up-to-date ones into one line and offers the rest as recommended", async () => {
-    choose("card-test");
-    view(mock());
-    await openArea(t("care.group.apps"));
-    const behind = (await screen.findAllByText(t("care.state.behind"))).length;
-    expect(behind).toBeGreaterThanOrEqual(3);
-    const fold = screen.getByRole("button", { name: t("care.apps.upToDate", { count: 6 }) });
-    expect(fold.getAttribute("aria-expanded")).toBe("false");
-    expect(screen.queryByText("Checkpoint")).toBeNull();
-    fireEvent.click(fold);
-    expect(screen.getByText("Checkpoint")).toBeTruthy();
-    expect(screen.getByRole("heading", { name: t("care.apps.recommended", { count: 4 }) })).toBeTruthy();
-    expect(screen.getByRole("heading", { name: t("care.apps.byHand", { count: 1 }) })).toBeTruthy();
-    // No emoji or globe anywhere on the page.
-    expect(document.body.textContent).not.toMatch(/\p{Extended_Pictographic}/u);
-  });
 
-  it("searches and filters the apps", async () => {
-    choose("card-test");
-    view(mock());
-    await openArea(t("care.group.apps"));
-    await screen.findByText("sys-patch");
-    fireEvent.change(screen.getByPlaceholderText(t("care.apps.search")), { target: { value: "ultra" } });
-    expect(screen.getByText("Ultrahand")).toBeTruthy();
-    expect(screen.queryByText("sys-patch")).toBeNull();
-    fireEvent.change(screen.getByPlaceholderText(t("care.apps.search")), { target: { value: "zzz" } });
-    expect(screen.getByText(t("care.apps.none"))).toBeTruthy();
-  });
+
+
 
   it("asks the online sources only when Look again is pressed, and shows how fresh the answers are", async () => {
     choose("card-test");
@@ -121,9 +94,9 @@ describe("a card with things to update (state A)", () => {
     fireEvent.click(screen.getByRole("button", { name: new RegExp(t("care.lookAgain")) }));
     await waitFor(() => expect(asked.map((r) => r.refresh)).toEqual([false, true]));
     expect(await screen.findByText(/Checked online just now/)).toBeTruthy();
-    // The rows stay on screen while it looks (they settle, they are not replaced by a skeleton), and an area that was open stays open.
-    await openArea(t("care.group.apps"));
-    expect(screen.getByText("sys-patch")).toBeTruthy();
+    // The tiles stay on screen while it looks (they settle, they are not replaced by a skeleton).
+    expect(screen.getByText("Atmosphere 1.12.1 to 1.12.2, Hekate 6.5.5")).toBeTruthy();
+    expect(document.querySelectorAll(".sk-row")).toHaveLength(0);
   });
 
   it("says plainly when GitHub is limiting requests, with the time to try again and the age of what is shown", async () => {
@@ -136,23 +109,22 @@ describe("a card with things to update (state A)", () => {
     expect(screen.getByRole("heading", { name: t("care.hero.behind", { count: 3 }) })).toBeTruthy();
   });
 
-  it("reads the console software of the emuMMC only when the person asks (Look closer)", async () => {
+  it("reads the console software of the emuMMC only when the person asks (Read it), then offers the one Update", async () => {
     choose("card-test");
     view(mock());
     await screen.findByRole("heading", { name: t("care.hero.behind", { count: 3 }) });
-    const row = area(t("care.group.system"));
-    expect(within(row).getByText(t("care.state.cantSee"))).toBeTruthy();
-    fireEvent.click(within(row).getByRole("button", { name: t("care.action.lookCloser") }));
-    expect(await within(area(t("care.group.system"))).findByText(new RegExp(t("care.version.change", { from: "23.0.1", to: "23.5.0" })))).toBeTruthy();
-    // The system software has no Update button: it says who does that part.
-    expect(within(area(t("care.group.system"))).queryByRole("button", { name: t("care.action.update") })).toBeNull();
-    expect(within(area(t("care.group.system"))).getByText(new RegExp(t("care.system.onCard")))).toBeTruthy();
+    const system = tile(t("care.group.system"));
+    fireEvent.click(within(system).getByRole("button", { name: t("care.action.readSystem") }));
+    expect(await within(tile(t("care.group.system"))).findByText(t("care.tile.system.ready", { have: "23.0.1", want: "23.5.0" }))).toBeTruthy();
+    // Now the tile can name the change: Update (the plan names who does what), and the panel counts it.
+    expect(within(tile(t("care.group.system"))).getByRole("button", { name: t("care.action.update") })).toBeTruthy();
+    expect(within(tile(t("care.group.system"))).queryByRole("button", { name: t("care.action.readSystem") })).toBeNull();
     expect(screen.getByRole("heading", { name: t("care.hero.behind", { count: 4 }) })).toBeTruthy();
   });
 });
 
 describe("plain words with their one-line meaning", () => {
-  it("gives memory card, system software and extra content a tooltip on first use, on hover and on focus", async () => {
+  it("gives memory card and extra content a tooltip on first use, on hover and on focus", async () => {
     choose("card-test");
     view(mock());
     await screen.findByRole("heading", { name: t("care.hero.behind", { count: 3 }) });
@@ -160,10 +132,6 @@ describe("plain words with their one-line meaning", () => {
     fireEvent.focus(card);
     expect(screen.getByRole("tooltip").textContent).toBe(t("glossary.card"));
     fireEvent.blur(card);
-    const system = screen.getByRole("button", { name: t("care.group.system") });
-    fireEvent.mouseEnter(system);
-    expect(screen.getByRole("tooltip").textContent).toBe(t("glossary.system"));
-    fireEvent.mouseLeave(system);
     // The games line names extra content once the card is compared with the library.
     fireEvent.click(await screen.findByRole("button", { name: t("care.games.compare") }));
     const extra = await screen.findByRole("button", { name: t("care.games.extraTerm", { count: 2 }) });
@@ -201,13 +169,11 @@ describe("the other states", () => {
     expect(screen.getByRole("button", { name: new RegExp(t("care.lookAgain")) }).className).toContain("btn-primary");
     expect(document.body.textContent).not.toMatch(/coming next|later version/i);
     // What a starter card usually holds is a quiet, folded, read-only list: nothing on it installs anything.
-    const starter = area(t("care.area.starter.name"));
-    expect(within(starter).getByText(/^Atmosphere, Hekate and \d+ apps/)).toBeTruthy();
-    fireEvent.click(within(starter).getByRole("button", { name: t("care.area.show", { name: t("care.area.starter.name") }) }));
-    expect(within(starter).getAllByRole("listitem").length).toBeGreaterThan(5);
-    expect(within(starter).queryAllByRole("button")).toHaveLength(1);
+    expect(screen.getByText(/^Atmosphere, Hekate and \d+ apps/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: t("care.area.starter.name") }));
+    expect(screen.getAllByRole("listitem").length).toBeGreaterThan(5);
     expect(screen.queryByText(t("care.group.system"))).toBeNull();
-    expect(screen.queryByText(t("care.group.apps"))).toBeNull();
+    expect(screen.queryByText(t("care.group.homebrew"))).toBeNull();
   });
 
   it("the main card says once that it is look only, offers no button that cannot work, and the one that is shown points at the banner", async () => {
@@ -226,17 +192,13 @@ describe("the other states", () => {
     expect(within(banner).getByText(t("care.why.main"))).toBeTruthy();
     expect(screen.getAllByText(t("care.why.main"))).toHaveLength(1);
     expect(screen.getByText(new RegExp(t("care.lookOnly.short")))).toBeTruthy();
-    // The one change button is present but unavailable, and points at the banner; the rows have no buttons at all.
-    const make = screen.getByRole("button", { name: t("care.action.makeCurrent") });
+    // The one change button is present but unavailable, and points at the banner; the tiles offer no change at all.
+    const make = screen.getByRole("button", { name: t("care.hero.action", { count: 3 }) });
     expect(make.getAttribute("aria-disabled")).toBe("true");
     expect(document.getElementById(make.getAttribute("aria-describedby") ?? "")?.textContent).toBe(t("care.why.main"));
     fireEvent.click(make);
-    await openArea(t("care.group.startup"));
-    await openArea(t("care.group.apps"));
-    const rows = document.querySelectorAll(".care-row");
-    expect(rows.length).toBeGreaterThan(3);
-    expect(document.querySelectorAll(".care-row button, .care-row [aria-disabled='true']")).toHaveLength(0);
-    expect(screen.queryByRole("button", { name: t("care.action.updateAll.apps") })).toBeNull();
+    expect(screen.queryByRole("button", { name: t("care.action.update") })).toBeNull();
+    expect(screen.queryByRole("button", { name: t("care.tile.updateCount", { count: 2 }) })).toBeNull();
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(asked).toBe(0);
     // Look again is the one filled button while the card cannot be changed.
@@ -247,7 +209,7 @@ describe("the other states", () => {
     choose("card-rcm");
     view(mock());
     expect(await screen.findByRole("heading", { name: t("care.hero.other.rcm_loader") })).toBeTruthy();
-    expect(screen.queryByText(t("care.group.apps"))).toBeNull();
+    expect(screen.queryByText(t("care.group.homebrew"))).toBeNull();
   });
 
   it("shows all cards with what is ON each, and choosing one shows that card", async () => {
@@ -278,11 +240,11 @@ describe("looking (E)", () => {
     return { api: base, emit: (event: JobProgress) => act(() => emit(event)), finish: (v: CareStatusView) => act(() => finish(v)) };
   }
 
-  it("shows status rows shaped like the real ones and one slim strip that follows the engine's words and counts, with no zero and no scene block", async () => {
+  it("shows tiles shaped like the real ones and one slim strip that follows the engine's words and counts, with no zero and no scene block", async () => {
     choose("card-test");
     const { api, emit } = slowApi();
     view(api);
-    await waitFor(() => expect(document.querySelectorAll(".care-area.sk-row").length).toBe(5));
+    await waitFor(() => expect(document.querySelectorAll(".stat-tile.sk-row").length).toBe(4));
     expect(document.querySelector(".live-loader")).toBeNull();
     expect(screen.getAllByText(t("care.loading.title", { name: "SWITCHTEST" })).length).toBeGreaterThan(0);
     expect(screen.queryByText(t("care.hero.behind", { count: 3 }))).toBeNull();
@@ -295,14 +257,13 @@ describe("looking (E)", () => {
     expect(screen.getAllByText(t("care.loading.checking")).length).toBeGreaterThan(0);
   });
 
-  it("a card that was looked at before keeps its rows while it looks again, then says it is done", async () => {
+  it("a card that was looked at before keeps its tiles while it looks again, then says it is done", async () => {
     choose("card-test");
     const api = mock();
     view(api);
-    await openArea(t("care.group.apps"));
-    await screen.findByText("sys-patch");
+    await screen.findByText(/Atmosphere 1\.12\.1 to 1\.12\.2/);
     fireEvent.click(screen.getByRole("button", { name: new RegExp(t("care.lookAgain")) }));
-    expect(screen.getByText("sys-patch")).toBeTruthy();
+    expect(screen.getByText(/Atmosphere 1\.12\.1 to 1\.12\.2/)).toBeTruthy();
     expect(document.querySelectorAll(".sk-row")).toHaveLength(0);
     expect((await screen.findAllByText(t("care.loading.done"))).length).toBeGreaterThan(0);
     await waitFor(() => expect(screen.queryAllByText(t("care.loading.done"))).toHaveLength(0), { timeout: 4500 });

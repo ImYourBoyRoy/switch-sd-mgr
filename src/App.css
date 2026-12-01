@@ -4,6 +4,9 @@
 @import "./styles/base.css";
 @import "./styles/controls.css";
 @import "./styles/shell.css";
+@import "./styles/sidebar.css";
+@import "./styles/kit-panels.css";
+@import "./styles/item-rows.css";
 @import "./styles/library.css";
 @import "./styles/library-panels.css";
 @import "./styles/library-screen.css";
@@ -17,7 +20,6 @@
 @import "./styles/loader-shelf.css";
 @import "./styles/loader-strip.css";
 @import "./styles/care.css";
-@import "./styles/care-areas.css";
 @import "./styles/care-change.css";
 @import "./styles/dialogs.css";
 @import "./styles/screens.css";

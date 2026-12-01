@@ -161,6 +161,8 @@ describe("where updates come from", () => {
   it("says in plain words which places answer, how many apps each answered for and that nothing is downloaded before a plan is confirmed", async () => {
     choose("card-test");
     view(mock());
+    // The places are one short fold, closed until asked.
+    fireEvent.click(await screen.findByRole("button", { name: t("homebrew.where.title") }));
     const where = await section(t("homebrew.where.title"));
     expect(where.getByText(t("homebrew.where.startup"))).toBeTruthy();
     expect(where.getByText(new RegExp(t("homebrew.where.store.sub", { count: 518 })))).toBeTruthy();

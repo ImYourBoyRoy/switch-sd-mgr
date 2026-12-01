@@ -2,10 +2,13 @@
 /*
  * Design tokens. The ONLY place a colour, radius, size, shadow or duration is written down.
  * Every other stylesheet and every component refers to these variables (npm run styles:check enforces it).
- * docs/UX.md section 8 explains the rules behind the values.
+ * docs/UX.md section 8 explains the rules behind the values; src/styles/contrast.test.ts proves the contrast of every pair in both themes.
  *
- * The theme is always one of two complete palettes, light or dark. src/theme.ts sets data-theme on <html>
- * before the first paint (the person's choice, or the operating system's when they have not chosen).
+ * The theme is always one of two complete palettes, light or dark, each designed on its own (not one inverted into the other).
+ * src/theme.ts sets data-theme on <html> before the first paint (the person's choice, or the operating system's when they have not chosen).
+ *
+ * Identity: indigo. Neutrals lean toward the same hue, so the surfaces, the borders and the one accent belong together.
+ * Elevation: in light a surface is lifted by a soft shadow; in dark by being lighter than what is behind it (--bg, --surface, --raised).
  */
 
 /* ---- Shared by both themes: type, space, shape, size, motion ---- */
@@ -15,14 +18,19 @@
   --font-mono: ui-monospace, "Cascadia Code", "SF Mono", Menlo, Consolas, monospace;
   --text-caption: 0.8125rem; /* 13px: metadata, column labels, hints */
   --text-body: 0.9375rem; /* 15px: everything you read */
-  --text-lead: 1.0625rem; /* 17px: dialog titles, lead sentences */
-  --text-section: 1.125rem; /* 18px: section headings */
-  --text-title: 1.5rem; /* 24px: the page title */
+  --text-lead: 1.0625rem; /* 17px: dialog titles, lead sentences, item names */
+  --text-section: 1.25rem; /* 20px: section headings */
+  --text-headline: 1.5rem; /* 24px: the sentence at the top of a panel */
+  --text-title: 1.875rem; /* 30px: the page title */
+  --leading-heading: 1.2;
   --leading-tight: 1.25;
   --leading-body: 1.5;
+  --tracking-title: -0.02em;
+  --tracking-heading: -0.01em;
   --weight-regular: 400;
   --weight-medium: 500;
   --weight-strong: 600;
+  --weight-bold: 700;
 
   /* Space: a 4 px scale. */
   --space-1: 4px;
@@ -32,22 +40,30 @@
   --space-5: 24px;
   --space-6: 32px;
   --space-7: 48px;
+  --space-8: 64px;
 
-  /* Shape: 6 px for controls, 8 px for tiles and dialogs. Nothing rounder except a true toggle. */
-  --radius-sm: 4px;
-  --radius: 6px;
-  --radius-lg: 8px;
+  /* Shape: 6 px for tags, 8 px for controls, 12 px for cards and dialogs, 16 px for the panel at the top of a page. Nothing rounder except a pill and a true toggle. */
+  --radius-sm: 6px;
+  --radius: 8px;
+  --radius-lg: 12px;
+  --radius-xl: 16px;
   --radius-pill: 999px;
 
   /* Size: in rem, so everything grows with the person's text size setting (200% still fits). */
-  --sidebar-w: 15.5rem;
+  --sidebar-w: 17rem;
   --control-h: 2.5rem;
+  --control-h-sm: 2rem;
+  --control-h-lg: 3rem;
   --target-min: 2.75rem;
   --row-h: 3.5rem;
   --art-sm: 2.5rem;
   --art-md: 3.5rem;
   --art-lg: 6rem;
+  --tile-icon: 2.5rem; /* the rounded square that holds an icon */
+  --tile-icon-lg: 3.5rem;
+  --ring-size: 3.5rem; /* the capacity ring of the card tile */
   --measure: 46rem; /* reading width of a single-column flow */
+  --page-max: 64rem; /* the widest a card screen grows */
   --main-pad-b: 0px; /* the page padding a sticky footer must reach past; the main column sets it */
 
   /* Motion: 120 to 200 ms, opacity and position only. Zero when the person asks for less motion. */
@@ -56,37 +72,44 @@
   --ease: cubic-bezier(0.2, 0, 0, 1);
 }
 
-/* ---- Light: warm grey paper, near-black text, one blue ---- */
+/* ---- Light: a cool white page, white cards lifted by a soft shadow, near-black ink, indigo ---- */
 :root,
 :root[data-theme="light"] {
   color-scheme: light;
-  --bg: #f7f6f3; /* the page */
-  --sidebar: #eeede8;
-  --surface: #ffffff; /* tiles, dialogs, inputs: the only raised thing */
-  --sunken: #efede8; /* row hover, table head, quiet fills */
-  --tint: #e4ebf8; /* selected row */
-  --border: #dcd9d0; /* hairlines */
-  --control-border: #7d796f; /* edge of a control: 3:1 against both bg and surface */
-  --text: #1d1b16;
-  --muted: #5a564c;
-  --accent: #2556b8;
-  --accent-hover: #1c479b;
+  --bg: #f4f5fb; /* the page */
+  --sidebar: #ffffff;
+  --surface: #ffffff; /* cards, dialogs, inputs */
+  --raised: #ffffff; /* menus and floating things (lifted by --elev) */
+  --sunken: #eceef8; /* row hover, table head, quiet fills, the track of a meter */
+  --tint: #e8e8fd; /* the accent's soft fill: selected row, the current nav item, a "behind" panel */
+  --tint-border: #cfd0f7;
+  --border: #dfe2ef; /* hairlines */
+  --control-border: #767b99; /* edge of a control: 3:1 against the page and every surface */
+  --text: #14152a;
+  --muted: #505470;
+  --accent: #4a42e0;
+  --accent-hover: #3b34c4;
   --accent-on: #ffffff;
-  --good: #1c6b36;
-  --good-tint: #e3f1e6;
-  --warn: #7f4b00;
-  --warn-tint: #fbefd9;
+  --good: #12693a;
+  --good-tint: #dcf3e4;
+  --good-on: #ffffff;
+  --warn: #8a4a00;
+  --warn-tint: #fdeed0;
+  --warn-on: #ffffff;
   --danger: #b3261e;
   --danger-hover: #971f19;
   --danger-on: #ffffff;
-  --danger-tint: #fbe5e3;
-  --scrim: rgba(29, 27, 22, 0.45);
-  --elev: 0 8px 24px rgba(29, 27, 22, 0.16), 0 1px 3px rgba(29, 27, 22, 0.12);
-  --art-bg: #e6e3db;
-  --skeleton: #e9e6de; /* loading placeholders: a bar and the soft band that slides over it */
-  --skeleton-sheen: #f8f7f3;
-  --series-1: #3b6fd4;
-  --series-2: #7a5cc7;
+  --danger-tint: #fde7e5;
+  --scrim: rgba(20, 21, 42, 0.5);
+  --shadow-card: 0 1px 2px rgba(20, 21, 42, 0.06), 0 1px 3px rgba(20, 21, 42, 0.05);
+  --shadow-lift: 0 6px 18px rgba(20, 21, 42, 0.1), 0 1px 3px rgba(20, 21, 42, 0.06);
+  --elev: 0 12px 32px rgba(20, 21, 42, 0.18), 0 2px 6px rgba(20, 21, 42, 0.1);
+  --art-bg: #e3e5f3;
+  --card-gold: #e0a63a; /* the contacts of the memory card picture */
+  --skeleton: #e6e8f4; /* loading placeholders: a bar and the soft band that slides over it */
+  --skeleton-sheen: #f6f7fc;
+  --series-1: #4a6fe0;
+  --series-2: #8a5cd0;
   --series-3: #c2528e;
   --series-4: #d0752b;
   --series-5: #3d9560;
@@ -95,35 +118,43 @@
   --series-8: #6b7a8f;
 }
 
+/* ---- Dark: ink blue, each surface lighter than the one behind it, a light periwinkle accent ---- */
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --bg: #1b1a18;
-  --sidebar: #151413;
-  --surface: #242320;
-  --sunken: #2d2b27;
-  --tint: #26334f;
-  --border: #37352f;
-  --control-border: #8a867b;
-  --text: #ece9e1;
-  --muted: #a9a498;
-  --accent: #8fb0f5;
-  --accent-hover: #a8c2f8;
-  --accent-on: #0f1d3a;
-  --good: #7cc68f;
-  --good-tint: #233326;
-  --warn: #e0b45c;
-  --warn-tint: #38301d;
-  --danger: #f2958c;
-  --danger-hover: #f6aea7;
-  --danger-on: #3a0f0b;
-  --danger-tint: #3b2523;
-  --scrim: rgba(0, 0, 0, 0.6);
-  --elev: 0 8px 24px rgba(0, 0, 0, 0.5), 0 1px 3px rgba(0, 0, 0, 0.4);
-  --art-bg: #2f2d29;
-  --skeleton: #2f2d29;
-  --skeleton-sheen: #3f3c36;
-  --series-1: #7ea3ef;
-  --series-2: #a690e6;
+  --bg: #0e0f17;
+  --sidebar: #0a0b11;
+  --surface: #171925;
+  --raised: #202335;
+  --sunken: #1d2030;
+  --tint: #262a5e;
+  --tint-border: #3b4190;
+  --border: #272a3d;
+  --control-border: #7f84a3;
+  --text: #eceefa;
+  --muted: #a4a8c4;
+  --accent: #a3abff;
+  --accent-hover: #bcc2ff;
+  --accent-on: #0c0e33;
+  --good: #6fd49a;
+  --good-tint: #14301f;
+  --good-on: #06210f;
+  --warn: #f0b95a;
+  --warn-tint: #33270f;
+  --warn-on: #2a1b00;
+  --danger: #ff9a90;
+  --danger-hover: #ffb4ac;
+  --danger-on: #3a0b07;
+  --danger-tint: #3b1b1b;
+  --scrim: rgba(0, 0, 0, 0.62);
+  --shadow-card: none; /* a lighter surface is the elevation */
+  --shadow-lift: 0 8px 24px rgba(0, 0, 0, 0.45);
+  --elev: 0 12px 32px rgba(0, 0, 0, 0.55), 0 2px 6px rgba(0, 0, 0, 0.4);
+  --art-bg: #262a3d;
+  --card-gold: #e8b64f;
+  --skeleton: #232639;
+  --skeleton-sheen: #32364d;
+  --series-1: #8aa4ff;
+  --series-2: #b39af0;
   --series-3: #e285b3;
   --series-4: #e8a05e;
   --series-5: #6fc48f;

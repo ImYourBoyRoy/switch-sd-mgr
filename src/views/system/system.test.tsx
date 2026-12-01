@@ -36,51 +36,83 @@ const view = (api: GamesApi, openHomebrew: () => void = () => undefined) =>
     </Providers>,
   );
 const choose = (cardId: string) => window.localStorage.setItem("ssm.selectedCard", cardId);
-const EMUMMC = t("care.action.updateEmummc", { version: "23.5.0" });
-const FOLDER = t("care.action.getFirmware", { version: "23.5.0" });
 const filled = () => [...document.querySelectorAll(".btn-primary")].map((b) => b.textContent?.trim());
+const UPDATE = t("care.action.update");
+const READ = t("care.action.readSystem");
+/** The card's own version is read only when asked: "Read it", then the page names the change and offers the one Update. */
+const readIt = async () => {
+  fireEvent.click(await screen.findByRole("button", { name: READ }));
+  await screen.findByRole("heading", { name: t("system.hero.ready", { version: "23.5.0" }) });
+};
+const open = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
 
 beforeEach(() => window.localStorage.clear());
 afterEach(cleanup);
 
-describe("the facts", () => {
-  it("says what is on the card, the newest version it may use and who limits it, and how the update reaches the console", async () => {
+describe("the three steps", () => {
+  it("says in plain words that the card's version has not been read, with one clear action, and shows what is newest", async () => {
     choose("card-test");
     view(mock());
     expect(await screen.findByRole("heading", { level: 1, name: t("system.title") })).toBeTruthy();
-    const facts = within(await screen.findByText(t("system.fact.card")).then((dt) => dt.closest("dl") as HTMLElement));
-    // The emuMMC's own version has not been read yet: it says so and offers a closer look.
-    expect(facts.getByText(t("system.fact.card.none"))).toBeTruthy();
-    expect(facts.getByRole("button", { name: t("care.action.lookCloser") })).toBeTruthy();
-    expect(facts.getByText(t("system.fact.newest"))).toBeTruthy();
-    expect(facts.getAllByText("23.5.0").length).toBeGreaterThan(0);
-    expect(facts.getByText(t("system.fact.newest.sub", { version: "23.5.0" }))).toBeTruthy();
-    expect(facts.getByText(t("system.route.emummc"))).toBeTruthy();
+    // Not "Not read" and a stray "Look closer": a sentence, and Read it as the one filled button.
+    expect(await screen.findByRole("heading", { name: t("system.hero.unknown") })).toBeTruthy();
+    expect(screen.getByText(t("system.unread.detail"))).toBeTruthy();
+    expect(screen.queryByRole("button", { name: t("care.action.lookCloser") })).toBeNull();
+    expect(filled()).toEqual([READ]);
+    const steps = within(screen.getByRole("list", { name: t("system.steps.label") }));
+    const cells = steps.getAllByRole("listitem").map((li) => li.textContent ?? "");
+    expect(cells).toHaveLength(3);
+    expect(cells[0]).toContain(t("system.fact.card"));
+    expect(cells[0]).toContain(t("system.step.unread"));
+    expect(cells[1]).toContain(t("system.fact.newest"));
+    expect(cells[1]).toContain("23.5.0");
+    expect(cells[1]).toContain(t("system.fact.newest.sub", { version: "23.5.0" }));
+    expect(cells[2]).toContain(t("system.fact.released"));
+    // The first step is a dashed "unknown" box; the newest usable one is the goal.
+    expect(steps.getAllByRole("listitem").map((li) => li.getAttribute("data-state"))).toEqual(["unknown", "next", "done"]);
   });
 
-  it("reads the version inside the emuMMC on request and then says an update is ready", async () => {
+  it("reads the version inside the emuMMC on request and then says an update is ready, with the one Update button", async () => {
     choose("card-test");
     view(mock());
-    fireEvent.click(await screen.findByRole("button", { name: t("care.action.lookCloser") }));
-    expect(await screen.findByRole("heading", { name: t("system.hero.ready", { version: "23.5.0" }) })).toBeTruthy();
-    expect(screen.getByText("23.0.1")).toBeTruthy();
+    await readIt();
+    expect(screen.getAllByText("23.0.1").length).toBeGreaterThan(0);
+    expect(screen.queryByRole("button", { name: READ })).toBeNull();
+    expect(filled()).toEqual([UPDATE]);
+    const cells = within(screen.getByRole("list", { name: t("system.steps.label") })).getAllByRole("listitem");
+    expect(cells.map((li) => li.getAttribute("data-state"))).toEqual(["current", "next", "done"]);
+    // The long sentence is in the panel, not on the button.
+    expect(screen.getByText(t("system.panel.emummc"))).toBeTruthy();
   });
 
-  it("names the firmware folder and Daybreak for a card without an emuMMC, with the steps to finish on the console on the page", async () => {
+  it("says what the firmware step does in two short folds, closed until asked: what happens, and what is checked before and after", async () => {
+    choose("card-test");
+    view(mock());
+    await screen.findByRole("heading", { name: t("system.hero.unknown") });
+    expect(screen.queryByText(t("care.review.emummc.intro"))).toBeNull();
+    expect(screen.queryByText(t("care.review.firmware.checks"))).toBeNull();
+    open(t("system.fold.what"));
+    expect(screen.getByText(t("care.review.emummc.intro"))).toBeTruthy();
+    expect(screen.getByText(t("system.route.emummc.sub"))).toBeTruthy();
+    expect(screen.queryByText(t("care.review.firmware.step4"))).toBeNull();
+    open(t("system.safe.title"));
+    expect(screen.getByText(t("care.review.firmware.checks"))).toBeTruthy();
+    expect(screen.getByText(t("care.review.undo"))).toBeTruthy();
+    expect(screen.getByRole("button", { name: t("system.fold.what") }).getAttribute("aria-expanded")).toBe("true");
+  });
+
+  it("names the firmware folder and Daybreak for a card without an emuMMC, with the steps to finish on the console in the fold", async () => {
     choose("card-test");
     view(mock({ careEmummc: false }));
-    expect(await screen.findByText(t("system.route.folder"))).toBeTruthy();
-    expect(screen.getByRole("heading", { name: t("care.review.firmware.title") })).toBeTruthy();
+    await screen.findByRole("heading", { level: 1, name: t("system.title") });
+    fireEvent.click(await screen.findByRole("button", { name: READ }));
+    await screen.findByRole("button", { name: UPDATE });
+    expect(screen.getByText(t("system.panel.folder"))).toBeTruthy();
+    open(t("system.fold.what"));
+    expect(screen.getByText(new RegExp(t("system.route.folder")))).toBeTruthy();
     for (const key of ["care.review.firmware.step1", "care.review.firmware.step2", "care.review.firmware.step3", "care.review.firmware.step4", "care.review.firmware.step5", "care.review.firmware.step6"] as const) {
       expect(screen.getByText(t(key))).toBeTruthy();
     }
-  });
-
-  it("says the same thing for an emuMMC card without Daybreak steps", async () => {
-    choose("card-test");
-    view(mock());
-    expect(await screen.findByText(t("care.review.emummc.intro"))).toBeTruthy();
-    expect(screen.queryByText(t("care.review.firmware.step4"))).toBeNull();
   });
 });
 
@@ -97,8 +129,9 @@ describe("the one button", () => {
     const make = vi.fn(api.careMakeCurrent.bind(api));
     api.careMakeCurrent = make;
     view(api);
-    const button = await screen.findByRole("button", { name: EMUMMC });
-    expect(filled()).toEqual([EMUMMC]);
+    await readIt();
+    const button = await screen.findByRole("button", { name: UPDATE });
+    expect(filled()).toEqual([UPDATE]);
     fireEvent.click(button);
     const title = t("care.change.emummc", { version: "23.5.0" });
     const dialog = await screen.findByRole("dialog", { name: title });
@@ -111,29 +144,33 @@ describe("the one button", () => {
     expect(within(dialog).getByRole("button", { name: t("undo.bar.action") })).toBeTruthy();
     fireEvent.click(within(dialog).getByRole("button", { name: t("common.done") }));
     // The card now holds the newest system software: no button, and the page says so.
-    await waitFor(() => expect(screen.queryByRole("button", { name: EMUMMC })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("button", { name: UPDATE })).toBeNull());
     expect((await screen.findAllByText("23.5.0")).length).toBeGreaterThan(0);
   });
 
   it("puts the files in the firmware folder on a card without an emuMMC and then says they are ready (no button again)", async () => {
     choose("card-test");
     view(mock({ careEmummc: false }));
-    fireEvent.click(await screen.findByRole("button", { name: FOLDER }));
+    fireEvent.click(await screen.findByRole("button", { name: READ }));
+    fireEvent.click(await screen.findByRole("button", { name: UPDATE }));
     const title = t("care.change.firmware", { version: "23.5.0" });
     const dialog = await screen.findByRole("dialog", { name: title });
     fireEvent.click(await within(dialog).findByRole("button", { name: title }));
     expect(await within(dialog).findByRole("heading", { name: t("care.done.headline") })).toBeTruthy();
     fireEvent.click(within(dialog).getByRole("button", { name: t("common.done") }));
     expect(await screen.findByRole("heading", { name: t("system.hero.placed", { version: "23.5.0" }) })).toBeTruthy();
-    expect(screen.queryByRole("button", { name: FOLDER })).toBeNull();
+    expect(screen.queryByRole("button", { name: UPDATE })).toBeNull();
   });
 
-  it("is look only on the main card: the banner says why and the button cannot be pressed", async () => {
+  it("is look only on the main card: the banner says why, reading is still allowed, and the Update cannot be pressed", async () => {
     choose("card-main");
     view(mock());
     expect(await screen.findByRole("heading", { name: t("care.banner.title") })).toBeTruthy();
-    const button = await screen.findByRole("button", { name: EMUMMC });
+    // Reading changes nothing, so it is offered; after it the Update is there but unavailable and points at the banner.
+    await readIt();
+    const button = await screen.findByRole("button", { name: UPDATE });
     expect(button.getAttribute("aria-disabled")).toBe("true");
+    expect(document.getElementById(button.getAttribute("aria-describedby") ?? "")?.textContent).toBe(t("care.why.main"));
     expect(filled()).toEqual([t("care.lookAgain")]);
   });
 

@@ -1,15 +1,13 @@
-// ./src/views/care/CareRows.tsx
 /**
- * The rows of My SD: Atmosphere and Hekate, the system software, and one row per app. A row is a thing, not a package: a picture, a name with
- * one plain line, the version, one status word with a mark (never colour alone) and one action. On a card this app may change the action opens
- * the plan for that one thing; on a look-only card (the main card) there is no action at all: the banner at the top of the page says why, once.
+ * The rows of Homebrew: Atmosphere and Hekate, and one row per app. A row is a thing, not a package: a picture, a name with one plain line, the version (or
+ * the change "1.12.1 -> 1.12.2"), one status pill (never colour alone: a mark and words) and one action. On a card this app may change the action opens the
+ * plan for that one thing; on a look-only card (the main card) there is no action at all: the banner at the top of the page says why, once.
  */
-import { ArrowUp, Check, CircleHelp, Minus } from "lucide-react";
 import { t } from "../../i18n";
 import type { AppState, CareApp, StartUpItem } from "../../api/careTypes";
+import { Button, ItemRow, StatusPill } from "../../components/kit";
 import { CareIcon, PlainIcon } from "./CareIcon";
-import { appVersionText, stateWord, toneOf, versionText } from "./careModel";
-import type { Tone } from "./careModel";
+import { appVersionText, pillToneOf, pillWord } from "./careModel";
 
 export interface RowContext {
   /** `card:LABEL` of the card being shown (for icons). */
@@ -24,63 +22,19 @@ export interface RowContext {
   onChange: (label: string, items: string[]) => void;
 }
 
-/** A status word with its mark (a tick, an arrow, a dash or a question mark): never colour alone. */
-export function ToneMark({ tone, word }: { tone: Tone; word: string }) {
-  const Icon = tone === "good" ? Check : tone === "warn" ? ArrowUp : tone === "neutral" ? Minus : CircleHelp;
-  return (
-    <span className="care-state" data-tone={tone}>
-      <Icon size={14} strokeWidth={2.25} aria-hidden="true" />
-      {word}
-    </span>
-  );
-}
-
-export function StatePill({ tone, state }: { tone: Tone; state: AppState | StartUpItem["status"] }) {
-  return <ToneMark tone={tone} word={stateWord(state)} />;
-}
-
-/** The row's own action: opens the plan for this one thing. */
-export function ChangeAction({ label, name, onClick }: { label: string; name: string; onClick: () => void }) {
-  return (
-    <button type="button" className="btn-secondary care-act" aria-label={`${label} ${name}`} onClick={onClick}>
-      {label}
-    </button>
-  );
-}
-
-interface ShellProps {
-  icon: React.ReactNode;
-  name: string;
-  sub?: string | null;
-  version?: string;
-  state: React.ReactNode;
-  action?: React.ReactNode;
-  tone?: Tone;
-  note?: React.ReactNode;
-}
-
-/** The one row layout, used by every group, so columns line up from the first row to the last. */
-function Row({ icon, name, sub, version, state, action, tone, note }: ShellProps) {
-  return (
-    <li className="care-row" data-tone={tone}>
-      {icon}
-      <span className="care-main">
-        <span className="care-name">{name}</span>
-        {sub ? <span className="care-sub">{sub}</span> : null}
-      </span>
-      <span className="care-version num">{version}</span>
-      <span className="care-status">{state}</span>
-      <span className="care-action">{action}</span>
-      {note ? <span className="care-note">{note}</span> : null}
-    </li>
-  );
+export function StatePill({ state }: { state: AppState | StartUpItem["status"] }) {
+  return <StatusPill tone={pillToneOf(state)}>{pillWord(state)}</StatusPill>;
 }
 
 /** Update or Install for one thing: opens the plan on a card this app may change. On a look-only card there is no button (the page's banner says why). */
 function RowAction({ ctx, id, name, install }: { ctx: RowContext; id: string; name: string; install: boolean }) {
   const label = t(install ? "care.action.install" : "care.action.update");
   if (!ctx.canChange) return null;
-  return <ChangeAction label={label} name={name} onClick={() => ctx.onChange(t(install ? "care.change.install" : "care.change.update", { name }), [id])} />;
+  return (
+    <Button size="sm" aria-label={`${label} ${name}`} onClick={() => ctx.onChange(t(install ? "care.change.install" : "care.change.update", { name }), [id])}>
+      {label}
+    </Button>
+  );
 }
 
 function startUpSub(kind: "atmosphere" | "hekate", item: StartUpItem, ctx: RowContext): string {
@@ -92,14 +46,17 @@ function startUpSub(kind: "atmosphere" | "hekate", item: StartUpItem, ctx: RowCo
 
 export function StartUpRow({ kind, item, ctx }: { kind: "atmosphere" | "hekate"; item: StartUpItem; ctx: RowContext }) {
   const behind = item.status === "behind";
+  const name = t(kind === "atmosphere" ? "care.row.atmosphere" : "care.row.hekate");
   return (
-    <Row
-      icon={<PlainIcon letter={kind === "atmosphere" ? "A" : "H"} />}
-      name={t(kind === "atmosphere" ? "care.row.atmosphere" : "care.row.hekate")}
+    <ItemRow
+      art={<PlainIcon letter={kind === "atmosphere" ? "A" : "H"} />}
+      name={name}
       sub={startUpSub(kind, item, ctx)}
-      version={versionText(item.installed, item.latest, behind)}
-      state={<StatePill tone={toneOf(item.status)} state={item.status} />}
-      action={item.status === "behind" || item.status === "not_on_card" ? <RowAction ctx={ctx} id={kind} name={t(kind === "atmosphere" ? "care.row.atmosphere" : "care.row.hekate")} install={item.status === "not_on_card"} /> : null}
+      change={behind && item.installed && item.latest ? { from: item.installed, to: item.latest } : null}
+      version={behind && item.installed && item.latest ? undefined : (item.installed ?? undefined)}
+      status={<StatePill state={item.status} />}
+      lean={behind ? "update" : "quiet"}
+      action={item.status === "behind" || item.status === "not_on_card" ? <RowAction ctx={ctx} id={kind} name={name} install={item.status === "not_on_card"} /> : null}
     />
   );
 }
@@ -117,14 +74,28 @@ export function AppRow({ app, ctx }: { app: CareApp; ctx: RowContext }) {
   const sub = appSub(app);
   const action = app.status === "behind" ? "update" : app.status === "not_installed" ? "install" : null;
   const origin = app.tracked_by ? t(app.tracked_by === "record" ? "care.row.trackedRecord" : "care.row.trackedStore") : null;
+  const have = app.installed?.version ?? null;
+  const newest = app.latest?.version ?? null;
+  const behind = app.status === "behind" && have !== null && newest !== null;
   return (
-    <Row
-      icon={<CareIcon icon={app.icon} card={ctx.card} network={ctx.network} />}
+    <ItemRow
+      art={<CareIcon icon={app.icon} card={ctx.card} network={ctx.network} />}
       name={app.name}
       sub={[sub, app.kind === "overlay" ? t("care.kind.overlay") : app.kind === "module" ? t("care.kind.module") : null, origin].filter(Boolean).join(" · ") || null}
-      version={appVersionText(app)}
-      state={<StatePill tone={toneOf(app.status)} state={app.status} />}
+      change={behind ? { from: have, to: newest } : null}
+      version={behind ? undefined : appVersionText(app)}
+      status={<StatePill state={app.status} />}
+      lean={app.status === "behind" ? "update" : "quiet"}
       action={action ? <RowAction ctx={ctx} id={app.id} name={app.name} install={action === "install"} /> : null}
     />
+  );
+}
+
+/** A list of rows: one column of cards, or two for the long ones (what is on the card, what could be added). */
+export function ItemList({ children, columns = 1 }: { children: React.ReactNode; columns?: 1 | 2 }) {
+  return (
+    <ul className="item-list" data-columns={columns === 2 ? "2" : undefined}>
+      {children}
+    </ul>
   );
 }
