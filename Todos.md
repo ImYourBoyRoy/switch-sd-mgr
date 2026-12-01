@@ -183,3 +183,15 @@ Set-up: the install of lab 1 was applied again, then a stand-in 'older build' (s
 - Safety rule on the real card: with one extra byte appended to the card's file (so it no longer matched the record) the plan said 'Nothing to change': `different_build`, the file kept, with the three-part note.
 - Cleanup: the fixture files were removed; the card's tree and all 404 file hashes equal the first capture of lab 1.
 - Proven now on real FAT: create, replace over an existing file, exact undo of both, refusal for a changed file. Still unproven: many-file installs (speed of the per-file flush), Atmosphere/Hekate updates, themes quarantine, the console booting.
+
+### Firmware placement lab on a real card (2026-12-01 UTC, SWITCHTEST, vfat via the OS mount)
+
+Command: `lab-run care-firmware --target card:SWITCHTEST --real --yes` (report `~/.local/share/switch-sd-mgr/lab-reports/20261201-062241-care-firmware-SWITCHTEST.json`). Result: **PASS, 17 of 17 steps**.
+
+- The real release `Firmware.23.5.0.zip` (340474472 bytes, GitHub digest `sha256:b54b3cb2...`) was downloaded and passed all four checks; 238 firmware files plus the card's record were staged (239 files).
+- Apply wrote 239 files into `firmware/` on FAT through the journaled writer; `care-verify` read back 239 of 239 hashes. A second plan said `already_placed` and changed nothing (card identical, 643 files).
+- With one byte appended to a placed `.cnmt.nca`, undo refused (`confirmation_required`, nothing written). After restoring that file, the undo removed all 239 files and the card equalled the baseline (404 files, every hash equal); the lab journal was removed.
+- Rough timing (from the run id and the saved report, not a stopwatch): download and staging about 2 minutes, apply plus verify plus the extra checks and undo about 6 minutes in all. The per-file flush on 238 large files is not a problem.
+- Proven now on real FAT: many-file (about 240) placement, readback verify, "already placed" detection, undo refusal on a changed file, exact undo.
+- Still unproven: whether Daybreak installs the placed folder on a console (the SWITCHTEST console boots an emuMMC; Daybreak updates the booted system, so this is a safe test), and Atmosphere/Hekate updates.
+- The card was left at its baseline (no firmware on it). To place it for a Daybreak run, use "Get firmware ready on this card" in My SD, or `games firmware-fetch`.
