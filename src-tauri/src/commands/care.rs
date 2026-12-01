@@ -11,8 +11,10 @@
 use crate::core::api::{
     self, ApiError, ApiResult, CareApplyView, CareBuildView, CareConfirmRequest, CarePlanRequest,
     CareRunsRequest, CareRunsView, CareStatusRequest, CareUndoView, CareVerifyRequest,
-    CareVerifyView, CatalogListRequest, CatalogListView, ErrorCode, FirmwareFetchRequest,
-    FirmwareFetchView, FirmwareLatestRequest, FnProgress, IconRequest, IconView, ProgressEvent,
+    CareVerifyView, CatalogListRequest, CatalogListView, EmummcFirmwareRequest, EmummcFirmwareView,
+    EmummcRestoreRequest, EmummcRestoreView, ErrorCode, FirmwareFetchRequest, FirmwareFetchView,
+    FirmwareLatestRequest, FirmwarePlaceRequest, FirmwarePlaceView, FnProgress, IconRequest,
+    IconView, ProgressEvent,
 };
 use crate::core::care::{CareCardsView, CareStatusView, FirmwareLatestView};
 use crate::core::carecurrent::CarePlan;
@@ -89,6 +91,61 @@ pub async fn cmd_firmware_fetch(
             let _ = app.emit(PROGRESS_EVENT, event);
         });
         api::firmware_fetch(&request, api::MAIN_CARD_LABEL, &progress)
+    })
+    .await
+}
+
+/// Puts the newest system software that Atmosphere and Hekate support in the card's firmware folder (Daybreak's folder) as ONE call: finds the
+/// version, plans, downloads and proves it, builds, applies through the journaled writer and re-reads the card. `request.dry_run` only says
+/// what would happen (and `needs_approval` when the folder is not empty); `request.overwrite` approves emptying a folder that holds something
+/// (every file saved first, Undo restores them). Never the main card. Progress on `games://progress` (`operation`: `firmware_place`,
+/// `care_build`, `care_apply`).
+#[tauri::command]
+pub async fn cmd_firmware_place(
+    app: tauri::AppHandle,
+    request: FirmwarePlaceRequest,
+) -> ApiResult<FirmwarePlaceView> {
+    blocking(move || {
+        let progress = FnProgress(move |event: &ProgressEvent| {
+            let _ = app.emit(PROGRESS_EVENT, event);
+        });
+        api::firmware_place(&request, api::MAIN_CARD_LABEL, &progress)
+    })
+    .await
+}
+
+/// Updates the card's emuMMC to the newest system software that Atmosphere and Hekate support, offline, through the delta writer: the install is
+/// prepared on this computer (the card is only read), applied by the one card writer with an undo file saved first, and read back. The boot
+/// packages are discovered from the emuMMC and refused when not proven. `request.dry_run` writes nothing; a real run needs `request.confirm` (the
+/// version). Never the main card. Progress on `games://progress` (`operation`: `emummc_firmware`, `apply_delta`).
+#[tauri::command]
+pub async fn cmd_emummc_firmware(
+    app: tauri::AppHandle,
+    request: EmummcFirmwareRequest,
+) -> ApiResult<EmummcFirmwareView> {
+    blocking(move || {
+        let progress = FnProgress(move |event: &ProgressEvent| {
+            let _ = app.emit(PROGRESS_EVENT, event);
+        });
+        api::emummc_firmware(&request, api::MAIN_CARD_LABEL, &progress)
+    })
+    .await
+}
+
+/// Puts the card's emuMMC back from a backup image of its partition, as a delta through the one card writer: the card and the image are compared in
+/// full (read-only), only the areas that differ are written (the original bytes saved to an undo file first), then read back and compared with the
+/// image. `request.dry_run` writes nothing; a real run needs `request.confirm` (the plan's `plan_hash`). Never the main card. Progress on
+/// `games://progress` (`operation`: `emummc_restore`, `apply_delta`).
+#[tauri::command]
+pub async fn cmd_emummc_restore(
+    app: tauri::AppHandle,
+    request: EmummcRestoreRequest,
+) -> ApiResult<EmummcRestoreView> {
+    blocking(move || {
+        let progress = FnProgress(move |event: &ProgressEvent| {
+            let _ = app.emit(PROGRESS_EVENT, event);
+        });
+        api::emummc_restore(&request, api::MAIN_CARD_LABEL, &progress)
     })
     .await
 }

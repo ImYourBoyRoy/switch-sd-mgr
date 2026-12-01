@@ -28,6 +28,8 @@ pub mod config;
 pub mod contents;
 pub mod deltaapply;
 pub mod downloader;
+pub mod emmcfw;
+pub mod emmcrestore;
 pub mod fatraw;
 pub mod finishjournal;
 pub mod firmware;

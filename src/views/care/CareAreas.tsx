@@ -106,8 +106,8 @@ export function SystemArea({ status, ctx, onLookCloser, closerBusy }: { status: 
       action={
         <>
           {ctx.canChange && facts.getable ? (
-            <button type="button" className="btn-secondary care-act" onClick={() => ctx.onChange(t("care.change.firmware", { version: facts.getable ?? "" }), ["system_software"])}>
-              {t("care.action.getFirmware", { version: facts.getable })}
+            <button type="button" className="btn-secondary care-act" onClick={() => ctx.onChange(t(facts.route === "emummc" ? "care.change.emummc" : "care.change.firmware", { version: facts.getable ?? "" }), ["system_software"])}>
+              {t(facts.route === "emummc" ? "care.action.updateEmummc" : "care.action.getFirmware", { version: facts.getable })}
             </button>
           ) : null}
           {facts.canLookCloser ? (

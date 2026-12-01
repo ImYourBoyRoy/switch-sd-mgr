@@ -47,12 +47,20 @@ pub struct PlanOptions {
     /// Things to leave alone this time.
     #[serde(default)]
     pub leave_alone: Vec<String>,
+    /// System software: `folder` always takes the Daybreak route (the files go in `firmware/`); left out, the route is discovered from the card
+    /// (an emuMMC partition takes the offline emuMMC route).
+    #[serde(default)]
+    pub system_route: Option<String>,
     /// Home Menu themes: None switches them off when Atmosphere is updated, `true` always, `false` never.
     #[serde(default)]
     pub switch_off_themes: Option<bool>,
     /// Accept a download that has no published checksum (it is still read to the end, but nothing proves it is the real file).
     #[serde(default)]
     pub allow_unproven: bool,
+    /// System software: the person approved emptying the card's `firmware/` folder first. Without it a folder that holds anything makes the
+    /// plan leave the system software out (`firmware_folder_not_empty`, in three parts); with it every file in the folder is saved and removed.
+    #[serde(default)]
+    pub replace_firmware_folder: bool,
 }
 
 /// A refusal of the whole plan, in the three plain parts.
@@ -206,6 +214,29 @@ pub struct Kept {
     pub current: usize,
 }
 
+/// How the system software reaches the console for a card: `Emummc` (installed offline into the card's own emuMMC, so the card only has to go back
+/// in the console) or `Folder` (the files go in the card's `firmware/` folder and Daybreak installs them on the console).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Route {
+    Emummc,
+    Folder,
+}
+
+/// The route for a card, DISCOVERED from the card: a partition-based emuMMC (type 0xE0) that `emuMMC/emummc.ini` does not switch off takes the
+/// emuMMC route; everything else (no emuMMC, an emuMMC kept in files, a card that could not be read) takes the folder route. `forced`
+/// `Some("folder")` (the person asked for the files only) always takes the folder route.
+pub fn firmware_route(card: &CareCard, forced: Option<&str>) -> Route {
+    if forced == Some("folder") {
+        return Route::Folder;
+    }
+    let emummc = card.facts.as_ref().map(|f| &f.emummc);
+    if emummc.is_some_and(|e| e.kind == Some("partition") && e.enabled != Some(false)) {
+        Route::Emummc
+    } else {
+        Route::Folder
+    }
+}
+
 /// What the plan says about the system software it will put in the card's firmware folder (present only when it is part of the plan).
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct FirmwarePlan {
@@ -216,11 +247,17 @@ pub struct FirmwarePlan {
     pub host: String,
     /// The release feed it comes from (`owner/name`).
     pub repo: String,
-    /// The folder below the card root (`firmware`).
+    /// `emummc` (installed into the card's emuMMC offline: the card only has to go back in the console) or `folder` (the files go in the card's
+    /// `firmware/` folder and Daybreak installs them on the console).
+    pub route: &'static str,
+    /// The folder below the card root (`firmware`), or `emuMMC` for the emuMMC route.
     pub folder: String,
     /// `.nca` files already in that folder: replaced by the new set (each is saved first, and Undo puts it back).
     pub replaces_files: usize,
-    /// Files and folders in it that are not system update files: never touched.
+    /// The person approved emptying the folder: every file in it (`replaces_files`) is saved first and removed.
+    #[serde(default)]
+    pub empties_folder: bool,
+    /// Files and folders in it that are not system update files: never touched (none when the folder is emptied).
     pub left_alone: usize,
     /// The checks every download passes before a file reaches the card, in order.
     pub checks: Vec<&'static str>,
@@ -604,6 +641,8 @@ fn resolve_github(
         extras,
         blacklist: def.blacklist.clone(),
         install_dir: def.install_dir.clone(),
+        replace_folder: false,
+        route: String::new(),
     })
 }
 
@@ -666,6 +705,8 @@ fn resolve_store(want: &Want, package: &CatalogPackage) -> Result<StageItem, Box
         extras: Vec::new(),
         blacklist: Vec::new(),
         install_dir: None,
+        replace_folder: false,
+        route: String::new(),
     })
 }
 
@@ -701,7 +742,7 @@ pub fn card_digest(
         if id == carefirmware::ITEM_ID {
             parts.push(serde_json::json!([
                 "firmware",
-                carefirmware::folder_listing(root)
+                carefirmware::folder_tree_listing(root)
             ]));
             continue;
         }
@@ -746,7 +787,7 @@ fn host_of(spec: &DownloadSpec) -> String {
 fn sentence_text(
     updates: usize,
     adds: usize,
-    system: Option<&str>,
+    system: Option<(&str, bool)>,
     bytes: u64,
     themes: usize,
     themes_because: &str,
@@ -760,19 +801,25 @@ fn sentence_text(
     if adds > 0 {
         parts.push(format!("adds {adds}"));
     }
-    if let Some(version) = system {
-        parts.push(format!(
-            "puts system software {version} in the card's firmware folder"
-        ));
+    if let Some((version, to_emummc)) = system {
+        parts.push(if to_emummc {
+            format!("updates this card's emuMMC to system software {version}, offline")
+        } else {
+            format!("puts system software {version} in the card's firmware folder")
+        });
     }
     if parts.is_empty() {
         return "Nothing to change: everything checks out.".to_string();
     }
     let mut text = format!("This {} ({}).", parts.join(" and "), human_bytes(bytes));
-    if system.is_some() {
-        text.push_str(
+    match system {
+        Some((_, true)) => text.push_str(
+            " Put the card back in your console and start it afterwards. The system software goes in last, and every change can be undone.",
+        ),
+        Some((_, false)) => text.push_str(
             " Nothing on your console changes until you run Daybreak on it; this only gets the files ready on the card.",
-        );
+        ),
+        None => {}
     }
     if themes > 0 {
         text.push_str(&format!(
@@ -813,7 +860,11 @@ fn contents_of(status: &CardStatus) -> Option<&ContentsFacts> {
 }
 
 /// The system software as one item to stage: the offered release, or the plain reason there is none to put on the card.
-fn system_item(ctx: &PlanContext<'_>, status: &CardStatus) -> Result<StageItem, Box<PlanNote>> {
+fn system_item(
+    ctx: &PlanContext<'_>,
+    status: &CardStatus,
+    options: &PlanOptions,
+) -> Result<StageItem, Box<PlanNote>> {
     let id = carefirmware::ITEM_ID;
     let name = carefirmware::ITEM_NAME;
     let left = |code: &str, what: String, safe: &str, todo: &str| {
@@ -844,6 +895,29 @@ fn system_item(ctx: &PlanContext<'_>, status: &CardStatus) -> Result<StageItem, 
             "Nothing to do.",
         ));
     }
+    if firmware_route(&status.card, options.system_route.as_deref()) == Route::Emummc {
+        // The card has an emuMMC: the system software is installed into it offline (the download is proven in the build; the emuMMC itself is read
+        // and the change prepared by `api::care_build`). Nothing goes in the card's firmware folder, so its contents do not matter here.
+        return Ok(StageItem {
+            id: id.to_string(),
+            name: name.to_string(),
+            kind: carefirmware::KIND.to_string(),
+            action: "update".to_string(),
+            from: status.firmware.installed.map(|v| v.to_string()),
+            to: version,
+            origin: Origin {
+                kind: "github".to_string(),
+                repo: Some(offer.repo.clone()),
+                name: Some(offer.release.asset_name.clone()),
+            },
+            main: spec,
+            extras: Vec::new(),
+            blacklist: Vec::new(),
+            install_dir: None,
+            replace_folder: false,
+            route: carefirmware::ROUTE_EMUMMC.to_string(),
+        });
+    }
     let record = cardrecord::read_full_record(ctx.root);
     if let Some(entry) = record
         .record
@@ -861,6 +935,19 @@ fn system_item(ctx: &PlanContext<'_>, status: &CardStatus) -> Result<StageItem, 
         ));
     }
     let folder = carefirmware::folder_facts(ctx.root);
+    if !folder.is_empty() && !options.replace_firmware_folder {
+        return Err(left(
+            "firmware_folder_not_empty",
+            format!(
+                "The card's firmware folder is not empty: it holds {} file{} ({}), and putting system software {version} there means emptying it first.",
+                folder.all_files,
+                if folder.all_files == 1 { "" } else { "s" },
+                human_bytes(folder.all_bytes)
+            ),
+            "Nothing was changed, and nothing in that folder was touched.",
+            "Approve emptying the folder to go on: every file in it is saved first and Undo puts each one back exactly (--force on the command line, overwrite in the MCP tool, the confirm button in the app). Or empty it yourself.",
+        ));
+    }
     let from = status
         .firmware
         .installed
@@ -887,6 +974,8 @@ fn system_item(ctx: &PlanContext<'_>, status: &CardStatus) -> Result<StageItem, 
         extras: Vec::new(),
         blacklist: Vec::new(),
         install_dir: None,
+        replace_folder: options.replace_firmware_folder,
+        route: String::new(),
     })
 }
 
@@ -1115,12 +1204,18 @@ pub fn make_plan(
     }
 
     // The system software: only when it is asked for by name (it is a download of hundreds of megabytes, so it is never a surprise).
-    let asked_system = chosen
+    // On a card with an emuMMC, "make this card current" includes the system software when it is behind and the card says it can take it (the
+    // emuMMC route: nothing is left for the person to do on the console); on any other card it stays something the person asks for by name.
+    let asked_by_name = chosen
         .as_ref()
         .is_some_and(|c| c.iter().any(|w| w == carefirmware::ITEM_ID));
+    let asked_by_route = chosen.is_none()
+        && firmware_route(&status.card, options.system_route.as_deref()) == Route::Emummc
+        && status.firmware.verdict.code == "update_ready";
+    let asked_system = asked_by_name || asked_by_route;
     let mut system_stage: Option<StageItem> = None;
     if asked_system && !skip(carefirmware::ITEM_ID, &mut kept) {
-        match system_item(ctx, status) {
+        match system_item(ctx, status, options) {
             Ok(item) => system_stage = Some(item),
             Err(n) => left_out.push(*n),
         }
@@ -1457,7 +1552,12 @@ pub fn make_plan(
     }
     let mut firmware_plan: Option<FirmwarePlan> = None;
     if let Some(item) = items.iter().find(|i| i.kind == carefirmware::KIND) {
-        let folder = carefirmware::folder_facts(ctx.root);
+        let to_emummc = item.route == carefirmware::ROUTE_EMUMMC;
+        let folder = if to_emummc {
+            carefirmware::FolderFacts::default()
+        } else {
+            carefirmware::folder_facts(ctx.root)
+        };
         let recorded_files = record_item(&item.id).map_or(0, |r| r.files);
         let bytes = item.main.shown_bytes();
         let host = host_of(&item.main);
@@ -1466,7 +1566,7 @@ pub fn make_plan(
             id: item.id.clone(),
             name: item.name.clone(),
             kind: "system",
-            action: "place",
+            action: if to_emummc { "emummc_update" } else { "place" },
             from: item.from.clone(),
             to: Some(item.to.clone()),
             bytes,
@@ -1478,17 +1578,52 @@ pub fn make_plan(
             }),
             proof: Some(item.main.proof.word()),
             asset: Some(item.main.name.clone()),
-            note: Some(format!(
-                "Puts system software {} in the card's firmware folder (about {}). Nothing on your console changes until you run Daybreak: it installs from that folder.",
-                item.to,
-                bytes.map_or_else(|| "its size is not known yet".to_string(), human_bytes)
-            )),
+            note: Some(if to_emummc {
+                format!(
+                    "Updates this card's emuMMC to system software {} offline (about {} to download and check here). It runs after the start-up files and apps are in place, and the original bytes of every area it changes are saved first so it can be undone. Nothing on the console's own storage changes: put the card back in the console and start it.",
+                    item.to,
+                    bytes.map_or_else(|| "its size is not known yet".to_string(), human_bytes)
+                )
+            } else {
+                format!(
+                    "Puts system software {} in the card's firmware folder (about {}). Nothing on your console changes until you run Daybreak: it installs from that folder.",
+                    item.to,
+                    bytes.map_or_else(|| "its size is not known yet".to_string(), human_bytes)
+                )
+            }),
             themes: Vec::new(),
             recorded_files,
             changes: Vec::new(),
             changes_total: 0,
         });
-        if folder.nca_files > 0 {
+        if to_emummc {
+            warnings.push(note(
+                "emummc_update_order",
+                Some(item.id.as_str()),
+                Some(item.name.as_str()),
+                format!(
+                    "System software {} is installed into this card's emuMMC after everything else in this update. If it stops, the card still starts on the old system software with the new start-up files.",
+                    item.to
+                ),
+                "The emuMMC's original bytes are saved before anything is written, and applying that undo file puts the emuMMC back exactly. The console's own system storage is never touched.",
+                "Nothing to do. Keep your own backup image of the emuMMC as well.",
+            ));
+        }
+        if options.replace_firmware_folder && !folder.is_empty() && !to_emummc {
+            warnings.push(note(
+                "firmware_emptied",
+                Some(item.id.as_str()),
+                Some(item.name.as_str()),
+                format!(
+                    "You approved emptying the card's firmware folder: its {} file{} ({}) will be removed and replaced by the new set.",
+                    folder.all_files,
+                    if folder.all_files == 1 { "" } else { "s" },
+                    human_bytes(folder.all_bytes)
+                ),
+                "Every one of those files is saved first, and Undo puts each one back exactly.",
+                "Nothing to do.",
+            ));
+        } else if folder.nca_files > 0 && !to_emummc {
             warnings.push(note(
                 "firmware_replaces",
                 Some(item.id.as_str()),
@@ -1507,7 +1642,7 @@ pub fn make_plan(
                 .iter()
                 .any(|i| i.kind == "startup" && i.action == "update")
         {
-            warnings.push(note(
+            let finding = note(
                 "update_startup_first",
                 Some(item.id.as_str()),
                 Some(item.name.as_str()),
@@ -1515,9 +1650,23 @@ pub fn make_plan(
                     "The Atmosphere and Hekate on this card do not support system software {} yet.",
                     item.to
                 ),
-                "Putting the files on the card changes nothing on the console.",
-                "Update Atmosphere and Hekate (Make this card current) before you run Daybreak, or the card may not start Atmosphere afterwards.",
-            ));
+                if to_emummc {
+                    "Nothing was changed: the emuMMC stays on its old system software."
+                } else {
+                    "Putting the files on the card changes nothing on the console."
+                },
+                if to_emummc {
+                    "Include Atmosphere and Hekate in this update (they go in first), then the system software."
+                } else {
+                    "Update Atmosphere and Hekate (Make this card current) before you run Daybreak, or the card may not start Atmosphere afterwards."
+                },
+            );
+            // Into the emuMMC the system software is written by this app, so a card that could not start it afterwards is refused, not warned about.
+            if to_emummc {
+                refusals.push(finding);
+            } else {
+                warnings.push(finding);
+            }
         }
         firmware_plan = Some(FirmwarePlan {
             version: item.to.clone(),
@@ -1525,12 +1674,30 @@ pub fn make_plan(
             bytes,
             host,
             repo: item.origin.repo.clone().unwrap_or_default(),
-            folder: carefirmware::FOLDER.to_string(),
-            replaces_files: folder.nca_files,
-            left_alone: folder.other_files + folder.folders,
+            route: if to_emummc { "emummc" } else { "folder" },
+            folder: if to_emummc {
+                "emuMMC".to_string()
+            } else {
+                carefirmware::FOLDER.to_string()
+            },
+            replaces_files: if options.replace_firmware_folder {
+                folder.all_files
+            } else {
+                folder.nca_files
+            },
+            empties_folder: options.replace_firmware_folder && !folder.is_empty(),
+            left_alone: if options.replace_firmware_folder {
+                0
+            } else {
+                folder.other_files + folder.folders
+            },
             checks: vec!["checksum", "archive", "contents", "space"],
             console_changes: false,
-            daybreak: carefirmware::DAYBREAK_STEPS.to_vec(),
+            daybreak: if to_emummc {
+                Vec::new()
+            } else {
+                carefirmware::DAYBREAK_STEPS.to_vec()
+            },
         });
     } else if status.firmware.verdict.code == "update_ready" && !asked_system {
         steps.push(PlanStep {
@@ -1627,6 +1794,9 @@ pub fn make_plan(
         .iter()
         .find(|i| i.kind == carefirmware::KIND)
         .map(|i| i.to.clone());
+    let system_to_emummc = items
+        .iter()
+        .any(|i| i.kind == carefirmware::KIND && i.route == carefirmware::ROUTE_EMUMMC);
     let themes_because = if atmosphere_changes {
         "atmosphere"
     } else {
@@ -1642,7 +1812,7 @@ pub fn make_plan(
         text: sentence_text(
             updates,
             adds,
-            system_version.as_deref(),
+            system_version.as_deref().map(|v| (v, system_to_emummc)),
             download_bytes,
             theme_steps.len(),
             if atmosphere_changes {
@@ -1693,6 +1863,7 @@ pub fn make_plan(
         "kind": "care", "card": identity, "steps": step_values, "downloads": download_values,
         "themes": theme_steps.iter().map(|t| (&t.title_id, &t.tree)).collect::<Vec<_>>(),
         "digest": digest, "allow_unproven": options.allow_unproven,
+        "replace_firmware_folder": options.replace_firmware_folder,
     }));
     let executable = !steps.iter().all(|s| s.action == "none")
         && refusals.is_empty()
@@ -2905,6 +3076,14 @@ mod tests {
         }
     }
 
+    /// The person approved emptying the firmware folder.
+    fn replace_firmware() -> PlanOptions {
+        PlanOptions {
+            replace_firmware_folder: true,
+            ..only_firmware()
+        }
+    }
+
     fn writable(root: &Path, saved: &SavedPlan, free: Option<u64>) -> WritableCard {
         WritableCard::open(&carewrite::CardHandle {
             identity: saved.card.clone(),
@@ -2971,8 +3150,22 @@ mod tests {
             b"old",
         );
         put(&root, "firmware/notes.txt", b"mine");
+        // A folder that holds anything is refused unless the person approved emptying it, in three parts.
+        let (refused, _) = fw_plan(&root, &card, &sources, Some(&offer), &only_firmware()).unwrap();
+        assert!(refused.firmware.is_none() && !refused.executable);
+        let note = refused
+            .left_out
+            .iter()
+            .find(|n| n.code == "firmware_folder_not_empty")
+            .expect("the plan says the folder is not empty");
+        assert!(
+            note.what_happened.contains("3 files")
+                && note.still_safe.contains("Nothing was changed")
+                && note.what_to_do.contains("--force")
+                && note.what_to_do.contains("overwrite")
+        );
         let (plan, saved) =
-            fw_plan(&root, &card, &sources, Some(&offer), &only_firmware()).unwrap();
+            fw_plan(&root, &card, &sources, Some(&offer), &replace_firmware()).unwrap();
         assert!(plan.executable, "{plan:#?}");
         let ids: Vec<&str> = plan.steps.iter().map(|s| s.id.as_str()).collect();
         assert_eq!(ids, vec!["themes", "system_software"]);
@@ -2992,9 +3185,9 @@ mod tests {
                 firmware.replaces_files,
                 firmware.left_alone
             ),
-            ("firmware", 2, 1)
+            ("firmware", 3, 0)
         );
-        assert!(!firmware.console_changes);
+        assert!(firmware.empties_folder && !firmware.console_changes);
         assert_eq!(
             firmware.checks,
             vec!["checksum", "archive", "contents", "space"]
@@ -3017,15 +3210,33 @@ mod tests {
                 .text
                 .contains("because the system software changes")
         );
-        assert!(plan.warnings.iter().any(|n| n.code == "firmware_replaces"));
+        assert!(plan.warnings.iter().any(|n| n.code == "firmware_emptied"));
         assert_eq!(plan.downloads.len(), 1);
         assert!(plan.space.fits);
         // The plan is deterministic and covers the folder: a changed folder changes the hash.
-        let (again, _) = fw_plan(&root, &card, &sources, Some(&offer), &only_firmware()).unwrap();
+        let (again, _) =
+            fw_plan(&root, &card, &sources, Some(&offer), &replace_firmware()).unwrap();
         assert_eq!(again.plan_hash, plan.plan_hash);
         put(&root, "firmware/another.txt", b"x");
-        let (changed, _) = fw_plan(&root, &card, &sources, Some(&offer), &only_firmware()).unwrap();
+        let (changed, _) =
+            fw_plan(&root, &card, &sources, Some(&offer), &replace_firmware()).unwrap();
         assert_ne!(changed.plan_hash, plan.plan_hash);
+        // A change deep inside a sub-folder is part of the fingerprint too.
+        put(&root, "firmware/sub/deep.bin", b"x");
+        let (deeper, _) =
+            fw_plan(&root, &card, &sources, Some(&offer), &replace_firmware()).unwrap();
+        assert_ne!(deeper.plan_hash, changed.plan_hash);
+        // An empty folder runs straight through without approval.
+        let empty_root = fake_card(&base.join("empty"));
+        let (ok, _) = fw_plan(
+            &empty_root,
+            &card_of(&empty_root, "SWITCHTEST", false),
+            &sources,
+            Some(&offer),
+            &only_firmware(),
+        )
+        .unwrap();
+        assert!(ok.executable && ok.firmware.as_ref().is_some_and(|f| !f.empties_folder));
         assert_eq!(saved.items.last().map(|i| i.kind.as_str()), Some("system"));
         let _ = fs::remove_dir_all(base);
     }
@@ -3129,7 +3340,7 @@ mod tests {
     }
 
     #[test]
-    fn an_older_set_is_replaced_exactly_unknown_files_are_kept_every_file_is_checked_and_the_undo_puts_everything_back()
+    fn an_approved_emptying_removes_every_file_saved_first_and_the_undo_puts_everything_back_exactly()
      {
         let base = temp("fw-apply");
         let root = fake_card(&base);
@@ -3150,7 +3361,7 @@ mod tests {
         let offer = fw_offer(&zip, Some(sha256_hex(&zip)));
         let before = carewrite::tree_hash(&root);
         let (plan, saved) =
-            fw_plan(&root, &card, &sources, Some(&offer), &only_firmware()).unwrap();
+            fw_plan(&root, &card, &sources, Some(&offer), &replace_firmware()).unwrap();
         let (manifest, report) = fw_build(&root, &saved, &sources, Some(40_000_000_000)).unwrap();
         assert_eq!(manifest.plan_hash, plan.plan_hash);
         assert_eq!(
@@ -3165,9 +3376,10 @@ mod tests {
             .unwrap();
         assert_eq!(
             (item.files_new, item.files_removed, item.files_same),
-            (30, 25, 0)
+            (30, 27, 0)
         );
-        // Operations: the 25 older .nca files are removed first, 30 put, the theme moved, the record written.
+        // Operations: the 25 older .nca files and the two other files are removed first (each saved by the writer), 30 put, the theme moved,
+        // the record written.
         let removes = manifest
             .ops
             .iter()
@@ -3180,10 +3392,9 @@ mod tests {
                 |o| matches!(o, carewrite::Op::Put { path, .. } if path.starts_with("firmware/")),
             )
             .count();
-        assert_eq!((removes, puts), (25, 30));
+        assert_eq!((removes, puts), (27, 30));
         assert!(manifest.ops.iter().all(|o| match o {
-            carewrite::Op::Remove { path, .. } =>
-                path.starts_with("firmware/") && path.ends_with(".nca"),
+            carewrite::Op::Remove { path, .. } => path.starts_with("firmware/"),
             _ => true,
         }));
         let dirs = dirs_in(&base);
@@ -3191,8 +3402,8 @@ mod tests {
         let stage = carewrite::StageDir::new(dirs.stage_dir(&saved.plan_hash));
         let outcome =
             carewrite::apply(&wc, &stage, &dirs, &carewrite::Hooks::none(), &mut |_| {}).unwrap();
-        assert_eq!(outcome.files_removed, 25);
-        // The folder now holds exactly the new set plus what was never ours.
+        assert_eq!(outcome.files_removed, 27);
+        // The folder now holds exactly the new set; the emptied sub-folder is left as an empty folder.
         let mut names: Vec<String> = fs::read_dir(root.join("firmware"))
             .unwrap()
             .filter_map(Result::ok)
@@ -3200,10 +3411,10 @@ mod tests {
             .collect();
         names.sort();
         let mut expected: Vec<String> = new_files.iter().map(|(n, _)| n.clone()).collect();
-        expected.extend(["notes.txt".to_string(), "sub".to_string()]);
+        expected.extend(["sub".to_string()]);
         expected.sort();
         assert_eq!(names, expected);
-        assert_eq!(fs::read(root.join("firmware/notes.txt")).unwrap(), b"mine");
+        assert!(!root.join("firmware/notes.txt").exists());
         for (name, bytes) in &new_files {
             assert_eq!(
                 &fs::read(root.join(format!("firmware/{name}"))).unwrap(),
@@ -3250,6 +3461,11 @@ mod tests {
                 bytes
             );
         }
+        assert_eq!(fs::read(root.join("firmware/notes.txt")).unwrap(), b"mine");
+        assert_eq!(
+            fs::read(root.join("firmware/sub/keep.bin")).unwrap(),
+            b"mine"
+        );
         let _ = fs::remove_dir_all(base);
     }
 }

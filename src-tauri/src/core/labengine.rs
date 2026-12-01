@@ -295,7 +295,11 @@ pub trait LabEngine {
     fn journal_path(&self) -> PathBuf;
     /// The card's identity as the writer sees it (the gate is opened to read it, so a refused card fails here).
     fn identity(&self) -> EResult<CardIdentity>;
-    fn plan(&mut self, items: &[String]) -> EResult<PlanView>;
+    fn plan(&mut self, items: &[String]) -> EResult<PlanView> {
+        self.plan_with(items, false)
+    }
+    /// The plan, with the person's approval to empty the card's `firmware/` folder first (`replace_firmware_folder`).
+    fn plan_with(&mut self, items: &[String], replace_firmware_folder: bool) -> EResult<PlanView>;
     fn build(&mut self, plan_hash: &str) -> EResult<BuildView>;
     /// Applies the built plan (the engine's own path: the API for a real card).
     fn apply(&mut self, plan_hash: &str) -> EResult<ApplyView>;
@@ -381,11 +385,14 @@ impl LabEngine for FakeEngine {
         Ok(wc.identity.clone())
     }
 
-    fn plan(&mut self, items: &[String]) -> EResult<PlanView> {
+    fn plan_with(&mut self, items: &[String], replace_firmware_folder: bool) -> EResult<PlanView> {
         let status = self.world.status(&self.dir, FAKE_NOW);
         let dirs = self.dirs();
         let options = carecurrent::PlanOptions {
             items: (!items.is_empty()).then(|| items.to_vec()),
+            replace_firmware_folder,
+            // The labs prove the card's files: the system software goes in the firmware folder, whatever the real card has besides.
+            system_route: Some("folder".to_string()),
             ..Default::default()
         };
         let (plan, saved) = carecurrent::make_plan(
@@ -571,12 +578,14 @@ impl LabEngine for RealEngine {
         Ok(wc.identity.clone())
     }
 
-    fn plan(&mut self, items: &[String]) -> EResult<PlanView> {
+    fn plan_with(&mut self, items: &[String], replace_firmware_folder: bool) -> EResult<PlanView> {
         let request = api::CarePlanRequest {
             card: self.card_ref(),
             refresh: true,
             options: carecurrent::PlanOptions {
                 items: (!items.is_empty()).then(|| items.to_vec()),
+                replace_firmware_folder,
+                system_route: Some("folder".to_string()),
                 ..Default::default()
             },
         };

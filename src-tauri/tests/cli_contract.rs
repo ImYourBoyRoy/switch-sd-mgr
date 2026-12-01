@@ -852,6 +852,7 @@ fn every_lab_scenario_passes_on_generated_cards_from_the_command_line() {
         "care-nothing-to-do",
         "care-themes",
         "care-firmware",
+        "care-firmware-force",
         "care-interrupt",
     ] {
         assert!(
@@ -860,7 +861,7 @@ fn every_lab_scenario_passes_on_generated_cards_from_the_command_line() {
         );
     }
     // A report is never overwritten, and the run printed one RESULT line per scenario.
-    assert_eq!(stderr.matches("RESULT: PASS").count(), 7, "{stderr}");
+    assert_eq!(stderr.matches("RESULT: PASS").count(), 8, "{stderr}");
     let again = lab(
         &dir,
         &[
@@ -1113,5 +1114,296 @@ fn the_mcp_server_answers_over_stdio_to_initialize_list_and_a_read_only_call() {
     assert_eq!(call["result"]["isError"], false, "{call}");
     drop(stdin);
     let _ = child.wait();
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Deterministic pseudo-random bytes (a fixed generator, so a failure repeats).
+fn noise(seed: u64, len: usize) -> Vec<u8> {
+    let mut state = seed;
+    (0..len)
+        .map(|_| {
+            state = state
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            (state >> 33) as u8
+        })
+        .collect()
+}
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+fn the_three_parts_of_a_games_error(output: &Output) -> String {
+    let stderr = text(&output.stderr);
+    for part in ["What happened:", "What is still safe:", "What to do:"] {
+        assert!(stderr.contains(part), "missing {part:?} in: {stderr}");
+    }
+    stderr
+}
+
+#[test]
+fn emummc_restore_puts_an_image_copy_back_from_a_backup_checks_it_and_the_undo_file_restores_it_exactly()
+ {
+    const PAGE: usize = 4096;
+    let dir = scratch("restore");
+    // The backup is the emuMMC partition as it was (64 pages); the copy is what the card holds now: the same, except for three changed pages
+    // (two of them next to each other) far from each other, and a changed run at the very end.
+    let backup_bytes = noise(77, 64 * PAGE);
+    let mut copy_bytes = backup_bytes.clone();
+    for page in [10usize, 40, 41, 63] {
+        copy_bytes[page * PAGE..(page + 1) * PAGE].copy_from_slice(&noise(page as u64, PAGE));
+    }
+    let backup = dir.join("backup.img");
+    let copy = dir.join("copy.img");
+    std::fs::write(&backup, &backup_bytes).unwrap();
+    std::fs::write(&copy, &copy_bytes).unwrap();
+    std::fs::write(
+        dir.join("backup.img.sha256"),
+        format!("{}  backup.img\n", sha256_hex(&backup_bytes)),
+    )
+    .unwrap();
+    let (b, c) = (path_arg(&backup), path_arg(&copy));
+
+    // 1. The plan writes nothing: three areas (pages 10, 40+41 and 63), a match with the checksum file, a plan_hash.
+    let out = care(
+        &dir,
+        &["emummc-restore", "--card", &c, "--image", &b, "--plan-only"],
+    );
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let plan: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(plan["outcome"], "planned");
+    assert_eq!(plan["ranges_to_write"], 3, "{plan}");
+    assert_eq!(plan["bytes_to_write"], 4 * PAGE as u64);
+    assert_eq!(plan["bytes_compared"], 64 * PAGE as u64);
+    assert_eq!(plan["image_sha256"], sha256_hex(&backup_bytes));
+    assert_eq!(plan["checksum"]["status"], "match");
+    let plan_hash = plan["plan_hash"].as_str().unwrap().to_string();
+    assert_eq!(plan_hash.len(), 16);
+    assert!(plan["plan_line"].as_str().unwrap().contains("backup.img"));
+    assert!(plan["warning"].as_str().unwrap().contains("undo"));
+    assert_eq!(
+        std::fs::read(&copy).unwrap(),
+        copy_bytes,
+        "a plan writes nothing"
+    );
+
+    // 2. No confirmation, or the wrong one, writes nothing and says what to do.
+    for args in [
+        vec!["emummc-restore", "--card", &c, "--image", &b],
+        vec![
+            "emummc-restore",
+            "--card",
+            &c,
+            "--image",
+            &b,
+            "--confirm",
+            "0000000000000000",
+        ],
+    ] {
+        let out = care(&dir, &args);
+        assert_eq!(out.status.code(), Some(1));
+        let stderr = the_three_parts_of_a_games_error(&out);
+        assert!(stderr.contains(&plan_hash), "{stderr}");
+        assert_eq!(std::fs::read(&copy).unwrap(), copy_bytes);
+    }
+
+    // 3. With the plan_hash it is written, read back and compared with the image; the undo file is named.
+    let out = care(
+        &dir,
+        &[
+            "emummc-restore",
+            "--card",
+            &c,
+            "--image",
+            &b,
+            "--confirm",
+            &plan_hash,
+        ],
+    );
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let done: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(done["outcome"], "applied");
+    assert_eq!(done["verified"]["ok"], true);
+    assert_eq!(done["verified"]["ranges_checked"], 3);
+    assert_eq!(done["ranges"], 3);
+    assert_eq!(
+        std::fs::read(&copy).unwrap(),
+        backup_bytes,
+        "the copy is the backup now"
+    );
+    let undo = done["undo_file"].as_str().unwrap().to_string();
+    assert!(std::path::Path::new(&undo).is_file());
+    assert!(
+        done["undo_command"]
+            .as_str()
+            .unwrap()
+            .contains("delta-apply")
+    );
+    assert_eq!(
+        std::fs::read(&backup).unwrap(),
+        backup_bytes,
+        "the backup is never written"
+    );
+
+    // 4. Already the same: a success that writes nothing and needs no confirmation.
+    for extra in [vec!["--plan-only"], vec![]] {
+        let mut args = vec![
+            "emummc-restore",
+            "--card",
+            c.as_str(),
+            "--image",
+            b.as_str(),
+        ];
+        args.extend(extra);
+        let out = care(&dir, &args);
+        assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+        let same: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(same["outcome"], "nothing_to_do");
+        assert_eq!(same["ranges_to_write"], 0);
+    }
+
+    // 5. The undo file puts the copy back exactly as it was before the restore (the card writer's own command).
+    let out = lab(&dir, &["delta-apply", &undo, "--test-image", &c, "--yes"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert_eq!(
+        std::fs::read(&copy).unwrap(),
+        copy_bytes,
+        "undone to the exact original bytes"
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn emummc_restore_refuses_in_three_parts_and_writes_nothing() {
+    const PAGE: usize = 4096;
+    let dir = scratch("restore-refuse");
+    let backup_bytes = noise(5, 32 * PAGE);
+    let mut copy_bytes = backup_bytes.clone();
+    copy_bytes[5 * PAGE] ^= 1;
+    let (backup, copy) = (dir.join("backup.img"), dir.join("copy.img"));
+    std::fs::write(&backup, &backup_bytes).unwrap();
+    std::fs::write(&copy, &copy_bytes).unwrap();
+    let (b, c) = (path_arg(&backup), path_arg(&copy));
+    let unchanged = |what: &str| {
+        assert_eq!(
+            std::fs::read(&copy).unwrap(),
+            copy_bytes,
+            "{what}: the copy is untouched"
+        );
+        assert_eq!(
+            std::fs::read(&backup).unwrap(),
+            backup_bytes,
+            "{what}: the backup is untouched"
+        );
+    };
+
+    // The main card, by its label, is refused before anything is looked at (a plan too).
+    for flag in [vec!["--plan-only"], vec!["--confirm", "0123456789abcdef"]] {
+        let mut args = vec![
+            "emummc-restore",
+            "--card",
+            "card:SWITCH SD",
+            "--image",
+            b.as_str(),
+        ];
+        args.extend(flag);
+        let out = care(&dir, &args);
+        assert_eq!(out.status.code(), Some(1));
+        let stderr = the_three_parts_of_a_games_error(&out);
+        assert!(stderr.contains("main card"), "{stderr}");
+    }
+
+    // An image that is not exactly the size of the partition.
+    let short = dir.join("short.img");
+    std::fs::write(&short, &backup_bytes[..16 * PAGE]).unwrap();
+    let out = care(
+        &dir,
+        &[
+            "emummc-restore",
+            "--card",
+            &c,
+            "--image",
+            &path_arg(&short),
+            "--plan-only",
+        ],
+    );
+    assert_eq!(out.status.code(), Some(1));
+    let stderr = the_three_parts_of_a_games_error(&out);
+    assert!(stderr.contains("not a copy of this partition"), "{stderr}");
+    unchanged("size mismatch");
+
+    // A checksum file that does not match (the plan refuses, the write is never reached).
+    std::fs::write(
+        dir.join("backup.img.sha256"),
+        format!("{}  backup.img\n", "0".repeat(64)),
+    )
+    .unwrap();
+    for extra in [vec!["--plan-only"], vec!["--confirm", "0123456789abcdef"]] {
+        let mut args = vec![
+            "emummc-restore",
+            "--card",
+            c.as_str(),
+            "--image",
+            b.as_str(),
+        ];
+        args.extend(extra);
+        let out = care(&dir, &args);
+        assert_eq!(out.status.code(), Some(1));
+        let stderr = the_three_parts_of_a_games_error(&out);
+        assert!(stderr.contains("checksum"), "{stderr}");
+    }
+    unchanged("checksum mismatch");
+    std::fs::remove_file(dir.join("backup.img.sha256")).unwrap();
+
+    // The backup is never restored onto itself, and a missing file is a plain not-found.
+    let out = care(
+        &dir,
+        &["emummc-restore", "--card", &b, "--image", &b, "--plan-only"],
+    );
+    assert_eq!(out.status.code(), Some(1));
+    assert!(the_three_parts_of_a_games_error(&out).contains("same file"));
+    let out = care(
+        &dir,
+        &[
+            "emummc-restore",
+            "--card",
+            &c,
+            "--image",
+            &path_arg(&dir.join("none.img")),
+            "--plan-only",
+        ],
+    );
+    assert_eq!(out.status.code(), Some(1));
+    the_three_parts_of_a_games_error(&out);
+
+    // A change in the first page of an image file copy could not be undone exactly (its start is its identity): refused.
+    let mut first_page = backup_bytes.clone();
+    first_page[7] ^= 1;
+    let odd = dir.join("odd.img");
+    std::fs::write(&odd, &first_page).unwrap();
+    let out = care(
+        &dir,
+        &[
+            "emummc-restore",
+            "--card",
+            &path_arg(&odd),
+            "--image",
+            &b,
+            "--plan-only",
+        ],
+    );
+    assert_eq!(out.status.code(), Some(1));
+    assert!(the_three_parts_of_a_games_error(&out).contains("first 4 KiB"));
+    assert_eq!(std::fs::read(&odd).unwrap(), first_page);
+    unchanged("the other refusals");
+
+    // Wrong arguments exit 2.
+    let out = care(&dir, &["emummc-restore", "--card", &c]);
+    assert_eq!(out.status.code(), Some(2));
     let _ = std::fs::remove_dir_all(dir);
 }

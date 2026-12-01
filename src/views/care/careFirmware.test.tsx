@@ -31,7 +31,10 @@ function Providers({ api, children }: { api: GamesApi; children: ReactNode }) {
   );
 }
 
-const mock = () => createMockApi({ delayMs: 0, extraCards: true });
+/** A card without an emuMMC: the system software goes in the firmware folder for Daybreak. */
+const mock = () => createMockApi({ delayMs: 0, extraCards: true, careEmummc: false });
+/** A card with an emuMMC partition (the default): the system software is installed into it offline. */
+const mockEmummc = () => createMockApi({ delayMs: 0, extraCards: true });
 const view = (api: GamesApi) =>
   render(
     <Providers api={api}>
@@ -118,6 +121,35 @@ describe("the System software row", () => {
     expect(await screen.findByText(new RegExp(t("care.system.ready", { version: "23.5.0" }).slice(0, 40)))).toBeTruthy();
   });
 
+  it("refuses a firmware folder that holds files until the person approves emptying it, then plans with that approval and writes after the confirm", async () => {
+    choose("card-test");
+    const api = createMockApi({ delayMs: 0, extraCards: true, firmwareFolderFiles: 3, careEmummc: false });
+    const asked: CarePlanRequest[] = [];
+    const original = api.carePlan.bind(api);
+    api.carePlan = (request, onProgress) => {
+      asked.push(request);
+      return original(request, onProgress);
+    };
+    let wrote = 0;
+    const originalMake = api.careMakeCurrent.bind(api);
+    api.careMakeCurrent = (...args) => {
+      wrote += 1;
+      return originalMake(...args);
+    };
+    view(api);
+    fireEvent.click(await screen.findByRole("button", { name: GET }));
+    const dialog = await screen.findByRole("dialog", { name: TITLE });
+    // The refusal is in three parts and the only next step is the approval; nothing is written.
+    expect(await within(dialog).findByText(/The card's firmware folder is not empty/)).toBeTruthy();
+    expect(within(dialog).queryByRole("button", { name: TITLE })).toBeNull();
+    fireEvent.click(within(dialog).getByRole("button", { name: t("care.review.firmware.approveEmpty") }));
+    await waitFor(() => expect(asked.at(-1)).toEqual({ card: "card:SWITCHTEST", refresh: true, items: ["system_software"], replace_firmware_folder: true }));
+    expect(wrote).toBe(0);
+    fireEvent.click(await within(dialog).findByRole("button", { name: TITLE }));
+    expect(await within(dialog).findByRole("heading", { name: t("care.done.headline") })).toBeTruthy();
+    expect(wrote).toBe(1);
+  });
+
   it("says nothing to do when the same firmware is already in the folder, and never offers a button on a look-only card", async () => {
     choose("card-test");
     const api = mock();
@@ -140,6 +172,31 @@ describe("the System software row", () => {
     view(api);
     await screen.findAllByText(t("care.group.system"));
     expect(screen.queryByRole("button", { name: GET })).toBeNull();
+  });
+});
+
+describe("the System software row on a card with an emuMMC", () => {
+  it("says what will happen in plain words, plans the emuMMC route with one confirm, and the result says the card only has to go back in the console", async () => {
+    choose("card-test");
+    const api = mockEmummc();
+    view(api);
+    const update = t("care.action.updateEmummc", { version: "23.5.0" });
+    const title = t("care.change.emummc", { version: "23.5.0" });
+    fireEvent.click(await screen.findByRole("button", { name: update }));
+    const dialog = await screen.findByRole("dialog", { name: title });
+    expect(await within(dialog).findByRole("heading", { name: t("care.review.sentence", { what: t("care.review.part.systemEmummc", { version: "23.5.0" }), size: formatBytes(340_474_472) }) })).toBeTruthy();
+    const steps = within(dialog).getAllByRole("listitem").filter((li) => li.classList.contains("care-step"));
+    expect(steps.map((li) => [li.getAttribute("data-kind"), li.getAttribute("data-action")])).toContainEqual(["system", "emummc_update"]);
+    expect(within(dialog).getByRole("heading", { name: t("care.review.emummc.title") })).toBeTruthy();
+    expect(within(dialog).getByText(t("care.review.emummc.intro"))).toBeTruthy();
+    // No Daybreak steps for this route.
+    expect(within(dialog).queryByText(t("care.review.firmware.step4"))).toBeNull();
+    fireEvent.click(within(dialog).getByRole("button", { name: title }));
+    expect(await within(dialog).findByRole("heading", { name: t("care.done.headline") })).toBeTruthy();
+    expect(within(dialog).getByText(t("care.done.emummc.next"))).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole("button", { name: t("common.done") }));
+    // The row now shows the update as done: no button again.
+    await waitFor(() => expect(screen.queryByRole("button", { name: update })).toBeNull());
   });
 });
 

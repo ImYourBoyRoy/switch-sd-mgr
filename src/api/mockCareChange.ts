@@ -38,7 +38,7 @@ function mockChanges(id: string, present: boolean): CarePlanChange[] {
 }
 
 /** What a plan for this card would be, from the card's own made-up status. */
-export function mockCarePlan(status: CardStatus, request: CarePlanRequest, now: string, placedFirmware: string | null = null): CarePlan {
+export function mockCarePlan(status: CardStatus, request: CarePlanRequest, now: string, placedFirmware: string | null = null, folderFiles = 0): CarePlan {
   const chosen = request.items?.map((i) => i.toLowerCase());
   const wants = (id: string) => (chosen ? chosen.includes(id) : true);
   const steps: CarePlanStep[] = [];
@@ -58,7 +58,10 @@ export function mockCarePlan(status: CardStatus, request: CarePlanRequest, now: 
     steps.push({ order: 0, id: app.id, name: app.name, kind: "app", action: app.installed ? "update" : "install", from: app.installed?.version ?? null, to: app.latest.version, bytes: sizeOf(app.id), origin: { kind: store ? "appstore" : "builtin", repo: store ? "https://switch.cdn.fortheusers.org" : "owner/repo", name: store ? app.name : null, host: store ? "switch.cdn.fortheusers.org" : "github.com" }, proof: store ? "md5" : "sha256", asset: `${app.name}.zip`, note: null, themes: [], recorded_files: app.tracked_by === "record" ? 4 : 0, changes: mockChanges(app.id, !!app.installed), changes_total: mockChanges(app.id, !!app.installed).length });
   }
   const atmosphereChanges = steps.some((s) => s.id === "atmosphere" && s.action === "update");
-  const systemAsked = chosen?.includes("system_software") === true && status.firmware.verdict.recommended !== null && placedFirmware !== status.firmware.verdict.recommended;
+  const folderRoute = request.system_route === "folder" || !(status.card.facts?.emummc?.kind === "partition" && status.card.facts.emummc.enabled !== false);
+  // A firmware folder that holds files is not touched without the person's approval, so the system software is left out and nothing else follows from it.
+  const folderRefused = folderRoute && folderFiles > 0 && request.replace_firmware_folder !== true;
+  const systemAsked = chosen?.includes("system_software") === true && status.firmware.verdict.recommended !== null && placedFirmware !== status.firmware.verdict.recommended && !folderRefused;
   const themes = (request.switch_off_themes ?? (atmosphereChanges || systemAsked)) && (steps.length > 0 || systemAsked) ? (status.contents?.themes ?? []).map((t) => ({ title_id: t.title_id, name: null })) : [];
   // The system software is planned only when it is asked for by name (it is a download of hundreds of megabytes).
   const asked = chosen?.includes("system_software") === true;
@@ -66,12 +69,22 @@ export function mockCarePlan(status: CardStatus, request: CarePlanRequest, now: 
   const leftOut: CarePlanNote[] = [];
   const warnings: CarePlanNote[] = [];
   let firmware: CareFirmwarePlan | null = null;
-  if (asked && version && placedFirmware === version) {
+  // The route is found from the card: an emuMMC partition takes the offline emuMMC route, anything else the firmware folder.
+  const toEmummc = request.system_route !== "folder" && status.card.facts?.emummc?.kind === "partition" && status.card.facts.emummc.enabled !== false;
+  if (asked && version && toEmummc && placedFirmware === version) {
+    leftOut.push({ code: "already_current", item: "system_software", name: "System software", what_happened: `System software ${version} is already installed on this card's emuMMC.`, still_safe: "Nothing was changed.", what_to_do: "Nothing to do." });
+  } else if (asked && version && toEmummc) {
+    const bytes = sizeOf("system_software");
+    steps.push({ order: 0, id: "system_software", name: "System software", kind: "system", action: "emummc_update", from: status.firmware.installed, to: version, bytes, origin: { kind: "github", repo: "THZoria/NX_Firmware", name: `Firmware.${version}.zip`, host: "github.com" }, proof: "sha256", asset: `Firmware.${version}.zip`, note: null, themes: [], recorded_files: 0, changes: [], changes_total: 0 });
+    firmware = { route: "emummc", version, asset: `Firmware.${version}.zip`, bytes, host: "github.com", repo: "THZoria/NX_Firmware", folder: "emuMMC", replaces_files: 0, empties_folder: false, left_alone: 0, checks: ["checksum", "archive", "contents", "space"], console_changes: false, daybreak: [] };
+  } else if (asked && version && placedFirmware === version) {
     leftOut.push({ code: "already_placed", item: "system_software", name: "System software", what_happened: `System software ${version} is already in the card's firmware folder, file for file.`, still_safe: "Nothing was changed.", what_to_do: "Nothing to do: open Daybreak on your console to install it." });
+  } else if (asked && version && folderFiles > 0 && request.replace_firmware_folder !== true) {
+    leftOut.push({ code: "firmware_folder_not_empty", item: "system_software", name: "System software", what_happened: `The card's firmware folder is not empty: it holds ${folderFiles} files, and putting system software ${version} there means emptying it first.`, still_safe: "Nothing was changed, and nothing in that folder was touched.", what_to_do: "Approve emptying the folder to go on: every file in it is saved first and Undo puts each one back exactly." });
   } else if (asked && version) {
     const bytes = sizeOf("system_software");
     steps.push({ order: 0, id: "system_software", name: "System software", kind: "system", action: "place", from: status.firmware.installed, to: version, bytes, origin: { kind: "github", repo: "THZoria/NX_Firmware", name: `Firmware.${version}.zip`, host: "github.com" }, proof: "sha256", asset: `Firmware.${version}.zip`, note: null, themes: [], recorded_files: 0, changes: [], changes_total: 0 });
-    firmware = { version, asset: `Firmware.${version}.zip`, bytes, host: "github.com", repo: "THZoria/NX_Firmware", folder: "firmware", replaces_files: 0, left_alone: 0, checks: ["checksum", "archive", "contents", "space"], console_changes: false, daybreak: DAYBREAK };
+    firmware = { route: "folder", version, asset: `Firmware.${version}.zip`, bytes, host: "github.com", repo: "THZoria/NX_Firmware", folder: "firmware", replaces_files: folderFiles, empties_folder: folderFiles > 0, left_alone: 0, checks: ["checksum", "archive", "contents", "space"], console_changes: false, daybreak: DAYBREAK };
     if (status.firmware.verdict.start_up_update_first && !steps.some((s) => s.kind === "startup")) {
       warnings.push({ code: "update_startup_first", item: "system_software", name: "System software", what_happened: `The Atmosphere and Hekate on this card do not support system software ${version} yet.`, still_safe: "Putting the files on the card changes nothing on the console.", what_to_do: "Update Atmosphere and Hekate before you run Daybreak, or the card may not start Atmosphere afterwards." });
     }
@@ -82,7 +95,7 @@ export function mockCarePlan(status: CardStatus, request: CarePlanRequest, now: 
   const rank = { cleanup: 0, startup: 1, system: 2, app: 3 } as const;
   steps.sort((a, b) => rank[a.kind] - rank[b.kind]);
   steps.forEach((s, i) => (s.order = i + 1));
-  const changes = steps.filter((s) => s.action === "update" || s.action === "install" || s.action === "place");
+  const changes = steps.filter((s) => s.action === "update" || s.action === "install" || s.action === "place" || s.action === "emummc_update");
   const bytes = changes.reduce((sum, s) => sum + (s.bytes ?? 0), 0);
   const free = status.card.free_bytes;
   const needed = bytes + 4 * 1024 * 1024;
@@ -115,7 +128,7 @@ export function mockCarePlan(status: CardStatus, request: CarePlanRequest, now: 
 /** The staged progress of getting the files and putting them on the card, with the engine's own kinds of counts. */
 export function mockCareWorkBeats(plan: CarePlan, labels: { get: string; write: string; checked: string }): JobProgress[][] {
   const items = plan.steps.filter((s) => s.kind === "startup" || s.kind === "app");
-  const system = plan.steps.find((s) => s.kind === "system" && s.action === "place");
+  const system = plan.steps.find((s) => s.kind === "system" && (s.action === "place" || s.action === "emummc_update"));
   const get: JobProgress[] = items.map((s, i) => ({ stage: "download", message: `Downloading ${s.name}`, done: i, total: items.length, found: { items: i, files: i * 40 }, discovered: i > 0 ? [{ id: items[i - 1].id, label: items[i - 1].name, kind: "homebrew", result: "current" as const }] : undefined }));
   if (system) {
     // A big download: the engine's own bytes (found.bytes / found.bytes_total) while it downloads and then while it checks every file.
@@ -143,9 +156,9 @@ export function mockCareApplied(plan: CarePlan, run: string): CareApplyView {
   const items: CareVerifiedItem[] = plan.steps
     .filter((s) => s.kind === "startup" || s.kind === "app" || (s.kind === "system" && s.action === "place"))
     .map((s) => ({ id: s.id, name: s.name, expected: s.to, found: s.to, state: "current" }));
-  const files = items.filter((i) => i.id !== "system_software").length * 24 + 1 + (plan.firmware ? MOCK_FIRMWARE.files : 0);
+  const files = items.filter((i) => i.id !== "system_software").length * 24 + 1 + (plan.firmware && plan.firmware.route !== "emummc" ? MOCK_FIRMWARE.files : 0);
   const verify = { run, state: "applied", card: plan.card, verify: { checked: files + plan.themes.length, ok: files + plan.themes.length, mismatches: [] }, items, now_current: true, summary: "Your card is now current: every file is as the update made it." };
-  return { plan_hash: plan.plan_hash, card: plan.card, undo_id: run, run, resumed: false, files_written: files, files_removed: items.length > 1 ? 3 : 0, themes_switched_off: plan.themes.length, bytes_written: plan.sentence.bytes, verify, summary: verify.summary };
+  return { plan_hash: plan.plan_hash, card: plan.card, undo_id: run, run, resumed: false, files_written: files, files_removed: items.length > 1 ? 3 : 0, themes_switched_off: plan.themes.length, bytes_written: plan.sentence.bytes, verify, emummc: plan.firmware?.route === "emummc" ? { target: plan.firmware.version, delta: "emummc-firmware.delta", undo_file: "undo-emummc-firmware.delta", undo_confirm: "0123456789abcdef", verified: { ok: true }, summary: `The emuMMC now runs system software ${plan.firmware.version} (checked: every changed area, the version and the boot packages).` } : null, summary: verify.summary };
 }
 
 export function mockCareUndone(card: string, run: string, plan: CarePlan | undefined): CareUndoView {

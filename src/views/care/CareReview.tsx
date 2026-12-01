@@ -24,7 +24,7 @@ export function reviewSentence(plan: CarePlan): string {
   const parts: string[] = [];
   if (updates > 0) parts.push(t("care.review.part.updates", { count: updates }));
   if (adds > 0) parts.push(t("care.review.part.adds", { count: adds }));
-  if (system) parts.push(t("care.review.part.system", { version: system }));
+  if (system) parts.push(t(plan.firmware?.route === "emummc" ? "care.review.part.systemEmummc" : "care.review.part.system", { version: system }));
   if (parts.length === 0) return t("care.review.nothing");
   return t("care.review.sentence", { what: parts.join(` ${t("common.and")} `), size: formatBytes(bytes) });
 }
@@ -34,6 +34,10 @@ const QUIET = new Set(["already_current", "nothing_to_do", "not_newer", "files_i
 
 function stepLine(step: CarePlanStep): { title: string; sub: string; size: string } {
   if (step.kind === "cleanup") return { title: t("care.review.step.themes", { count: step.themes.length }), sub: t("care.review.step.themes.note"), size: "" };
+  if (step.kind === "system" && step.action === "emummc_update") {
+    const where = step.origin ? t("care.review.from", { host: step.origin.host }) : "";
+    return { title: t("care.review.step.system.emummc", { version: step.to ?? "" }), sub: [t("care.review.step.system.emummc.sub"), where].filter(Boolean).join(" · "), size: step.bytes !== null ? formatBytes(step.bytes) : "" };
+  }
   if (step.kind === "system" && step.action === "place") {
     const where = step.origin ? t("care.review.from", { host: step.origin.host }) : "";
     return { title: t("care.review.step.system.place", { version: step.to ?? "" }), sub: [t("care.review.step.system.place.sub"), where].filter(Boolean).join(" · "), size: step.bytes !== null ? formatBytes(step.bytes) : "" };
@@ -63,6 +67,15 @@ function Notes({ title, notes, tone }: { title: string; notes: CarePlanNote[]; t
 /** What happens on the console after the files are on the card, said before anything is written: nothing changes until the person runs Daybreak. */
 export function FirmwareNext({ plan, afterwards = false }: { plan: CarePlan; afterwards?: boolean }) {
   if (!plan.firmware) return null;
+  if (plan.firmware.route === "emummc") {
+    return (
+      <div className="care-firmware" data-after={afterwards ? "true" : undefined}>
+        <h3>{t("care.review.emummc.title")}</h3>
+        <p>{afterwards ? t("care.done.emummc.next") : t("care.review.emummc.intro")}</p>
+        {afterwards ? null : <p className="job-note">{t("care.review.firmware.checks")}</p>}
+      </div>
+    );
+  }
   return (
     <div className="care-firmware" data-after={afterwards ? "true" : undefined}>
       <h3>{t("care.review.firmware.title")}</h3>
@@ -79,12 +92,13 @@ export function FirmwareNext({ plan, afterwards = false }: { plan: CarePlan; aft
 
 const FIRMWARE_STEPS = ["care.review.firmware.step1", "care.review.firmware.step2", "care.review.firmware.step3", "care.review.firmware.step4", "care.review.firmware.step5", "care.review.firmware.step6"] as const;
 
-export function CareReview({ plan, confirmLabel, onConfirm, onBack }: { plan: CarePlan; confirmLabel: string; onConfirm: () => void; onBack: () => void }) {
+export function CareReview({ plan, confirmLabel, onConfirm, onBack, onApproveEmpty }: { plan: CarePlan; confirmLabel: string; onConfirm: () => void; onBack: () => void; /** The person approves emptying the firmware folder: the plan is made again with that approval. */ onApproveEmpty?: () => void }) {
   const blocked = plan.refusals.length > 0;
   const nothing = !plan.executable && !blocked;
   const themes = plan.sentence.themes_switched_off;
   const identical = plan.left_out.filter((n) => n.code === "files_identical");
   const unproven = plan.steps.some((s) => s.proof === "none");
+  const needsApproval = plan.left_out.some((n) => n.code === "firmware_folder_not_empty");
   return (
     <section className="plan-review care-review" aria-labelledby="care-review-headline">
       <h2 className="plan-headline" id="care-review-headline">
@@ -165,6 +179,11 @@ export function CareReview({ plan, confirmLabel, onConfirm, onBack }: { plan: Ca
         <button type="button" className="btn-secondary" onClick={onBack}>
           {t("plan.back")}
         </button>
+        {nothing && needsApproval && onApproveEmpty ? (
+          <button type="button" className="btn-primary" onClick={onApproveEmpty}>
+            {t("care.review.firmware.approveEmpty")}
+          </button>
+        ) : null}
         {nothing ? null : (
           <button type="button" className="btn-primary" onClick={onConfirm} disabled={blocked}>
             <CheckCircle2 size={18} aria-hidden="true" />

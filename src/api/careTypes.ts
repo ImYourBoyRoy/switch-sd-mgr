@@ -229,7 +229,8 @@ export interface CarePlanTheme {
 
 export type CarePlanStepKind = "startup" | "app" | "system" | "cleanup";
 /** `place`: system software put in the card's firmware folder (nothing on the console changes until the person runs Daybreak). */
-export type CarePlanAction = "update" | "install" | "place" | "quarantine" | "none";
+/** `place`: system software put in the firmware folder (Daybreak route); `emummc_update`: installed into the card's emuMMC offline. */
+export type CarePlanAction = "update" | "install" | "place" | "emummc_update" | "quarantine" | "none";
 
 export interface CarePlanStep {
   order: number;
@@ -271,14 +272,18 @@ export interface CarePlanNote {
 
 /** The system software a plan puts in the card's firmware folder, and what happens next on the console. */
 export interface CareFirmwarePlan {
+  /** `emummc`: installed into the card's emuMMC offline (the card only has to go back in the console); `folder`: the files go in the firmware folder and Daybreak installs them. */
+  route?: "emummc" | "folder";
   version: string;
   asset: string;
   bytes: number | null;
   host: string;
   repo: string;
   folder: string;
-  /** `.nca` files already in the folder: replaced by the new set (each saved first; Undo puts them back). */
+  /** Files already in the folder that the new set replaces (each saved first; Undo puts them back); every file in it when the person approved emptying it. */
   replaces_files: number;
+  /** The person approved emptying the folder: every file in it is saved first and removed. */
+  empties_folder?: boolean;
   /** Things in the folder that are not system update files: never touched. */
   left_alone: number;
   /** The checks the download passes before a file reaches the card, in order. */
@@ -324,6 +329,10 @@ export interface CarePlanRequest {
   /** null or left out: switch the Home Menu themes off when Atmosphere is updated. */
   switch_off_themes?: boolean | null;
   allow_unproven?: boolean;
+  /** With `system_software`: `folder` always puts the files in the firmware folder; left out, an emuMMC partition takes the offline emuMMC route. */
+  system_route?: "auto" | "folder";
+  /** With `system_software`: approve emptying the card's firmware folder first (every file saved first; Undo puts each back). Without it a folder that holds anything is refused. */
+  replace_firmware_folder?: boolean;
 }
 
 export interface CareVerifiedItem {
@@ -356,6 +365,8 @@ export interface CareApplyView {
   themes_switched_off: number;
   bytes_written: number;
   verify: CareVerifyView;
+  /** The emuMMC route of the system software, applied after the card's files (absent when the plan had none). */
+  emummc?: { target: string; delta: string; undo_file: string | null; undo_confirm: string | null; verified: { ok: boolean }; summary: string } | null;
   summary: string;
 }
 

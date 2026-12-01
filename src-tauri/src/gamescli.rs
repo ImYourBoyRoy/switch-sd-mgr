@@ -57,6 +57,9 @@ fn long_about(tool: &Tool) -> String {
             Some("array") if *key == "items" => {
                 example.push_str(&format!(" --title {}", example_value("title_id")));
             }
+            _ if tool.name == "emummc_restore" && *key == "image" => {
+                example.push_str(" --image <path>");
+            }
             _ => example.push_str(&format!(" --{} {}", kebab(key), example_value(key))),
         }
     }
@@ -139,6 +142,13 @@ fn tool_command(tool: &Tool) -> Command {
                         .help(description),
                     None => arg.value_name(key.to_ascii_uppercase()).help(description),
                 },
+            };
+            // The same argument under the name people already know from other tools: `--force` approves the replacement the MCP tools call
+            // `overwrite`, and `--plan-only` is the dry run.
+            arg = match key.as_str() {
+                "overwrite" => arg.visible_alias("force"),
+                "dry_run" => arg.visible_alias("plan-only"),
+                _ => arg,
             };
             if is_required && key != "items" && def["type"] != "boolean" {
                 arg = arg.required(true);
@@ -288,6 +298,8 @@ pub fn problem_in(tool: &str, data: &Value) -> bool {
             data["ready_to_apply"] == json!(false) && data["already_applied"] != json!(true)
         }
         "library_scan" => data["failed"].as_u64().unwrap_or(0) > 0,
+        // A preview that found a folder it may not empty without approval is not a failure of the command, but it is not done either.
+        "firmware_place" => data["outcome"] == json!("needs_approval"),
         // A plan that has something it cannot do (a refusal); "nothing to change" is a normal answer.
         "care_plan" => data["refusals"].as_array().is_some_and(|r| !r.is_empty()),
         // A card that does not show what the update wrote.
@@ -618,5 +630,33 @@ mod tests {
             &json!({"executable": false})
         ));
         assert!(!problem_in("cards", &json!({})));
+    }
+
+    #[test]
+    fn force_and_plan_only_are_the_overwrite_and_dry_run_of_firmware_place() {
+        let games = command();
+        let matches = games
+            .try_get_matches_from([
+                "games",
+                "firmware-place",
+                "--card",
+                "card:SWITCHTEST",
+                "--force",
+                "--plan-only",
+            ])
+            .unwrap();
+        let (_, sub) = matches.subcommand().unwrap();
+        let tools = mcp::all_tools();
+        let tool = tools.iter().find(|t| t.name == "firmware_place").unwrap();
+        let args = args_of(tool, sub).unwrap();
+        assert_eq!(args["overwrite"], json!(true));
+        assert_eq!(args["dry_run"], json!(true));
+        assert_eq!(args["card"], json!("card:SWITCHTEST"));
+        // A preview that needs the person's approval is not "done": the exit code says so.
+        assert!(problem_in(
+            "firmware_place",
+            &json!({"outcome": "needs_approval"})
+        ));
+        assert!(!problem_in("firmware_place", &json!({"outcome": "placed"})));
     }
 }

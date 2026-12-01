@@ -234,6 +234,8 @@ pub enum CardAge {
     Current,
     /// Atmosphere 1.12.1 and Hekate 6.5.4: one release behind, with a Home Menu theme the update will switch off.
     Behind,
+    /// The newest Atmosphere and Hekate, and a `firmware/` folder that already holds an older system update, a note and a file in a sub-folder.
+    FirmwareFolder,
 }
 
 fn put(root: &Path, rel: &str, bytes: &[u8]) -> Result<(), String> {
@@ -264,7 +266,7 @@ pub fn build_card(dir: &Path, age: CardAge) -> Result<(), String> {
         Err(e) => return Err(format!("{} could not be read: {e}", dir.display())),
     }
     let (release, supports, hekate_fix) = match age {
-        CardAge::Current => (0x010c0200, 0x17050000, 5),
+        CardAge::Current | CardAge::FirmwareFolder => (0x010c0200, 0x17050000, 5),
         CardAge::Behind => (0x010c0100, 0x17000000, 4),
     };
     put(
@@ -298,6 +300,13 @@ pub fn build_card(dir: &Path, age: CardAge) -> Result<(), String> {
         b"theme",
     )?;
     put(dir, "Nintendo/Contents/registered/x", b"console data")?;
+    if age == CardAge::FirmwareFolder {
+        for (name, bytes) in firmware_files(25, 100) {
+            put(dir, &format!("firmware/{name}"), &bytes)?;
+        }
+        put(dir, "firmware/notes.txt", b"the person's own note")?;
+        put(dir, "firmware/old/keep.bin", &filler(5, 2048))?;
+    }
     Ok(())
 }
 

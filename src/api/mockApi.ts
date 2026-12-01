@@ -73,6 +73,10 @@ export interface MockOptions {
   libraryEmpty?: boolean;
   /** What My SD shows for the test card: things to update (default) or nothing to do. */
   careScenario?: CareScenario;
+  /** How many files the demo test card's firmware folder already holds (default none): a plan for the system software then needs the person's approval to empty it. */
+  firmwareFolderFiles?: number;
+  /** Whether the demo cards have an emuMMC partition (default yes): the system software then goes into the emuMMC offline; without one it goes in the firmware folder for Daybreak. */
+  careEmummc?: boolean;
   /** How the online facts behave: fine (default), limited by GitHub, or offline. */
   careOnline?: CareOnline;
   /** Adds an empty card to the made-up cards (on by default in the browser preview, off in tests). */
@@ -204,7 +208,7 @@ export function createMockApi(options: MockOptions = {}): GamesApi {
     },
     async careCards() {
       await sleep(delay / 2);
-      return mockCareCards(cards, new Date().toISOString(), (label) => careApplied.has(label) || (options.careScenario === "current" && label === "SWITCHTEST"));
+      return mockCareCards(cards, new Date().toISOString(), (label) => careApplied.has(label) || (options.careScenario === "current" && label === "SWITCHTEST"), options.careEmummc !== false);
     },
     async careStatus(request, onProgress) {
       const label = request.card.replace(/^card:/, "");
@@ -220,7 +224,7 @@ export function createMockApi(options: MockOptions = {}): GamesApi {
         await sleep(delay);
       }
       const now = new Date().toISOString();
-      const status = mockCareStatus(found, careApplied.has(label) ? "current" : (options.careScenario ?? "updates"), request.deep === true, now, firmwarePlaced.get(label) ?? null);
+      const status = mockCareStatus(found, careApplied.has(label) ? "current" : (options.careScenario ?? "updates"), request.deep === true, now, firmwarePlaced.get(label) ?? null, options.careEmummc !== false);
       return { looked_at: now, write_lock: mockCareCards(cards, now).write_lock, online: mockOnline(options.careOnline ?? "ok", request.refresh), cards: [status] };
     },
     async iconGet(request) {
@@ -236,7 +240,7 @@ export function createMockApi(options: MockOptions = {}): GamesApi {
       narration.emit({ stage: "plan", message: t("care.plan.finding") });
       await sleep(options.paced ? 500 : delay);
       const now = new Date().toISOString();
-      const plan = mockCarePlan(mockCareStatus(found, careApplied.has(label) ? "current" : (options.careScenario ?? "updates"), false, now, firmwarePlaced.get(label) ?? null), request, now, firmwarePlaced.get(label) ?? null);
+      const plan = mockCarePlan(mockCareStatus(found, careApplied.has(label) ? "current" : (options.careScenario ?? "updates"), false, now, firmwarePlaced.get(label) ?? null, options.careEmummc !== false), request, now, firmwarePlaced.get(label) ?? null, options.firmwareFolderFiles ?? 0);
       carePlans.set(plan.plan_hash, plan);
       return plan;
     },

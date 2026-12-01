@@ -496,3 +496,8 @@ Each row says what is **done**, **partly** done or **open**, and where it is tes
 ### What the owner can look at (mock, `?mock=1`)
 
 Screens checked in the browser at 1280x900 (dark and light), 1920x1080 and 375x812: My SD behind, look-only main card, empty card, the result panel after "Make this card current", and the Phase A states (Waiting list entry, preview Clone, Settings > Maintenance). No horizontal overflow at 375; one filled button on every screen except the legacy ones that were left alone.
+
+
+## Addendum (2026-12-01): system software wording by route
+
+The System software row names what will happen for the route the engine discovered, in plain words: "Update this card's emuMMC to 23.5.0, offline" for a card with an emuMMC (the card only has to go back in the console), "Get firmware 23.5.0 ready on this card" for a card without one (Daybreak finishes it). A firmware folder that holds files is refused until the person presses "Empty the firmware folder and get it ready"; the review then says every file is saved first and Undo restores it. Browser mock only; the native window has not been clicked through.

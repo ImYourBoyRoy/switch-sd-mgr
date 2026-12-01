@@ -243,6 +243,29 @@ pub fn content_ids(value: &[u8]) -> Vec<[u8; 16]> {
         .collect()
 }
 
+/// The content records (id, size, type) a database value refers to, in stored order (the meta NCA first).
+pub fn content_records(value: &[u8]) -> Vec<ContentRecord> {
+    if value.len() < 8 {
+        return Vec::new();
+    }
+    let extended = u16::from_le_bytes([value[0], value[1]]) as usize;
+    let count = u16::from_le_bytes([value[2], value[3]]) as usize;
+    (0..count)
+        .filter_map(|i| {
+            let at = 8 + extended + i * 24;
+            let raw = value.get(at..at + 24)?;
+            let mut size = [0u8; 8];
+            size[..6].copy_from_slice(&raw[16..22]);
+            Some(ContentRecord {
+                id: raw[..16].try_into().ok()?,
+                size: u64::from_le_bytes(size),
+                content_type: raw[22],
+                id_offset: raw[23],
+            })
+        })
+        .collect()
+}
+
 /// Parses an `IMKV` block into its entries, in stored order.
 pub fn parse_imkv(block: &[u8]) -> Result<Vec<(Vec<u8>, Vec<u8>)>> {
     if block.len() < 12 || &block[..4] != b"IMKV" {

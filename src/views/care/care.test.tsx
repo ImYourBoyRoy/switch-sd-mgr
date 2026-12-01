@@ -146,7 +146,7 @@ describe("a card with things to update (state A)", () => {
     expect(await within(area(t("care.group.system"))).findByText(new RegExp(t("care.version.change", { from: "23.0.1", to: "23.5.0" })))).toBeTruthy();
     // The system software has no Update button: it says who does that part.
     expect(within(area(t("care.group.system"))).queryByRole("button", { name: t("care.action.update") })).toBeNull();
-    expect(within(area(t("care.group.system"))).getByText(new RegExp(t("care.system.onConsole")))).toBeTruthy();
+    expect(within(area(t("care.group.system"))).getByText(new RegExp(t("care.system.onCard")))).toBeTruthy();
     expect(screen.getByRole("heading", { name: t("care.hero.behind", { count: 4 }) })).toBeTruthy();
   });
 });
@@ -358,7 +358,7 @@ describe("the model", () => {
     const read = systemFacts(status("updates", true));
     expect(read.verdict.tone).toBe("warn");
     expect(read.version).toBe(t("care.version.change", { from: "23.0.1", to: "23.5.0" }));
-    expect(read.summary).toContain(t("care.system.onConsole"));
+    expect(read.summary).toContain(t("care.system.onCard"));
     expect(read.canLookCloser).toBe(false);
   });
 

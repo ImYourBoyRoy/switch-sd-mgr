@@ -8,11 +8,12 @@
 //! through the save container writer, and the BCPKG2 boot packages. BOOT0/BOOT1 are reported as
 //! not updated: their BCT signing data cannot be generated offline.
 use super::bootimages::{
-    Hardware, PACKAGE2_OFFSET, package1_from_folder, package1_writes, package2_from_folder,
+    BootChoice, BootTitles, PACKAGE2_OFFSET, choose_unique, package1_from_folder, package1_writes,
+    package2_from_folder,
 };
 use super::fatraw::set_archive_on_nca_dirs;
-use super::nand::{Keys, open_system_rw, partition_range};
-use super::ncmdb::{content_ids, generate_from_folder, merge_entries, parse_imkv};
+use super::nand::{Keys, extract_romfs, open_system_rw, partition_range};
+use super::ncmdb::{content_ids, content_records, generate_from_folder, merge_entries, parse_imkv};
 use super::savefs::SaveContainer;
 use anyhow::{Context, Result, anyhow, bail};
 use serde::Serialize;
@@ -43,7 +44,7 @@ pub struct Analysis {
     pub corrupt_registered: Vec<String>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 pub struct PlanReport {
     pub nca_to_add: usize,
     pub bytes_to_add: u64,
@@ -150,8 +151,9 @@ pub fn analyze<IO: fatfs::ReadWriteSeek>(
     fs: &fatfs::FileSystem<IO>,
     fw_dir: &Path,
     keys: &Keys,
-    hardware: Hardware,
+    titles: impl Into<BootTitles>,
 ) -> Result<Analysis> {
+    let titles = titles.into();
     let package = package_ncas(fw_dir)?;
     let mut damaged_package = Vec::new();
     for (id, (path, _)) in &package {
@@ -233,7 +235,7 @@ pub fn analyze<IO: fatfs::ReadWriteSeek>(
         .filter(|id| !available.contains(id))
         .cloned()
         .collect();
-    let (normal, safe) = hardware.title_ids();
+    let (normal, safe) = (titles.normal, titles.safe);
     Ok(Analysis {
         adds,
         removes,
@@ -256,16 +258,156 @@ pub fn analyze_image(
     base: u64,
     fw_dir: &Path,
     keys: &Keys,
-    hardware: Hardware,
+    titles: impl Into<BootTitles>,
 ) -> Result<Analysis> {
     let file = File::open(image).with_context(|| format!("Unable to open {}", image.display()))?;
-    let volume = open_system_rw(file, base, keys)?;
-    let fs = fatfs::FileSystem::new(volume, fatfs::FsOptions::new())
-        .map_err(|e| anyhow!("SYSTEM is not a readable FAT volume: {e:?}"))?;
-    analyze(&fs, fw_dir, keys, hardware)
+    analyze_device(file, base, fw_dir, keys, titles)
 }
 
-#[derive(Debug, Serialize)]
+/// Like `analyze_image` for any device handle (a file, or a view of a copy-on-write overlay over a card: nothing is written).
+pub fn analyze_device<D: Read + Write + Seek>(
+    device: D,
+    base: u64,
+    fw_dir: &Path,
+    keys: &Keys,
+    titles: impl Into<BootTitles>,
+) -> Result<Analysis> {
+    let volume = open_system_rw(device, base, keys)?;
+    let fs = fatfs::FileSystem::new(volume, fatfs::FsOptions::new())
+        .map_err(|e| anyhow!("SYSTEM is not a readable FAT volume: {e:?}"))?;
+    analyze(&fs, fw_dir, keys, titles)
+}
+
+const NORMAL_PARTITION: &str = "BCPKG2-1-Normal-Main";
+const SAFE_PARTITION: &str = "BCPKG2-3-SafeMode-Main";
+
+/// Why the boot image packages of an emuMMC could not be proven.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BootDiscovery {
+    pub titles: Option<BootTitles>,
+    /// One plain line per finding (what matched, or why nothing could be proven).
+    pub notes: Vec<String>,
+}
+
+/// The `nx/package2` of the registered boot image package `title_id` (any version the database holds) that equals `partition_package2`, if one does.
+fn installed_package_equals<IO: fatfs::ReadWriteSeek>(
+    fs: &fatfs::FileSystem<IO>,
+    old: &[(Vec<u8>, Vec<u8>)],
+    title_id: u64,
+    keys: &Keys,
+    partition: &[u8],
+) -> Result<Option<bool>> {
+    let registered = fs
+        .root_dir()
+        .open_dir("Contents/registered")
+        .map_err(|e| anyhow!("Contents/registered not found: {e:?}"))?;
+    let mut read_any = false;
+    for (key, value) in old {
+        if key.len() < 8 || u64::from_le_bytes(key[..8].try_into()?) != title_id {
+            continue;
+        }
+        let Some(data) = content_records(value)
+            .into_iter()
+            .find(|record| record.content_type == 2)
+        else {
+            continue;
+        };
+        let name = format!("{}.nca", hex::encode(data.id));
+        let mut bytes = Vec::new();
+        let read = match registered.open_dir(&name) {
+            Ok(parts) => parts
+                .open_file("00")
+                .map(|mut file| file.read_to_end(&mut bytes)),
+            Err(_) => registered
+                .open_file(&name)
+                .map(|mut file| file.read_to_end(&mut bytes)),
+        };
+        if !matches!(read, Ok(Ok(_))) {
+            continue;
+        }
+        let Ok(mut files) = extract_romfs(&mut std::io::Cursor::new(bytes), keys, 64 * 1024 * 1024)
+        else {
+            continue;
+        };
+        let Some(package2) = files.remove("nx/package2") else {
+            continue;
+        };
+        read_any = true;
+        if partition.get(PACKAGE2_OFFSET..PACKAGE2_OFFSET + package2.len()) == Some(&package2[..]) {
+            return Ok(Some(true));
+        }
+    }
+    Ok(read_any.then_some(false))
+}
+
+/// Read-only: finds which boot image packages THIS emuMMC uses, from the emuMMC itself and nothing remembered. The normal-start boot partition
+/// holds the `nx/package2` of the firmware that was last installed, and the registered contents hold that firmware's boot image packages; the
+/// candidate whose package2 equals the partition's bytes is the one this emuMMC (and so this console's hardware generation) uses. Exactly one
+/// match per boot partition is accepted. None or several is "not proven" and the caller refuses: nothing is guessed and no hardware name is asked.
+pub fn discover_boot_titles<D: Read + Write + Seek, R: Read + Seek>(
+    device: D,
+    raw: &mut R,
+    base: u64,
+    keys: &Keys,
+) -> Result<BootDiscovery> {
+    let volume = open_system_rw(device, base, keys)?;
+    let fs = fatfs::FileSystem::new(volume, fatfs::FsOptions::new())
+        .map_err(|e| anyhow!("SYSTEM is not a readable FAT volume: {e:?}"))?;
+    let mut save_bytes = Vec::new();
+    fs.root_dir()
+        .open_file(DB_SAVE)
+        .map_err(|e| anyhow!("{DB_SAVE} not found: {e:?}"))?
+        .read_to_end(&mut save_bytes)?;
+    let container = SaveContainer::parse(save_bytes)?;
+    let old = parse_imkv(&container.read_file(DB_FILE)?)?;
+    let mut notes = Vec::new();
+    let mut chosen: Vec<u64> = Vec::new();
+    for (partition_name, candidates, what) in [
+        (
+            NORMAL_PARTITION,
+            &BootTitles::NORMAL_CANDIDATES,
+            "normal start-up",
+        ),
+        (SAFE_PARTITION, &BootTitles::SAFE_CANDIDATES, "safe mode"),
+    ] {
+        let (offset, length) = partition_range(raw, base, partition_name)?;
+        let mut partition = vec![0u8; length.min(32 << 20) as usize];
+        raw.seek(SeekFrom::Start(offset))?;
+        raw.read_exact(&mut partition)?;
+        let mut results = Vec::new();
+        for title in candidates {
+            if let Some(equal) = installed_package_equals(&fs, &old, *title, keys, &partition)? {
+                results.push((*title, equal));
+            }
+        }
+        match choose_unique(&results) {
+            BootChoice::Found(title) => {
+                notes.push(format!(
+                    "The {what} boot package of this emuMMC is the one of boot image package {title:016x}."
+                ));
+                chosen.push(title);
+            }
+            BootChoice::NoMatch => notes.push(format!(
+                "The {what} boot partition does not hold the package of any boot image package registered in this emuMMC ({} readable), so which one it uses is not proven.",
+                results.len()
+            )),
+            BootChoice::Ambiguous(ids) => notes.push(format!(
+                "More than one registered boot image package ({}) matches the {what} boot partition, so they cannot be told apart.",
+                ids.iter().map(|i| format!("{i:016x}")).collect::<Vec<_>>().join(", ")
+            )),
+        }
+    }
+    let titles = match chosen.as_slice() {
+        [normal, safe] => Some(BootTitles {
+            normal: *normal,
+            safe: *safe,
+        }),
+        _ => None,
+    };
+    Ok(BootDiscovery { titles, notes })
+}
+
+#[derive(Debug, Clone, Serialize)]
 pub struct ApplyReport {
     pub nca_added: usize,
     pub nca_removed: usize,
@@ -303,6 +445,38 @@ pub fn apply(
             work.display()
         );
     }
+    let report = apply_on(
+        &|| {
+            OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open(work)
+                .with_context(|| {
+                    format!(
+                        "Unable to open {} for writing (is it read-only?)",
+                        work.display()
+                    )
+                })
+        },
+        base,
+        keys,
+        analysis,
+        timestamp,
+    )?;
+    OpenOptions::new().write(true).open(work)?.sync_all()?;
+    Ok(report)
+}
+
+/// The same writes as `apply`, on any device handle `open` makes: a file, or a view of a copy-on-write overlay over a card (then nothing reaches
+/// the card: the overlay's changes are exported as a delta and applied by the card writer, `core::emmcfw`). Every write of an install is made here,
+/// so the delta carries exactly what the proven file install wrote.
+pub fn apply_on<D: Read + Write + Seek>(
+    open: &dyn Fn() -> Result<D>,
+    base: u64,
+    keys: &Keys,
+    analysis: &Analysis,
+    timestamp: u32,
+) -> Result<ApplyReport> {
     if !analysis.ok_to_apply() {
         bail!("the analysis is not safe to apply (missing content or database too large)");
     }
@@ -310,18 +484,6 @@ pub fn apply(
         .get("save_mac_key", 16)?
         .try_into()
         .map_err(|_| anyhow!("save_mac_key has the wrong length"))?;
-    let open = || -> Result<File> {
-        OpenOptions::new()
-            .read(true)
-            .write(true)
-            .open(work)
-            .with_context(|| {
-                format!(
-                    "Unable to open {} for writing (is it read-only?)",
-                    work.display()
-                )
-            })
-    };
 
     let volume = open_system_rw(open()?, base, keys)?;
     let fs = fatfs::FileSystem::new(volume, fatfs::FsOptions::new())
@@ -405,7 +567,7 @@ pub fn apply(
         written.push(name.to_string());
     }
     let package1_copies_written = write_package1(&mut file, base, analysis)?;
-    file.sync_all()?;
+    file.flush()?;
     Ok(ApplyReport {
         nca_added: analysis.adds.len(),
         nca_removed: analysis.removes.len(),
@@ -416,7 +578,7 @@ pub fn apply(
     })
 }
 
-fn write_package1(file: &mut File, base: u64, analysis: &Analysis) -> Result<usize> {
+fn write_package1<W: Write + Seek>(file: &mut W, base: u64, analysis: &Analysis) -> Result<usize> {
     let writes = package1_writes(base, &analysis.normal_package1, &analysis.safe_package1)?;
     for (offset, data) in &writes {
         file.seek(SeekFrom::Start(*offset))?;

@@ -29,6 +29,9 @@ use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::path::Path;
 
+/// The route of a system software item that is installed into the card's emuMMC offline (`api::emummc_firmware`); any other route puts the files in
+/// the card's `firmware/` folder for Daybreak.
+pub const ROUTE_EMUMMC: &str = "emummc";
 /// The item id of the system software in a plan, a step and the card's record.
 pub const ITEM_ID: &str = "system_software";
 /// The words a plan uses for it.
@@ -406,17 +409,91 @@ pub struct FolderFacts {
     /// `.nca` files at the top of the folder (what a new set replaces).
     pub nca_files: usize,
     pub nca_bytes: u64,
-    /// Other files at the top (never touched).
+    /// Other files at the top (kept unless the person approved emptying the folder).
     pub other_files: usize,
-    /// Folders and links inside it (never touched).
+    /// Folders and links inside it (kept unless the person approved emptying the folder).
     pub folders: usize,
+    /// Every regular file in the folder, at any depth (what an approved emptying removes, each saved first).
+    pub all_files: usize,
+    pub all_bytes: u64,
+}
+
+impl FolderFacts {
+    /// True when the folder holds nothing at all (an absent folder is empty).
+    pub fn is_empty(&self) -> bool {
+        self.nca_files + self.other_files + self.folders == 0
+    }
 }
 
 /// The kind of one thing in the folder.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Kind {
     File,
+    Dir,
     Other,
+}
+
+/// The most files an approved emptying of the folder will save and remove (a system update is a few hundred).
+pub const MAX_EMPTY_FILES: usize = 20_000;
+/// The deepest folder inside `firmware/` an approved emptying will walk.
+const MAX_DEPTH: usize = 12;
+
+/// Every regular file below `dir` (path relative to the card root, size), sorted by path. A link or other special entry makes the whole walk fail
+/// with its path, because it cannot be saved and put back exactly.
+fn walk_files(
+    root: &Path,
+    rel_dir: &str,
+    depth: usize,
+    out: &mut Vec<(String, u64)>,
+) -> Result<(), Problem> {
+    if depth > MAX_DEPTH || out.len() > MAX_EMPTY_FILES {
+        return Err(problem(
+            "firmware_too_big",
+            format!(
+                "The firmware folder holds more than {MAX_EMPTY_FILES} files or folders nested deeper than {MAX_DEPTH} levels, so it cannot be emptied safely."
+            ),
+        ));
+    }
+    let entries = fs::read_dir(root.join(rel_dir)).map_err(|e| {
+        problem(
+            "card_unreadable",
+            format!("{rel_dir} on the card could not be read ({e})"),
+        )
+    })?;
+    let mut names: Vec<(String, fs::Metadata)> = Vec::new();
+    for entry in entries {
+        let entry = entry.map_err(|e| {
+            problem(
+                "card_unreadable",
+                format!("{rel_dir} on the card could not be read ({e})"),
+            )
+        })?;
+        let name = entry.file_name().to_string_lossy().to_string();
+        let meta = fs::symlink_metadata(entry.path()).map_err(|e| {
+            problem(
+                "card_unreadable",
+                format!("{rel_dir}/{name} on the card could not be read ({e})"),
+            )
+        })?;
+        names.push((name, meta));
+    }
+    names.sort_by(|a, b| a.0.cmp(&b.0));
+    for (name, meta) in names {
+        let rel = format!("{rel_dir}/{name}");
+        if meta.is_dir() {
+            walk_files(root, &rel, depth + 1, out)?;
+        } else if meta.is_file() {
+            out.push((rel, meta.len()));
+        } else {
+            return Err(problem(
+                "firmware_unsafe_entry",
+                format!(
+                    "{rel} on the card is a link or a special entry, which cannot be saved and put back exactly, so the firmware folder cannot be emptied safely."
+                ),
+            ));
+        }
+    }
+    Ok(())
 }
 
 struct Listing {
@@ -465,6 +542,8 @@ fn list_folder(root: &Path) -> Result<Listing, Problem> {
         };
         let kind = if meta.is_file() {
             Kind::File
+        } else if meta.is_dir() {
+            Kind::Dir
         } else {
             Kind::Other
         };
@@ -493,8 +572,17 @@ pub fn folder_facts(root: &Path) -> FolderFacts {
                 facts.nca_bytes += size;
             }
             Kind::File => facts.other_files += 1,
-            Kind::Other => facts.folders += 1,
+            Kind::Dir | Kind::Other => facts.folders += 1,
         }
+    }
+    let mut all = Vec::new();
+    if walk_files(root, &listing.dir, 0, &mut all).is_ok() {
+        facts.all_files = all.len();
+        facts.all_bytes = all.iter().map(|(_, size)| size).sum();
+    } else {
+        // Too many entries or a link: count what is known from the top level; the plan's own check refuses the emptying with the reason.
+        facts.all_files = facts.nca_files + facts.other_files;
+        facts.all_bytes = facts.nca_bytes;
     }
     facts
 }
@@ -510,6 +598,25 @@ pub fn folder_listing(root: &Path) -> Vec<(String, u64)> {
         .filter(|(_, (_, kind, _))| *kind == Kind::File)
         .map(|(lower, (_, _, size))| (lower, size))
         .collect()
+}
+
+/// Every file in the folder at any depth with its size, sorted (names in lower case, relative to the folder): the plan's fingerprint when the
+/// folder may be emptied, so a change inside a sub-folder makes the plan stale. A folder that cannot be walked gives what the top level shows.
+pub fn folder_tree_listing(root: &Path) -> Vec<(String, u64)> {
+    let Ok(listing) = list_folder(root) else {
+        return Vec::new();
+    };
+    let mut all = Vec::new();
+    if walk_files(root, &listing.dir, 0, &mut all).is_err() {
+        return folder_listing(root);
+    }
+    let strip = listing.dir.len() + 1;
+    let mut out: Vec<(String, u64)> = all
+        .into_iter()
+        .map(|(rel, size)| (rel[strip..].to_ascii_lowercase(), size))
+        .collect();
+    out.sort();
+    out
 }
 
 /// True when the card already holds exactly the files of this record entry (same version, every file there with the recorded hash) and no other
@@ -563,9 +670,28 @@ pub struct Placement {
     pub left_alone: Vec<String>,
 }
 
-/// Decides, from the card's own folder, what to put and what to remove. A `.nca` file the new set does not have is removed (its old bytes are saved
-/// by the writer); a file with the same name and other bytes is replaced; identical files are left; everything else in the folder is never touched.
-pub fn place(root: &Path, staged: &[Staged]) -> Result<Placement, Problem> {
+impl Placement {
+    /// A placement that changes nothing on the card (the emuMMC route: the system update only has to be downloaded and proven here).
+    pub fn none() -> Self {
+        Placement {
+            ops: Vec::new(),
+            files: Vec::new(),
+            record_files: Vec::new(),
+            created: 0,
+            replaced: 0,
+            same: 0,
+            removed: 0,
+            bytes: 0,
+            left_alone: Vec::new(),
+        }
+    }
+}
+
+/// Decides, from the card's own folder, what to put and what to remove. Without `replace_all`, a `.nca` file the new set does not have is removed
+/// (its old bytes are saved by the writer); a file with the same name and other bytes is replaced; identical files are left; everything else in the
+/// folder is never touched. With `replace_all` (the person approved emptying the folder) EVERY file in it, at any depth, that is not an identical
+/// file of the new set is removed too, each saved first by the writer so Undo puts it back exactly; empty sub-folders are kept as they are.
+pub fn place(root: &Path, staged: &[Staged], replace_all: bool) -> Result<Placement, Problem> {
     let listing = list_folder(root)?;
     let new_names: BTreeSet<&str> = staged.iter().map(|s| s.name.as_str()).collect();
     let mut placement = Placement {
@@ -580,34 +706,70 @@ pub fn place(root: &Path, staged: &[Staged]) -> Result<Placement, Problem> {
         left_alone: Vec::new(),
     };
     let mut removals: Vec<Op> = Vec::new();
+    let mut remove_rel =
+        |placement: &mut Placement, rel: String, reason: &str| -> Result<(), Problem> {
+            let old =
+                carewrite::file_state(root, &rel).map_err(|e| problem("card_unreadable", e))?;
+            if let Some(old) = old {
+                placement.removed += 1;
+                placement.files.push(ItemFile {
+                    path: rel.clone(),
+                    sha256: old.sha256.clone(),
+                    size: old.size,
+                    mode: "U".to_string(),
+                    action: "remove".to_string(),
+                });
+                removals.push(Op::Remove {
+                    path: rel,
+                    item: ITEM_ID.to_string(),
+                    old,
+                    reason: reason.to_string(),
+                });
+            }
+            Ok(())
+        };
     for (lower, (real, kind, _)) in &listing.things {
+        let rel = format!("{}/{real}", listing.dir);
         match kind {
-            Kind::File if is_nca(lower) && !new_names.contains(lower.as_str()) => {
-                let rel = format!("{}/{real}", listing.dir);
-                let old =
-                    carewrite::file_state(root, &rel).map_err(|e| problem("card_unreadable", e))?;
-                if let Some(old) = old {
-                    placement.removed += 1;
-                    placement.files.push(ItemFile {
-                        path: rel.clone(),
-                        sha256: old.sha256.clone(),
-                        size: old.size,
-                        mode: "U".to_string(),
-                        action: "remove".to_string(),
-                    });
-                    removals.push(Op::Remove {
-                        path: rel,
-                        item: ITEM_ID.to_string(),
-                        old,
-                        reason: "a file of an older system update, replaced by the new one"
-                            .to_string(),
-                    });
-                }
+            Kind::File if !new_names.contains(lower.as_str()) && (replace_all || is_nca(lower)) => {
+                let reason = if replace_all {
+                    "a file in the firmware folder that the person approved removing, saved first"
+                } else {
+                    "a file of an older system update, replaced by the new one"
+                };
+                remove_rel(&mut placement, rel, reason)?;
             }
             Kind::File if is_nca(lower) => {}
             Kind::File => placement.left_alone.push(real.clone()),
-            Kind::Other => placement.left_alone.push(format!("{real}/")),
+            Kind::Dir if replace_all => {
+                let mut all = Vec::new();
+                walk_files(root, &rel, 1, &mut all)?;
+                for (path, _) in all {
+                    remove_rel(
+                        &mut placement,
+                        path,
+                        "a file in the firmware folder that the person approved removing, saved first",
+                    )?;
+                }
+            }
+            Kind::Dir | Kind::Other if replace_all => {
+                return Err(problem(
+                    "firmware_unsafe_entry",
+                    format!(
+                        "{rel} on the card is a link or a special entry, which cannot be saved and put back exactly, so the firmware folder cannot be emptied safely."
+                    ),
+                ));
+            }
+            Kind::Dir | Kind::Other => placement.left_alone.push(format!("{real}/")),
         }
+    }
+    if placement.removed > MAX_EMPTY_FILES {
+        return Err(problem(
+            "firmware_too_big",
+            format!(
+                "The firmware folder holds more than {MAX_EMPTY_FILES} files, so it cannot be emptied safely."
+            ),
+        ));
     }
     let mut puts: Vec<Op> = Vec::new();
     for file in staged {
@@ -883,6 +1045,24 @@ pub fn build_item(
         &mut |bytes| tell("download", bytes, item.main.shown_bytes(), 0),
     )?;
     let layout = read_layout(&proven.path).map_err(|p| p.into_stage(&item.id))?;
+    if item.route == ROUTE_EMUMMC {
+        // The emuMMC route puts nothing on the card's files: the update is downloaded, proven (checksum, archive, contents) and read through once
+        // here; `api::care_build` unpacks and prepares the emuMMC delta from the proven copy.
+        let total = layout.total_bytes;
+        let mut done = 0u64;
+        tell("prove", 0, Some(total), 0);
+        read_through(&proven.path, &layout, cancel, &mut |bytes| {
+            done += bytes;
+            tell("prove", done, Some(total), 0);
+        })
+        .map_err(|p| p.into_stage(&item.id))?;
+        return Ok(Built {
+            proof: proven.blob.clone(),
+            reused: proven.reused,
+            download_size: fs::metadata(&proven.path).map_or(0, |m| m.len()),
+            placement: Placement::none(),
+        });
+    }
     // The room is checked before 340 MB are unpacked: everything the archive holds has to fit (what the card already has of it is checked exactly
     // by the writer's own space rule when the stage is sealed).
     if let Some(free) = free_bytes
@@ -909,7 +1089,8 @@ pub fn build_item(
         tell("prove", done, Some(total), 0);
     })
     .map_err(|p| p.into_stage(&item.id))?;
-    let placement = place(card_root, &staged).map_err(|p| p.into_stage(&item.id))?;
+    let placement =
+        place(card_root, &staged, item.replace_folder).map_err(|p| p.into_stage(&item.id))?;
     Ok(Built {
         proof: proven.blob.clone(),
         reused: proven.reused,
@@ -1159,7 +1340,7 @@ mod tests {
         stage.reset().unwrap();
         let staged = stage_files(&zip_path, &layout, &stage, &|| false, &mut |_| {}).unwrap();
         assert_eq!(staged.len(), 30);
-        let placement = place(&root, &staged).unwrap();
+        let placement = place(&root, &staged, false).unwrap();
         assert_eq!(placement.created, 30);
         assert_eq!(placement.removed, 25);
         assert_eq!(placement.same, 0);
@@ -1191,7 +1372,7 @@ mod tests {
         for (name, _) in &old {
             fs::remove_file(root.join(format!("firmware/{name}"))).unwrap();
         }
-        let again = place(&root, &staged).unwrap();
+        let again = place(&root, &staged, false).unwrap();
         assert_eq!(
             (again.same, again.created, again.removed, again.ops.len()),
             (30, 0, 0, 0)
@@ -1209,7 +1390,7 @@ mod tests {
         let stage = StageDir::new(base.join("stage"));
         stage.reset().unwrap();
         let staged = stage_files(&zip_path, &layout, &stage, &|| false, &mut |_| {}).unwrap();
-        let placement = place(&root, &staged).unwrap();
+        let placement = place(&root, &staged, false).unwrap();
         assert!(
             placement
                 .ops
@@ -1220,7 +1401,7 @@ mod tests {
         let other = base.join("card2");
         put(&other, "firmware", b"a file");
         assert_eq!(
-            place(&other, &staged).unwrap_err().code,
+            place(&other, &staged, false).unwrap_err().code,
             "firmware_not_folder"
         );
     }
@@ -1288,5 +1469,77 @@ mod tests {
             (true, 2, 8, 1, 1)
         );
         assert_eq!(folder_listing(&root).len(), 3);
+    }
+
+    #[test]
+    fn an_approved_emptying_removes_every_file_at_any_depth_and_counts_them() {
+        let base = temp("fw-empty");
+        let root = base.join("card");
+        let old = files(25, 100);
+        for (name, bytes) in &old {
+            put(&root, &format!("firmware/{name}"), bytes);
+        }
+        put(&root, "firmware/notes.txt", b"mine");
+        put(&root, "firmware/sub/keep.bin", b"mine");
+        put(&root, "firmware/sub/deeper/also.bin", b"mine too");
+        let facts = folder_facts(&root);
+        assert_eq!(
+            (facts.all_files, facts.all_bytes),
+            (28, facts.nca_bytes + 4 + 4 + 8)
+        );
+        assert!(!facts.is_empty());
+        assert!(folder_facts(&base.join("nothing")).is_empty());
+        let tree: Vec<String> = folder_tree_listing(&root)
+            .into_iter()
+            .map(|(n, _)| n)
+            .collect();
+        assert!(
+            tree.contains(&"sub/deeper/also.bin".to_string())
+                && tree.contains(&"notes.txt".to_string())
+        );
+        let new_files = files(30, 1);
+        let zip_path = write_zip(&base, "fw.zip", &zip(&new_files));
+        let layout = read_layout(&zip_path).unwrap();
+        let stage = StageDir::new(base.join("stage"));
+        stage.reset().unwrap();
+        let staged = stage_files(&zip_path, &layout, &stage, &|| false, &mut |_| {}).unwrap();
+        // Without approval only older .nca files go; with it every file does, saved first by the writer.
+        let kept = place(&root, &staged, false).unwrap();
+        assert_eq!(kept.removed, 25);
+        let all = place(&root, &staged, true).unwrap();
+        assert_eq!((all.removed, all.created), (28, 30));
+        let removed: Vec<&str> = all
+            .ops
+            .iter()
+            .filter_map(|op| match op {
+                Op::Remove { path, .. } => Some(path.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert!(removed.contains(&"firmware/notes.txt"));
+        assert!(removed.contains(&"firmware/sub/keep.bin"));
+        assert!(removed.contains(&"firmware/sub/deeper/also.bin"));
+        assert!(all.left_alone.is_empty());
+        let _ = fs::remove_dir_all(base);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_inside_the_firmware_folder_makes_an_approved_emptying_refuse() {
+        let base = temp("fw-link");
+        let root = base.join("card");
+        put(&root, "firmware/a.bin", b"x");
+        std::os::unix::fs::symlink("a.bin", root.join("firmware/link")).unwrap();
+        let new_files = files(30, 1);
+        let zip_path = write_zip(&base, "fw.zip", &zip(&new_files));
+        let layout = read_layout(&zip_path).unwrap();
+        let stage = StageDir::new(base.join("stage"));
+        stage.reset().unwrap();
+        let staged = stage_files(&zip_path, &layout, &stage, &|| false, &mut |_| {}).unwrap();
+        assert_eq!(
+            place(&root, &staged, true).unwrap_err().code,
+            "firmware_unsafe_entry"
+        );
+        let _ = fs::remove_dir_all(base);
     }
 }

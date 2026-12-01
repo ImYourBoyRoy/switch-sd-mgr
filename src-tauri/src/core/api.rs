@@ -13,10 +13,10 @@
 use super::deltaapply::{ApplyReport, ApplyStatus};
 use super::{
     cardapply, cardhealth, cards, care, careapps, carecontent, carecurrent, carefirmware,
-    careonline, carestage, carewrite, catalog, finishjournal, fwinstall, gamelibrary, guard,
-    installer as inst, installplan, keyfile, library, moveplan, mover, nand, nspfile, nspwrite,
-    overlay as ov, sdinstall as sdi, sdstorage as sdx, setup, titleinfo, titlenames, titles,
-    uninstallplan as up, userdata,
+    careonline, carestage, carewrite, catalog, emmcfw, emmcrestore, finishjournal, fwinstall,
+    gamelibrary, guard, installer as inst, installplan, keyfile, library, moveplan, mover, nand,
+    nspfile, nspwrite, overlay as ov, sdinstall as sdi, sdstorage as sdx, setup, titleinfo,
+    titlenames, titles, uninstallplan as up, userdata,
 };
 use crate::platform::{self, GateError};
 use anyhow::{Context, anyhow};
@@ -4984,18 +4984,43 @@ pub fn care_plan(
     care_plan_with(request, main_label, progress, &care_dirs())
 }
 
+/// For a card with an emuMMC partition: read the installed system software too (it decides whether the system software is behind, and with it
+/// whether "make this card current" includes the offline emuMMC update) when the keys are found; the keys path is never printed.
+fn care_deep_keys(card_ref: &str, main_label: &str) -> (bool, Option<String>) {
+    let Ok((card, label)) = care_find(main_label, card_ref) else {
+        return (false, None);
+    };
+    let looked = care::care_card(&card, &care_time());
+    let partition = looked
+        .facts
+        .as_ref()
+        .is_some_and(|f| f.emummc.kind == Some("partition"));
+    if !partition {
+        return (false, None);
+    }
+    let spec = TargetSpec {
+        image: format!("card:{label}"),
+        ..Default::default()
+    };
+    match find_keys(&spec, looked.mount.as_deref().map(Path::new)) {
+        Ok(path) => (true, Some(path.display().to_string())),
+        Err(_) => (false, None),
+    }
+}
+
 pub fn care_plan_with(
     request: &CarePlanRequest,
     main_label: &str,
     progress: &dyn Progress,
     dirs: &carewrite::CareDirs,
 ) -> ApiResult<carecurrent::CarePlan> {
+    let (deep, keys) = care_deep_keys(&request.card, main_label);
     let view = care_status(
         &CareStatusRequest {
             card: Some(request.card.clone()),
             refresh: request.refresh,
-            deep: false,
-            keys: None,
+            deep,
+            keys,
             firmware_repo: None,
         },
         main_label,
@@ -5085,6 +5110,22 @@ pub struct CareBuildView {
     pub ops: Vec<CareStagedOp>,
     /// How many of the downloads were already on this computer, proven.
     pub downloads_reused: usize,
+    /// The emuMMC route of the system software: the change prepared for the card's emuMMC (a delta file on this computer; nothing written to the card).
+    pub emummc: Option<EmummcBuilt>,
+}
+
+/// What the build prepared for the card's emuMMC (the system software, offline).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EmummcBuilt {
+    pub installed: Option<String>,
+    pub target: String,
+    pub boot_normal: String,
+    pub boot_safe: String,
+    pub plan_line: String,
+    pub warning: String,
+    pub delta: String,
+    pub ranges: usize,
+    pub bytes: u64,
 }
 
 fn care_build_event(event: &carestage::Event) -> ProgressEvent {
@@ -5263,6 +5304,24 @@ pub fn care_build_with(
             },
         })
         .collect();
+    // The emuMMC route of the system software: the change is prepared here, after the proven download, so a card whose emuMMC cannot be proven
+    // is refused before anything is applied.
+    let emummc = match saved
+        .items
+        .iter()
+        .find(|i| i.kind == carefirmware::KIND && i.route == carefirmware::ROUTE_EMUMMC)
+    {
+        Some(item) => Some(emummc_prepare(
+            item,
+            &label,
+            &saved.plan_hash,
+            &sources,
+            main_label,
+            progress,
+            dirs,
+        )?),
+        None => None,
+    };
     let count = |action: &str| ops.iter().filter(|o| o.action == action).count();
     Ok(CareBuildView {
         plan_hash: manifest.plan_hash.clone(),
@@ -5278,6 +5337,270 @@ pub fn care_build_with(
         downloads_reused: report.items.iter().filter(|i| i.download_reused).count(),
         items: report.items,
         ops,
+        emummc,
+    })
+}
+
+// ---------------------------------------------------------------------------------------------
+// The emuMMC route inside "make this card current": prepared by the build, applied after the card's files
+
+/// What the build saves next to the staged files for the apply: where the proven system update was unpacked and the delta that was built.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct EmummcSaved {
+    label: String,
+    firmware_dir: String,
+    delta: String,
+    target: String,
+}
+
+fn emummc_saved_path(dirs: &carewrite::CareDirs, plan_hash: &str) -> PathBuf {
+    dirs.stage_dir(plan_hash).join("emummc.json")
+}
+
+/// The build's part for the emuMMC route: the proven system update is unpacked on this computer, the card's emuMMC is read (read-only), and the
+/// change is prepared as a delta file. Nothing is written to the card. Refuses, in three parts, what cannot be proven.
+fn emummc_prepare(
+    item: &carestage::StageItem,
+    label: &str,
+    plan_hash: &str,
+    sources: &dyn carestage::Sources,
+    main_label: &str,
+    progress: &dyn Progress,
+    dirs: &carewrite::CareDirs,
+) -> ApiResult<EmummcBuilt> {
+    let target = resolve_target(
+        &TargetSpec {
+            image: format!("card:{label}"),
+            ..Default::default()
+        },
+        main_label,
+    )?;
+    let keys = target.keys()?;
+    let proven = carestage::fetch_verified(
+        sources,
+        &item.main,
+        &dirs.downloads_root,
+        &item.id,
+        false,
+        &mut |_| {},
+    )
+    .map_err(care_stage_error)?;
+    let layout = carefirmware::read_layout(&proven.path)
+        .map_err(|p| care_stage_error(p.into_stage(&item.id)))?;
+    let stage = carewrite::StageDir::new(dirs.stage_dir(plan_hash).join("emmcfw"));
+    stage
+        .reset()
+        .map_err(|e| ApiError::new(ErrorCode::Io, e).safe("Your card was not changed."))?;
+    carefirmware::stage_files(
+        &proven.path,
+        &layout,
+        &stage,
+        &|| progress.is_cancelled(),
+        &mut |_| {},
+    )
+    .map_err(|p| care_stage_error(p.into_stage(&item.id)))?;
+    let fw_dir = stage.files_root().join(carefirmware::FOLDER);
+    let work = std::env::temp_dir();
+    let tag = format!("{}-{}", std::process::id(), chrono::Utc::now().timestamp());
+    let emm_target = emmcfw::EmummcTarget {
+        image: &target.image,
+        base: target.base_offset,
+        label: target.label.clone(),
+        keys: &keys,
+    };
+    care_progress(
+        progress,
+        "care_build",
+        "check",
+        "Reading the card's emuMMC (read-only)",
+    );
+    let plan = emmcfw::plan(
+        &emm_target,
+        &fw_dir,
+        &emmcfw::spill_path(&work, &format!("cplan-{tag}")),
+    )
+    .map_err(emmc_refusal)?;
+    let installed = plan.installed.map(emmcfw::version_text);
+    let target_text = emmcfw::version_text(plan.target);
+    if target_text != item.to {
+        return Err(ApiError::refused(format!(
+            "The downloaded system update says it is {target_text}, not the {} the plan named.",
+            item.to
+        ))
+        .hint("plan again")
+        .safe("Your card was not changed."));
+    }
+    let report = plan.report();
+    let delta_dir = default_delta_dir();
+    std::fs::create_dir_all(&delta_dir).map_err(|e| {
+        ApiError::new(
+            ErrorCode::Io,
+            format!("the delta folder could not be made: {e}"),
+        )
+        .safe("Your card was not changed.")
+    })?;
+    let stamp = chrono::Utc::now().format("%Y%m%d-%H%M%S");
+    let delta = delta_dir.join(format!(
+        "emummc-firmware-{label}-{target_text}-{stamp}.delta"
+    ));
+    let card_ref = format!("card:{label}");
+    care_progress(
+        progress,
+        "care_build",
+        "unpack",
+        "Preparing the emuMMC change on this computer (the card is only read)",
+    );
+    let built = emmcfw::build_delta(
+        &emm_target,
+        &plan,
+        &delta,
+        &emmcfw::spill_path(&work, &format!("cbuild-{tag}")),
+        chrono::Utc::now().timestamp() as u32,
+        format!("system software {target_text} into the emuMMC of {card_ref}"),
+    )
+    .map_err(emmc_refusal)?;
+    let saved = EmummcSaved {
+        label: label.to_string(),
+        firmware_dir: fw_dir.display().to_string(),
+        delta: built.delta.clone(),
+        target: target_text.clone(),
+    };
+    let text = serde_json::to_string_pretty(&saved)
+        .map_err(|e| ApiError::new(ErrorCode::Internal, e.to_string()))?;
+    super::utils::atomic_write(&emummc_saved_path(dirs, plan_hash), text.as_bytes()).map_err(
+        |e| {
+            ApiError::new(
+                ErrorCode::Io,
+                format!("the emuMMC change could not be saved: {e}"),
+            )
+            .safe("Your card was not changed.")
+        },
+    )?;
+    Ok(EmummcBuilt {
+        installed: installed.clone(),
+        target: target_text.clone(),
+        boot_normal: format!("{:016x}", plan.titles.normal),
+        boot_safe: format!("{:016x}", plan.titles.safe),
+        plan_line: format!(
+            "Update the emuMMC of {card_ref} from {} to {target_text}, offline: {} system files added, {} replaced files removed, the content database and the boot packages rewritten.",
+            installed.as_deref().unwrap_or("its current version"),
+            report.nca_to_add,
+            report.nca_to_remove
+        ),
+        warning: EMUMMC_WARNING.to_string(),
+        delta: built.delta,
+        ranges: built.ranges,
+        bytes: built.bytes,
+    })
+}
+
+/// The apply's part for the emuMMC route, run AFTER the card's files are in place: the delta the build prepared is applied by the one card
+/// writer (identity, old bytes, undo file first, read-back), then the emuMMC is read back. A stop here leaves the card's files updated (and
+/// undoable with the run id) and the emuMMC exactly as it was.
+fn emummc_apply_saved(
+    saved: &EmummcSaved,
+    run: &str,
+    main_label: &str,
+    progress: &dyn Progress,
+) -> ApiResult<EmummcApplied> {
+    let stopped = |error: ApiError| {
+        let plain = error.plain();
+        ApiError::new(
+            error.code,
+            format!(
+                "The card's files were updated (run {run}), but the system software could not be put into the emuMMC: {}",
+                plain.what_happened
+            ),
+        )
+        .hint(format!(
+            "{} The files can still be put back with care_undo for run {run}; the emuMMC was not changed.",
+            plain.what_to_do
+        ))
+        .safe("The emuMMC is exactly as it was (the writer saves the original bytes before it writes, and checks them first).")
+    };
+    let target = resolve_target(
+        &TargetSpec {
+            image: format!("card:{}", saved.label),
+            ..Default::default()
+        },
+        main_label,
+    )
+    .map_err(stopped)?;
+    let keys = target.keys().map_err(stopped)?;
+    let work = std::env::temp_dir();
+    let tag = format!("{}-{}", std::process::id(), chrono::Utc::now().timestamp());
+    let emm_target = emmcfw::EmummcTarget {
+        image: &target.image,
+        base: target.base_offset,
+        label: target.label.clone(),
+        keys: &keys,
+    };
+    let delta = PathBuf::from(&saved.delta);
+    care_progress(
+        progress,
+        "care_apply",
+        "write",
+        "Writing the system software into the emuMMC (every changed area is saved first)",
+    );
+    let id = delta_id(&delta).map_err(stopped)?;
+    let applied =
+        apply_delta_with(&delta, &id, None, progress, &SystemWriter, true).map_err(stopped)?;
+    // The plan that matches the delta is made again from the unpacked update (read-only) to check the card against what it promised.
+    let plan = {
+        let _guard = OperationGuard::acquire("care_apply").map_err(stopped)?;
+        emmcfw::plan_for_verify(
+            &emm_target,
+            Path::new(&saved.firmware_dir),
+            &emmcfw::spill_path(&work, &format!("capply-{tag}")),
+        )
+        .map_err(emmc_refusal)
+        .map_err(stopped)?
+    };
+    care_progress(
+        progress,
+        "care_apply",
+        "verify",
+        "Reading the emuMMC back to check it",
+    );
+    let verified = {
+        let _guard = OperationGuard::acquire("care_apply").map_err(stopped)?;
+        emmcfw::verify(
+            &emm_target,
+            &plan,
+            &delta,
+            &emmcfw::spill_path(&work, &format!("cverify-{tag}")),
+        )
+        .map_err(emmc_refusal)
+        .map_err(stopped)?
+    };
+    let undo_confirm = match &applied.undo_file {
+        Some(path) => Some(delta_id(Path::new(path))?),
+        None => None,
+    };
+    if !verified.ok {
+        return Err(ApiError::new(
+            ErrorCode::Io,
+            format!(
+                "The emuMMC was written, but reading it back does not show system software {} everywhere.",
+                saved.target
+            ),
+        )
+        .hint(match (&applied.undo_file, &undo_confirm) {
+            (Some(path), Some(confirm)) => format!("do not start this emuMMC; put it back with apply_delta on {path} (confirm {confirm})"),
+            _ => "do not start this emuMMC; restore it from your backup".to_string(),
+        })
+        .safe("The original bytes of every changed area were saved first, so it can be put back exactly."));
+    }
+    Ok(EmummcApplied {
+        target: saved.target.clone(),
+        delta: saved.delta.clone(),
+        undo_file: applied.undo_file.clone(),
+        undo_confirm,
+        summary: format!(
+            "The emuMMC now runs system software {} (checked: every changed area, the version and the boot packages).",
+            saved.target
+        ),
+        verified,
     })
 }
 
@@ -5317,7 +5640,7 @@ fn care_steps_of(record: &carewrite::RunRecord) -> Vec<(String, String, Option<S
             matches!(
                 s["kind"].as_str(),
                 Some("startup") | Some("app") | Some("system")
-            ) && s["action"].as_str() != Some("none")
+            ) && !matches!(s["action"].as_str(), Some("none") | Some("emummc_update"))
         })
         .map(|s| {
             (
@@ -5537,6 +5860,20 @@ pub struct CareApplyView {
     pub bytes_written: u64,
     /// The card re-read after the apply: every file compared, and every item's version.
     pub verify: CareVerifyView,
+    /// The emuMMC route of the system software, applied after the files (present only when the plan had it).
+    pub emummc: Option<EmummcApplied>,
+    pub summary: String,
+}
+
+/// The system software written into the card's emuMMC by the delta writer, and what was read back.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EmummcApplied {
+    pub target: String,
+    pub delta: String,
+    /// The saved original bytes: `apply_delta` on this file, with `undo_confirm` as `confirm`, puts the emuMMC back exactly.
+    pub undo_file: Option<String>,
+    pub undo_confirm: Option<String>,
+    pub verified: emmcfw::Verified,
     pub summary: String,
 }
 
@@ -5671,7 +6008,28 @@ pub fn care_apply_with(
             .safe("The update was applied; check it with care_verify.")
     })?;
     let verify = care_verify_run(&record, &card, &label, main_label, progress)?;
-    let summary = format!(
+    // The system software for a card with an emuMMC goes in LAST, after the start-up files and apps, so a card whose Atmosphere must be updated
+    // first never gets the new system software without it.
+    drop(_guard);
+    let emummc = match std::fs::read_to_string(emummc_saved_path(dirs, &saved.plan_hash)) {
+        Ok(text) => {
+            let saved_emm: EmummcSaved = serde_json::from_str(&text).map_err(|e| {
+                ApiError::new(
+                    ErrorCode::Internal,
+                    format!("the prepared emuMMC change is not readable: {e}"),
+                )
+                .safe("The emuMMC was not changed.")
+            })?;
+            Some(emummc_apply_saved(
+                &saved_emm,
+                &outcome.run,
+                main_label,
+                progress,
+            )?)
+        }
+        Err(_) => None,
+    };
+    let summary_files = format!(
         "Done. {} file{} put on the card{}{}. {}",
         outcome.files_written,
         if outcome.files_written == 1 { "" } else { "s" },
@@ -5699,6 +6057,10 @@ pub fn care_apply_with(
         },
         verify.summary
     );
+    let summary = match &emummc {
+        Some(e) => format!("{summary_files} {}", e.summary),
+        None => summary_files,
+    };
     Ok(CareApplyView {
         plan_hash: saved.plan_hash.clone(),
         card: format!("card:{label}"),
@@ -5710,6 +6072,7 @@ pub fn care_apply_with(
         themes_switched_off: outcome.themes_switched_off,
         bytes_written: outcome.bytes_written,
         verify,
+        emummc,
         summary,
     })
 }
@@ -5793,6 +6156,248 @@ pub fn care_undo_with(
         files_removed: outcome.files_removed,
         themes_switched_on: outcome.themes_switched_on,
         summary,
+    })
+}
+
+// ---------------------------------------------------------------------------------------------
+// System software, one command: `firmware_place`
+
+/// What `firmware_place` is asked.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct FirmwarePlaceRequest {
+    /// `card:LABEL` of the card (never the main card while the product is being tested).
+    pub card: String,
+    /// Approve emptying the card's `firmware/` folder when it is not empty: every file in it is saved first and removed, and Undo puts each
+    /// one back exactly. Without it a folder that holds anything is refused, in three parts, and nothing is written.
+    #[serde(default)]
+    pub overwrite: bool,
+    /// Say what would happen and write nothing (no download of the system update either).
+    #[serde(default)]
+    pub dry_run: bool,
+    /// Do not use the network: the newest versions come from the last saved answers and the proven download must already be on this computer.
+    #[serde(default)]
+    pub offline: bool,
+}
+
+/// The result of `firmware_place`.
+#[derive(Debug, Clone, Serialize)]
+pub struct FirmwarePlaceView {
+    pub card: String,
+    /// `placed` (the files are on the card, checked), `planned` (a dry run: nothing was written), `needs_approval` (a dry run that found a
+    /// folder that is not empty: the plan is what would happen with `overwrite`) or `nothing_to_do` (the card already has it).
+    pub outcome: &'static str,
+    pub dry_run: bool,
+    pub version: Option<String>,
+    /// What this will do (or did), in one line, said before anything is written.
+    pub plan_line: String,
+    /// What the card's firmware folder held before.
+    pub folder: carefirmware::FolderFacts,
+    /// The folder held something and the person approved emptying it.
+    pub emptied_existing: bool,
+    /// `needs_approval` only: why, in the three plain parts.
+    pub approval: Option<carecurrent::PlanNote>,
+    /// Why there is nothing to do (`nothing_to_do` only).
+    pub reason: Option<carecurrent::PlanNote>,
+    /// The plan (always present except for `nothing_to_do`): the steps, sizes, themes, warnings and the Daybreak steps.
+    pub plan: Option<carecurrent::CarePlan>,
+    /// `placed` only: what the writer did, and the card re-read afterwards.
+    pub applied: Option<CareApplyView>,
+    /// The id that puts it all back (`care_undo`, `care-undo`).
+    pub undo_id: Option<String>,
+    pub summary: String,
+    pub next: String,
+}
+
+fn plan_note_error(note: &carecurrent::PlanNote) -> ApiError {
+    ApiError::refused(note.what_happened.clone())
+        .hint(note.what_to_do.clone())
+        .safe(note.still_safe.clone())
+}
+
+fn firmware_plan_line(
+    plan: &carecurrent::CarePlan,
+    card: &str,
+    folder: &carefirmware::FolderFacts,
+) -> String {
+    let Some(firmware) = &plan.firmware else {
+        return plan.sentence.text.clone();
+    };
+    let mut line = format!(
+        "Put system software {} (verified, about {}) in the firmware folder of {card}",
+        firmware.version,
+        firmware.bytes.map_or_else(
+            || "its size is not known yet".to_string(),
+            |b| format!("{:.0} MB", b as f64 / 1_000_000.0)
+        ),
+    );
+    if firmware.empties_folder {
+        line.push_str(&format!(
+            ", after emptying it: its {} file{} ({:.0} MB) are saved first and removed, and Undo puts each back exactly",
+            firmware.replaces_files,
+            if firmware.replaces_files == 1 { "" } else { "s" },
+            folder.all_bytes as f64 / 1_000_000.0
+        ));
+    }
+    if !plan.themes.is_empty() {
+        line.push_str(&format!(
+            "; {} Home Menu theme{} are switched off first (kept, reversible)",
+            plan.themes.len(),
+            if plan.themes.len() == 1 { " is" } else { "s" }
+        ));
+    }
+    line.push_str(". Nothing on the console changes until you run Daybreak.");
+    line
+}
+
+/// Puts the newest system software that the latest Atmosphere and Hekate both support in a card's `firmware/` folder (the folder Daybreak
+/// installs from), as ONE command: it finds the version, plans, downloads and proves it, builds, applies through the journaled, undoable
+/// writer and re-reads the card. An empty or absent folder runs straight through; a folder that holds anything is refused unless
+/// `overwrite` approves emptying it (every file saved first, Undo restores them). `dry_run` only says what would happen. Never the main card.
+pub fn firmware_place(
+    request: &FirmwarePlaceRequest,
+    main_label: &str,
+    progress: &dyn Progress,
+) -> ApiResult<FirmwarePlaceView> {
+    firmware_place_with(request, main_label, progress, &care_dirs())
+}
+
+pub fn firmware_place_with(
+    request: &FirmwarePlaceRequest,
+    main_label: &str,
+    progress: &dyn Progress,
+    dirs: &carewrite::CareDirs,
+) -> ApiResult<FirmwarePlaceView> {
+    let plan_of = |replace: bool| {
+        care_plan_with(
+            &CarePlanRequest {
+                card: request.card.clone(),
+                refresh: !request.offline,
+                options: carecurrent::PlanOptions {
+                    items: Some(vec![carefirmware::ITEM_ID.to_string()]),
+                    replace_firmware_folder: replace,
+                    // This command IS the Daybreak route, whatever the card has besides (a card with an emuMMC takes `emummc_firmware`).
+                    system_route: Some("folder".to_string()),
+                    ..Default::default()
+                },
+            },
+            main_label,
+            progress,
+            dirs,
+        )
+    };
+    let mut plan = plan_of(request.overwrite)?;
+    let (card, label) = care_find(main_label, &request.card)?;
+    let root = care_handle(&card, &label)?.mount;
+    let folder = carefirmware::folder_facts(&root);
+    let card_ref = format!("card:{label}");
+    let mut approval: Option<carecurrent::PlanNote> = None;
+    if plan.firmware.is_none() {
+        let note = plan
+            .left_out
+            .iter()
+            .find(|n| n.item.as_deref() == Some(carefirmware::ITEM_ID))
+            .cloned();
+        match note {
+            Some(n) if matches!(n.code.as_str(), "already_current" | "already_placed") => {
+                let summary = format!("{} {}", n.what_happened, n.what_to_do);
+                return Ok(FirmwarePlaceView {
+                    card: card_ref,
+                    outcome: "nothing_to_do",
+                    dry_run: request.dry_run,
+                    version: None,
+                    plan_line: n.what_happened.clone(),
+                    folder,
+                    emptied_existing: false,
+                    approval: None,
+                    reason: Some(n),
+                    plan: Some(plan),
+                    applied: None,
+                    undo_id: None,
+                    summary,
+                    next: "Nothing was changed.".to_string(),
+                });
+            }
+            Some(n) if n.code == "firmware_folder_not_empty" => {
+                if !request.dry_run {
+                    return Err(plan_note_error(&n));
+                }
+                // A preview says what would happen with the person's approval, and that the approval is needed.
+                plan = plan_of(true)?;
+                approval = Some(n);
+            }
+            Some(n) => return Err(plan_note_error(&n)),
+            None => {
+                if let Some(refusal) = plan.refusals.first() {
+                    return Err(plan_note_error(refusal));
+                }
+                return Err(ApiError::refused(
+                    "There is no system software to put on this card right now.",
+                )
+                .hint(
+                    "look again while this computer is online (leave out offline), then try again",
+                )
+                .safe("Nothing was changed."));
+            }
+        }
+    }
+    if let Some(refusal) = plan.refusals.first() {
+        return Err(plan_note_error(refusal));
+    }
+    let version = plan.firmware.as_ref().map(|f| f.version.clone());
+    let emptied = plan.firmware.as_ref().is_some_and(|f| f.empties_folder);
+    let plan_line = firmware_plan_line(&plan, &card_ref, &folder);
+    care_progress(progress, "firmware_place", "plan", &plan_line);
+    if request.dry_run {
+        let (outcome, next) = if approval.is_some() {
+            (
+                "needs_approval",
+                "The firmware folder is not empty. To go on, approve emptying it (--force, overwrite, or the confirm in the app); nothing was changed.",
+            )
+        } else {
+            (
+                "planned",
+                "Nothing was changed. Run it again without the preview to do this.",
+            )
+        };
+        return Ok(FirmwarePlaceView {
+            card: card_ref,
+            outcome,
+            dry_run: true,
+            version,
+            summary: plan_line.clone(),
+            plan_line,
+            folder,
+            emptied_existing: emptied,
+            approval,
+            reason: None,
+            plan: Some(plan),
+            applied: None,
+            undo_id: None,
+            next: next.to_string(),
+        });
+    }
+    let confirm = CareConfirmRequest {
+        card: request.card.clone(),
+        confirm: plan.plan_hash.clone(),
+        offline: request.offline,
+    };
+    care_build_with(&confirm, main_label, progress, dirs)?;
+    let applied = care_apply_with(&confirm, main_label, progress, dirs)?;
+    Ok(FirmwarePlaceView {
+        card: card_ref,
+        outcome: "placed",
+        dry_run: false,
+        version,
+        plan_line,
+        folder,
+        emptied_existing: emptied,
+        approval: None,
+        reason: None,
+        undo_id: Some(applied.undo_id.clone()),
+        summary: applied.summary.clone(),
+        plan: Some(plan),
+        applied: Some(applied),
+        next: "Put the card in the console, open Daybreak from the homebrew menu and choose Install; the plan lists the steps. Undo puts the card's folder back as it was.".to_string(),
     })
 }
 
@@ -6005,6 +6610,1091 @@ pub fn firmware_fetch_with(
         summary,
         next: "To put it on a card, plan it with care_plan (only: [\"system_software\"]), then care_build and care_apply with the plan_hash; the console is updated afterwards with Daybreak.".to_string(),
     })
+}
+
+// ---------------------------------------------------------------------------------------------
+// System software into the card's emuMMC, offline, through the delta writer (`core::emmcfw`)
+
+/// What `emummc_firmware` is asked.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct EmummcFirmwareRequest {
+    /// `card:LABEL` of the card (never the main card while the product is being tested), or the path of a COPY of an emuMMC image file.
+    pub card: String,
+    /// prod.keys (found by itself when left out: the keys folder, the card, `~/.switch`).
+    #[serde(default)]
+    pub keys: Option<String>,
+    /// Byte offset of the GPP (found from `emummc.ini` for a card; 25165824 for an image file).
+    #[serde(default)]
+    pub base_offset: Option<u64>,
+    /// An unpacked system update folder (the `.nca` files) to use instead of the verified download (labs and tests).
+    #[serde(default)]
+    pub firmware_dir: Option<String>,
+    /// Say what would happen and write nothing to the card.
+    #[serde(default)]
+    pub dry_run: bool,
+    /// Do not use the network: the newest versions come from the last saved answers and the proven download must already be on this computer.
+    #[serde(default)]
+    pub offline: bool,
+    /// The version being installed, said back after the plan showed it (needed to write).
+    #[serde(default)]
+    pub confirm: String,
+}
+
+/// The result of `emummc_firmware`.
+#[derive(Debug, Clone, Serialize)]
+pub struct EmummcFirmwareView {
+    pub card: String,
+    /// `applied` (written, checked), `planned` (a dry run: nothing was written) or `nothing_to_do` (the emuMMC already runs the target version: a success, nothing written).
+    pub outcome: &'static str,
+    pub dry_run: bool,
+    pub installed: Option<String>,
+    pub target: String,
+    /// The boot image packages this emuMMC uses, found from the emuMMC itself (hex title ids), and how.
+    pub boot_normal: String,
+    pub boot_safe: String,
+    pub boot_notes: Vec<String>,
+    pub plan: fwinstall::PlanReport,
+    /// What this will do, in one line, said before anything is written.
+    pub plan_line: String,
+    /// What to know before it is written.
+    pub warning: String,
+    pub delta: Option<String>,
+    pub ranges: Option<usize>,
+    pub bytes: Option<u64>,
+    /// The saved original bytes; applying it (`apply_delta`, with `undo_confirm` as `confirm`) puts the emuMMC back exactly.
+    pub undo_file: Option<String>,
+    pub undo_confirm: Option<String>,
+    pub verified: Option<emmcfw::Verified>,
+    pub summary: String,
+    pub next: String,
+}
+
+fn emmc_refusal(refusal: emmcfw::Refusal) -> ApiError {
+    ApiError::refused(refusal.what_happened)
+        .hint(refusal.what_to_do)
+        .safe(refusal.still_safe)
+}
+
+const EMUMMC_WARNING: &str = "This changes the card's emuMMC (its own copy of the system software), never the console's real system storage. Before anything is written, the original bytes of every area it changes are saved to an undo file, so a bad install can be put back exactly; applying that undo file restores the emuMMC. Keep your own backup image of the emuMMC as well.";
+
+/// The unpacked, proven system update the install works from: the folder given, or the newest version that Atmosphere and Hekate both support,
+/// downloaded and proven (the four checks) and unpacked on this computer. Returns (folder, the version asked for when it was looked up).
+fn emmc_firmware_folder(
+    request: &EmummcFirmwareRequest,
+    main_label: &str,
+    progress: &dyn Progress,
+    dirs: &carewrite::CareDirs,
+) -> ApiResult<PathBuf> {
+    if let Some(dir) = request.firmware_dir.as_deref().filter(|d| !d.is_empty()) {
+        return Ok(PathBuf::from(dir));
+    }
+    let latest = care_latest(!request.offline, None)?;
+    let verdict = care::firmware_latest(&latest, &care_time());
+    let version = verdict.recommended.ok_or_else(|| {
+        ApiError::refused(
+            "There is no verified copy of the system software that the latest Atmosphere and Hekate both support: it was not looked up yet, or the firmware source does not have it with a published checksum.",
+        )
+        .hint("run it again while this computer is online")
+        .safe("Nothing was downloaded or changed.")
+    })?;
+    care_progress(
+        progress,
+        "emummc_firmware",
+        "plan",
+        &format!(
+            "Getting system software {version} ready (downloaded and checked on this computer)"
+        ),
+    );
+    let fetched = firmware_fetch_with(
+        &FirmwareFetchRequest {
+            version: Some(version.to_string()),
+            card: None,
+            refresh: false,
+            confirm: version.to_string(),
+            offline: request.offline,
+            firmware_repo: None,
+        },
+        main_label,
+        progress,
+        dirs,
+    )?;
+    let zip = PathBuf::from(&fetched.path);
+    let layout = carefirmware::read_layout(&zip)
+        .map_err(|p| care_stage_error(p.into_stage(carefirmware::ITEM_ID)))?;
+    let stage = carewrite::StageDir::new(dirs.stage_root.join(format!("emmcfw-{version}")));
+    stage
+        .reset()
+        .map_err(|e| ApiError::new(ErrorCode::Io, e).safe("Nothing was written to your card."))?;
+    carefirmware::stage_files(
+        &zip,
+        &layout,
+        &stage,
+        &|| progress.is_cancelled(),
+        &mut |_| {},
+    )
+    .map_err(|p| care_stage_error(p.into_stage(carefirmware::ITEM_ID)))?;
+    Ok(stage.files_root().join(carefirmware::FOLDER))
+}
+
+/// Installs the newest system software that Atmosphere and Hekate both support into a card's emuMMC, offline, through the delta writer: the
+/// proven install writes (`firmware-install`) run on a copy-on-write overlay over the card, the changed pages become a delta file, and the one card
+/// writer (`delta-apply`: label and identity checks, every range's old bytes, an undo file first, read-back) applies it. The hardware generation is
+/// discovered from the emuMMC itself and refused when it cannot be proven. `dry_run` only says what would happen. A real run needs `confirm` (the
+/// version). Never the main card.
+pub fn emummc_firmware(
+    request: &EmummcFirmwareRequest,
+    main_label: &str,
+    progress: &dyn Progress,
+) -> ApiResult<EmummcFirmwareView> {
+    emummc_firmware_with(request, main_label, progress, &care_dirs(), &SystemWriter)
+}
+
+pub fn emummc_firmware_with(
+    request: &EmummcFirmwareRequest,
+    main_label: &str,
+    progress: &dyn Progress,
+    dirs: &carewrite::CareDirs,
+    writer: &dyn CardWriter,
+) -> ApiResult<EmummcFirmwareView> {
+    if !cfg!(any(target_os = "linux", windows, target_os = "macos")) {
+        return Err(ApiError::new(
+            ErrorCode::Unsupported,
+            "writing a card is supported on Linux, Windows and macOS only",
+        ));
+    }
+    let target = resolve_target(
+        &TargetSpec {
+            image: request.card.clone(),
+            base_offset: request.base_offset,
+            keys: request.keys.clone(),
+            sd_root: None,
+        },
+        main_label,
+    )?;
+    if !request.dry_run
+        && let Some(label) = target.label.as_deref()
+        && guard::refuses_label(label, main_label)
+    {
+        return Err(ApiError::refused(format!(
+            "{label} is the main card, and this app does not change it while it is being tested."
+        ))
+        .hint("choose a test card; the main card is shown look-only")
+        .safe("Nothing was changed, and your main card is exactly as it was."));
+    }
+    let keys = target.keys()?;
+    let fw_dir = emmc_firmware_folder(request, main_label, progress, dirs)?;
+    let work = std::env::temp_dir();
+    let tag = format!("{}-{}", std::process::id(), chrono::Utc::now().timestamp());
+    let emm_target = emmcfw::EmummcTarget {
+        image: &target.image,
+        base: target.base_offset,
+        label: target.label.clone(),
+        keys: &keys,
+    };
+    care_progress(
+        progress,
+        "emummc_firmware",
+        "read",
+        "Reading the card's emuMMC (read-only)",
+    );
+    let card_ref = target.label.as_ref().map_or_else(
+        || target.image.display().to_string(),
+        |l| format!("card:{l}"),
+    );
+    let planned = {
+        let _guard = OperationGuard::acquire("emummc_firmware")?;
+        emmcfw::plan(
+            &emm_target,
+            &fw_dir,
+            &emmcfw::spill_path(&work, &format!("plan-{tag}")),
+        )
+    };
+    let plan = match planned {
+        Ok(plan) => plan,
+        // Already on the target version is a success for an unattended run: nothing to do, nothing written, exit 0.
+        Err(refusal) => {
+            let Some(version) = emmcfw::already_current_version(&refusal) else {
+                return Err(emmc_refusal(refusal));
+            };
+            let summary = format!("{} {}", refusal.what_happened, refusal.what_to_do);
+            return Ok(EmummcFirmwareView {
+                card: card_ref,
+                outcome: "nothing_to_do",
+                dry_run: request.dry_run,
+                installed: Some(version.clone()),
+                target: version,
+                boot_normal: String::new(),
+                boot_safe: String::new(),
+                boot_notes: Vec::new(),
+                plan: fwinstall::PlanReport {
+                    nca_to_add: 0,
+                    bytes_to_add: 0,
+                    nca_to_remove: 0,
+                    database_entries_before: 0,
+                    database_entries_after: 0,
+                    database_bytes_after: 0,
+                    database_fits_one_block: true,
+                    content_referenced_but_missing: Vec::new(),
+                    damaged_package_files: Vec::new(),
+                    corrupt_nca_in_image_to_replace: Vec::new(),
+                    normal_package2_bytes: 0,
+                    safe_package2_bytes: 0,
+                    not_updated: Vec::new(),
+                },
+                plan_line: refusal.what_happened,
+                warning: EMUMMC_WARNING.to_string(),
+                delta: None,
+                ranges: None,
+                bytes: None,
+                undo_file: None,
+                undo_confirm: None,
+                verified: None,
+                summary,
+                next: "Nothing was changed.".to_string(),
+            });
+        }
+    };
+    let installed = plan.installed.map(emmcfw::version_text);
+    let target_text = emmcfw::version_text(plan.target);
+    let report = plan.report();
+    let plan_line = format!(
+        "Update the emuMMC of {card_ref} from {} to {target_text}, offline: {} system files added, {} replaced files removed, the content database and the boot packages rewritten. Nothing on the console's own storage changes.",
+        installed.as_deref().unwrap_or("its current version"),
+        report.nca_to_add,
+        report.nca_to_remove
+    );
+    care_progress(progress, "emummc_firmware", "plan", &plan_line);
+    let mut view = EmummcFirmwareView {
+        card: card_ref.clone(),
+        outcome: "planned",
+        dry_run: request.dry_run,
+        installed: installed.clone(),
+        target: target_text.clone(),
+        boot_normal: format!("{:016x}", plan.titles.normal),
+        boot_safe: format!("{:016x}", plan.titles.safe),
+        boot_notes: plan.boot.notes.clone(),
+        plan: report,
+        plan_line: plan_line.clone(),
+        warning: EMUMMC_WARNING.to_string(),
+        delta: None,
+        ranges: None,
+        bytes: None,
+        undo_file: None,
+        undo_confirm: None,
+        verified: None,
+        summary: plan_line.clone(),
+        next: "Nothing was written. Run it again with confirm set to the version to do it."
+            .to_string(),
+    };
+    if request.dry_run {
+        return Ok(view);
+    }
+    if request.confirm.trim() != target_text {
+        return Err(ApiError::new(
+            ErrorCode::ConfirmationRequired,
+            format!("{plan_line} {EMUMMC_WARNING}"),
+        )
+        .hint(format!(
+            "run it again with confirm \"{target_text}\" to write it"
+        ))
+        .safe("Nothing was written."));
+    }
+    // Build the delta (this computer only).
+    let delta_dir = default_delta_dir();
+    std::fs::create_dir_all(&delta_dir).map_err(|e| {
+        ApiError::new(
+            ErrorCode::Io,
+            format!("the delta folder could not be made: {e}"),
+        )
+        .safe("Nothing was written to your card.")
+    })?;
+    let stamp = chrono::Utc::now().format("%Y%m%d-%H%M%S");
+    let name = format!(
+        "emummc-firmware-{}-{target_text}-{stamp}.delta",
+        target.label.as_deref().unwrap_or("image")
+    );
+    let delta = delta_dir.join(&name);
+    care_progress(
+        progress,
+        "emummc_firmware",
+        "build",
+        "Preparing the change on this computer (the card is only read)",
+    );
+    let built = {
+        let _guard = OperationGuard::acquire("emummc_firmware")?;
+        emmcfw::build_delta(
+            &emm_target,
+            &plan,
+            &delta,
+            &emmcfw::spill_path(&work, &format!("build-{tag}")),
+            chrono::Utc::now().timestamp() as u32,
+            format!("system software {target_text} into the emuMMC of {card_ref}"),
+        )
+        .map_err(emmc_refusal)?
+    };
+    view.delta = Some(built.delta.clone());
+    view.ranges = Some(built.ranges);
+    view.bytes = Some(built.bytes);
+    // Apply with the one card writer, or onto the image copy.
+    care_progress(
+        progress,
+        "emummc_firmware",
+        "write",
+        "Writing the card (every changed area is saved first)",
+    );
+    let undo_file = if target.is_card {
+        let id = delta_id(&delta)?;
+        let result = apply_delta_with(&delta, &id, None, progress, writer, true)?;
+        result.undo_file
+    } else {
+        let undo = cardapply::default_undo_path(&delta)
+            .ok_or_else(|| ApiError::invalid("there is no home folder to save the undo file in"))?;
+        super::deltaapply::apply_delta_to_file(&delta, &target.image, Some(&undo), false)
+            .map_err(|e| gate_error(e, Some(&undo)))?;
+        Some(undo.display().to_string())
+    };
+    view.undo_file = undo_file.clone();
+    view.undo_confirm = match &undo_file {
+        Some(path) => Some(delta_id(Path::new(path))?),
+        None => None,
+    };
+    care_progress(
+        progress,
+        "emummc_firmware",
+        "verify",
+        "Reading the emuMMC back to check it",
+    );
+    let verified = {
+        let _guard = OperationGuard::acquire("emummc_firmware")?;
+        emmcfw::verify(
+            &emm_target,
+            &plan,
+            &delta,
+            &emmcfw::spill_path(&work, &format!("verify-{tag}")),
+        )
+        .map_err(emmc_refusal)?
+    };
+    if !verified.ok {
+        return Err(ApiError::new(
+            ErrorCode::Io,
+            format!(
+                "The emuMMC was written, but reading it back does not show system software {target_text} everywhere (ranges as expected: {}, version {}, boot packages {}).",
+                verified.ranges_hold_new_bytes,
+                verified.installed.as_deref().unwrap_or("unreadable"),
+                verified.boot_packages_ok
+            ),
+        )
+        .hint(match &view.undo_file {
+            Some(path) => format!("do not start this emuMMC; put it back with apply_delta on {path} (confirm {})", view.undo_confirm.clone().unwrap_or_default()),
+            None => "do not start this emuMMC; restore it from your backup".to_string(),
+        })
+        .safe("The original bytes of every changed area were saved first, so it can be put back exactly."));
+    }
+    view.outcome = "applied";
+    view.summary = format!(
+        "The emuMMC of {card_ref} now runs system software {target_text} (checked: every changed area, the version and the boot packages). Put the card back in the console and start it through Hekate."
+    );
+    view.next = "Put the card back in the console and start Atmosphere through Hekate. Undo: apply the undo file (delta-undo).".to_string();
+    view.verified = Some(verified);
+    Ok(view)
+}
+
+// ---------------------------------------------------------------------------------------------
+// Put a card's emuMMC back from a backup image, through the delta writer (`core::emmcrestore`)
+
+/// What `emummc_restore` is asked.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct EmummcRestoreRequest {
+    /// `card:LABEL` of the card (never the main card while the product is being tested), or the path of a COPY of an emuMMC image file.
+    pub card: String,
+    /// The backup image: the raw copy of the card's emuMMC partition (exactly its size).
+    pub image: String,
+    /// prod.keys, used only to name the system software version of the card and of the image (found by itself when left out; never required).
+    #[serde(default)]
+    pub keys: Option<String>,
+    /// Say what would happen and write nothing.
+    #[serde(default)]
+    pub dry_run: bool,
+    /// The `plan_hash` of the plan that was shown (needed to write).
+    #[serde(default)]
+    pub confirm: String,
+}
+
+/// The result of `emummc_restore`.
+#[derive(Debug, Clone, Serialize)]
+pub struct EmummcRestoreView {
+    pub card: String,
+    pub image: String,
+    /// `applied` (written and read back), `planned` (a dry run: nothing was written) or `nothing_to_do` (the card already holds the image: a success, nothing written).
+    pub outcome: &'static str,
+    pub dry_run: bool,
+    /// The card's emuMMC partition on the disk, as `[start, end)` byte offsets.
+    pub window: [u64; 2],
+    pub image_bytes: u64,
+    pub image_sha256: String,
+    /// What the `.sha256` file next to the image said (match, mismatch, absent); a mismatch refuses.
+    pub checksum: emmcrestore::ImageChecksum,
+    /// How many bytes were compared and how long that took.
+    pub bytes_compared: u64,
+    pub compared_seconds: u64,
+    /// The areas that differ: how many and how many bytes would be written.
+    pub ranges_to_write: usize,
+    pub bytes_to_write: u64,
+    /// The system software version of the card's emuMMC and of the image, when the keys were found (never required).
+    pub card_version: Option<String>,
+    pub image_version: Option<String>,
+    pub versions_note: String,
+    /// The confirmation: a digest of the card, the image and every area to write.
+    pub plan_hash: String,
+    /// What this will do, in one line, said before anything is written.
+    pub plan_line: String,
+    /// What to know before it is written.
+    pub warning: String,
+    pub delta: Option<String>,
+    pub ranges: Option<usize>,
+    pub bytes: Option<u64>,
+    /// The saved original bytes; applying it puts the emuMMC back exactly as it was before the restore.
+    pub undo_file: Option<String>,
+    pub undo_confirm: Option<String>,
+    /// The command that applies the undo file.
+    pub undo_command: Option<String>,
+    pub verified: Option<emmcrestore::Verified>,
+    pub summary: String,
+    pub next: String,
+}
+
+const RESTORE_WARNING: &str = "This puts the card's emuMMC back to exactly what the image holds: anything done in the emuMMC since the backup was made (saves, installed games, system software updates) is replaced by the backup's. Only the areas that differ are written, and before the first byte the original bytes of every one of them are saved to an undo file, so the restore can be undone exactly. The console's own system storage is never touched.";
+
+/// The card or the image file copy the restore works on.
+struct RestoreSide {
+    /// The disk device (a card) or the image file copy.
+    device: PathBuf,
+    /// The emuMMC partition on it, `[start, end)` as byte offsets (the whole file for an image copy).
+    window: (u64, u64),
+    label: Option<String>,
+    card_ref: String,
+    is_card: bool,
+    /// Where the GPP begins inside the partition (24 MiB for a Hekate partition and for an image).
+    gpp_in_partition: u64,
+    sd_root: Option<PathBuf>,
+}
+
+fn io_refusal(what: &str, error: &std::io::Error) -> ApiError {
+    emmc_refusal(emmcrestore::read_refusal(what, error))
+}
+
+fn gib_text(bytes: u64) -> String {
+    if bytes < (1u64 << 30) {
+        format!("{} MiB", bytes.div_ceil(1 << 20))
+    } else {
+        format!("{:.1} GiB", bytes as f64 / (1u64 << 30) as f64)
+    }
+}
+
+/// Reports bytes done and total as a progress event, at most once per `step` bytes and always at the end (a range-by-range pass would
+/// otherwise say the same thing hundreds of times).
+fn throttled_bytes_progress<'a>(
+    progress: &'a dyn Progress,
+    stage: &'static str,
+    what: &'static str,
+    step: u64,
+) -> impl FnMut(u64, u64) + 'a {
+    let mut last = 0u64;
+    move |done, total| {
+        if done == total || done.saturating_sub(last) >= step {
+            last = done;
+            progress.report(&ProgressEvent {
+                operation: "emummc_restore".into(),
+                stage: stage.into(),
+                message: format!("{what}: {} of {}", gib_text(done), gib_text(total)),
+                done: Some(done),
+                total: Some(total),
+                ..Default::default()
+            });
+        }
+    }
+}
+
+/// Finds the partition a restore writes: the one emuMMC partition of the named card, or the whole image file copy.
+fn restore_side(card: &str, main_label: &str, image: &Path) -> ApiResult<RestoreSide> {
+    if card.trim().is_empty() {
+        return Err(ApiError::invalid(
+            "card is empty: use card:LABEL or the path of an emuMMC image file copy",
+        ));
+    }
+    if let Some(label) = cards::card_ref(card) {
+        if guard::refuses_label(label, main_label) {
+            return Err(ApiError::refused(format!(
+                "{label} is the main card, and this app does not change it while it is being tested."
+            ))
+            .hint("choose a test card; the main card is shown look-only")
+            .safe("Nothing was changed, and your main card is exactly as it was."));
+        }
+        let list = cards::list_cards(main_label).map_err(ApiError::from)?;
+        let found = list
+            .iter()
+            .find(|c| {
+                c.partitions.iter().any(|p| {
+                    p.label
+                        .as_deref()
+                        .is_some_and(|l| l.eq_ignore_ascii_case(label))
+                })
+            })
+            .ok_or_else(|| {
+                ApiError::new(
+                    ErrorCode::NotFound,
+                    format!("No attached USB card has a partition labelled \"{label}\"."),
+                )
+                .hint("plug the card in with a USB card reader, then try again (see `cards`)")
+                .safe("Nothing was read or changed.")
+            })?;
+        if guard::refuses_write(found.role == "main_card") {
+            return Err(ApiError::refused(format!(
+                "{label} is on the main card's disk, and this app does not change the main card while it is being tested."
+            ))
+            .hint("choose a test card")
+            .safe("Nothing was changed, and your main card is exactly as it was."));
+        }
+        let device = PathBuf::from(&found.device);
+        let mut sector0 = [0u8; 512];
+        platform::rawio::open_reader(&device)
+            .and_then(|mut r| r.read_at(0, &mut sector0))
+            .map_err(|e| io_refusal("The card's partition table", &e))?;
+        let window = emmcrestore::window_from_mbr(&sector0).map_err(emmc_refusal)?;
+        // Where the GPP is: from the card's own emummc.ini when it can be read, else the layout Hekate makes.
+        let located = locate_card(label, main_label).ok();
+        let gpp_in_partition = located
+            .as_ref()
+            .and_then(|(_, base, _)| base.checked_sub(window.0))
+            .filter(|offset| window.0 + offset < window.1)
+            .unwrap_or(IMAGE_FILE_BASE_OFFSET);
+        return Ok(RestoreSide {
+            device,
+            window,
+            label: Some(label.to_string()),
+            card_ref: format!("card:{label}"),
+            is_card: true,
+            gpp_in_partition,
+            sd_root: located.and_then(|(_, _, mount)| mount),
+        });
+    }
+    let path = PathBuf::from(card);
+    let meta = std::fs::metadata(&path).map_err(|_| {
+        ApiError::new(
+            ErrorCode::NotFound,
+            format!("{} does not exist", path.display()),
+        )
+        .hint("use card:LABEL, or the path of a copy of an emuMMC image file")
+        .safe("Nothing was read or changed.")
+    })?;
+    if !meta.is_file() {
+        return Err(ApiError::refused(format!(
+            "{} is not a card (card:LABEL) and not an image file copy.",
+            path.display()
+        ))
+        .hint("use card:LABEL, or the path of a copy of an emuMMC image file")
+        .safe("Nothing was read or changed."));
+    }
+    let same = match (path.canonicalize(), image.canonicalize()) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => false,
+    };
+    if same {
+        return Err(ApiError::refused(
+            "The image file copy and the backup image are the same file: a backup is never restored onto itself.",
+        )
+        .hint("make a copy of the image first (image-copy) and restore onto the copy")
+        .safe("Nothing was changed."));
+    }
+    Ok(RestoreSide {
+        device: path.clone(),
+        window: (0, meta.len()),
+        label: None,
+        card_ref: path.display().to_string(),
+        is_card: false,
+        gpp_in_partition: IMAGE_FILE_BASE_OFFSET,
+        sd_root: None,
+    })
+}
+
+/// The system software version of the card's emuMMC and of the image, when the keys can be found (best effort: a missing key file or an
+/// unreadable system partition only means no version is shown). Never prints or keeps a key.
+fn restore_versions(
+    request_keys: Option<&str>,
+    side: &RestoreSide,
+    image: &Path,
+) -> (Option<String>, Option<String>, String) {
+    let spec = TargetSpec {
+        image: String::new(),
+        base_offset: None,
+        keys: request_keys.map(str::to_string),
+        sd_root: None,
+    };
+    let Ok(keys_path) = find_keys(&spec, side.sd_root.as_deref()) else {
+        return (
+            None,
+            None,
+            "The system software versions are not shown: no keys file was found (they are not needed for the restore).".to_string(),
+        );
+    };
+    let Ok(keys) = nand::Keys::load(&keys_path) else {
+        return (
+            None,
+            None,
+            "The system software versions are not shown: the keys file could not be read (they are not needed for the restore).".to_string(),
+        );
+    };
+    let read = |path: &Path, base: u64| -> Option<String> {
+        let file = std::fs::File::open(path).ok()?;
+        let report = nand::read_firmware(file, base, &keys, "emummc-restore").ok()?;
+        report
+            .version
+            .map(|v| emmcfw::version_text((v.major, v.minor, v.micro)))
+    };
+    let card_version = read(&side.device, side.window.0 + side.gpp_in_partition);
+    let image_version = read(image, side.gpp_in_partition);
+    let note = match (&card_version, &image_version) {
+        (Some(_), Some(_)) => String::new(),
+        _ => "One of the system software versions could not be read, so it is not shown (the restore does not need it).".to_string(),
+    };
+    (card_version, image_version, note)
+}
+
+struct RestorePlan {
+    side: RestoreSide,
+    image: PathBuf,
+    image_bytes: u64,
+    identity: ov::DeltaTarget,
+    compared: emmcrestore::Compared,
+    checksum: emmcrestore::ImageChecksum,
+    compared_seconds: u64,
+    card_version: Option<String>,
+    image_version: Option<String>,
+    versions_note: String,
+    plan_hash: String,
+    plan_line: String,
+}
+
+/// Something that opens a disk or an image for positioned reads (a reader thread opens its own).
+type RestoreOpener =
+    Box<dyn Fn() -> std::io::Result<Box<dyn super::deltaapply::DeviceReader>> + Sync>;
+
+/// Opens the card's disk (or the image file copy) and the backup image for positioned reads.
+fn restore_openers(side: &RestoreSide, image: &Path) -> (RestoreOpener, RestoreOpener) {
+    let device = side.device.clone();
+    let image = image.to_path_buf();
+    (
+        Box::new(move || platform::rawio::open_reader(&device)),
+        Box::new(move || {
+            Ok(Box::new(super::deltaapply::FileDevice::open_read(&image)?)
+                as Box<dyn super::deltaapply::DeviceReader>)
+        }),
+    )
+}
+
+/// Read-only: finds the card or image copy, checks the image fits it, compares them and builds the plan. Refuses, in three parts, what is not proven.
+fn restore_plan(
+    request: &EmummcRestoreRequest,
+    main_label: &str,
+    progress: &dyn Progress,
+) -> ApiResult<RestorePlan> {
+    if request.image.trim().is_empty() {
+        return Err(ApiError::invalid(
+            "image is empty: give the path of the backup image of the emuMMC partition",
+        ));
+    }
+    let image = PathBuf::from(&request.image);
+    let image_meta = std::fs::metadata(&image).map_err(|_| {
+        ApiError::new(
+            ErrorCode::NotFound,
+            format!("{} does not exist", image.display()),
+        )
+        .hint("give the path of the backup image (the raw copy of the card's emuMMC partition)")
+        .safe("Nothing was read or changed.")
+    })?;
+    if !image_meta.is_file() {
+        return Err(
+            ApiError::refused(format!("{} is not a file.", image.display()))
+                .hint("give the path of the backup image file")
+                .safe("Nothing was read or changed."),
+        );
+    }
+    let side = restore_side(&request.card, main_label, &image)?;
+    let window_bytes = side.window.1 - side.window.0;
+    if side.window.0 % ov::PAGE != 0 {
+        return Err(ApiError::refused(
+            "The card's emuMMC partition does not start on a 4 KiB boundary, which the card writer needs.",
+        )
+        .hint("this layout is not supported yet; restore it with Hekate on the console")
+        .safe("Nothing was read or changed."));
+    }
+    if image_meta.len() != window_bytes {
+        return Err(ApiError::refused(format!(
+            "The image is {} bytes ({}), but the emuMMC partition of {} is {window_bytes} bytes ({}): it is not a copy of this partition, so it is not put on the card.",
+            image_meta.len(),
+            gib_text(image_meta.len()),
+            side.card_ref,
+            gib_text(window_bytes)
+        ))
+        .hint("use the backup image of this card's own emuMMC partition (the raw copy, exactly its size)")
+        .safe("Nothing was written to your card."));
+    }
+    let identity = ov::describe_target(
+        &side.device,
+        side.label.clone(),
+        side.window.0 + side.gpp_in_partition,
+    )
+    .map_err(|e| io_refusal("The card", &std::io::Error::other(e.to_string())))?;
+    care_progress(
+        progress,
+        "emummc_restore",
+        "read",
+        "Reading the system software versions (read-only)",
+    );
+    let (card_version, image_version, versions_note) =
+        restore_versions(request.keys.as_deref(), &side, &image);
+    let (open_card, open_image) = restore_openers(&side, &image);
+    let started = std::time::Instant::now();
+    let compared = emmcrestore::compare(
+        &emmcrestore::CompareInput {
+            open_card: &open_card,
+            open_image: &open_image,
+            window_start: side.window.0,
+            total: window_bytes,
+            chunk: emmcrestore::CHUNK,
+        },
+        &mut throttled_bytes_progress(
+            progress,
+            "compare",
+            "Comparing the card with the image",
+            512 << 20,
+        ),
+        &|| progress.is_cancelled(),
+    )
+    .map_err(|refusal| {
+        if refusal.code == "cancelled" {
+            ApiError::new(ErrorCode::Cancelled, refusal.what_happened)
+                .hint(refusal.what_to_do)
+                .safe(refusal.still_safe)
+        } else {
+            emmc_refusal(refusal)
+        }
+    })?;
+    let compared_seconds = started.elapsed().as_secs();
+    let checksum_path = emmcrestore::sibling_checksum_path(&image);
+    let checksum_text = std::fs::read_to_string(&checksum_path).ok();
+    let checksum = emmcrestore::judge_checksum(
+        checksum_text
+            .as_deref()
+            .map(|text| (checksum_path.as_path(), text)),
+        &compared.image_sha256,
+    );
+    if let Some(refusal) = emmcrestore::checksum_refusal(&checksum) {
+        return Err(emmc_refusal(refusal));
+    }
+    if !side.is_card && emmcrestore::changes_first_page(side.window.0, &compared.ranges) {
+        return Err(ApiError::refused(
+            "The first 4 KiB of this image file copy differ from the backup, and that start of a file is what identifies it to the card writer and to the undo, so this restore could not be undone exactly.",
+        )
+        .hint("restore onto a fresh copy of the same emuMMC (image-copy), or onto the card itself")
+        .safe("Nothing was written."));
+    }
+    let hash = emmcrestore::plan_hash(
+        &emmcrestore::PlanIdentity {
+            label: side.label.as_deref(),
+            device_size: identity.device_size,
+            mbr_signature: &identity.mbr_signature,
+            first_sector_sha256: &identity.first_sector_sha256,
+            window: side.window,
+            image_bytes: image_meta.len(),
+            image_sha256: &compared.image_sha256,
+        },
+        &compared.ranges,
+    );
+    let image_name = image.file_name().map_or_else(
+        || image.display().to_string(),
+        |n| n.to_string_lossy().to_string(),
+    );
+    let versions = match (&card_version, &image_version) {
+        (Some(card), Some(back)) if card != back => {
+            format!(" (system software {card} on the card, {back} in the image)")
+        }
+        (Some(card), Some(_)) => format!(" (both hold system software {card})"),
+        _ => String::new(),
+    };
+    let plan_line = if compared.ranges.is_empty() {
+        format!(
+            "The emuMMC of {} already matches {image_name} byte for byte{versions}: nothing to do.",
+            side.card_ref
+        )
+    } else {
+        format!(
+            "Put the emuMMC of {} back from {image_name}{versions}: {} areas ({}) of the {} partition differ and would be written; everything else is already identical.",
+            side.card_ref,
+            compared.ranges.len(),
+            gib_text(compared.bytes_to_write()),
+            gib_text(window_bytes)
+        )
+    };
+    Ok(RestorePlan {
+        side,
+        image,
+        image_bytes: image_meta.len(),
+        identity,
+        compared,
+        checksum,
+        compared_seconds,
+        card_version,
+        image_version,
+        versions_note,
+        plan_hash: hash,
+        plan_line,
+    })
+}
+
+/// Puts a card's emuMMC back from a backup image of its partition, as a delta through the one card writer: the card's partition and the image are
+/// compared in full (read-only), only the areas that differ are written (the original bytes of every one saved to an undo file first, read back
+/// afterwards, and compared with the image). `dry_run` only plans. A real run needs `confirm` (the plan's `plan_hash`). Never the main card.
+pub fn emummc_restore(
+    request: &EmummcRestoreRequest,
+    main_label: &str,
+    progress: &dyn Progress,
+) -> ApiResult<EmummcRestoreView> {
+    emummc_restore_with(request, main_label, progress, &SystemWriter)
+}
+
+pub fn emummc_restore_with(
+    request: &EmummcRestoreRequest,
+    main_label: &str,
+    progress: &dyn Progress,
+    writer: &dyn CardWriter,
+) -> ApiResult<EmummcRestoreView> {
+    if !cfg!(any(target_os = "linux", windows, target_os = "macos")) {
+        return Err(ApiError::new(
+            ErrorCode::Unsupported,
+            "writing a card is supported on Linux, Windows and macOS only",
+        ));
+    }
+    care_progress(
+        progress,
+        "emummc_restore",
+        "plan",
+        "Comparing the card's emuMMC with the image (read-only)",
+    );
+    let plan = {
+        let _guard = OperationGuard::acquire("emummc_restore")?;
+        restore_plan(request, main_label, progress)?
+    };
+    let ranges_to_write = plan.compared.ranges.len();
+    let bytes_to_write = plan.compared.bytes_to_write();
+    let mut view = EmummcRestoreView {
+        card: plan.side.card_ref.clone(),
+        image: plan.image.display().to_string(),
+        outcome: "planned",
+        dry_run: request.dry_run,
+        window: [plan.side.window.0, plan.side.window.1],
+        image_bytes: plan.image_bytes,
+        image_sha256: plan.compared.image_sha256.clone(),
+        checksum: plan.checksum.clone(),
+        bytes_compared: plan.compared.compared_bytes,
+        compared_seconds: plan.compared_seconds,
+        ranges_to_write,
+        bytes_to_write,
+        card_version: plan.card_version.clone(),
+        image_version: plan.image_version.clone(),
+        versions_note: plan.versions_note.clone(),
+        plan_hash: plan.plan_hash.clone(),
+        plan_line: plan.plan_line.clone(),
+        warning: RESTORE_WARNING.to_string(),
+        delta: None,
+        ranges: None,
+        bytes: None,
+        undo_file: None,
+        undo_confirm: None,
+        undo_command: None,
+        verified: None,
+        summary: plan.plan_line.clone(),
+        next: "Nothing was written. Run it again with confirm set to the plan_hash to do it."
+            .to_string(),
+    };
+    care_progress(progress, "emummc_restore", "plan", &plan.plan_line);
+    if ranges_to_write == 0 {
+        view.outcome = "nothing_to_do";
+        view.next = "Nothing was changed.".to_string();
+        return Ok(view);
+    }
+    if request.dry_run {
+        return Ok(view);
+    }
+    if request.confirm.trim() != plan.plan_hash {
+        return Err(ApiError::new(
+            ErrorCode::ConfirmationRequired,
+            format!("{} {RESTORE_WARNING}", plan.plan_line),
+        )
+        .hint(format!(
+            "run it again with confirm \"{}\" (the plan_hash) to write it",
+            plan.plan_hash
+        ))
+        .safe("Nothing was written."));
+    }
+    // Build the delta: the image's bytes of every area that differs (this computer only).
+    let delta_dir = default_delta_dir();
+    std::fs::create_dir_all(&delta_dir).map_err(|e| {
+        ApiError::new(
+            ErrorCode::Io,
+            format!("the delta folder could not be made: {e}"),
+        )
+        .safe("Nothing was written to your card.")
+    })?;
+    {
+        use super::preflight::{SystemProbe, VolumeProbe};
+        let needed = bytes_to_write.saturating_mul(2) + (512 << 20);
+        if let Some(free) = SystemProbe.probe(&delta_dir).free_bytes
+            && free < needed
+        {
+            return Err(ApiError::new(
+                ErrorCode::Io,
+                format!(
+                    "There is not enough free space on this computer for the change file and the undo file: {} are needed in {}, {} are free.",
+                    gib_text(needed),
+                    delta_dir.display(),
+                    gib_text(free)
+                ),
+            )
+            .hint("free some space on this computer, then run it again")
+            .safe("Nothing was written to your card."));
+        }
+    }
+    let stamp = chrono::Utc::now().format("%Y%m%d-%H%M%S");
+    let delta = delta_dir.join(format!(
+        "emummc-restore-{}-{}-{stamp}.delta",
+        plan.side.label.as_deref().unwrap_or("image"),
+        plan.plan_hash
+    ));
+    care_progress(
+        progress,
+        "emummc_restore",
+        "build",
+        "Preparing the change on this computer (the card is only read)",
+    );
+    let (open_card, open_image) = restore_openers(&plan.side, &plan.image);
+    let built = {
+        let _guard = OperationGuard::acquire("emummc_restore")?;
+        let partitions = ov::gpp_partitions(
+            &plan.side.device,
+            plan.side.window.0 + plan.side.gpp_in_partition,
+        )
+        .unwrap_or_default();
+        emmcrestore::build_delta(
+            &open_image,
+            &plan.compared.ranges,
+            emmcrestore::DeltaMeta {
+                target: plan.identity.clone(),
+                partitions,
+                window: plan.side.window,
+                description: format!(
+                    "restore the emuMMC of {} from a backup image ({})",
+                    plan.side.card_ref,
+                    &plan.compared.image_sha256[..16]
+                ),
+                created: chrono::Utc::now().timestamp() as u64,
+            },
+            &delta,
+            &mut throttled_bytes_progress(progress, "build", "Preparing the change", 128 << 20),
+            &|| progress.is_cancelled(),
+        )
+        .map_err(emmc_refusal)?
+    };
+    view.delta = Some(built.delta.clone());
+    view.ranges = Some(built.ranges);
+    view.bytes = Some(built.bytes);
+    // Apply with the one card writer, or onto the image copy.
+    care_progress(
+        progress,
+        "emummc_restore",
+        "write",
+        "Writing the card (every changed area is saved first)",
+    );
+    let undo_file = if plan.side.is_card {
+        let id = delta_id(&delta)?;
+        apply_delta_with(&delta, &id, None, progress, writer, true)?.undo_file
+    } else {
+        let undo = cardapply::default_undo_path(&delta)
+            .ok_or_else(|| ApiError::invalid("there is no home folder to save the undo file in"))?;
+        super::deltaapply::apply_delta_to_file(&delta, &plan.side.device, Some(&undo), false)
+            .map_err(|e| gate_error(e, Some(&undo)))?;
+        Some(undo.display().to_string())
+    };
+    view.undo_file = undo_file.clone();
+    view.undo_confirm = match &undo_file {
+        Some(path) => Some(delta_id(Path::new(path))?),
+        None => None,
+    };
+    view.undo_command = undo_file.as_ref().map(|path| match &plan.side.label {
+        Some(label) => format!("switch-sd-mgr delta-undo \"{path}\" --card {label} --yes"),
+        None => format!(
+            "switch-sd-mgr delta-apply \"{path}\" --test-image \"{}\" --yes",
+            plan.side.device.display()
+        ),
+    });
+    care_progress(
+        progress,
+        "emummc_restore",
+        "verify",
+        "Reading every written area back from the card and comparing it with the image",
+    );
+    let verified = {
+        let _guard = OperationGuard::acquire("emummc_restore")?;
+        emmcrestore::verify(
+            &open_card,
+            &open_image,
+            plan.side.window.0,
+            &plan.compared.ranges,
+            &mut throttled_bytes_progress(
+                progress,
+                "verify",
+                "Checking what was written",
+                128 << 20,
+            ),
+            &|| false,
+        )
+        .map_err(emmc_refusal)?
+    };
+    if !verified.ok {
+        return Err(ApiError::new(
+            ErrorCode::Io,
+            format!(
+                "The emuMMC was written, but reading it back does not match the image everywhere (first difference at byte {}).",
+                verified.first_difference.unwrap_or_default()
+            ),
+        )
+        .hint(match &view.undo_command {
+            Some(command) => format!("do not start this emuMMC; put it back with: {command}"),
+            None => "do not start this emuMMC; restore it again".to_string(),
+        })
+        .safe("The original bytes of every changed area were saved first, so it can be put back exactly."));
+    }
+    view.outcome = "applied";
+    view.summary = format!(
+        "The emuMMC of {} now holds the backup image (checked: every one of the {ranges_to_write} changed areas, {}, was read back from the card and compared with the image).{}",
+        plan.side.card_ref,
+        gib_text(verified.bytes_checked),
+        match &view.image_version {
+            Some(version) => format!(" It runs system software {version}."),
+            None => String::new(),
+        }
+    );
+    let after = if plan.side.is_card {
+        "Eject the card, put it back in the console and start it through Hekate."
+    } else {
+        "The image file copy now holds the backup image."
+    };
+    view.next = match &view.undo_command {
+        Some(command) => format!("{after} To undo the restore: {command}"),
+        None => after.to_string(),
+    };
+    view.verified = Some(verified);
+    Ok(view)
 }
 
 // ---------------------------------------------------------------------------------------------

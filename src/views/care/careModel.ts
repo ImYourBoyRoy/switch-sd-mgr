@@ -266,6 +266,8 @@ export interface SystemFacts {
   getable: string | null;
   /** The version already in the card's firmware folder, as the card's own record says (and the folder still holds that many files). */
   placed: string | null;
+  /** How the system software reaches the console for this card, found from the card: `emummc` (installed into its emuMMC offline) or `folder` (the files go in the firmware folder for Daybreak). */
+  route: "emummc" | "folder";
 }
 
 export function systemFacts(status: CardStatus): SystemFacts {
@@ -283,7 +285,10 @@ export function systemFacts(status: CardStatus): SystemFacts {
   else sub = t(`care.system.note.${status.firmware.installed_note ?? "not_asked"}` as StringKey);
   const recorded = status.record.items.find((i) => i.id === "system_software");
   const placed = recorded && recorded.version !== null && recorded.version === v.recommended && recorded.files > 0 && status.firmware.folder.nca_files >= recorded.files ? recorded.version : null;
-  const getable = v.recommended !== null && placed === null && have !== v.recommended ? v.recommended : null;
+  const emummc = status.card.facts?.emummc;
+  const route: "emummc" | "folder" = emummc?.kind === "partition" && emummc.enabled !== false ? "emummc" : "folder";
+  // Into an emuMMC the update is done by this app, so the files left in a firmware folder do not matter: it is offered whenever the emuMMC is behind.
+  const getable = v.recommended !== null && (route === "emummc" || placed === null) && have !== v.recommended ? v.recommended : null;
   const wanted = v.wanted ?? v.recommended;
   const version = ready && have && wanted ? versionText(have, wanted, true) : (have ?? (wanted ? t("care.version.newestUsable", { version: wanted }) : ""));
   const cantSee = have === null && !ready && v.code !== "up_to_date";
@@ -291,15 +296,16 @@ export function systemFacts(status: CardStatus): SystemFacts {
   const word = cantSee ? t("care.state.cantSee") : stateWord(ready ? "behind" : v.code === "up_to_date" ? "current" : "version_unknown");
   const canLookCloser = have === null && status.firmware.installed_note !== "no_emummc" && status.card.readable;
   // Files are ready in the firmware folder: that is the answer this row gives (the console is updated with Daybreak, which this app never runs).
-  if (placed !== null) {
-    return { summary: t("care.system.ready", { version: placed }), version: t("care.version.newestUsable", { version: placed }), verdict: { tone: "good", word: t("care.state.ready") }, canLookCloser, getable: null, placed };
+  if (placed !== null && route === "folder") {
+    return { summary: t("care.system.ready", { version: placed }), version: t("care.version.newestUsable", { version: placed }), verdict: { tone: "good", word: t("care.state.ready") }, canLookCloser, getable: null, placed, route };
   }
   return {
-    summary: ready ? `${sub} ${t("care.system.onConsole")}` : sub,
+    summary: ready ? `${sub} ${t(route === "emummc" ? "care.system.onCard" : "care.system.onConsole")}` : sub,
     version,
     verdict: { tone, word },
     canLookCloser,
     getable,
     placed: null,
+    route,
   };
 }

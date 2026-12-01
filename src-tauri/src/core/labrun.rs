@@ -10,6 +10,8 @@
 //! * `care-nothing-to-do`: after an install the next plan says there is nothing to change.
 //! * `care-firmware`: the verified system software is put in the card's `firmware/` folder; the card shows exactly the planned files, a second plan says it is
 //!   already there, a changed file makes the undo refuse, and the undo returns the baseline. On a real card it runs only when named (it downloads the real release).
+//! * `care-firmware-force`: the system software into a firmware folder that holds files: refused without approval, with approval every file is saved
+//!   first and replaced, and the undo puts each one back exactly (generated card only).
 //! * `care-themes`: Home Menu themes are switched off by a move (nothing deleted) and switched back on by the undo (generated card only).
 //! * `care-interrupt`: the apply is stopped at every boundary; it then resumes to the same card as an uninterrupted run, or rolls back to the
 //!   exact baseline (generated card only: a crash is simulated in code).
@@ -847,6 +849,94 @@ fn care_firmware(c: &mut Ctx, rec: &mut Rec) -> Result<(), Stop> {
     )
 }
 
+/// System software into a folder that is not empty: the plan refuses without the person's approval (nothing is written), the approved plan
+/// removes and replaces every file in `firmware/` (each saved first), the card shows exactly the planned changes, and the undo puts every old
+/// file back so the card equals the baseline. Generated card only (the real card's folder is never emptied by a lab).
+fn care_firmware_force(c: &mut Ctx, rec: &mut Rec) -> Result<(), Stop> {
+    let id = carefirmware::ITEM_ID.to_string();
+    let before = c.base.clone();
+    rec.run(
+        "Plan without approval: a firmware folder that holds files is refused, in three parts",
+        (|| {
+            let plan = c.engine.plan(std::slice::from_ref(&id)).map_err(eng)?;
+            match plan.left_out_code(&id) {
+                Some(left) if !plan.executable && left.code == "firmware_folder_not_empty" => {
+                    Ok(((), format!("refused: {}", tidy(&left.what_happened))))
+                }
+                Some(left) => Err(format!(
+                    "the plan was left out as \"{}\", not as a folder that is not empty",
+                    left.code
+                )),
+                None => Err("the plan did not refuse the folder that holds files".to_string()),
+            }
+        })(),
+    )?;
+    rec.check(
+        "The refusal wrote nothing: the card equals the baseline",
+        same_as(&*c.engine, &before, "the card"),
+    )?;
+    let plan = rec.run(
+        "Plan with approval to empty the folder",
+        (|| {
+            let plan = c
+                .engine
+                .plan_with(std::slice::from_ref(&id), true)
+                .map_err(eng)?;
+            match plan.step(&id) {
+                Some(step) if step.action == "place" && plan.executable => Ok((
+                    plan.clone(),
+                    "the plan empties firmware/ and places the new set".to_string(),
+                )),
+                _ => Err(format!(
+                    "the approved plan is not executable: {}",
+                    plan.sentence
+                )),
+            }
+        })(),
+    )?;
+    let build = build_untouched(c, rec, &plan.plan_hash, &before)?;
+    rec.check(
+        "Every file that was in the folder is removed (nothing else outside firmware/ is touched)",
+        {
+            let removed = build.paths("remove");
+            let all_in_folder = removed.iter().all(|p| p.starts_with("firmware/"));
+            let names_note = removed.iter().any(|p| p == "firmware/notes.txt");
+            let names_deep = removed.iter().any(|p| p == "firmware/old/keep.bin");
+            if all_in_folder && names_note && names_deep && removed.len() >= 27 {
+                Ok(format!(
+                    "{} files saved and removed, including the note and the file in the sub-folder",
+                    removed.len()
+                ))
+            } else {
+                Err(format!("unexpected removals: {removed:?}"))
+            }
+        },
+    )?;
+    let run = apply_checked(c, rec, &plan.plan_hash, &build)?;
+    verify_checked(c, rec, &run)?;
+    let after = rec.run(
+        "Look at the card again",
+        snapshot_of(c).map(|m| {
+            let detail = format!("{} files", m.files.len());
+            (m, detail)
+        }),
+    )?;
+    rec.check(
+        "The card shows exactly the planned changes",
+        expect_changes(&before, &after, &build),
+    )?;
+    undo_checked(
+        c,
+        rec,
+        &run,
+        "Undo: every removed file is put back exactly and the new set is gone",
+    )?;
+    rec.check(
+        "After the undo the card equals the baseline",
+        same_as(&*c.engine, &before, "the card"),
+    )
+}
+
 /// A fresh generated card with a prepared (planned and built) default plan, in its own folders below `base`.
 fn prepared(base: &Path, tag: &str) -> Result<(FakeEngine, String), String> {
     let root = base.join(format!("{tag}-card"));
@@ -1076,6 +1166,15 @@ pub const SCENARIOS: &[Scenario] = &[
         fixed_item: Some(carefirmware::ITEM_ID),
         heavy: true,
         run: Some(care_firmware),
+    },
+    Scenario {
+        name: "care-firmware-force",
+        about: "System software into a firmware folder that holds files: refused without approval (nothing written), with approval every file is saved first and replaced, and the undo puts each one back exactly. Generated card only.",
+        real_ok: false,
+        age: CardAge::FirmwareFolder,
+        fixed_item: Some(carefirmware::ITEM_ID),
+        heavy: false,
+        run: Some(care_firmware_force),
     },
     Scenario {
         name: "care-interrupt",
@@ -1329,7 +1428,7 @@ pub fn real_plan_text(name: &str, label: &str, item: &str) -> String {
     };
     if name == "care-firmware" {
         return format!(
-            "This will run care-firmware on card:{label}: it downloads the newest system software that the latest Atmosphere and Hekate support from the firmware source (hundreds of megabytes, checked: the SHA-256 GitHub published, the whole zip, only system update files, every file's own hash), puts it in the card's firmware/ folder through the journaled writer (older .nca files already there are saved first and replaced; anything else in that folder is never touched), switches off Home Menu themes first (moved, never deleted), and writes the card's record (switch/switch-sd-mgr/installed.json). \
+            "This will run care-firmware on card:{label}: it downloads the newest system software that the latest Atmosphere and Hekate support from the firmware source (hundreds of megabytes, checked: the SHA-256 GitHub published, the whole zip, only system update files, every file's own hash), puts it in the card's firmware/ folder through the journaled writer (an empty or absent folder runs straight through; a folder that holds anything makes the lab stop with a refusal and writes nothing), switches off Home Menu themes first (moved, never deleted), and writes the card's record (switch/switch-sd-mgr/installed.json). \
              It then changes one placed file by a byte to prove the undo refuses, and puts everything back: the lab checks that every file on the card equals what it was before (Nintendo/ is not looked at). Nothing on the console changes. The main card is refused, and a failed step still puts the card back."
         );
     }
@@ -1394,6 +1493,15 @@ mod tests {
         assert!(report.steps.iter().any(|s| {
             s.name
                 .starts_with("Undo refuses while a placed file was changed")
+        }));
+    }
+
+    #[test]
+    fn care_firmware_force_passes_on_a_generated_card() {
+        let report = run("care-firmware-force");
+        assert!(report.steps.iter().any(|s| {
+            s.name
+                .starts_with("Plan without approval: a firmware folder that holds files is refused")
         }));
     }
 

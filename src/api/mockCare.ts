@@ -18,7 +18,7 @@ function kindOf(card: CardInfo): CareKind {
 }
 
 /** `current`: the card was brought up to date (a change was applied, or the scenario is "current"), so what is ON it is the newer Atmosphere. */
-export function mockCareCard(card: CardInfo, now: string, current = false): CareCard {
+export function mockCareCard(card: CardInfo, now: string, current = false, emummc = true): CareCard {
   const kind = kindOf(card);
   const main = card.reason === "main";
   const switchy = kind === "switch_card";
@@ -42,7 +42,7 @@ export function mockCareCard(card: CardInfo, now: string, current = false): Care
           atmosphere: { folder: true, package3: true, version: current ? "1.12.2" : "1.12.1", supports_up_to: "23.0.1", read_from: "package3_header" },
           hekate: { folder: true, present: true, version: "6.5.5", read_from: "payload_header" },
           hbmenu: true,
-          emummc: { kind: "partition", enabled: true },
+          emummc: emummc ? { kind: "partition", enabled: true } : null,
           firmware_folder: { present: false, nca_files: 0, bytes: 0 },
         }
       : null,
@@ -50,11 +50,11 @@ export function mockCareCard(card: CardInfo, now: string, current = false): Care
   };
 }
 
-export function mockCareCards(cards: CardInfo[], now: string, isCurrent: (label: string) => boolean = () => false): CareCardsView {
+export function mockCareCards(cards: CardInfo[], now: string, isCurrent: (label: string) => boolean = () => false, emummc = true): CareCardsView {
   return {
     looked_at: now,
     write_lock: { main_card_write_allowed: false, main_card_label: "SWITCH SD", note: "The main card is shown and read, never changed: this app does not write it while it is being tested." },
-    cards: cards.map((c) => mockCareCard(c, now, isCurrent(c.label))),
+    cards: cards.map((c) => mockCareCard(c, now, isCurrent(c.label), emummc)),
   };
 }
 
@@ -154,8 +154,8 @@ function online(kind: CareOnline, refresh: boolean): OnlineState {
 export const MOCK_FIRMWARE = { version: "23.5.0", files: 238, bytes: 340_438_016 };
 
 /** `placedFirmware`: the version of the system software a change put in the card's firmware folder (the card's record names it). */
-export function mockCareStatus(card: CardInfo, scenario: CareScenario, deep: boolean, now: string, placedFirmware: string | null = null): CardStatus {
-  const care = mockCareCard(card, now);
+export function mockCareStatus(card: CardInfo, scenario: CareScenario, deep: boolean, now: string, placedFirmware: string | null = null, emummc = true): CardStatus {
+  const care = mockCareCard(card, now, false, emummc);
   const current = scenario === "current" && care.kind === "switch_card" && !care.is_main;
   const blank = care.kind === "blank";
   const nothing = !(care.kind === "switch_card" || blank);
@@ -164,8 +164,9 @@ export function mockCareStatus(card: CardInfo, scenario: CareScenario, deep: boo
     ? { status: "not_on_card", installed: null, latest: "1.12.2", supports_up_to: null, latest_supports_up_to: "23.5.0" }
     : { status: current ? "current" : "behind", installed: current ? "1.12.2" : "1.12.1", latest: "1.12.2", supports_up_to: current ? "23.5.0" : "23.0.1", latest_supports_up_to: "23.5.0" };
   const hekate: StartUpItem = blank ? { status: "not_on_card", installed: null, latest: "6.5.5", supports_up_to: null, latest_supports_up_to: "23.5.0" } : { status: "current", installed: "6.5.5", latest: "6.5.5", supports_up_to: "23.5.0", latest_supports_up_to: "23.5.0" };
-  const installedFirmware = deep && !blank ? (current ? "23.5.0" : "23.0.1") : null;
-  const code = blank ? "no_installed_version" : installedFirmware ? (current ? "up_to_date" : "update_ready") : "no_installed_version";
+  // A system software update into the card's emuMMC shows as the installed version afterwards; one put in the firmware folder does not.
+  const installedFirmware = emummc && placedFirmware && !blank ? placedFirmware : deep && !blank ? (current ? "23.5.0" : "23.0.1") : null;
+  const code = blank ? "no_installed_version" : installedFirmware ? (current || installedFirmware === "23.5.0" ? "up_to_date" : "update_ready") : "no_installed_version";
   const behind = apps.filter((a) => a.status === "behind").length + (ams.status === "behind" ? 1 : 0) + (code === "update_ready" ? 1 : 0);
   return {
     card: care,
@@ -173,7 +174,7 @@ export function mockCareStatus(card: CardInfo, scenario: CareScenario, deep: boo
     firmware: {
       installed: installedFirmware,
       installed_note: installedFirmware ? null : "not_asked",
-      folder: placedFirmware ? { present: true, nca_files: MOCK_FIRMWARE.files, other_files: 0, bytes: MOCK_FIRMWARE.bytes } : { present: false, nca_files: 0, other_files: 0, bytes: 0 },
+      folder: placedFirmware && !emummc ? { present: true, nca_files: MOCK_FIRMWARE.files, other_files: 0, bytes: MOCK_FIRMWARE.bytes } : { present: false, nca_files: 0, other_files: 0, bytes: 0 },
       folder_version: null,
       verdict: {
         code,
@@ -190,7 +191,7 @@ export function mockCareStatus(card: CardInfo, scenario: CareScenario, deep: boo
         folder_missing: true,
       },
     },
-    record: { state: placedFirmware ? "ok" : "none", items: placedFirmware ? [{ id: "system_software", version: placedFirmware, installed_at: now, files: MOCK_FIRMWARE.files, left_alone: false }] : [] },
+    record: { state: placedFirmware && !emummc ? "ok" : "none", items: placedFirmware && !emummc ? [{ id: "system_software", version: placedFirmware, installed_at: now, files: MOCK_FIRMWARE.files, left_alone: false }] : [] },
     contents: nothing ? null : { themes: current || blank ? [] : [{ title_id: "0100000000001000" }, { title_id: "0100000000001007" }], themes_switched_off: 0, theme_guard: false },
     apps: { state: nothing ? "not_read" : "ok", catalogue: { available: true, from: "appstore", packages: 518 }, truncated: false, counts: counts(apps), items: apps },
     issues: [],

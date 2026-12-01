@@ -22,8 +22,8 @@ export type CareChangeState =
 export interface CareChangeControls {
   state: CareChangeState;
   progress: JobProgress | null;
-  /** Ask for the plan of this change (`items` left out: everything on the card that is behind). `label` names it in the panel's title. */
-  start: (label: string, items?: string[]) => void;
+  /** Ask for the plan of this change (`items` left out: everything on the card that is behind). `label` names it in the panel's title. `emptyFirmwareFolder` is the person's approval to empty a firmware folder that holds files. */
+  start: (label: string, items?: string[], emptyFirmwareFolder?: boolean) => void;
   /** The person confirmed the plan on screen. */
   confirm: () => void;
   /** Put a run back (the one just made, or one found in the card's runs). */
@@ -41,7 +41,7 @@ export function useCareChange(cardRef: string | null, onChanged: () => void): Ca
   const [state, setState] = useState<CareChangeState>({ phase: "idle" });
   const [progress, setProgress] = useState<JobProgress | null>(null);
   const ticket = useRef(0);
-  const last = useRef<{ items?: string[]; label: string } | null>(null);
+  const last = useRef<{ items?: string[]; label: string; empty?: boolean } | null>(null);
   const alive = useRef(true);
   useEffect(() => {
     alive.current = true;
@@ -53,14 +53,14 @@ export function useCareChange(cardRef: string | null, onChanged: () => void): Ca
   const onProgress = useCallback((mine: number) => (event: JobProgress) => alive.current && mine === ticket.current && setProgress(event), []);
 
   const start = useCallback(
-    (label: string, items?: string[]) => {
+    (label: string, items?: string[], emptyFirmwareFolder?: boolean) => {
       if (!cardRef) return;
       const mine = (ticket.current += 1);
-      last.current = { items, label };
+      last.current = { items, label, empty: emptyFirmwareFolder };
       setProgress(null);
       setState({ phase: "planning", label });
       // The click is the person's say-so for the online lookup (a plan needs the downloads' addresses and checksums).
-      api.carePlan({ card: cardRef, refresh: true, items }, onProgress(mine)).then(
+      api.carePlan({ card: cardRef, refresh: true, items, ...(emptyFirmwareFolder ? { replace_firmware_folder: true } : {}) }, onProgress(mine)).then(
         (plan) => {
           if (!alive.current || mine !== ticket.current) return;
           setState({ phase: "review", label, plan });
@@ -123,7 +123,7 @@ export function useCareChange(cardRef: string | null, onChanged: () => void): Ca
 
   const retry = useCallback(() => {
     if (state.phase !== "error") return;
-    if (state.where === "plan" && last.current) start(last.current.label, last.current.items);
+    if (state.where === "plan" && last.current) start(last.current.label, last.current.items, last.current.empty);
     else if (state.where === "work" && state.plan) run(state.label, state.plan, state.plan.plan_hash);
     else if (state.where === "undo" && state.applied) undo(state.applied.undo_id, state.label, state.applied);
     else setState({ phase: "idle" });

@@ -336,7 +336,7 @@ pub fn all_tools() -> Vec<Tool> {
         Tool {
             name: "care_plan",
             title: "Plan making one card current",
-            description: "Read-only. Plans \"make this card current\" for ONE card (`card:LABEL`, for example card:SWITCHTEST) and returns the exact steps: which start-up files (Atmosphere, Hekate) and apps are updated or added (from the version on the card to the newest, with the size, where it comes from, and what proves the download: a published SHA-256, the store's MD5, or nothing), which Home Menu themes are switched off FIRST (listed in the sentence, kept on the card, reversible) because Atmosphere changes, what was left out and why (no checksum, not looked up online, not newer), the space check, `warnings`, `refusals` and the `plan_hash` that `care_build` and `care_apply` need as `confirm`. By default it plans what is on the card and behind; `only` names exactly what to change (an app id as My SD shows it, `atmosphere`, `hekate`, or `system_software`). `system_software` is never planned unless it is named: it plans putting the newest system update that the latest Atmosphere and Hekate both support (verified: the SHA-256 GitHub published, a complete zip, only system update files, no key file, each file's own hash) into the card's `firmware/` folder, which Daybreak installs from; the plan names the size, replaces only `.nca` files already in that folder (each saved first, so undo puts them back) and never touches anything else in it, says plainly that nothing on the console changes until the person runs Daybreak (`firmware.daybreak` lists the steps, Preserve settings included), and switches off Home Menu themes first like an Atmosphere update. The card, the catalogue and the saved online answers are only read; the network is used only with `refresh`. Refuses the main card (look-only while the product is being tested), a card that is not a Switch card, a card whose record is from a newer app, and a card with an update that was stopped half way. Nothing is written to any card; the plan is saved on this computer under its hash. Games are not part of this plan (the game library and the waiting list look after them).",
+            description: "Read-only. Plans \"make this card current\" for ONE card (`card:LABEL`, for example card:SWITCHTEST) and returns the exact steps: which start-up files (Atmosphere, Hekate) and apps are updated or added (from the version on the card to the newest, with the size, where it comes from, and what proves the download: a published SHA-256, the store's MD5, or nothing), which Home Menu themes are switched off FIRST (listed in the sentence, kept on the card, reversible) because Atmosphere changes, what was left out and why (no checksum, not looked up online, not newer), the space check, `warnings`, `refusals` and the `plan_hash` that `care_build` and `care_apply` need as `confirm`. By default it plans what is on the card and behind; `only` names exactly what to change (an app id as My SD shows it, `atmosphere`, `hekate`, or `system_software`). `system_software` is the newest system update that the latest Atmosphere and Hekate both support (verified: the SHA-256 GitHub published, a complete zip, only system update files, no key file, each file's own hash). Its ROUTE is discovered from the card (`firmware.route`): a card with an emuMMC partition gets it installed into the emuMMC OFFLINE (step action `emummc_update`: prepared by care_build, written by care_apply AFTER the card's files through the delta writer with an undo file saved first, so the card only has to go back in the console; the plan says so and that nothing on the console's own storage changes; on such a card a default plan includes it when the emuMMC is behind and the keys are found, and a plan that would leave Atmosphere and Hekate unable to start the new system software is refused); any other card gets the files in its `firmware/` folder for Daybreak (step action `place`: never planned unless named; a folder that holds anything makes the plan leave it out as `firmware_folder_not_empty` unless `replace_firmware_folder` approves emptying it, then every file in it is saved first and undo puts each one back; the plan says plainly that nothing on the console changes until the person runs Daybreak, `firmware.daybreak` lists the steps). `system_route: folder` always takes the Daybreak route. Home Menu themes are switched off first like an Atmosphere update. The card, the catalogue and the saved online answers are only read; the network is used only with `refresh`. Refuses the main card (look-only while the product is being tested), a card that is not a Switch card, a card whose record is from a newer app, and a card with an update that was stopped half way. Nothing is written to any card; the plan is saved on this computer under its hash. Games are not part of this plan (the game library and the waiting list look after them).",
             schema: schema(
                 &[
                     (
@@ -374,6 +374,19 @@ pub fn all_tools() -> Vec<Tool> {
                         "allow_unproven",
                         b(
                             "Accept a download that has no published checksum (it is still read to the end, but nothing proves it is the real file).",
+                        ),
+                    ),
+                    (
+                        "replace_firmware_folder",
+                        b(
+                            "With `system_software`: approve emptying the card's firmware/ folder first. Without it a folder that holds anything makes the plan leave the system software out (firmware_folder_not_empty); with it every file in the folder is saved first and removed, and Undo puts each one back exactly.",
+                        ),
+                    ),
+                    (
+                        "system_route",
+                        e(
+                            &["auto", "folder"],
+                            "With `system_software`: auto (the default) discovers the route from the card (a card with an emuMMC partition gets the system software installed into its emuMMC offline; any other card gets the files in firmware/ for Daybreak); folder always puts the files in firmware/.",
                         ),
                     ),
                     (
@@ -522,6 +535,130 @@ pub fn all_tools() -> Vec<Tool> {
                     ),
                 ],
                 &["confirm"],
+                false,
+            ),
+            write: true,
+        },
+        Tool {
+            name: "firmware_place",
+            title: "Put system software in the card's firmware folder (writes the card's files)",
+            description: "WRITES THE CARD'S FILES (never the main card): one command that does it all. It finds the newest system software that the latest Atmosphere and Hekate both support (nothing is hard-coded), downloads it from the firmware source and proves it (the SHA-256 GitHub published, a complete zip, only system update files and no key file, each file's own hash, and the room on the card), plans, builds, applies through the journaled, undoable card writer (every file written under a temporary name, read back by hash) and re-reads the card. The files go in the card's `firmware/` folder, which Daybreak installs from; nothing on the console changes until the person runs Daybreak (`plan.firmware.daybreak` lists the steps). Home Menu themes are switched off first like an Atmosphere update (moved, never deleted, restored by undo). An empty or absent `firmware/` folder runs straight through. A folder that holds anything is REFUSED, in three parts, and nothing is written, unless `overwrite` is true: then every file in it is saved first and removed and replaced, and undo puts each one back exactly. `dry_run` says what would happen (the plan, `plan_line`, and `needs_approval` when the folder is not empty) and writes nothing. No `confirm` is needed: the plan is made and applied in this one call, and the call itself is the intent (an MCP server must have write tools enabled). Returns `outcome` (`placed`, `planned`, `needs_approval` or `nothing_to_do`), the plan, the run id `undo_id` for `care_undo`, and the card re-read. For a card with an emuMMC the product's own route is `emummc_firmware`; this is the explicit Daybreak route and for people who want the files only.",
+            schema: schema(
+                &[
+                    (
+                        "card",
+                        s("`card:LABEL` of the card (a card this app may change)."),
+                    ),
+                    (
+                        "overwrite",
+                        b(
+                            "Approve emptying the card's firmware/ folder when it is not empty: every file in it is saved first and removed, and undo puts each one back exactly. Without it a folder that holds anything is refused.",
+                        ),
+                    ),
+                    (
+                        "dry_run",
+                        b(
+                            "Say what would happen and write nothing (nothing is downloaded either).",
+                        ),
+                    ),
+                    (
+                        "offline",
+                        b(
+                            "Do not use the network: the newest versions come from the last saved answers and the proven download must already be on this computer.",
+                        ),
+                    ),
+                ],
+                &["card"],
+                false,
+            ),
+            write: true,
+        },
+        Tool {
+            name: "emummc_firmware",
+            title: "Update the card's emuMMC to the newest system software, offline (writes the card)",
+            description: "WRITES THE CARD'S emuMMC (never the main card): installs the newest system software that the latest Atmosphere and Hekate both support into the card's emuMMC from this computer, offline, so the card only has to go back in the console. It is the product's own route for a card that has an emuMMC (Daybreak and the firmware/ folder are for cards without one: firmware_place). The system update is found, downloaded and proven exactly as firmware_fetch does (the SHA-256 GitHub published, a complete zip, only system update files, each file's own hash). The install is the one already proven on a copy of an emuMMC image (`firmware-install`): the new system files, the rebuilt content database and the boot packages (package1 in BOOT0 and BOOT1, package2 in the four BCPKG2 partitions) are prepared on a copy-on-write overlay (the card is only read), exported as a delta file, and applied by the one card writer (`apply_delta`'s engine: label and identity checks, the old bytes of every range, an undo file written first, read-back). Which boot packages this emuMMC uses (the hardware generation) is DISCOVERED from the emuMMC itself and never asked; when it cannot be proven the call is refused in three parts and nothing is written. Refuses a downgrade, an emuMMC that already has the version, and the main card. `dry_run` downloads and checks the update on this computer and says what would change, writing nothing to the card (`plan_line`, `warning`, the counts, `installed`, `target`). A real run needs `confirm` set to the target version (say it back after the plan showed it). Returns the delta, the undo file (`undo_file`; apply it with apply_delta and `undo_confirm` as `confirm` to put the emuMMC back exactly) and what was read back (every changed area, the installed version, the boot packages). `card` may also be the path of a COPY of an emuMMC image file (never an original backup). A passwordless helper or the operating system's prompt authorises the raw write (helper_status); nothing here types or stores a password.",
+            schema: schema(
+                &[
+                    (
+                        "card",
+                        s(
+                            "`card:LABEL` of the card, or the path of a copy of an emuMMC image file inside an allowed folder.",
+                        ),
+                    ),
+                    (
+                        "keys",
+                        s(
+                            "Path of prod.keys (optional: found by itself in the keys folder, on the card or in ~/.switch/). Never printed.",
+                        ),
+                    ),
+                    (
+                        "base_offset",
+                        n(
+                            "Byte offset of the GPP (optional: resolved from emummc.ini for a card).",
+                        ),
+                    ),
+                    (
+                        "firmware_dir",
+                        s(
+                            "An unpacked system update folder (the .nca files) to use instead of the verified download (labs and tests).",
+                        ),
+                    ),
+                    (
+                        "dry_run",
+                        b("Say what would happen and write nothing to the card."),
+                    ),
+                    (
+                        "offline",
+                        b(
+                            "Do not use the network: the proven download must already be on this computer.",
+                        ),
+                    ),
+                    (
+                        "confirm",
+                        s(
+                            "The version being installed, for example 23.5.0 (from the dry run's `target`). Needed to write.",
+                        ),
+                    ),
+                ],
+                &["card"],
+                false,
+            ),
+            write: true,
+        },
+        Tool {
+            name: "emummc_restore",
+            title: "Put the card's emuMMC back from a backup image (writes the card)",
+            description: "WRITES THE CARD'S emuMMC (never the main card): puts the emuMMC of a card back from a BACKUP IMAGE (the raw copy of the card's emuMMC partition, exactly its size), for example to roll a card back to the system software it had when the backup was made. It needs no keys. The card's partition and the image are compared in full, byte for byte, read-only (large chunks, bounded memory, progress with bytes done and total), and only the areas that differ are written: they become a delta file that holds the IMAGE's bytes and the card's old bytes, applied by the one card writer (`apply_delta`'s engine: label and identity checks, the old bytes of every range, an undo file written first that holds the card's current bytes of every changed area, read-back). The undo file puts the card back exactly as it was before the restore. Afterwards every written area is read back from the card and compared with the image. Anything done in the emuMMC since the backup (saves, installed games, system software updates) is replaced by the backup's: the plan says so. Refuses the main card, a card without an emuMMC partition (a file-based emuMMC is not supported yet), an image that is not exactly the size of the card's emuMMC partition, and an image whose `.sha256` file next to it does not match (`checksum` says match, mismatch or absent). When the keys are found it also names the system software version of the card and of the image (`card_version`, `image_version`; never required, keys are never printed). `dry_run` writes nothing and returns the plan (`plan_line`, `warning`, the areas and bytes to write, `plan_hash`). A real run needs `confirm` set to the plan's `plan_hash` (the plan is made again and must be the same: a card or image that changed has another hash). A card that already holds the image returns `nothing_to_do` (a success). Returns the delta, the undo file (`undo_file`, `undo_command`; apply it to put the emuMMC back exactly) and what was read back. `card` may also be the path of a COPY of an emuMMC image file (never an original backup). A passwordless helper or the operating system's prompt authorises the raw write (helper_status); nothing here types or stores a password.",
+            schema: schema(
+                &[
+                    (
+                        "card",
+                        s(
+                            "`card:LABEL` of the card, or the path of a copy of an emuMMC image file inside an allowed folder.",
+                        ),
+                    ),
+                    (
+                        "image",
+                        s(
+                            "The backup image of the emuMMC partition (a raw copy of exactly the partition's size) inside an allowed folder. A `.sha256` file next to it is checked when it exists.",
+                        ),
+                    ),
+                    (
+                        "keys",
+                        s(
+                            "Path of prod.keys (optional, only used to name the system software versions: found by itself in the keys folder, on the card or in ~/.switch/). Never printed.",
+                        ),
+                    ),
+                    (
+                        "dry_run",
+                        b("Say what would happen and write nothing to the card."),
+                    ),
+                    (
+                        "confirm",
+                        s("The plan's `plan_hash` (from the dry run). Needed to write."),
+                    ),
+                ],
+                &["card", "image"],
                 false,
             ),
             write: true,
@@ -2058,6 +2195,10 @@ impl McpServer {
                             _ => None,
                         },
                         allow_unproven: args["allow_unproven"].as_bool().unwrap_or(false),
+                        replace_firmware_folder: args["replace_firmware_folder"]
+                            .as_bool()
+                            .unwrap_or(false),
+                        system_route: args["system_route"].as_str().map(str::to_string),
                     },
                 };
                 let plan = api::care_plan(&request, &self.options.main_label, progress)?;
@@ -2196,6 +2337,87 @@ impl McpServer {
                         confirm: args["confirm"].as_str().unwrap_or("").to_string(),
                         offline: args["offline"].as_bool().unwrap_or(false),
                         firmware_repo: args["firmware_repo"].as_str().map(str::to_string),
+                    },
+                    &self.options.main_label,
+                    progress,
+                )?;
+                Ok(ToolOutput {
+                    text: view.summary.clone(),
+                    data: to_data(&view)?,
+                })
+            }
+            "firmware_place" => {
+                self.require_write()?;
+                let view = api::firmware_place(
+                    &api::FirmwarePlaceRequest {
+                        card: args["card"].as_str().unwrap_or("").to_string(),
+                        overwrite: args["overwrite"].as_bool().unwrap_or(false),
+                        dry_run: args["dry_run"].as_bool().unwrap_or(false),
+                        offline: args["offline"].as_bool().unwrap_or(false),
+                    },
+                    &self.options.main_label,
+                    progress,
+                )?;
+                Ok(ToolOutput {
+                    text: view.plan_line.clone(),
+                    data: to_data(&view)?,
+                })
+            }
+            "emummc_firmware" => {
+                self.require_write()?;
+                let card = args["card"].as_str().unwrap_or("").to_string();
+                if !card.starts_with("card:") {
+                    // An image file copy must lie inside an allowed folder; device nodes never do.
+                    self.check_path(&card)?;
+                }
+                let keys = match args["keys"].as_str() {
+                    Some(k) => Some(self.check_path(k)?.display().to_string()),
+                    None => self.options.default_keys.clone(),
+                };
+                let firmware_dir = match args["firmware_dir"].as_str() {
+                    Some(d) => Some(self.check_path(d)?.display().to_string()),
+                    None => None,
+                };
+                let view = api::emummc_firmware(
+                    &api::EmummcFirmwareRequest {
+                        card,
+                        keys,
+                        base_offset: args["base_offset"].as_u64(),
+                        firmware_dir,
+                        dry_run: args["dry_run"].as_bool().unwrap_or(false),
+                        offline: args["offline"].as_bool().unwrap_or(false),
+                        confirm: args["confirm"].as_str().unwrap_or("").to_string(),
+                    },
+                    &self.options.main_label,
+                    progress,
+                )?;
+                Ok(ToolOutput {
+                    text: view.plan_line.clone(),
+                    data: to_data(&view)?,
+                })
+            }
+            "emummc_restore" => {
+                self.require_write()?;
+                let card = args["card"].as_str().unwrap_or("").to_string();
+                if !card.starts_with("card:") {
+                    // An image file copy must lie inside an allowed folder; device nodes never do.
+                    self.check_path(&card)?;
+                }
+                let image = self
+                    .check_path(args["image"].as_str().unwrap_or(""))?
+                    .display()
+                    .to_string();
+                let keys = match args["keys"].as_str() {
+                    Some(k) => Some(self.check_path(k)?.display().to_string()),
+                    None => self.options.default_keys.clone(),
+                };
+                let view = api::emummc_restore(
+                    &api::EmummcRestoreRequest {
+                        card,
+                        image,
+                        keys,
+                        dry_run: args["dry_run"].as_bool().unwrap_or(false),
+                        confirm: args["confirm"].as_str().unwrap_or("").to_string(),
                     },
                     &self.options.main_label,
                     progress,
@@ -3335,6 +3557,9 @@ mod tests {
             "care_apply",
             "care_undo",
             "firmware_fetch",
+            "firmware_place",
+            "emummc_firmware",
+            "emummc_restore",
         ] {
             assert!(
                 !names.contains(&write),
@@ -3630,6 +3855,11 @@ mod tests {
 
     /// The write tools that only touch the app's own files (the queue, the library settings): they
     /// are gated by `--allow-write` like the rest but have no plan to confirm.
+    /// Tools that plan and write in one call: the call itself is the intent (the server needs --allow-write), and each carries its own explicit
+    /// approval argument where something existing would be replaced (`overwrite`), or an optional `confirm` that is not required to plan
+    /// (`emummc_firmware` says the version, `emummc_restore` the plan_hash; without it they refuse to write), so `confirm` is not a required argument.
+    const ONE_STEP_WRITES: [&str; 3] = ["firmware_place", "emummc_firmware", "emummc_restore"];
+
     const WRITES_APP_FILES_ONLY: [&str; 7] = [
         "setup_keys_folder",
         "library_set_config",
@@ -3684,7 +3914,10 @@ mod tests {
                 .iter()
                 .filter_map(Value::as_str)
                 .collect();
-            if tool.write && !WRITES_APP_FILES_ONLY.contains(&tool.name) {
+            if tool.write
+                && !WRITES_APP_FILES_ONLY.contains(&tool.name)
+                && !ONE_STEP_WRITES.contains(&tool.name)
+            {
                 assert!(
                     required.contains(&"confirm"),
                     "{}: a write tool must require `confirm`",
@@ -3843,6 +4076,9 @@ mod tests {
         ("care_undo", "cmd_care_undo"),
         ("firmware_latest", "cmd_firmware_latest"),
         ("firmware_fetch", "cmd_firmware_fetch"),
+        ("firmware_place", "cmd_firmware_place"),
+        ("emummc_firmware", "cmd_emummc_firmware"),
+        ("emummc_restore", "cmd_emummc_restore"),
         ("icon_get", "cmd_icon_get"),
         ("catalog_list", "cmd_catalog_list"),
         ("helper_status", "cmd_games_helper_status"),

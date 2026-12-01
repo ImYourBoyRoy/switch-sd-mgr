@@ -29,6 +29,54 @@ impl Hardware {
     }
 }
 
+/// The title ids of the boot image packages (normal, safe mode) an emuMMC uses. Either taken from a hardware generation (`Hardware`, an explicit
+/// choice) or, for the product's own route, DISCOVERED from the emuMMC itself (`fwinstall::discover_boot_titles`: the package2 bytes in its
+/// boot partitions equal the `nx/package2` of exactly one registered boot image package), which never needs a hardware name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct BootTitles {
+    pub normal: u64,
+    pub safe: u64,
+}
+
+impl From<Hardware> for BootTitles {
+    fn from(hardware: Hardware) -> Self {
+        let (normal, safe) = hardware.title_ids();
+        Self { normal, safe }
+    }
+}
+
+impl BootTitles {
+    /// The boot image packages a firmware ships for normal start-up.
+    pub const NORMAL_CANDIDATES: [u64; 2] = [0x0100_0000_0000_0819, 0x0100_0000_0000_081b];
+    /// The boot image packages a firmware ships for safe mode.
+    pub const SAFE_CANDIDATES: [u64; 2] = [0x0100_0000_0000_081a, 0x0100_0000_0000_081c];
+}
+
+/// What the discovery of one boot image package concluded.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BootChoice {
+    /// Exactly one candidate's installed package2 equals what the boot partition holds.
+    Found(u64),
+    /// None of them does (or none could be read): nothing is proven.
+    NoMatch,
+    /// More than one does (the candidates cannot be told apart): nothing is proven.
+    Ambiguous(Vec<u64>),
+}
+
+/// The pure decision of the discovery: `(title id, its installed package2 equals the partition's)` for every candidate that could be read.
+pub fn choose_unique(candidates: &[(u64, bool)]) -> BootChoice {
+    let matching: Vec<u64> = candidates
+        .iter()
+        .filter(|(_, equal)| *equal)
+        .map(|(id, _)| *id)
+        .collect();
+    match matching.as_slice() {
+        [] => BootChoice::NoMatch,
+        [one] => BootChoice::Found(*one),
+        _ => BootChoice::Ambiguous(matching),
+    }
+}
+
 /// Reads `nx/package2` of the boot image package with `title_id` from an unpacked firmware folder.
 pub fn package2_from_folder(dir: &Path, keys: &Keys, title_id: u64) -> Result<Vec<u8>> {
     boot_file_from_folder(dir, keys, title_id, "nx/package2")
@@ -169,6 +217,31 @@ mod tests {
         assert_eq!(writes[0].1, &[1u8; 4]);
         assert_eq!(writes[2].1, &[2u8; 4]);
         assert!(package1_writes(1024, &[], &[]).is_err());
+    }
+
+    #[test]
+    fn the_discovery_accepts_exactly_one_matching_package_and_refuses_none_or_several() {
+        let (a, b) = (
+            BootTitles::NORMAL_CANDIDATES[0],
+            BootTitles::NORMAL_CANDIDATES[1],
+        );
+        assert_eq!(
+            choose_unique(&[(a, false), (b, true)]),
+            BootChoice::Found(b)
+        );
+        assert_eq!(
+            choose_unique(&[(a, false), (b, false)]),
+            BootChoice::NoMatch
+        );
+        assert_eq!(choose_unique(&[]), BootChoice::NoMatch);
+        assert_eq!(
+            choose_unique(&[(a, true), (b, true)]),
+            BootChoice::Ambiguous(vec![a, b])
+        );
+        assert_eq!(
+            BootTitles::from(Hardware::Mariko).safe,
+            BootTitles::SAFE_CANDIDATES[1]
+        );
     }
 
     #[test]

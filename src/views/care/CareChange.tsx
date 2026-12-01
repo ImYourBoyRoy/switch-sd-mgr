@@ -66,12 +66,14 @@ function Result({ applied, plan, onUndo, onClose }: { applied: CareApplyView; pl
         {t("care.done.files", { count: changed, removed: applied.files_removed })}
         {v.now_current && v.verify.mismatches.length === 0 ? ` ${t("care.done.checked")}` : ""}
       </p>
-      {plan?.firmware ? (
+      {plan?.firmware && plan.firmware.route !== "emummc" ? (
         <>
           <p className="care-done-firmware">{t("care.done.firmware")}</p>
           <FirmwareNext plan={plan} afterwards />
         </>
       ) : null}
+      {plan?.firmware?.route === "emummc" ? <FirmwareNext plan={plan} afterwards /> : null}
+      {applied.emummc?.undo_file ? <p className="job-note">{t("care.done.emummc.undo", { file: applied.emummc.undo_file })}</p> : null}
       {applied.themes_switched_off > 0 ? <p className="care-review-themes">{t("care.done.themes", { count: applied.themes_switched_off })}</p> : null}
       {odd.length > 0 || v.verify.mismatches.length > 0 ? (
         <Disclosure>
@@ -112,7 +114,7 @@ export function CareChange({ flow, confirmLabel, cardName }: { flow: CareChangeC
   return (
     <Drawer label={state.label} onClose={flow.close} locked={working}>
       {state.phase === "planning" ? <LoadingPanel scene="stages" title={t("care.change.planning")} /> : null}
-      {state.phase === "review" ? <CareReview plan={state.plan} confirmLabel={confirmLabel} onConfirm={flow.confirm} onBack={flow.close} /> : null}
+      {state.phase === "review" ? <CareReview plan={state.plan} confirmLabel={confirmLabel} onConfirm={flow.confirm} onBack={flow.close} onApproveEmpty={() => flow.start(state.label, ["system_software"], true)} /> : null}
       {state.phase === "working" && state.plan.firmware ? <CareStageStrip title={t("care.work.title.firmware", { name: cardName })} progress={progress} onCancel={canStop ? flow.stop : undefined} /> : null}
       {state.phase === "working" && !state.plan.firmware ? <JobProgress title={t("care.work.title", { name: cardName })} progress={progress} steps={steps} onCancel={canStop ? flow.stop : undefined} /> : null}
       {state.phase === "undoing" ? <JobProgress title={t("care.undo.title")} progress={progress} /> : null}

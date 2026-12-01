@@ -99,6 +99,12 @@ pub struct StageItem {
     /// For a single-file download: the folder below the card root (None: chosen by the file's extension).
     #[serde(default)]
     pub install_dir: Option<String>,
+    /// System software only: the person approved emptying the card's `firmware/` folder first (every file in it is saved, then removed).
+    #[serde(default)]
+    pub replace_folder: bool,
+    /// System software only: `emummc` (installed into the card's emuMMC offline; nothing goes in the card's files) or empty (the `firmware/` folder).
+    #[serde(default)]
+    pub route: String,
 }
 
 /// A Home Menu theme the plan switches off.
@@ -1713,6 +1719,8 @@ mod tests {
             extras: Vec::new(),
             blacklist: Vec::new(),
             install_dir: None,
+            replace_folder: false,
+            route: String::new(),
         }
     }
 
