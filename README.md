@@ -12,7 +12,7 @@ Created by **Roy Dawson IV** · [GitHub](https://github.com/imyourboyroy)
 - **Release sources:** GitHub and Codeberg release metadata with approved-host HTTPS validation, bounded retries, size limits, optional SHA-256 verification, and deterministic release selection.
 - **Transactional updates:** downloads and archives are staged before commit; previous files, payload output, configuration, and manifest state can be restored when an operation fails.
 - **CFW utilities:** bootlogo conversion, hosts/DNS diagnostics, storage throughput plus read-back testing, versioned RetroArch BIOS hash checks, sysmodule inspection, and core-folder backup/restore.
-- **Remote workflow:** the legacy Advanced → SSH screen is an SSH/SFTP client for a host that runs an SSH server; it is not a Switch 1 connection. The accepted Switch remote direction is a short FTP connection and file-transfer flow. That replacement is not implemented yet; game installs and updates remain local card workflows.
+- **Remote workflow:** the SSH/SFTP screen was retired from the app (it was an SSH client for a host that runs an SSH server, not a Switch 1 connection). The accepted Switch remote direction is a short FTP connection and file-transfer flow. That replacement is not implemented yet; game installs and updates remain local card workflows.
 - **Headless automation:** the executable supports stable CLI commands and JSON output for scripts and agentic workflows.
 - **Game manager:** see installed games on your card and games in selected folders; find missing updates and extra content by title metadata; add, update, move or remove supported content. Card changes are previewed first, checked before apply, and verified afterwards. The app currently separates these destinations; the agreed direction is one compact Games workspace with **On your card** and **In your folders** views. The command line and MCP server use the same engine (`src-tauri/src/core/api.rs`). Console keys are found automatically but never printed or committed.
 
@@ -45,13 +45,13 @@ Open items are listed honestly in [Todos.md](Todos.md).
 14. **Reading a partition-based emuMMC needs raw read access to the card.** It lives on a raw partition, not in a folder, so `nand-info --disk` and imaging need to read the device. On Linux, `sudo switch-sd-mgr helper-install` installs the read-only udev rule for you (USB disks only, re-applied on every plug; `helper-uninstall` removes it; `--no-udev-rule` skips it). Avoid adding yourself to the `disk` group: it grants write access to every disk, including your system drive. On Windows an elevated terminal is needed; on macOS use `sudo`.
 8. **Config updates keep your choices.** After an Atmosphere or Hekate update the app only fills in keys that are absent or commented out, and never rewrites values you set or adds boot entries. New options that an update ships in `atmosphere/config_templates/*.ini` are merged into your file automatically and listed in the update log; entirely new sections are added only when the template ships them commented out. The Configs tab's explicit *Enforce defaults* button is the only action that overwrites values.
 9. **`exosphere.ini` lives in the SD root.** Atmosphere ignores `atmosphere/exosphere.ini`; the SD Preflight flags a file left there by older builds.
-10. **SD Preflight is read-only.** Utilities > SD Preflight (CLI: `preflight [--path DIR]`) separates a blank card from a working CFW card and reports filesystem, free space, boot entries, leftovers, patching method, emuMMC and NAND/PRODINFO backups. It never writes to the card. It cannot prove a card is genuine, read the installed Atmosphere version, or detect archive-bit problems.
+10. **SD Preflight is read-only.** The SD preflight (CLI: `preflight [--path DIR]`) separates a blank card from a working CFW card and reports filesystem, free space, boot entries, leftovers, patching method, emuMMC and NAND/PRODINFO backups. It never writes to the card. It cannot prove a card is genuine, read the installed Atmosphere version, or detect archive-bit problems.
 
 ## Standalone use
 
 ### Portable desktop application
 
-Extract the release artifact to a writable directory and launch `Switch_SD_Manager.exe` on Windows or `Switch_SD_Manager` on macOS/Linux. The app creates or uses the sibling workspace directories described above. To use a different target, choose it in the Dashboard or Settings view.
+Extract the release artifact to a writable directory and launch `Switch_SD_Manager.exe` on Windows or `Switch_SD_Manager` on macOS/Linux. The app creates or uses the sibling workspace directories described above. To use a different target, choose the card at the top of the sidebar.
 
 Do not run from a directory containing personal development configs, credentials, or build output. Release packaging reads only the reviewed public JSON allowlist in `configs/`; it never copies private `build/` or `Custom_stuff/` content.
 
@@ -202,10 +202,10 @@ This tree is currently verified with:
 - Node.js `>=26` (Node 26.13.1 LTS, CI uses 26) and npm 12.
 - Rust minimum `1.100` (Cargo edition `2024`); `rust-toolchain.toml` tracks the current stable channel.
 - React `19.3.x`, Vite `8.4.0`, Vitest `5.1.2`, TypeScript `6.0.3` (the manifests are the reference: `package.json`, `src-tauri/Cargo.toml`, `rust-toolchain.toml`).
-- Tauri JS API and CLI `2.13.0`; the Rust Tauri crate/build remain `2.12.7`/`2.7.6` because Tauri 2.13 currently conflicts with the stable dialog plugin's Linux GTK dependency. The dialog and opener plugins are `2.8.4` and `2.7.3`; see [the update audit](docs/UPDATE_AUDIT.md).
+- Tauri `2.13.0` everywhere: the Rust crate (`tauri` 2.13.0, `tauri-build` 2.8.0, `tauri-plugin-dialog` 2.9.0, `tauri-plugin-opener` 2.7.3, `tauri-plugin-log` 2.10.2) and the npm packages (`@tauri-apps/api` and `cli` 2.13.0, `plugin-dialog` 2.9.0, `plugin-opener` 2.7.3) are on the same minors and on stable releases (no Tauri 3 alpha); see [the update audit](docs/UPDATE_AUDIT.md).
 - `reqwest 0.13.5` with rustls, JSON, streaming, HTTP/2, and system-proxy support; SSH uses `ssh2 0.9.7`.
 
-TypeScript 7 and ESLint 10 were evaluated but are intentionally not adopted yet: `typescript-eslint` declares `typescript <6.1.0`, and `eslint-plugin-react` and `eslint-plugin-jsx-a11y` declare support up to ESLint 9 only. Re-run the compatibility evaluation before changing those major versions. The full update record is in [docs/UPDATE_AUDIT.md](docs/UPDATE_AUDIT.md).
+ESLint 10.16.0 is in use (the lint plugins were replaced by ones that declare ESLint 10). TypeScript 7 was evaluated (2026-12-01) but is not adopted yet: `typescript-eslint` 8.74.0 declares `typescript >=4.8.4 <6.1.0`. Re-run the compatibility evaluation before changing that major. The full update record is in [docs/UPDATE_AUDIT.md](docs/UPDATE_AUDIT.md).
 
 ### Install and run
 
@@ -324,9 +324,9 @@ packages.
 
 ```text
 src/                         React UI, views, hooks, and shared styles
-src/views/games/             Game manager screens (My Games, Add, Update, Make room, Card health, Clone to a new SD, Waiting list)
+src/views/care/, homebrew/, system/  My SD, Homebrew and System software (the card-care screens)
+src/views/games/             Games workspace (On your card, In your folders, Add games, Update my games) and Make room, Card health, Clone to a new SD, Waiting list
 src/api/                     Typed engine adapter for the screens (real Tauri commands, mock for browser dev and tests)
-src/views/utilities/         Utilities service hook, dashboard, panel, and data types
 src-tauri/src/commands/      Tauri IPC command controllers
 src-tauri/src/core/          Game engine (install, uninstall, move, queue, card health, library, MCP), paths, archive safety, downloader, transactions, SSH, backups and card care
 src-tauri/src/platform/      Card layer: device enumeration, raw I/O, elevation (Linux, Windows, macOS)

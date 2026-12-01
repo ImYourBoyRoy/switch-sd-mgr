@@ -1,8 +1,105 @@
-# Update audit (latest refresh: 2026-11-30)
+# Update audit (latest refresh: 2026-12-01)
 
-The sections below retain the 2026-11-27 audit as historical evidence. The
-current clean lockfile resolution and the compatibility holds from the
-2026-11-30 refresh are recorded at the end of this document.
+Read this section first. The sections after it keep the 2026-11-27 and 2026-11-30 audits as history; where they
+disagree with this section (the Tauri Rust 2.12 hold, the `windows-sys` hold), this section wins.
+
+## Current state (2026-12-01, owner-ordered full refresh)
+
+Owner instruction: everything fully up to date, lockfiles and caches destroyed and regenerated, latest stable of every
+direct dependency, no pre-releases. Method: `npx npm-check-updates --target latest`, `cargo upgrade --incompatible`,
+registry peer-range checks (`npm view <pkg>@<ver> peerDependencies`), crates.io `max_stable_version`, GitHub release
+indexes. No pre-release, alpha, beta or Tauri 3 tag was used.
+
+### What was reset and regenerated
+
+Deleted and regenerated: `package-lock.json`, `src-tauri/Cargo.lock`, `node_modules/`, `.vite/`, `dist/`,
+`src-tauri/target/debug` (11 GB, rebuildable); the stray `pnpm-lock.yaml` was removed (npm is the package manager, one
+lockfile only). The previous manifests and lockfiles are in `scratch/update-backup/2026-12-01-refresh/`. Kept: `build/`,
+`build_portable/`, `scratch/`, `keys/`, release bundles and archives, user card and workspace data, the shared
+`~/.cargo` registry and sccache, and the pnpm global store (other projects use them). `npm cache clean --force` was run.
+There was no `src-tauri/target/release` and no `target/lab-ci` on this machine.
+
+### Versions in use (direct dependencies)
+
+| Area | Component | Before | Now | Note |
+| --- | --- | --- | --- | --- |
+| npm | `@tauri-apps/plugin-dialog` | 2.8.4 | 2.9.0 | matches the Rust crate (fixes the `tauri dev` mismatch warning) |
+| npm | `lucide-react` | 1.84.0 | 1.85.0 | |
+| npm | `@tauri-apps/api`, `@tauri-apps/cli` | 2.13.0 | 2.13.0 | current |
+| npm | `@tauri-apps/plugin-opener` | 2.7.3 | 2.7.3 | current |
+| npm | react, react-dom, vite, vitest, `@vitest/coverage-v8`, jsdom, `@vitejs/plugin-react`, `@testing-library/*`, `@types/react*`, `typescript-eslint`, `eslint-plugin-react-hooks` | current | current | latest stable already |
+| npm | `typescript` | 6.0.3 | 6.0.3 | held, see below (7.0.2 exists) |
+| npm | `eslint`, `@eslint/js` | 9.39.5 / 9.39.5 | 10.16.0 / 10.0.1 | major taken, see below |
+| npm | `eslint-plugin-react`, `eslint-plugin-jsx-a11y` | 7.37.5 / 6.10.2 | removed | replaced by `@eslint-react/eslint-plugin` 5.30.7 and `eslint-plugin-jsx-a11y-x` 0.2.0 (both declare ESLint 10) |
+| Cargo | `windows-sys` (Windows only) | 0.61 | 0.101 | major (see below) |
+| Cargo | `tauri` / `tauri-build` / `tauri-plugin-dialog` / `-opener` / `-log` | 2.13.0 / 2.8.0 / 2.9.0 / 2.7.3 / 2.10.2 | same | all on crates.io `max_stable_version`; the npm side has the same minors |
+| Cargo | every other direct crate | latest | latest | `cargo upgrade --incompatible` reported only `windows-sys` |
+| Lock | transitive | 558 crates, 401 npm packages | | `target-lexicon` stays 0.13.5 because `cfg-expr` 0.20.11 pins `=0.13.5` (build-time only, not ours to override) |
+| Toolchain | Rust | stable, `rust-version` 1.100 | 1.100.1 is the latest stable (2026-11-25) | minimum kept at 1.100 (the code and every dependency build on it; the toolchain file floats on `stable`) |
+| Toolchain | Node / npm | `>=26`, CI `lts/*` | Node 26.14.0 is the newest LTS (local 26.13.1), npm 12.2.3 | engines `>=26` is right; Node 27 is alpha |
+| CI | GitHub Actions | checkout v7, setup-node v7, upload v7, download v8, rust-cache v2, sbom-action v0 | + `attest-build-provenance` v3 -> v4 | v4 is a wrapper over `actions/attest` with the same inputs and permissions; latest tags checked with `gh api .../releases/latest` |
+
+The Tauri 2.13 Rust hold from 2026-11-30 is lifted: `tauri-plugin-dialog` 2.9.0 resolves the `gtk-sys` 0.19 conflict.
+
+### Holds (each with evidence)
+
+- **TypeScript 7.0.2 (stay on 6.0.3, the newest 6.x).** The blocker is `typescript-eslint`, not Vite: `typescript-eslint`
+  8.74.0 (latest stable), `@typescript-eslint/parser` and `eslint-plugin` declare `typescript >=4.8.4 <6.1.0`
+  (checked with `npm view typescript-eslint@8.74.0 peerDependencies`; the only newer builds are `8.74.1-alpha.*` canaries).
+  Vite 8.4.0 and Vitest 5.1.2 declare no `typescript` peer at all, so they do not block it. Re-check when
+  `typescript-eslint` publishes a stable release whose range includes 7.
+- **ESLint 10.16.0 and `@eslint/js` 10.0.1 (taken, 2026-12-01).** ESLint 9.39.5 is the `maintenance` line and npm flags it as no
+  longer supported, so it was not kept. `eslint-plugin-react` 7.37.5 and `eslint-plugin-jsx-a11y` 6.10.2 declare ESLint 9 only
+  (open upstream issues jsx-eslint/eslint-plugin-react#3977, #3970 and jsx-eslint/eslint-plugin-jsx-a11y#1075), so the lint
+  config now uses two maintained plugins that declare `^10`: `@eslint-react/eslint-plugin` 5.30.7 (`dom-no-unsafe-target-blank`
+  replaces `react/jsx-no-target-blank`) and `eslint-plugin-jsx-a11y-x` 0.2.0 (same rule names, same eleven rules). No peer
+  overrides, no `--legacy-peer-deps`. Proof the rules fire: a scratch file with an `img` without `alt` and a clickable `div` is
+  reported. ESLint 10's new recommended `no-useless-assignment` found one real case in `MySdView.tsx`, fixed.
+- **Everything else:** no hold. `target-lexicon` (transitive) is pinned by `cfg-expr`, see the table.
+
+### Majors taken in this refresh
+
+`windows-sys` 0.61 -> 0.101 (Windows-only, `src/platform/windows.rs`, eight `use` lines). Upstream notes (windows-rs
+release 101): raw bindings regenerated for Rust 2024; `windows`/`windows-sys` keep the previous metadata baseline; the
+crate now needs Rust 1.85 (we are on 1.100). One code change was needed: `STORAGE_DEVICE_DESCRIPTOR.RemovableMedia` is now a byte (`u8`) instead of a `bool`, so `src/platform/windows.rs` reads it as `descriptor.RemovableMedia != 0` (same behaviour). It was found by the Windows compile gate (`make ci-windows`, target `x86_64-pc-windows-gnu`, which the build server has installed); after the fix the gate passes. The two warnings that gate prints (`unused import PathBuf` in `core/preflight.rs`, `unused variable uid` in `core/cardapply.rs`) exist only on the Windows target, do not come from this update, and are not errors there (clippy `-D warnings` is only run for Linux).
+
+### Validation (2026-12-01)
+
+Local (front end only, no local cargo build or test): `npx tsc --noEmit` clean, `npx eslint .` clean, `npm run styles:check` ok,
+`npx vitest run` 36 files / 466 tests passed, `npm audit --omit=dev` 0 vulnerabilities.
+
+Remote_Build slug `switch_sd_mgr`, `generic-make target=ci jobs=3` (job j-0432, warm cache, no purge): `cargo fmt --check`,
+clippy with `-D warnings`, all Rust tests (765 library tests plus the binary and repository-policy suites, 0 failed), all 8 fake-card lab scenarios
+(PASS), `npm ci` from the regenerated lockfile, typecheck, lint, styles and 36 front end test files: all passed. The job stayed
+"running" after its last output line (the known stuck-job behaviour) and was cancelled with `rb job cancel`; the work had completed.
+`make ci-windows` (job j-0435) passes after the `RemovableMedia` fix. `cargo audit --file src-tauri/Cargo.lock`: no
+vulnerabilities, 4 "unmaintained" notices (`chrono` RUSTSEC-2026-0543, a direct dependency, and the transitive `zbus_names`,
+`zvariant`, `zvariant_derive` from the Linux desktop stack); no fixed releases exist, so there is nothing to apply.
+Not verified: a macOS build, the release workflow on GitHub (the `attest-build-provenance` v4 and other action tags run only there), a
+real-hardware run, and the `tauri dev` GUI window (the dialog plugin warning is gone by version match, not by running it).
+
+### Keeping it healthy (monthly routine, about 20 minutes)
+
+1. Snapshot: copy `package.json`, `package-lock.json`, `src-tauri/Cargo.toml`, `src-tauri/Cargo.lock` to
+   `scratch/update-backup/<date>/`.
+2. Check (read-only): `npx --yes npm-check-updates --target latest`, `cd src-tauri && cargo upgrade --incompatible --dry-run`,
+   `cargo update --dry-run`, `npm audit --omit=dev`, `cargo audit --file src-tauri/Cargo.lock`, and the Tauri stable lines
+   with `curl -s https://crates.io/api/v1/crates/tauri | grep max_stable_version` (never take a `3.0.0-alpha`).
+3. Apply: `npx npm-check-updates --target latest --reject typescript -u && npm install`, then
+   `cd src-tauri && cargo upgrade --incompatible && cargo update`. Keep the Tauri crates and the `@tauri-apps/*` packages
+   on the same minor (`tauri`, `tauri-build`, plugins). Never use `--legacy-peer-deps`, overrides or a second lockfile.
+4. Gate: `npx tsc --noEmit && npx eslint . && npm run styles:check && npx vitest run` locally, then `upload` and
+   `generic-make target=ci jobs=3` on Remote_Build (warm cache; purge only the exact slug, only for a lockfile or
+   toolchain change that needs it or a confirmed cache fault).
+5. Re-check the hold first: `npm view typescript-eslint peerDependencies.typescript` (TypeScript 7 needs a range that includes 7).
+   Any new lint plugin must declare the installed ESLint major in its peer range before it is added.
+6. Record the date, the versions and any hold with its evidence here; update the version lines in `README.md`
+   ("Verified toolchain") and the `Todos.md` freshness entry. Nothing is committed by the update run.
+
+
+---
+
+# History
 
 Scope: this repository (Rust/Tauri backend in `src-tauri`, React front end, GitHub Actions, toolchain pins).
 Evidence: official release channel and registries queried on the evidence date; nothing was modified by the audit.
@@ -81,8 +178,6 @@ lockfiles are in `scratch/update-backup/`.
 
 ### Deliberately not applied (blocked by the ecosystem, not by this project)
 
-- ESLint 10 and `@eslint/js` 10: `eslint-plugin-react` 7.37.5 and `eslint-plugin-jsx-a11y` 6.10.2 declare support up to
-  ESLint 9 only. Staying on 9.39.5 (the newest 9.x). Revisit when both plugins publish ESLint 10 support.
 - TypeScript 7.0.2: `typescript-eslint` 8.74.0 declares `typescript >=4.8.4 <6.1.0`. Staying on 6.0.3 (the newest
   6.x). Revisit with the next `typescript-eslint` release.
 - No peer-dependency overrides were used.
@@ -91,7 +186,7 @@ lockfiles are in `scratch/update-backup/`.
 
 Rust 1.100.0, Node 26.13.1 LTS, npm 12.2.3, pnpm 12.23.0 (installed, not used by the project).
 
-## Current clean resolution (2026-11-30)
+## Clean resolution (2026-11-30, superseded by the 2026-12-01 section above)
 
 The old `package-lock.json` and `src-tauri/Cargo.lock` were copied to
 `scratch/update-backup/2026-11-30-linux-refresh/`, removed, and regenerated
@@ -110,9 +205,6 @@ are committed; the release workflow uses `npm ci` and Cargo `--locked`.
 
 ### Compatibility holds
 
-- **ESLint 10 / `@eslint/js` 10:** `eslint-plugin-react` and
-  `eslint-plugin-jsx-a11y` still declare support only through ESLint 9. Keep
-  ESLint 9.39.5 until both plugins support 10.
 - **TypeScript 7:** `typescript-eslint` still caps supported TypeScript below
   6.1. Keep TypeScript 6.0.3 until that peer range advances.
 - **Tauri Rust 2.13:** held for the GTK native-link conflict above; do not

@@ -244,7 +244,7 @@ fn query_descriptor(file: &File) -> io::Result<(bool, bool, Option<String>)> {
     .join(" ");
     Ok((
         descriptor.BusType == BUS_TYPE_USB,
-        descriptor.RemovableMedia,
+        descriptor.RemovableMedia != 0, // a byte flag (BOOLEAN) in windows-sys 0.101; it was a bool in 0.61
         (!model.is_empty()).then_some(model),
     ))
 }

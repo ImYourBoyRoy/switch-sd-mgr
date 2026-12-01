@@ -6,8 +6,8 @@
  * release-blocking errors alongside TypeScript-aware correctness rules.
  */
 import eslint from "@eslint/js";
-import jsxA11y from "eslint-plugin-jsx-a11y";
-import react from "eslint-plugin-react";
+import jsxA11y from "eslint-plugin-jsx-a11y-x";
+import reactDom from "@eslint-react/eslint-plugin";
 import reactHooks from "eslint-plugin-react-hooks";
 import tseslint from "typescript-eslint";
 
@@ -46,15 +46,12 @@ export default tseslint.config(
     },
     plugins: {
       "jsx-a11y": jsxA11y,
-      react,
+      "@eslint-react": reactDom,
       "react-hooks": reactHooks,
-    },
-    settings: {
-      react: { version: "detect" },
     },
     rules: {
       "no-console": "warn",
-      "react/jsx-no-target-blank": "error",
+      "@eslint-react/dom-no-unsafe-target-blank": "error",
       "react-hooks/rules-of-hooks": "error",
       "react-hooks/exhaustive-deps": "error",
       "jsx-a11y/alt-text": "error",

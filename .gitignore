@@ -123,3 +123,7 @@ keys/
 
 # Browser-automation scratch (screenshots, page dumps)
 .playwright-cli/
+
+# npm is the project package manager (package-lock.json); a stray pnpm run must not add a second lockfile
+pnpm-lock.yaml
+pnpm-workspace.yaml
