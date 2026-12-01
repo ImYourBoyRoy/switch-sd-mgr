@@ -14,6 +14,7 @@ use super::cardfacts::ContentsFacts;
 use super::cardrecord::{self, FullRecord, Origin};
 use super::care::{CardStatus, CareCard};
 use super::carecontent::{self, PackageCache};
+use super::carefirmware;
 use super::careonline::OnlineState;
 use super::carestage::{
     self, BuildInput, BuildReport, DownloadSpec, ItemReport, Proof, ReleaseQuery, SourceError,
@@ -22,6 +23,7 @@ use super::carestage::{
 use super::carewrite::{self, CardIdentity, CareDirs, StageManifest, WritableCard};
 use super::catalog::{self, CatalogPackage, Catalogue, VersionOrder};
 use super::downloader::{self, Source};
+use super::firmware::FirmwareRelease;
 use super::guard;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -127,7 +129,7 @@ pub struct PlanStep {
     pub name: String,
     /// `startup`, `app`, `system`, `cleanup`.
     pub kind: &'static str,
-    /// `update`, `install`, `quarantine`, `none`.
+    /// `update`, `install`, `place` (system software put in the card's firmware folder), `quarantine`, `none`.
     pub action: &'static str,
     pub from: Option<String>,
     pub to: Option<String>,
@@ -174,6 +176,10 @@ pub struct Sentence {
     pub adds: usize,
     pub bytes: u64,
     pub themes_switched_off: usize,
+    /// The system software version the plan puts in the card's firmware folder (None: not part of this plan).
+    pub system: Option<String>,
+    /// Why the themes are switched off: `atmosphere` or `system_software`.
+    pub themes_because: &'static str,
     /// The same sentence in English, for the command line and agents (the app writes its own from the numbers).
     pub text: String,
 }
@@ -200,6 +206,30 @@ pub struct Kept {
     pub current: usize,
 }
 
+/// What the plan says about the system software it will put in the card's firmware folder (present only when it is part of the plan).
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct FirmwarePlan {
+    pub version: String,
+    pub asset: String,
+    /// The archive's size as the host reports it (what it unpacks to is about the same).
+    pub bytes: Option<u64>,
+    pub host: String,
+    /// The release feed it comes from (`owner/name`).
+    pub repo: String,
+    /// The folder below the card root (`firmware`).
+    pub folder: String,
+    /// `.nca` files already in that folder: replaced by the new set (each is saved first, and Undo puts it back).
+    pub replaces_files: usize,
+    /// Files and folders in it that are not system update files: never touched.
+    pub left_alone: usize,
+    /// The checks every download passes before a file reaches the card, in order.
+    pub checks: Vec<&'static str>,
+    /// Nothing on the console changes when this plan is applied: only the card's files do.
+    pub console_changes: bool,
+    /// The plain steps to finish on the console.
+    pub daybreak: Vec<&'static str>,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct CarePlan {
     pub plan_hash: String,
@@ -216,6 +246,8 @@ pub struct CarePlan {
     pub kept: Kept,
     pub refusals: Vec<PlanNote>,
     pub warnings: Vec<PlanNote>,
+    /// Present when the plan puts system software in the card's firmware folder.
+    pub firmware: Option<FirmwarePlan>,
     pub games: GamesLine,
     pub undo: UndoNote,
     pub card_identity: CardIdentity,
@@ -372,9 +404,20 @@ struct Want {
     prefer: &'static str,
 }
 
+/// The system software the firmware source offers for this card: the newest version that Atmosphere and Hekate both support and that has a
+/// published SHA-256 (the care status's `recommended`), with the release it is downloaded from.
+#[derive(Debug, Clone)]
+pub struct FirmwareOffer {
+    pub release: FirmwareRelease,
+    /// The release feed (`owner/name`).
+    pub repo: String,
+}
+
 /// Everything the plan reads, besides the card's own folder.
 pub struct PlanContext<'a> {
     pub status: &'a CardStatus,
+    /// The system software that can be put on the card (None: the source has no verified copy that fits, or it was not looked up).
+    pub firmware: Option<&'a FirmwareOffer>,
     /// The reviewed starter apps (for the merge with the catalogue).
     pub starters: &'a [catalog::Starter],
     /// The same list with every source's definition (patterns, folders, repositories).
@@ -654,6 +697,14 @@ pub fn card_digest(
     let mut ids: Vec<&String> = item_ids.iter().collect();
     ids.sort();
     for id in ids {
+        // The system software's files are hashed by the build and the apply; the plan relies on a fingerprint of the folder (names and sizes).
+        if id == carefirmware::ITEM_ID {
+            parts.push(serde_json::json!([
+                "firmware",
+                carefirmware::folder_listing(root)
+            ]));
+            continue;
+        }
         let files: Vec<serde_json::Value> = record
             .record
             .as_ref()
@@ -695,8 +746,10 @@ fn host_of(spec: &DownloadSpec) -> String {
 fn sentence_text(
     updates: usize,
     adds: usize,
+    system: Option<&str>,
     bytes: u64,
     themes: usize,
+    themes_because: &str,
     left_out: usize,
 ) -> String {
     let mut parts = Vec::new();
@@ -707,13 +760,23 @@ fn sentence_text(
     if adds > 0 {
         parts.push(format!("adds {adds}"));
     }
+    if let Some(version) = system {
+        parts.push(format!(
+            "puts system software {version} in the card's firmware folder"
+        ));
+    }
     if parts.is_empty() {
         return "Nothing to change: everything checks out.".to_string();
     }
     let mut text = format!("This {} ({}).", parts.join(" and "), human_bytes(bytes));
+    if system.is_some() {
+        text.push_str(
+            " Nothing on your console changes until you run Daybreak on it; this only gets the files ready on the card.",
+        );
+    }
     if themes > 0 {
         text.push_str(&format!(
-            " It switches off {themes} Home Menu theme{} first, because Atmosphere changes; they are kept on the card and can be switched back on.",
+            " It switches off {themes} Home Menu theme{} first, because {themes_because} changes; they are kept on the card and can be switched back on.",
             if themes == 1 { "" } else { "s" }
         ));
     }
@@ -747,6 +810,84 @@ fn human_bytes(bytes: u64) -> String {
 fn contents_of(status: &CardStatus) -> Option<&ContentsFacts> {
     // `CardStatus.contents` is the engine's own read of the themes and modules.
     status.contents.as_ref()
+}
+
+/// The system software as one item to stage: the offered release, or the plain reason there is none to put on the card.
+fn system_item(ctx: &PlanContext<'_>, status: &CardStatus) -> Result<StageItem, Box<PlanNote>> {
+    let id = carefirmware::ITEM_ID;
+    let name = carefirmware::ITEM_NAME;
+    let left = |code: &str, what: String, safe: &str, todo: &str| {
+        Box::new(note(code, Some(id), Some(name), what, safe, todo))
+    };
+    let Some(offer) = ctx.firmware else {
+        return Err(left(
+            "system_software_unavailable",
+            "There is no verified copy of the system software that Atmosphere and Hekate both support to put on the card right now: it was not looked up yet, or the firmware source does not have it with a published checksum.".to_string(),
+            "Nothing was changed.",
+            "Look again while this computer is online, then make a plan again.",
+        ));
+    };
+    let version = offer.release.version.clone();
+    let spec = carefirmware::spec_of(&offer.release).map_err(|problem| {
+        left(
+            "system_software_unproven",
+            format!("System software {version} cannot be offered: {}.", problem.message),
+            "Nothing was changed.",
+            "Leave it out. A download with no published checksum is never used for system software.",
+        )
+    })?;
+    if status.firmware.installed.map(|v| v.to_string()).as_deref() == Some(version.as_str()) {
+        return Err(left(
+            "already_current",
+            format!("System software {version} is already installed on this card's emuMMC."),
+            "Nothing was changed.",
+            "Nothing to do.",
+        ));
+    }
+    let record = cardrecord::read_full_record(ctx.root);
+    if let Some(entry) = record
+        .record
+        .as_ref()
+        .and_then(|r| r.items.get(carefirmware::ITEM_ID))
+        && carefirmware::is_placed(ctx.root, entry, &version)
+    {
+        return Err(left(
+            "already_placed",
+            format!(
+                "System software {version} is already in the card's firmware folder, file for file."
+            ),
+            "Nothing was changed.",
+            "Nothing to do: open Daybreak on your console to install it.",
+        ));
+    }
+    let folder = carefirmware::folder_facts(ctx.root);
+    let from = status
+        .firmware
+        .installed
+        .or(status.firmware.folder_version)
+        .map(|v| v.to_string());
+    Ok(StageItem {
+        id: id.to_string(),
+        name: name.to_string(),
+        kind: carefirmware::KIND.to_string(),
+        action: if folder.nca_files > 0 {
+            "update"
+        } else {
+            "install"
+        }
+        .to_string(),
+        from,
+        to: version,
+        origin: Origin {
+            kind: "github".to_string(),
+            repo: Some(offer.repo.clone()),
+            name: Some(offer.release.asset_name.clone()),
+        },
+        main: spec,
+        extras: Vec::new(),
+        blacklist: Vec::new(),
+        install_dir: None,
+    })
 }
 
 /// Makes the plan for one card. Read-only: the card, the catalogue and the release answers are only read.
@@ -954,6 +1095,7 @@ pub fn make_plan(
         for id in chosen {
             let known = id == "atmosphere"
                 || id == "hekate"
+                || id == carefirmware::ITEM_ID
                 || status
                     .apps
                     .items
@@ -969,6 +1111,18 @@ pub fn make_plan(
                     "Pick it from the list on the My SD page.",
                 ));
             }
+        }
+    }
+
+    // The system software: only when it is asked for by name (it is a download of hundreds of megabytes, so it is never a surprise).
+    let asked_system = chosen
+        .as_ref()
+        .is_some_and(|c| c.iter().any(|w| w == carefirmware::ITEM_ID));
+    let mut system_stage: Option<StageItem> = None;
+    if asked_system && !skip(carefirmware::ITEM_ID, &mut kept) {
+        match system_item(ctx, status) {
+            Ok(item) => system_stage = Some(item),
+            Err(n) => left_out.push(*n),
         }
     }
 
@@ -1162,10 +1316,13 @@ pub fn make_plan(
             ));
         }
     }
+    if let Some(system) = system_stage.take() {
+        kept_items.push(system);
+    }
     items = kept_items;
     let unmeasured: Vec<&str> = items
         .iter()
-        .filter(|i| !sizes_of.contains_key(&i.id))
+        .filter(|i| i.kind != carefirmware::KIND && !sizes_of.contains_key(&i.id))
         .map(|i| i.name.as_str())
         .collect();
     if !unmeasured.is_empty() {
@@ -1199,7 +1356,11 @@ pub fn make_plan(
     let atmosphere_changes = items
         .iter()
         .any(|i| i.id == "atmosphere" && i.action == "update");
-    let want_themes = options.switch_off_themes.unwrap_or(atmosphere_changes);
+    // The system software changes what the console runs once Daybreak has installed it, so the themes go off first for it too.
+    let system_in_plan = items.iter().any(|i| i.kind == carefirmware::KIND);
+    let want_themes = options
+        .switch_off_themes
+        .unwrap_or(atmosphere_changes || system_in_plan);
     let mut theme_steps: Vec<ThemeStep> = Vec::new();
     let mut refusals: Vec<PlanNote> = Vec::new();
     let themes_wanted =
@@ -1244,9 +1405,8 @@ pub fn make_plan(
                 ));
         }
     }
-    // The system software is a separate step (not downloaded by this phase).
     let mut steps: Vec<PlanStep> = Vec::new();
-    for item in &items {
+    for item in items.iter().filter(|i| i.kind != carefirmware::KIND) {
         let recorded_files = record_item(&item.id).map_or(0, |r| r.files);
         steps.push(PlanStep {
             order: 0,
@@ -1295,7 +1455,84 @@ pub fn make_plan(
                 .unwrap_or_default(),
         });
     }
-    if status.firmware.verdict.code == "update_ready" {
+    let mut firmware_plan: Option<FirmwarePlan> = None;
+    if let Some(item) = items.iter().find(|i| i.kind == carefirmware::KIND) {
+        let folder = carefirmware::folder_facts(ctx.root);
+        let recorded_files = record_item(&item.id).map_or(0, |r| r.files);
+        let bytes = item.main.shown_bytes();
+        let host = host_of(&item.main);
+        steps.push(PlanStep {
+            order: 0,
+            id: item.id.clone(),
+            name: item.name.clone(),
+            kind: "system",
+            action: "place",
+            from: item.from.clone(),
+            to: Some(item.to.clone()),
+            bytes,
+            origin: Some(StepOrigin {
+                kind: item.origin.kind.clone(),
+                repo: item.origin.repo.clone(),
+                name: item.origin.name.clone(),
+                host: host.clone(),
+            }),
+            proof: Some(item.main.proof.word()),
+            asset: Some(item.main.name.clone()),
+            note: Some(format!(
+                "Puts system software {} in the card's firmware folder (about {}). Nothing on your console changes until you run Daybreak: it installs from that folder.",
+                item.to,
+                bytes.map_or_else(|| "its size is not known yet".to_string(), human_bytes)
+            )),
+            themes: Vec::new(),
+            recorded_files,
+            changes: Vec::new(),
+            changes_total: 0,
+        });
+        if folder.nca_files > 0 {
+            warnings.push(note(
+                "firmware_replaces",
+                Some(item.id.as_str()),
+                Some(item.name.as_str()),
+                format!(
+                    "The card's firmware folder already holds {} system update file{}. They are replaced by the new set: each is saved first, so Undo puts them back.",
+                    folder.nca_files,
+                    if folder.nca_files == 1 { "" } else { "s" }
+                ),
+                "Nothing is deleted without a saved copy, and anything in that folder that is not a system update file is never touched.",
+                "Nothing to do.",
+            ));
+        }
+        if status.firmware.verdict.start_up_update_first
+            && !items
+                .iter()
+                .any(|i| i.kind == "startup" && i.action == "update")
+        {
+            warnings.push(note(
+                "update_startup_first",
+                Some(item.id.as_str()),
+                Some(item.name.as_str()),
+                format!(
+                    "The Atmosphere and Hekate on this card do not support system software {} yet.",
+                    item.to
+                ),
+                "Putting the files on the card changes nothing on the console.",
+                "Update Atmosphere and Hekate (Make this card current) before you run Daybreak, or the card may not start Atmosphere afterwards.",
+            ));
+        }
+        firmware_plan = Some(FirmwarePlan {
+            version: item.to.clone(),
+            asset: item.main.name.clone(),
+            bytes,
+            host,
+            repo: item.origin.repo.clone().unwrap_or_default(),
+            folder: carefirmware::FOLDER.to_string(),
+            replaces_files: folder.nca_files,
+            left_alone: folder.other_files + folder.folders,
+            checks: vec!["checksum", "archive", "contents", "space"],
+            console_changes: false,
+            daybreak: carefirmware::DAYBREAK_STEPS.to_vec(),
+        });
+    } else if status.firmware.verdict.code == "update_ready" && !asked_system {
         steps.push(PlanStep {
             order: 0,
             id: "system_software".to_string(),
@@ -1308,13 +1545,14 @@ pub fn make_plan(
             origin: None,
             proof: None,
             asset: None,
-            note: Some("The console's system software is updated separately (with Daybreak); this app does not download it in this version.".to_string()),
+            note: Some("Not part of this update. Ask for \"system software\" on its own to put the verified files in the card's firmware folder; the console is updated with Daybreak.".to_string()),
             themes: Vec::new(),
             recorded_files: 0,
             changes: Vec::new(),
             changes_total: 0,
         });
     }
+
     if !theme_steps.is_empty() {
         steps.push(PlanStep {
             order: 0,
@@ -1379,24 +1617,49 @@ pub fn make_plan(
             "Make room on the card (remove something you do not use), or leave some things out.",
         ));
     }
-    let updates = items.iter().filter(|i| i.action == "update").count();
-    let adds = items.len() - updates;
+    let app_items: Vec<&StageItem> = items
+        .iter()
+        .filter(|i| i.kind != carefirmware::KIND)
+        .collect();
+    let updates = app_items.iter().filter(|i| i.action == "update").count();
+    let adds = app_items.len() - updates;
+    let system_version = items
+        .iter()
+        .find(|i| i.kind == carefirmware::KIND)
+        .map(|i| i.to.clone());
+    let themes_because = if atmosphere_changes {
+        "atmosphere"
+    } else {
+        "system_software"
+    };
     let sentence = Sentence {
         updates,
         adds,
         bytes: download_bytes,
         themes_switched_off: theme_steps.len(),
+        system: system_version.clone(),
+        themes_because,
         text: sentence_text(
             updates,
             adds,
+            system_version.as_deref(),
             download_bytes,
             theme_steps.len(),
+            if atmosphere_changes {
+                "Atmosphere"
+            } else {
+                "the system software"
+            },
             left_out
                 .iter()
                 .filter(|n| {
                     !matches!(
                         n.code.as_str(),
-                        "not_newer" | "nothing_to_do" | "already_current" | "files_identical"
+                        "not_newer"
+                            | "nothing_to_do"
+                            | "already_current"
+                            | "files_identical"
+                            | "already_placed"
                     )
                 })
                 .count(),
@@ -1447,12 +1710,15 @@ pub fn make_plan(
             free_bytes: free,
             over_by_bytes: free.map_or(0, |f| needed.saturating_sub(f)),
             fits,
-            estimate: items.iter().any(|i| !sizes_of.contains_key(&i.id)),
+            estimate: items
+                .iter()
+                .any(|i| i.kind != carefirmware::KIND && !sizes_of.contains_key(&i.id)),
         },
         left_out,
         kept,
         refusals,
         warnings,
+        firmware: firmware_plan,
         games: GamesLine {
             separate: true,
             note: "Game updates and extra content are handled by your game library and the waiting list, not by this plan.".to_string(),
@@ -1566,7 +1832,9 @@ mod tests {
     use crate::core::carestage::ReleaseInfo;
     use crate::core::carestage::testkit::*;
     use crate::core::downloader::Asset;
+    use crate::core::firmware::FirmwareRelease;
     use crate::core::fwverdict::Hos;
+    use crate::core::labfake;
     use std::fs;
     use std::path::PathBuf;
 
@@ -1751,6 +2019,7 @@ mod tests {
         make_plan(
             &PlanContext {
                 status: &status,
+                firmware: None,
                 starters: &[],
                 source_defs: &[],
                 catalogue: None,
@@ -2030,6 +2299,7 @@ mod tests {
         let (plan, saved) = make_plan(
             &PlanContext {
                 status: &status,
+                firmware: None,
                 starters: &[],
                 source_defs: &defs,
                 catalogue: None,
@@ -2579,6 +2849,407 @@ mod tests {
         let _ = fs::remove_dir_all(base.join("downloads"));
         let error = build_on(&root, &card, &saved, &tampered).unwrap_err();
         assert!(matches!(&error, BuildFailure::Stage(_)), "{error:?}");
+        let _ = fs::remove_dir_all(base);
+    }
+
+    // ---- system software (phase 6): the plan, the refusals of the build, the exact placement and its undo ----
+
+    const FW_URL: &str = "https://github.com/lab/Firmware.23.5.0.zip";
+
+    fn fw_offer(zip: &[u8], digest: Option<String>) -> FirmwareOffer {
+        FirmwareOffer {
+            release: FirmwareRelease {
+                version: "23.5.0".into(),
+                asset_name: "Firmware.23.5.0.zip".into(),
+                url: FW_URL.into(),
+                sha256: digest,
+                size: Some(zip.len() as u64),
+                published: None,
+            },
+            repo: "lab/firmware".into(),
+        }
+    }
+
+    fn fw_plan(
+        root: &Path,
+        card: &Card,
+        sources: &FakeSources,
+        offer: Option<&FirmwareOffer>,
+        options: &PlanOptions,
+    ) -> Result<(CarePlan, SavedPlan), PlanRefusal> {
+        let latest = latest((1, 12, 2), (6, 5, 5));
+        let status = status_of(card, &latest);
+        let dirs = dirs_in(root.parent().unwrap());
+        make_plan(
+            &PlanContext {
+                status: &status,
+                firmware: offer,
+                starters: &[],
+                source_defs: &[],
+                catalogue: None,
+                sources,
+                online: latest.online.clone(),
+                root,
+                now: "2026-11-30T10:00:00Z",
+                dirs: &dirs,
+                packages_path: None,
+            },
+            options,
+        )
+    }
+
+    fn only_firmware() -> PlanOptions {
+        PlanOptions {
+            items: Some(vec![carefirmware::ITEM_ID.to_string()]),
+            ..Default::default()
+        }
+    }
+
+    fn writable(root: &Path, saved: &SavedPlan, free: Option<u64>) -> WritableCard {
+        WritableCard::open(&carewrite::CardHandle {
+            identity: saved.card.clone(),
+            mount: root.to_path_buf(),
+            is_main: false,
+            kind: "switch_card".into(),
+            free_bytes: free,
+        })
+        .unwrap()
+    }
+
+    fn fw_build(
+        root: &Path,
+        saved: &SavedPlan,
+        sources: &FakeSources,
+        free: Option<u64>,
+    ) -> Result<(carewrite::StageManifest, carestage::BuildReport), BuildFailure> {
+        build_plan(
+            &writable(root, saved, free),
+            saved,
+            &dirs_in(root.parent().unwrap()),
+            sources,
+            "2026-11-30T10:00:00Z",
+            &|| false,
+            &mut |_| {},
+        )
+    }
+
+    #[test]
+    fn system_software_is_planned_only_when_it_is_named_and_the_plan_says_where_it_goes_and_what_happens_next()
+     {
+        let base = temp("fw-plan");
+        let root = fake_card(&base);
+        let card = card_of(&root, "SWITCHTEST", false);
+        let zip = labfake::firmware_zip(&labfake::firmware_files(30, 1));
+        let offer = fw_offer(&zip, Some(sha256_hex(&zip)));
+        let sources = FakeSources::default();
+        // Not named: it is not part of the plan, whatever is on offer.
+        let (plain, _) = fw_plan(
+            &root,
+            &card,
+            &sources,
+            Some(&offer),
+            &PlanOptions::default(),
+        )
+        .unwrap();
+        assert!(
+            plain.firmware.is_none()
+                && plain
+                    .steps
+                    .iter()
+                    .all(|s| s.kind != "system" || s.action == "none")
+        );
+        assert_eq!(plain.sentence.system, None);
+        // Named: one step, the folder, the checks, the console steps, the themes first and the sentence.
+        put(
+            &root,
+            "firmware/00000000000000000000000000000001.nca",
+            b"old",
+        );
+        put(
+            &root,
+            "firmware/00000000000000000000000000000002.cnmt.nca",
+            b"old",
+        );
+        put(&root, "firmware/notes.txt", b"mine");
+        let (plan, saved) =
+            fw_plan(&root, &card, &sources, Some(&offer), &only_firmware()).unwrap();
+        assert!(plan.executable, "{plan:#?}");
+        let ids: Vec<&str> = plan.steps.iter().map(|s| s.id.as_str()).collect();
+        assert_eq!(ids, vec!["themes", "system_software"]);
+        let step = plan
+            .steps
+            .iter()
+            .find(|s| s.id == "system_software")
+            .unwrap();
+        assert_eq!((step.kind, step.action), ("system", "place"));
+        assert_eq!(step.to.as_deref(), Some("23.5.0"));
+        assert_eq!(step.bytes, Some(zip.len() as u64));
+        assert_eq!(step.proof, Some("sha256"));
+        let firmware = plan.firmware.as_ref().unwrap();
+        assert_eq!(
+            (
+                firmware.folder.as_str(),
+                firmware.replaces_files,
+                firmware.left_alone
+            ),
+            ("firmware", 2, 1)
+        );
+        assert!(!firmware.console_changes);
+        assert_eq!(
+            firmware.checks,
+            vec!["checksum", "archive", "contents", "space"]
+        );
+        assert!(
+            firmware
+                .daybreak
+                .iter()
+                .any(|s| s.contains("Preserve settings"))
+        );
+        assert_eq!(plan.sentence.system.as_deref(), Some("23.5.0"));
+        assert_eq!(plan.sentence.themes_because, "system_software");
+        assert_eq!(plan.themes.len(), 1);
+        assert!(
+            plan.sentence.text.contains("firmware folder")
+                && plan.sentence.text.contains("Daybreak")
+        );
+        assert!(
+            plan.sentence
+                .text
+                .contains("because the system software changes")
+        );
+        assert!(plan.warnings.iter().any(|n| n.code == "firmware_replaces"));
+        assert_eq!(plan.downloads.len(), 1);
+        assert!(plan.space.fits);
+        // The plan is deterministic and covers the folder: a changed folder changes the hash.
+        let (again, _) = fw_plan(&root, &card, &sources, Some(&offer), &only_firmware()).unwrap();
+        assert_eq!(again.plan_hash, plan.plan_hash);
+        put(&root, "firmware/another.txt", b"x");
+        let (changed, _) = fw_plan(&root, &card, &sources, Some(&offer), &only_firmware()).unwrap();
+        assert_ne!(changed.plan_hash, plan.plan_hash);
+        assert_eq!(saved.items.last().map(|i| i.kind.as_str()), Some("system"));
+        let _ = fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn without_a_verified_copy_the_plan_leaves_the_system_software_out_in_three_parts() {
+        let base = temp("fw-plan-none");
+        let root = fake_card(&base);
+        let card = card_of(&root, "SWITCHTEST", false);
+        let zip = labfake::firmware_zip(&labfake::firmware_files(30, 1));
+        let sources = FakeSources::default();
+        let (plan, _) = fw_plan(&root, &card, &sources, None, &only_firmware()).unwrap();
+        assert!(!plan.executable && plan.firmware.is_none());
+        let note = plan
+            .left_out
+            .iter()
+            .find(|n| n.code == "system_software_unavailable")
+            .unwrap();
+        assert!(
+            !note.what_happened.is_empty()
+                && !note.still_safe.is_empty()
+                && !note.what_to_do.is_empty()
+        );
+        // A release with no published digest is never offered.
+        let unproven = fw_offer(&zip, None);
+        let (plan, _) = fw_plan(&root, &card, &sources, Some(&unproven), &only_firmware()).unwrap();
+        assert!(!plan.executable);
+        assert!(
+            plan.left_out
+                .iter()
+                .any(|n| n.code == "system_software_unproven")
+        );
+        // Too little room is a refusal of the plan.
+        let mut small = card_of(&root, "SWITCHTEST", false);
+        small.free_bytes = Some(1000);
+        let offer = fw_offer(&zip, Some(sha256_hex(&zip)));
+        let (plan, _) = fw_plan(&root, &small, &sources, Some(&offer), &only_firmware()).unwrap();
+        assert!(!plan.executable && plan.refusals.iter().any(|n| n.code == "no_space"));
+        let _ = fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn the_build_refuses_a_key_file_a_wrong_digest_a_damaged_zip_and_no_room_and_stages_nothing() {
+        let base = temp("fw-refuse");
+        let root = fake_card(&base);
+        let card = card_of(&root, "SWITCHTEST", false);
+        let good_files = labfake::firmware_files(30, 1);
+        let attempt = |zip: Vec<u8>, digest: Option<String>, free: Option<u64>| {
+            let sources = FakeSources::default();
+            sources
+                .files
+                .borrow_mut()
+                .insert(FW_URL.into(), zip.clone());
+            let offer = fw_offer(&zip, digest.or_else(|| Some(sha256_hex(&zip))));
+            let (_, saved) =
+                fw_plan(&root, &card, &sources, Some(&offer), &only_firmware()).unwrap();
+            let _ = fs::remove_dir_all(dirs_in(&base).downloads_root);
+            let result = fw_build(&root, &saved, &sources, free);
+            (saved, result)
+        };
+        let code = |result: &Result<_, BuildFailure>| match result {
+            Err(BuildFailure::Stage(e)) => e.code,
+            Err(BuildFailure::Refused { code, .. }) => *code,
+            Ok(_) => "built",
+        };
+        // A key file inside the archive, whatever else it holds.
+        let mut with_key = good_files.clone();
+        with_key.push(("prod.keys".to_string(), b"secret".to_vec()));
+        let (saved, result) = attempt(labfake::firmware_zip(&with_key), None, Some(40_000_000_000));
+        assert_eq!(code(&result), "key_file");
+        // The wrong digest (the host's published one is not the file's): thrown away.
+        let good = labfake::firmware_zip(&good_files);
+        let (_, result) = attempt(good.clone(), Some("0".repeat(64)), Some(40_000_000_000));
+        assert_eq!(code(&result), "checksum_mismatch");
+        // A damaged zip whose digest matches what was sent (a truncated archive).
+        let damaged = good[..good.len() / 2].to_vec();
+        let (_, result) = attempt(damaged, None, Some(40_000_000_000));
+        assert_eq!(code(&result), "archive_damaged");
+        // A file that does not match its own name.
+        let mut tampered = good_files.clone();
+        tampered[3].1[5] ^= 0xff;
+        let (_, result) = attempt(labfake::firmware_zip(&tampered), None, Some(40_000_000_000));
+        assert!(
+            matches!(code(&result), "content_mismatch" | "archive_damaged"),
+            "{}",
+            code(&result)
+        );
+        // Not enough room on the card: refused before anything is unpacked.
+        let (saved_ok, result) = attempt(good.clone(), None, Some(10_000));
+        assert_eq!(code(&result), "no_space");
+        let stage = carewrite::StageDir::new(dirs_in(&base).stage_dir(&saved_ok.plan_hash));
+        assert!(
+            !stage.manifest_path().is_file(),
+            "nothing was staged for a refused build"
+        );
+        assert!(!stage.files_root().join("firmware").exists());
+        // The card was never touched by any of it.
+        assert!(!root.join("firmware").exists());
+        let _ = saved;
+        let _ = fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn an_older_set_is_replaced_exactly_unknown_files_are_kept_every_file_is_checked_and_the_undo_puts_everything_back()
+     {
+        let base = temp("fw-apply");
+        let root = fake_card(&base);
+        let card = card_of(&root, "SWITCHTEST", false);
+        let old_files = labfake::firmware_files(25, 100);
+        for (name, bytes) in &old_files {
+            put(&root, &format!("firmware/{name}"), bytes);
+        }
+        put(&root, "firmware/notes.txt", b"mine");
+        put(&root, "firmware/sub/keep.bin", b"mine");
+        let new_files = labfake::firmware_files(30, 1);
+        let zip = labfake::firmware_zip(&new_files);
+        let sources = FakeSources::default();
+        sources
+            .files
+            .borrow_mut()
+            .insert(FW_URL.into(), zip.clone());
+        let offer = fw_offer(&zip, Some(sha256_hex(&zip)));
+        let before = carewrite::tree_hash(&root);
+        let (plan, saved) =
+            fw_plan(&root, &card, &sources, Some(&offer), &only_firmware()).unwrap();
+        let (manifest, report) = fw_build(&root, &saved, &sources, Some(40_000_000_000)).unwrap();
+        assert_eq!(manifest.plan_hash, plan.plan_hash);
+        assert_eq!(
+            carewrite::tree_hash(&root),
+            before,
+            "planning and building write nothing to the card"
+        );
+        let item = report
+            .items
+            .iter()
+            .find(|i| i.id == "system_software")
+            .unwrap();
+        assert_eq!(
+            (item.files_new, item.files_removed, item.files_same),
+            (30, 25, 0)
+        );
+        // Operations: the 25 older .nca files are removed first, 30 put, the theme moved, the record written.
+        let removes = manifest
+            .ops
+            .iter()
+            .filter(|o| matches!(o, carewrite::Op::Remove { .. }))
+            .count();
+        let puts = manifest
+            .ops
+            .iter()
+            .filter(
+                |o| matches!(o, carewrite::Op::Put { path, .. } if path.starts_with("firmware/")),
+            )
+            .count();
+        assert_eq!((removes, puts), (25, 30));
+        assert!(manifest.ops.iter().all(|o| match o {
+            carewrite::Op::Remove { path, .. } =>
+                path.starts_with("firmware/") && path.ends_with(".nca"),
+            _ => true,
+        }));
+        let dirs = dirs_in(&base);
+        let wc = writable(&root, &saved, Some(40_000_000_000));
+        let stage = carewrite::StageDir::new(dirs.stage_dir(&saved.plan_hash));
+        let outcome =
+            carewrite::apply(&wc, &stage, &dirs, &carewrite::Hooks::none(), &mut |_| {}).unwrap();
+        assert_eq!(outcome.files_removed, 25);
+        // The folder now holds exactly the new set plus what was never ours.
+        let mut names: Vec<String> = fs::read_dir(root.join("firmware"))
+            .unwrap()
+            .filter_map(Result::ok)
+            .map(|e| e.file_name().to_string_lossy().to_string())
+            .collect();
+        names.sort();
+        let mut expected: Vec<String> = new_files.iter().map(|(n, _)| n.clone()).collect();
+        expected.extend(["notes.txt".to_string(), "sub".to_string()]);
+        expected.sort();
+        assert_eq!(names, expected);
+        assert_eq!(fs::read(root.join("firmware/notes.txt")).unwrap(), b"mine");
+        for (name, bytes) in &new_files {
+            assert_eq!(
+                &fs::read(root.join(format!("firmware/{name}"))).unwrap(),
+                bytes
+            );
+        }
+        // The card remembers it, and the same release is now "already placed".
+        let record = cardrecord::read_full_record(&root).record.unwrap();
+        let entry = record.items.get("system_software").unwrap();
+        assert_eq!(entry.version.as_deref(), Some("23.5.0"));
+        assert_eq!(entry.files.len(), 30);
+        let (again, _) = fw_plan(&root, &card, &sources, Some(&offer), &only_firmware()).unwrap();
+        assert!(!again.executable);
+        assert!(again.left_out.iter().any(|n| n.code == "already_placed"));
+        // A placed file changed afterwards makes the undo refuse; put back, the undo returns the card exactly.
+        let (placed_name, _) = &new_files[7];
+        let path = root.join(format!("firmware/{placed_name}"));
+        let original = fs::read(&path).unwrap();
+        fs::write(&path, b"changed by someone").unwrap();
+        let refused = carewrite::undo_run(
+            &wc,
+            &dirs,
+            &outcome.run,
+            &carewrite::Hooks::none(),
+            &mut |_| {},
+        );
+        assert!(
+            matches!(refused, Err(carewrite::ApplyError::CardChanged { .. })),
+            "{refused:?}"
+        );
+        fs::write(&path, &original).unwrap();
+        carewrite::undo_run(
+            &wc,
+            &dirs,
+            &outcome.run,
+            &carewrite::Hooks::none(),
+            &mut |_| {},
+        )
+        .unwrap();
+        assert_eq!(carewrite::tree_hash(&root), before);
+        for (name, bytes) in &old_files {
+            assert_eq!(
+                &fs::read(root.join(format!("firmware/{name}"))).unwrap(),
+                bytes
+            );
+        }
         let _ = fs::remove_dir_all(base);
     }
 }

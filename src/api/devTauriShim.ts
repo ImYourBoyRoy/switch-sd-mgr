@@ -39,8 +39,6 @@ const handlers: Record<string, (args: Record<string, unknown>) => unknown> = {
   cmd_get_config: () => ({ found: true, path: "/media/demo/SWITCHTEST/bootloader/hekate_ipl.ini", data: { path: "hekate_ipl.ini", sections_order: ["config"], sections: { config: { autoboot: { value: "0", value_type: "int", enabled: true }, bootwait: { value: "3", value_type: "int", enabled: true }, backlight: { value: "100", value_type: "int", enabled: false } } } } }),
   cmd_get_raw_config_payload: () => ({ found: true, path: "/media/demo/SWITCHTEST/bootloader/hekate_ipl.ini", content: "[config]\nautoboot=0\nbootwait=3\n", creation: { path: "", template_available: true, managed_content_available: false, recommended_mode: "template", recommended_label: "Use the template", helper_text: "" } }),
   cmd_list_sysmodules: () => [],
-  cmd_get_atmosphere_version: () => "1.9.1",
-  cmd_get_hekate_version: () => "6.3.0",
   cmd_app_update_check: () => ({ current: "7.0.0", latest: "7.1.0", newer: true, notes: "Demo update in the browser preview.", published_at: "2026-11-20", asset: "Switch-SD-Manager_Linux_Portable.tar.gz", has_checksums: true, releases_url: "", install: { kind: "portable", can_update_itself: true, reason: null, what_to_do: null } }),
   cmd_app_update_apply: () => ({ updated: true, from: "7.0.0", to: "7.1.0", asset: "x", sha256: "", replaced: "", previous_kept_as: null, restart_required: true, verify_hint: null }),
   cmd_queue_list: () => [],

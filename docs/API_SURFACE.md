@@ -550,11 +550,11 @@ The latest release of an installed app the catalogue does not carry is asked for
 
 The deeper `deep` read is **unverified against a real card** (it reuses `firmware_status` and the folder reader, which are tested elsewhere); the byte layouts behind the rest were checked by reading the real `SWITCHTEST` and `SWITCH SD` files and a file copy of a card (read only) and are replayed as hex in the unit tests; the engine's own live read of the real cards is the ignored test `real_card_versions` (it prints versions only) and `games care-status --card card:SWITCHTEST`, which the owner or a lab runs on the laptop (no build was made there).
 
-### Card care, writing: `care_plan`, `care_build`, `care_apply`, `care_verify`, `care_undo`, `care_runs`
+### Card care, writing: `care_plan`, `care_build`, `care_apply`, `care_verify`, `care_undo`, `care_runs`, `firmware_fetch`
 
 Phase 3 of `docs/DESIGN_SD_CARE.md` ("Make this card current", the first file-level write path of the care design). The same JSON on every face: MCP tools of those
 names (`care_build`, `care_apply` and `care_undo` exist only with `--allow-write`), `switch-sd-mgr games care-plan`, `care-build`, `care-apply`, `care-verify`,
-`care-undo`, `care-runs`, and the Tauri commands `cmd_care_plan`, `cmd_care_build`, `cmd_care_apply`, `cmd_care_verify`, `cmd_care_undo`, `cmd_care_runs` (all take
+`care-undo`, `care-runs`, and the Tauri commands `cmd_care_plan`, `cmd_care_build`, `cmd_care_apply`, `cmd_care_verify`, `cmd_care_undo`, `cmd_care_runs`, `cmd_firmware_fetch` (all take
 `request: { ... }`). One card at a time, named `card:LABEL`; the main card (`SWITCH SD`) is refused by every writing step through the one switch in `core/guard.rs`
 (`WritableCard::open`, called in exactly one place in `core/api.rs`, `open_writable`; a repository test fails otherwise).
 
@@ -567,10 +567,10 @@ names (`care_build`, `care_apply` and `care_undo` exist only with `--allow-write
 | undo | `care_undo` | `{ card, confirm: run id }` | the card's files |
 | runs | `care_runs` | `{ card }` | nothing |
 
-**`CarePlan`** (`care_plan`): `{ plan_hash, card, executable, sentence: { updates, adds, bytes, themes_switched_off, text }, steps: [{ order, id, name, kind: startup|app|system|cleanup,
-action: update|install|quarantine|none, from, to, bytes, origin: { kind: builtin|appstore|github, repo, name, host }, proof: sha256|md5|none, asset, note, themes: [{ title_id, name }],
+**`CarePlan`** (`care_plan`): `{ plan_hash, card, executable, sentence: { updates, adds, bytes, themes_switched_off, system, themes_because: atmosphere|system_software, text }, steps: [{ order, id, name, kind: startup|app|system|cleanup,
+action: update|install|place|quarantine|none, from, to, bytes, origin: { kind: builtin|appstore|github, repo, name, host }, proof: sha256|md5|none, asset, note, themes: [{ title_id, name }],
 recorded_files, changes: [{ path, action: create|replace }], changes_total }], downloads: [{ item, name, host, bytes, proof }], themes: [{ title_id, name }], space: { needed_bytes, free_bytes, over_by_bytes, fits, estimate }, left_out: [Note],
-kept: { left_alone, current }, refusals: [Note], warnings: [Note], games: { separate, note }, undo: { kept_on, until }, card_identity: { label, size_bytes, model }, online, looked_at }`.
+kept: { left_alone, current }, refusals: [Note], warnings: [Note], firmware: null | { version, asset, bytes, host, repo, folder, replaces_files, left_alone, checks, console_changes: false, daybreak: [string] }, games: { separate, note }, undo: { kept_on, until }, card_identity: { label, size_bytes, model }, online, looked_at }`.
 A `Note` is `{ code, item, name, what_happened, still_safe, what_to_do }` (the three plain parts).
 **Install and build.** `care_build` downloads what the plan names (default online, through the approved-host downloader, resumable cache) and refuses anything that does not match the plan's proof (size, SHA-256 or the store's MD5, a full read of the archive); `offline: true` (CLI `--offline`) uses only files already on this computer and says so plainly (`not_downloaded`). Only the card write is guarded by the confirmation. A store package is proven by its MD5 only, and the build report says so. The plan stages small installs (host says under 20 MB) like updates, so a new install lists its `changes` and the real size; a larger one is left unstaged and the plan says "size not measured" (`warnings`, `space.estimate: true`).
 **Content-proven currency.** A package is current when its files are byte-identical to the card's, whatever the version labels say (a program's own label may never be bumped, and the store and the file may count
@@ -586,13 +586,32 @@ A version pair that cannot be ordered is `different` and never "behind" from the
 **The person's files.** `config/**`, `*.ini`, `*.json`, `*.cfg`, `*.conf`, `*.txt` and `G`-mode files that differ from the package are never overwritten unless the install record proves they are unchanged since the previous
 install; with no record they are kept ("kept: your settings") and missing ones are added. Programs and other binaries are replaceable. `care_status` uses the cache of package file lists (`care-packages.json`) to
 show an installed app as current when its files match, and to fold a package's own files into one row instead of showing them again as an app added by hand. `executable` is false when there is nothing to do or a refusal stands.
-The steps are in the order they happen: the Home Menu themes first (when Atmosphere is updated, or `themes: always`), then Atmosphere, Hekate, the system software (a line only: `action: none`, it is a
-separate step), then the apps. By default only what is on the card and behind is planned; `items` names exactly what to change, and `include_missing_startup` and `include_recommended` add what is missing.
+The steps are in the order they happen: the Home Menu themes first (when Atmosphere is updated, when system software is placed, or `themes: always`), then Atmosphere, Hekate, the system software (`action: place`
+when it is asked for, see below; otherwise a line only, `action: none`), then the apps. By default only what is on the card and behind is planned; `items` names exactly what to change, and `include_missing_startup` and `include_recommended` add what is missing.
 Left out, never guessed: a download with no published checksum (`unproven`, unless `allow_unproven`), a download that was not looked up (`needs_online`: ask with `refresh`), a version that is not provably newer
 (`not_newer`), no source (`no_source`). `plan_hash` covers the card's identity (label, size, model), every step, every download's address and proof, the theme folders' listings, the options that change the
 steps, and a digest of the card's own bytes the plan relied on (the record, every file the record names for a chosen item, `atmosphere/package3`, `bootloader/update.bin`).
 The plan refuses (errors, three parts, nothing changed): the main card (`main_card`), a card that is not a Switch card, an unreadable or unopened card, a record written by a newer app, a card holding an
 update that was stopped half way (`unfinished_run`).
+
+**System software (`system_software`, phase 6).** Named in `items` (CLI/MCP `only`), never planned by default (it is a download of about 340 MB). The plan puts the newest system update that the latest
+Atmosphere and the latest Hekate both support (`care_status` `firmware.verdict.recommended`; nothing is hard-coded) and that has a published SHA-256 into the card's `firmware/` folder, the folder Daybreak installs from; no emuMMC is assumed. The source is the stable
+GitHub releases of `THZoria/NX_Firmware` (`Firmware.<version>.zip`, GitHub's own `sha256:` digest and size on each asset); the repository's file tree (which also holds key files) is never listed or downloaded. The step is
+`kind: system, action: place`, `proof: sha256`, `bytes` = the archive size; `firmware` (plan) says the version, the host, how many `.nca` files already in the folder are replaced, what is left alone, the checks, `console_changes: false` and the Daybreak
+steps in plain words (Preserve settings, Install FAT32 + exFAT). Left out, with the three parts: `system_software_unavailable` (not looked up, or no verified copy that fits), `system_software_unproven` (no published digest), `already_current` (the emuMMC
+already has it), `already_placed` (every file of the release is already in the folder, by hash). Warnings: `firmware_replaces`, `update_startup_first`. `care_build` proves the download with four checks, refusing anything unproven (`unproven`,
+`checksum_mismatch`, `size_mismatch`, `archive_damaged`, `key_file`, `unsafe_name`, `not_a_system_update`, `content_mismatch`, `no_space`): (1) the SHA-256 equals the digest GitHub published and the size the size it reported; (2) the zip is complete and every entry
+reads to its end with a good CRC; (3) only `<32 hex>.nca` and `<32 hex>.cnmt.nca` files at the top (20 to 2000 of them, at least one content meta, under 2 GB, no folder, link or password, no key-like name such as `prod.keys`, `PRODINFO` or a certificate
+anywhere in the archive, no path leaving the folder, no name twice by case) and every file's own SHA-256 starts with its name; (4) it fits the card's free space. The files are unpacked streaming into the staging folder (never the whole archive in memory), then
+written to the card under a temporary name, flushed, **read back by hash** and renamed by the one writer. A `.nca` already in `firmware/` that the new set does not have is removed (saved first: the undo puts it back); a file there with the same name and other bytes is replaced
+(saved first); every other file or folder in `firmware/` is never touched. The card's record gets `system_software` with every file's hash. Progress: `download` and `prove` carry `found: { bytes, bytes_total }`; `write` carries `found: { files, files_total }`.
+Nothing on the console changes: Daybreak does that.
+
+**`FirmwareFetchView`** (`firmware_fetch`, MCP only with `--allow-write`, CLI `games firmware-fetch --confirm <version> [--version V] [--card card:LABEL] [--refresh] [--offline] [--firmware-repo owner/name]`, Tauri `cmd_firmware_fetch`
+with `request: { confirm, version?, card?, refresh?, offline?, firmware_repo? }`): downloads (or reuses, when the copy in the downloads folder still matches the digest: nothing is downloaded again) and proves one system update with the four checks, writing only the
+downloads folder on this computer, never a card. The version is `confirm` (or `version`); left empty it names the recommended one and asks for the confirmation (`confirmation_required`, with the size and host). A version newer than Atmosphere and Hekate support
+is refused. `{ version, asset, repo, host, bytes, sha256, path, reused, files, nca_files, meta_files, unpacked_bytes, checks: [{ id: checksum|archive|contents|space, state: passed|failed|not_checked, detail }], card, free_bytes, wanted, summary, next }`; a failed
+check is an error in the three parts, not a failed entry. Putting the files on a card is `care_plan` (`only: [system_software]`), `care_build`, `care_apply`.
 
 **`CareBuildView`** (`care_build`): `{ plan_hash, stage_id (= plan_hash), card, files, files_replaced, files_created, files_removed, themes_switched_off, bytes_new, bytes_needed, items: [{ id, name, files_new,
 files_replaced, files_same, files_kept, files_removed, bytes, download_reused, notes }], ops: [{ action: create|replace|remove|switch_off, path, item, bytes }], downloads_reused }`. It re-reads the card and refuses
@@ -622,7 +641,7 @@ Read-only (always): `cards`, `care_cards`, `care_status`, `care_plan`, `care_run
 and icons), `title_detail`, `install_plan`, `uninstall_plan`, `uninstall_bulk_plan`, `move_plan`,
 `move_repair_plan`, `library_config`, `library_scan`, `library_plan` (takes `pin`), `package_inspect`, `delta_info`,
 `delta_verify`, `sd_ls`, `card_health`, `fix_plan`, `clone_plan`, `firmware_status`, `firmware_plan`, `undo_files`, `queue_list`,
-`app_update_check`. With `--allow-write`: `care_build` (writes this computer only), `care_apply`, `care_undo` (the card's files), `install_build`, `uninstall_build`, `uninstall_bulk_build`, `uninstall_finish`,
+`app_update_check`. With `--allow-write`: `care_build` and `firmware_fetch` (write this computer only), `care_apply`, `care_undo` (the card's files), `install_build`, `uninstall_build`, `uninstall_bulk_build`, `uninstall_finish`,
 `fix_build`, `move_build`, `move_repair_build`, `move_finish`, `apply_delta` (also used to undo), `export_nsp`, and the
 tools that change only the app's own files: `library_set_config`, `setup_keys_folder`, `queue_add_install`, `queue_add_uninstall`,
 `queue_add_move`, `queue_clear`, `queue_run` (with `apply` it writes the card and needs `confirmed: true`), plus
@@ -704,7 +723,7 @@ tree). `games <command>` is the tool name with dashes.
 | `cards`, `helper_status`, `keys_status`, `setup_status` | `cmd_games_cards`, `cmd_games_helper_status`, `cmd_keys_status`, `cmd_setup_status` | no |
 | `care_cards`, `care_status`, `firmware_latest` | `cmd_care_cards`, `cmd_care_status`, `cmd_firmware_latest` | no (reads the card's files; with `refresh` the network; writes only the app's own online cache) |
 | `care_plan`, `care_runs`, `care_verify` | `cmd_care_plan`, `cmd_care_runs`, `cmd_care_verify` | no (`care_plan` saves its plan on this computer; with `refresh` the network) |
-| `care_build` | `cmd_care_build` | this computer only (downloads and staged files; never the card) |
+| `care_build`, `firmware_fetch` | `cmd_care_build`, `cmd_firmware_fetch` | this computer only (downloads and staged files; never the card) |
 | `care_apply`, `care_undo` | `cmd_care_apply`, `cmd_care_undo` | the card's files (a plain mounted folder, journaled; never the main card) |
 | `icon_get`, `catalog_list` | `cmd_icon_get`, `cmd_catalog_list` | no (an icon is read from a card file or downloaded once with `network`, cached; the catalogue only with `refresh`; nothing written to a card) |
 | `setup_keys_folder` | `cmd_setup_keys_folder` | an empty owner-only `keys` folder in the workspace |

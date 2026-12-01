@@ -94,7 +94,8 @@ export function StartUpArea({ status, ctx }: { status: CardStatus; ctx: RowConte
   );
 }
 
-export function SystemArea({ status, onLookCloser, closerBusy }: { status: CardStatus; onLookCloser: () => void; closerBusy: boolean }) {
+/** The system software row: what is known about it, and (on a card this app may change) the one button that gets the verified files ready in the card's firmware folder. */
+export function SystemArea({ status, ctx, onLookCloser, closerBusy }: { status: CardStatus; ctx: RowContext; onLookCloser: () => void; closerBusy: boolean }) {
   const facts = systemFacts(status);
   return (
     <AreaRow
@@ -103,11 +104,18 @@ export function SystemArea({ status, onLookCloser, closerBusy }: { status: CardS
       summary={facts.version ? `${facts.version} · ${facts.summary}` : facts.summary}
       verdict={facts.verdict}
       action={
-        facts.canLookCloser ? (
-          <button type="button" className="btn-secondary care-act" onClick={onLookCloser} disabled={closerBusy}>
-            {t("care.action.lookCloser")}
-          </button>
-        ) : null
+        <>
+          {ctx.canChange && facts.getable ? (
+            <button type="button" className="btn-secondary care-act" onClick={() => ctx.onChange(t("care.change.firmware", { version: facts.getable ?? "" }), ["system_software"])}>
+              {t("care.action.getFirmware", { version: facts.getable })}
+            </button>
+          ) : null}
+          {facts.canLookCloser ? (
+            <button type="button" className="btn-secondary care-act" onClick={onLookCloser} disabled={closerBusy}>
+              {t("care.action.lookCloser")}
+            </button>
+          ) : null}
+        </>
       }
     />
   );

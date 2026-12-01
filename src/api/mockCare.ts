@@ -150,7 +150,11 @@ function online(kind: CareOnline, refresh: boolean): OnlineState {
   return refresh ? { ...base, state: "checked", requests: 6, age_seconds: 0, message: "Checked online just now." } : base;
 }
 
-export function mockCareStatus(card: CardInfo, scenario: CareScenario, deep: boolean, now: string): CardStatus {
+/** The firmware the mock engine put in a card's firmware folder (the made-up release is 238 files, 340 MB, like the real one). */
+export const MOCK_FIRMWARE = { version: "23.5.0", files: 238, bytes: 340_438_016 };
+
+/** `placedFirmware`: the version of the system software a change put in the card's firmware folder (the card's record names it). */
+export function mockCareStatus(card: CardInfo, scenario: CareScenario, deep: boolean, now: string, placedFirmware: string | null = null): CardStatus {
   const care = mockCareCard(card, now);
   const current = scenario === "current" && care.kind === "switch_card" && !care.is_main;
   const blank = care.kind === "blank";
@@ -169,6 +173,7 @@ export function mockCareStatus(card: CardInfo, scenario: CareScenario, deep: boo
     firmware: {
       installed: installedFirmware,
       installed_note: installedFirmware ? null : "not_asked",
+      folder: placedFirmware ? { present: true, nca_files: MOCK_FIRMWARE.files, other_files: 0, bytes: MOCK_FIRMWARE.bytes } : { present: false, nca_files: 0, other_files: 0, bytes: 0 },
       folder_version: null,
       verdict: {
         code,
@@ -185,6 +190,7 @@ export function mockCareStatus(card: CardInfo, scenario: CareScenario, deep: boo
         folder_missing: true,
       },
     },
+    record: { state: placedFirmware ? "ok" : "none", items: placedFirmware ? [{ id: "system_software", version: placedFirmware, installed_at: now, files: MOCK_FIRMWARE.files, left_alone: false }] : [] },
     contents: nothing ? null : { themes: current || blank ? [] : [{ title_id: "0100000000001000" }, { title_id: "0100000000001007" }], themes_switched_off: 0, theme_guard: false },
     apps: { state: nothing ? "not_read" : "ok", catalogue: { available: true, from: "appstore", packages: 518 }, truncated: false, counts: counts(apps), items: apps },
     issues: [],

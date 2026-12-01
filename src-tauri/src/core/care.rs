@@ -1121,6 +1121,7 @@ mod tests {
                     asset_name: "Firmware.23.5.0.zip".into(),
                     url: "https://github.com/x/y/a.zip".into(),
                     sha256: Some("ab".into()),
+                    size: Some(340_474_472),
                     published: None,
                 },
                 FirmwareRelease {
@@ -1128,6 +1129,7 @@ mod tests {
                     asset_name: "Firmware.23.0.1.zip".into(),
                     url: "https://github.com/x/y/b.zip".into(),
                     sha256: Some("cd".into()),
+                    size: None,
                     published: None,
                 },
             ]),

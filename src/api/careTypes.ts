@@ -159,15 +159,28 @@ export interface CareSummary {
   plan_hint: "make_current" | "set_up" | "needs_format" | "nothing" | "look_only";
 }
 
+export interface CareRecordItem {
+  id: string;
+  version: string | null;
+  installed_at: string | null;
+  /** How many files the record names for it. */
+  files: number;
+  left_alone: boolean;
+}
+
 export interface CardStatus {
   card: CareCard;
   start_up: { atmosphere: StartUpItem; hekate: StartUpItem };
   firmware: {
     installed: string | null;
     installed_note: string | null;
+    /** What the card's firmware folder holds, counted without opening a file (the folder Daybreak installs from). */
+    folder: { present: boolean; nca_files: number; other_files: number; bytes: number };
     folder_version: string | null;
     verdict: FirmwareVerdict;
   };
+  /** The card's own record of what this app put there (system software included, as `system_software`). */
+  record: { state: string; items: CareRecordItem[] };
   contents: { themes: Array<{ title_id: string }>; themes_switched_off: number; theme_guard: boolean } | null;
   apps: CareApps;
   issues: CareIssue[];
@@ -215,7 +228,8 @@ export interface CarePlanTheme {
 }
 
 export type CarePlanStepKind = "startup" | "app" | "system" | "cleanup";
-export type CarePlanAction = "update" | "install" | "quarantine" | "none";
+/** `place`: system software put in the card's firmware folder (nothing on the console changes until the person runs Daybreak). */
+export type CarePlanAction = "update" | "install" | "place" | "quarantine" | "none";
 
 export interface CarePlanStep {
   order: number;
@@ -255,11 +269,31 @@ export interface CarePlanNote {
   what_to_do: string;
 }
 
+/** The system software a plan puts in the card's firmware folder, and what happens next on the console. */
+export interface CareFirmwarePlan {
+  version: string;
+  asset: string;
+  bytes: number | null;
+  host: string;
+  repo: string;
+  folder: string;
+  /** `.nca` files already in the folder: replaced by the new set (each saved first; Undo puts them back). */
+  replaces_files: number;
+  /** Things in the folder that are not system update files: never touched. */
+  left_alone: number;
+  /** The checks the download passes before a file reaches the card, in order. */
+  checks: Array<"checksum" | "archive" | "contents" | "space">;
+  /** False: only the card's files change; the console changes when the person runs Daybreak. */
+  console_changes: boolean;
+  /** The plain steps to finish on the console (the app shows them in its own words). */
+  daybreak: string[];
+}
+
 export interface CarePlan {
   plan_hash: string;
   card: string;
   executable: boolean;
-  sentence: { updates: number; adds: number; bytes: number; themes_switched_off: number; text: string };
+  sentence: { updates: number; adds: number; bytes: number; themes_switched_off: number; /** The system software version the plan puts in the firmware folder. */ system: string | null; themes_because: "atmosphere" | "system_software"; text: string };
   steps: CarePlanStep[];
   downloads: Array<{ item: string; name: string; host: string; bytes: number | null; proof: "sha256" | "md5" | "none" }>;
   themes: CarePlanTheme[];
@@ -268,6 +302,8 @@ export interface CarePlan {
   kept: { left_alone: number; current: number };
   refusals: CarePlanNote[];
   warnings: CarePlanNote[];
+  /** Present when the plan puts system software in the card's firmware folder. */
+  firmware: CareFirmwarePlan | null;
   games: { separate: boolean; note: string };
   undo: { kept_on: string; until: string };
   card_identity: { label: string; size_bytes: number; model: string | null };
@@ -280,7 +316,7 @@ export interface CarePlanRequest {
   card: string;
   /** Look again first: ask the online sources for the newest versions and the downloads. */
   refresh?: boolean;
-  /** Only these things (`atmosphere`, `hekate` or an app's id). Left out: everything on the card that is behind. */
+  /** Only these things (`atmosphere`, `hekate`, `system_software` or an app's id). Left out: everything on the card that is behind. */
   items?: string[];
   include_missing_startup?: boolean;
   include_recommended?: boolean;

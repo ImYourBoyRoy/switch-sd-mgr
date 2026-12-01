@@ -301,6 +301,7 @@ pub const TABLE: &[Entry] = &[
             "switch-sd-mgr lab-run all --dir lab-cards --fake-sources",
             "switch-sd-mgr lab-run care-install --dir lab-card --report lab-report.json",
             "switch-sd-mgr lab-run care-replace --target card:SWITCHTEST --real --yes --item tegraexplorer",
+            "switch-sd-mgr lab-run care-firmware --target card:SWITCHTEST --real --yes",
         ],
     ),
     e(
@@ -339,6 +340,9 @@ pub const TABLE: &[Entry] = &[
             "switch-sd-mgr games catalog-list --query ultra --limit 20",
             "switch-sd-mgr games care-plan --card card:SWITCHTEST --refresh",
             "switch-sd-mgr games care-plan --card card:SWITCHTEST --only hekate --themes always",
+            "switch-sd-mgr games firmware-latest --refresh",
+            "switch-sd-mgr games firmware-fetch --confirm 23.5.0 --card card:SWITCHTEST",
+            "switch-sd-mgr games care-plan --card card:SWITCHTEST --only system_software --refresh",
             "switch-sd-mgr games care-build --card card:SWITCHTEST --confirm <plan_hash>",
             "switch-sd-mgr games care-apply --card card:SWITCHTEST --confirm <plan_hash>",
             "switch-sd-mgr games care-verify --card card:SWITCHTEST",
@@ -590,14 +594,6 @@ pub const TABLE: &[Entry] = &[
         "firmware inspect",
         "Read the version of an unpacked firmware folder",
         &["switch-sd-mgr firmware inspect --dir SD/firmware --keys prod.keys"],
-    ),
-    e(
-        "firmware download",
-        "Download a firmware release, verify it and put it in SD/firmware",
-        &[
-            "switch-sd-mgr firmware download 21.0.0",
-            "switch-sd-mgr firmware download 21.0.0 --yes",
-        ],
     ),
     e(
         "plan",

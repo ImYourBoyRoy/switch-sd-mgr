@@ -109,6 +109,7 @@ failed step.
 | `care-refuse-changed` | A program file changed by one byte after its install is kept (`different_build`), and planning changes nothing |
 | `care-nothing-to-do` | After an install the next plan says "Nothing to change" |
 | `care-themes` | The Home Menu theme is moved to `contents_quarantine` intact (nothing deleted), and the undo moves it back (generated card only) |
+| `care-firmware` | The fake source serves a small, valid system update (every file named by the start of its own SHA-256). The plan says place system software in `firmware/` (themes switched off first); build and plan change nothing on the card; apply writes exactly the planned `.nca` files, the record and the theme move; verify; a second plan says "already placed" and changes nothing; one placed file changed by a byte makes the undo refuse (the card moved on); undoing the change and then the apply returns the baseline. On a real card it runs only when named (it downloads the real release): `lab-run care-firmware --target card:SWITCHTEST --real --yes` |
 | `care-interrupt` | The apply is stopped at every boundary; it then resumes to the same card as an uninterrupted run, or rolls back to the exact baseline (generated card only) |
 
 ```bash
@@ -142,6 +143,22 @@ guard (`core/guard.rs`). Plans, staged files and run records of a generated card
 5. If a step fails, the run still puts the card back and says whether the card equals the baseline. If it could not, the lab journal
    is kept: review it, then `switch-sd-mgr lab-fixture-clean --card card:LABEL --yes`.
 6. The owner then checks the console (this step is hardware and stays manual) and the result is recorded in `docs/FORMATS.md` and `Todos.md`.
+
+**The system software lab (`care-firmware`) is separate and is not part of `all`**, because it downloads the real release (about 340 MB from
+`THZoria/NX_Firmware`, checked with the four checks of `firmware_fetch`) and writes about the same to the card's `firmware/` folder.
+It needs no `--item`. Print what it would do, then run it:
+
+```bash
+cd src-tauri && cargo run --bin switch-sd-mgr -- lab-run care-firmware --target card:SWITCHTEST --real          # prints the plan, writes nothing
+cd src-tauri && cargo run --bin switch-sd-mgr -- lab-run care-firmware --target card:SWITCHTEST --real --yes    # runs it
+# the same through make (ITEM is required by the target but the scenario ignores it):
+make lab-real LABEL=SWITCHTEST ITEM=system_software SCENARIO=care-firmware YES=1
+```
+
+It plans the system software, builds it, applies it, verifies every file's hash, checks that a second plan says it is already there, changes one
+placed file by a byte to prove the undo refuses, puts that back, undoes the apply and compares the card with the baseline. Check that the card
+has about 400 MB free first, and that nothing you want is in its `firmware/` folder: older `.nca` files there are saved first and put back by the
+undo, other files are never touched. Nothing on the console changes in this lab; installing with Daybreak is a separate, manual step.
 
 What the first two hand-made labs did by hand is now a command each:
 

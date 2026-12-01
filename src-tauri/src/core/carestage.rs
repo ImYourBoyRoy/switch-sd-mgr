@@ -12,6 +12,7 @@
 use super::archive::ArchiveHandler;
 use super::cardfacts;
 use super::cardrecord::{self, InstalledRecord, Origin, RecordFile, RecordItem};
+use super::carefirmware;
 use super::carewrite::{self, Blob, CardIdentity, CareDirs, Op, StageDir, StageManifest};
 use super::catalog;
 use super::downloader::{Asset, Downloader};
@@ -824,7 +825,7 @@ fn clean_up_protected(rel_lower: &str) -> bool {
 /// How far the build has got, for a progress line.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Event {
-    /// `download`, `check`, `unpack` or `prepare`.
+    /// `download`, `prove` (a system update being checked and unpacked), `check`, `unpack` or `prepare`.
     pub stage: &'static str,
     /// The thing being worked on, in plain words (an app's name).
     pub item: Option<String>,
@@ -948,6 +949,9 @@ pub fn build_stage(
     let mut item_proofs: HashMap<usize, Blob> = HashMap::new();
     let mut manifest_modes: HashMap<String, &'static str> = HashMap::new();
     let mut files_listed = 0u64;
+    // The system software is proven, unpacked and decided by `carefirmware`, not by the package rules below.
+    let mut system_ops: Vec<Op> = Vec::new();
+    let mut system_placed: BTreeMap<usize, Vec<RecordFile>> = BTreeMap::new();
 
     // 1. Fetch, prove and unpack every item.
     for (index, item) in input.items.iter().enumerate() {
@@ -974,6 +978,48 @@ pub fn build_stage(
             name: item.name.clone(),
             ..Default::default()
         };
+        if item.kind == carefirmware::KIND {
+            let built = carefirmware::build_item(
+                item,
+                index as u64,
+                input.card_root,
+                input.free_bytes,
+                sources,
+                dirs,
+                &stage,
+                input.cancel,
+                progress,
+            )?;
+            let placement = built.placement;
+            item_report.download_reused = built.reused;
+            item_report.download_sizes.push(built.download_size);
+            item_report.files_new = placement.created;
+            item_report.files_replaced = placement.replaced;
+            item_report.files_same = placement.same;
+            item_report.files_removed = placement.removed;
+            item_report.bytes = placement.bytes;
+            item_report.files = placement.files;
+            if !placement.left_alone.is_empty() {
+                item_report.notes.push(format!(
+                    "left alone in the firmware folder: {}",
+                    placement.left_alone.join(", ")
+                ));
+            }
+            files_listed += placement.record_files.len() as u64;
+            item_proofs.insert(index, built.proof);
+            system_ops.extend(placement.ops);
+            system_placed.insert(index, placement.record_files);
+            progress(Event {
+                stage: "check",
+                item: Some(item.name.clone()),
+                done: index as u64 + 1,
+                total: Some(total_items),
+                items_done: index as u64 + 1,
+                files: files_listed,
+            });
+            report.items.push(item_report);
+            continue;
+        }
         let say = |stage: &'static str,
                    done: u64,
                    total: Option<u64>,
@@ -1133,6 +1179,9 @@ pub fn build_stage(
     let mut ops: Vec<Op> = Vec::new();
     let mut new_paths_lower: BTreeSet<String> = BTreeSet::new();
     let mut placed: BTreeMap<usize, Vec<RecordFile>> = BTreeMap::new();
+    // The system software's operations come first (its removals, then its files), then the package files.
+    ops.extend(system_ops);
+    placed.extend(system_placed);
     for (lower, candidate) in winners {
         let item = &input.items[candidate.item];
         if let Some(part) = carewrite::name_too_long(&candidate.rel) {
@@ -1306,6 +1355,10 @@ pub fn build_stage(
     }
     let mut removed_lower: BTreeSet<String> = BTreeSet::new();
     for (index, item) in input.items.iter().enumerate() {
+        // The system software replaces its own older files in `carefirmware::place`; the package rules never touch it.
+        if item.kind == carefirmware::KIND {
+            continue;
+        }
         let entry = full.record.as_ref().and_then(|r| r.items.get(&item.id));
         if entry.is_some_and(|e| e.left_alone) {
             continue;

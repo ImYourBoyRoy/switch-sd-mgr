@@ -162,3 +162,115 @@
 .care-runs-undo .job-note {
   margin: 0;
 }
+
+/* ---- System software: what happens on the console, and the staged progress of a big download ---- */
+.care-firmware {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4);
+  border-left: 3px solid var(--accent);
+  background: var(--tint);
+  border-radius: 0 var(--radius) var(--radius) 0;
+}
+
+.care-firmware h3,
+.care-firmware p {
+  margin: 0;
+}
+
+.care-firmware h3 {
+  font-size: var(--text-caption);
+  font-weight: var(--weight-medium);
+  color: var(--muted);
+}
+
+.care-firmware-steps {
+  margin: 0;
+  padding-left: var(--space-5);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.care-done-firmware {
+  margin: 0;
+  font-weight: var(--weight-medium);
+}
+
+.care-stages {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.care-stages-title {
+  margin: 0;
+  font-size: var(--text-section);
+}
+
+.care-stage-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.care-stage-list li {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--muted);
+}
+
+.care-stage-list li[data-state="current"] {
+  color: var(--text);
+  font-weight: var(--weight-medium);
+}
+
+.care-stage-list li[data-state="done"] svg {
+  color: var(--good);
+}
+
+.care-stage-dot {
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: var(--radius-pill);
+  border: 2px solid currentColor;
+}
+
+.care-stage-list li[data-state="current"] .care-stage-dot {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.care-stage-now {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-3);
+  margin: 0;
+}
+
+.care-stage-count {
+  color: var(--muted);
+}
+
+.care-stage-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.care-stages .job-note,
+.care-stage-actions .job-note {
+  margin: 0;
+}
+
+.care-area-act .care-act {
+  white-space: normal;
+  text-align: center;
+}

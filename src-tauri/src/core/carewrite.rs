@@ -974,6 +974,16 @@ fn place_file(
             "the staged file for {path} does not match its checksum, so it was not used"
         )));
     }
+    // Read it back from the card by hash before it takes the real name (a write that did not reach the card as the bytes it was given is caught here,
+    // not later): the file is hashed again from the card, never from what was just written from memory.
+    let readback = sha256_file(&tmp)
+        .map_err(|e| format!("{path} could not be read back from the card: {e}"))?;
+    if readback != *new {
+        let _ = fs::remove_file(&tmp);
+        return Err(Stop::Fail(format!(
+            "{path} was not on the card as the bytes it was given when it was read back, so it was not used"
+        )));
+    }
     tick(hooks, Boundary::AfterTemp(index))?;
     let dest = card_path(root, path)?;
     if let Some(parent) = dest.parent() {

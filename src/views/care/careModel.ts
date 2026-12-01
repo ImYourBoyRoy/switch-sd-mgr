@@ -262,6 +262,10 @@ export interface SystemFacts {
   verdict: AreaVerdict;
   /** The emuMMC's console software was not read yet and may be read on request (Look closer). */
   canLookCloser: boolean;
+  /** The system software the row offers to put in the card's firmware folder (the engine's recommended one that is not already there or installed); null when there is nothing to offer. */
+  getable: string | null;
+  /** The version already in the card's firmware folder, as the card's own record says (and the folder still holds that many files). */
+  placed: string | null;
 }
 
 export function systemFacts(status: CardStatus): SystemFacts {
@@ -277,15 +281,25 @@ export function systemFacts(status: CardStatus): SystemFacts {
   else if (v.code === "ahead_of_support") sub = t("care.system.ahead");
   else if (v.code === "unknown_latest" || v.code === "unknown_support") sub = t("care.system.unknown");
   else sub = t(`care.system.note.${status.firmware.installed_note ?? "not_asked"}` as StringKey);
+  const recorded = status.record.items.find((i) => i.id === "system_software");
+  const placed = recorded && recorded.version !== null && recorded.version === v.recommended && recorded.files > 0 && status.firmware.folder.nca_files >= recorded.files ? recorded.version : null;
+  const getable = v.recommended !== null && placed === null && have !== v.recommended ? v.recommended : null;
   const wanted = v.wanted ?? v.recommended;
   const version = ready && have && wanted ? versionText(have, wanted, true) : (have ?? (wanted ? t("care.version.newestUsable", { version: wanted }) : ""));
   const cantSee = have === null && !ready && v.code !== "up_to_date";
   const tone: Tone = ready ? "warn" : v.code === "up_to_date" ? "good" : "info";
   const word = cantSee ? t("care.state.cantSee") : stateWord(ready ? "behind" : v.code === "up_to_date" ? "current" : "version_unknown");
+  const canLookCloser = have === null && status.firmware.installed_note !== "no_emummc" && status.card.readable;
+  // Files are ready in the firmware folder: that is the answer this row gives (the console is updated with Daybreak, which this app never runs).
+  if (placed !== null) {
+    return { summary: t("care.system.ready", { version: placed }), version: t("care.version.newestUsable", { version: placed }), verdict: { tone: "good", word: t("care.state.ready") }, canLookCloser, getable: null, placed };
+  }
   return {
     summary: ready ? `${sub} ${t("care.system.onConsole")}` : sub,
     version,
     verdict: { tone, word },
-    canLookCloser: have === null && status.firmware.installed_note !== "no_emummc" && status.card.readable,
+    canLookCloser,
+    getable,
+    placed: null,
   };
 }

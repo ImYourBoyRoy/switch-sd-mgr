@@ -391,6 +391,7 @@ impl LabEngine for FakeEngine {
         let (plan, saved) = carecurrent::make_plan(
             &carecurrent::PlanContext {
                 status: &status,
+                firmware: Some(&self.world.firmware),
                 starters: &[],
                 source_defs: &self.world.source_defs,
                 catalogue: None,

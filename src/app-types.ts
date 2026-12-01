@@ -19,7 +19,6 @@ export type ActiveTab =
   | "updates"
   | "sources"
   | "config"
-  | "firmware"
   | "apps"
   | "catalog"
   | "remote"

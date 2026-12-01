@@ -166,7 +166,7 @@ export function MySdView({ openGames, openLibrary, openHealth }: { openGames: ()
           {status.card.kind === "switch_card" ? (
             <ul className="care-areas">
               <StartUpArea status={status} ctx={ctx} />
-              <SystemArea status={status} onLookCloser={care.lookCloser} closerBusy={care.working} />
+              <SystemArea status={status} ctx={ctx} onLookCloser={care.lookCloser} closerBusy={care.working} />
               <AppsArea status={status} ctx={ctx} />
               <GamesGroup cardRef={cardRef ?? ""} cardId={card?.id ?? ""} openGames={openGames} openLibrary={openLibrary} />
               <ChecksArea status={status} openHealth={openHealth} />

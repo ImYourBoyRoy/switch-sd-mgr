@@ -4,7 +4,7 @@
 //! writes one per line to stdout (logs go to stderr only). It implements `initialize` (with version
 //! negotiation), `ping`, `tools/list` and `tools/call`, and `notifications/progress` for long
 //! calls when the client sends a progress token. Read-only tools are always listed; the mutating
-//! tools (`install_build`, `uninstall_build`, `fix_build`, `uninstall_bulk_build`, `uninstall_finish`, `move_build`, `care_build`, `care_apply`, `care_undo`,
+//! tools (`install_build`, `uninstall_build`, `fix_build`, `uninstall_bulk_build`, `uninstall_finish`, `move_build`, `care_build`, `care_apply`, `care_undo`, `firmware_fetch`,
 //! `apply_delta`, `export_nsp`, ...) exist only with
 //! `--allow-write`, and each demands a `confirm` value that echoes the plan hash (or the delta id)
 //! the caller got from the read-only step. Path arguments must lie inside the allowed folders; a
@@ -336,7 +336,7 @@ pub fn all_tools() -> Vec<Tool> {
         Tool {
             name: "care_plan",
             title: "Plan making one card current",
-            description: "Read-only. Plans \"make this card current\" for ONE card (`card:LABEL`, for example card:SWITCHTEST) and returns the exact steps: which start-up files (Atmosphere, Hekate) and apps are updated or added (from the version on the card to the newest, with the size, where it comes from, and what proves the download: a published SHA-256, the store's MD5, or nothing), which Home Menu themes are switched off FIRST (listed in the sentence, kept on the card, reversible) because Atmosphere changes, what was left out and why (no checksum, not looked up online, not newer), the space check, `warnings`, `refusals` and the `plan_hash` that `care_build` and `care_apply` need as `confirm`. By default it plans what is on the card and behind; `only` names exactly what to change (an app id as My SD shows it, `atmosphere`, `hekate`). The card, the catalogue and the saved online answers are only read; the network is used only with `refresh`. Refuses the main card (look-only while the product is being tested), a card that is not a Switch card, a card whose record is from a newer app, and a card with an update that was stopped half way. Nothing is written to any card; the plan is saved on this computer under its hash. Games are not part of this plan (the game library and the waiting list look after them).",
+            description: "Read-only. Plans \"make this card current\" for ONE card (`card:LABEL`, for example card:SWITCHTEST) and returns the exact steps: which start-up files (Atmosphere, Hekate) and apps are updated or added (from the version on the card to the newest, with the size, where it comes from, and what proves the download: a published SHA-256, the store's MD5, or nothing), which Home Menu themes are switched off FIRST (listed in the sentence, kept on the card, reversible) because Atmosphere changes, what was left out and why (no checksum, not looked up online, not newer), the space check, `warnings`, `refusals` and the `plan_hash` that `care_build` and `care_apply` need as `confirm`. By default it plans what is on the card and behind; `only` names exactly what to change (an app id as My SD shows it, `atmosphere`, `hekate`, or `system_software`). `system_software` is never planned unless it is named: it plans putting the newest system update that the latest Atmosphere and Hekate both support (verified: the SHA-256 GitHub published, a complete zip, only system update files, no key file, each file's own hash) into the card's `firmware/` folder, which Daybreak installs from; the plan names the size, replaces only `.nca` files already in that folder (each saved first, so undo puts them back) and never touches anything else in it, says plainly that nothing on the console changes until the person runs Daybreak (`firmware.daybreak` lists the steps, Preserve settings included), and switches off Home Menu themes first like an Atmosphere update. The card, the catalogue and the saved online answers are only read; the network is used only with `refresh`. Refuses the main card (look-only while the product is being tested), a card that is not a Switch card, a card whose record is from a newer app, and a card with an update that was stopped half way. Nothing is written to any card; the plan is saved on this computer under its hash. Games are not part of this plan (the game library and the waiting list look after them).",
             schema: schema(
                 &[
                     (
@@ -345,7 +345,7 @@ pub fn all_tools() -> Vec<Tool> {
                     ),
                     (
                         "only",
-                        json!({"type": "array", "items": {"type": "string"}, "description": "Only these things: `atmosphere`, `hekate` or an app's id as My SD shows it. Left out: everything on the card that is behind."}),
+                        json!({"type": "array", "items": {"type": "string"}, "description": "Only these things: `atmosphere`, `hekate`, `system_software` (the verified system update, put in the card's firmware folder) or an app's id as My SD shows it. Left out: everything on the card that is behind."}),
                     ),
                     (
                         "include_missing_startup",
@@ -474,6 +474,54 @@ pub fn all_tools() -> Vec<Tool> {
                     ),
                 ],
                 &["card", "confirm"],
+                false,
+            ),
+            write: true,
+        },
+        Tool {
+            name: "firmware_fetch",
+            title: "Download and prove system software (writes only on this computer)",
+            description: "WRITES THE DOWNLOADS FOLDER ON THIS COMPUTER; never a card. Downloads one system update (a Firmware.<version>.zip of hundreds of megabytes) from the firmware source's stable GitHub releases, or reuses the proven copy already here, and proves it with four checks, refusing and throwing away anything that fails one: (1) its SHA-256 equals the digest GitHub published for it and its size is the size GitHub reported; (2) the zip is complete and every file in it reads to the end with a good checksum; (3) it is a system update and nothing else: only <32 hex>.nca and .cnmt.nca files, a plausible count, no key-like or private console file name anywhere (prod.keys, PRODINFO, certificates are never kept), no path that leaves the folder, and every file's own SHA-256 matches its name; (4) it unpacks to less than the free space of the card named in `card` (the card is only read). The version is the newest one that the latest Atmosphere and the latest Hekate both support and that has a published checksum (`recommended` from firmware_latest), unless `version` names an older one; a version newer than they support is refused. Progress reports the stage (download, then prove) with `bytes` and `bytes_total`. `confirm` is the version being fetched (say it back after showing it to the person). Putting the files on a card is a separate, planned and undoable step: care_plan with only [system_software], then care_build and care_apply.",
+            schema: schema(
+                &[
+                    (
+                        "confirm",
+                        s(
+                            "The version being fetched, for example 23.5.0 (from firmware_latest `recommended`, after showing it to the person).",
+                        ),
+                    ),
+                    (
+                        "version",
+                        s(
+                            "The version to fetch (optional: the one in confirm, which is normally the recommended one).",
+                        ),
+                    ),
+                    (
+                        "card",
+                        s(
+                            "`card:LABEL` of a card to check the room against (optional; it is only read).",
+                        ),
+                    ),
+                    (
+                        "refresh",
+                        b(
+                            "Look again first: ask the online sources for the newest versions and checksums.",
+                        ),
+                    ),
+                    (
+                        "offline",
+                        b(
+                            "Do not use the network: the proven file must already be on this computer.",
+                        ),
+                    ),
+                    (
+                        "firmware_repo",
+                        s(
+                            "The firmware source as owner/name (optional: the project's earlier source).",
+                        ),
+                    ),
+                ],
+                &["confirm"],
                 false,
             ),
             write: true,
@@ -2138,6 +2186,25 @@ impl McpServer {
                     data: to_data(&view)?,
                 })
             }
+            "firmware_fetch" => {
+                self.require_write()?;
+                let view = api::firmware_fetch(
+                    &api::FirmwareFetchRequest {
+                        version: args["version"].as_str().map(str::to_string),
+                        card: args["card"].as_str().map(str::to_string),
+                        refresh: args["refresh"].as_bool().unwrap_or(false),
+                        confirm: args["confirm"].as_str().unwrap_or("").to_string(),
+                        offline: args["offline"].as_bool().unwrap_or(false),
+                        firmware_repo: args["firmware_repo"].as_str().map(str::to_string),
+                    },
+                    &self.options.main_label,
+                    progress,
+                )?;
+                Ok(ToolOutput {
+                    text: view.summary.clone(),
+                    data: to_data(&view)?,
+                })
+            }
             "firmware_latest" => {
                 let request = api::FirmwareLatestRequest {
                     refresh: args["refresh"].as_bool().unwrap_or(false),
@@ -3267,6 +3334,7 @@ mod tests {
             "care_build",
             "care_apply",
             "care_undo",
+            "firmware_fetch",
         ] {
             assert!(
                 !names.contains(&write),
@@ -3454,6 +3522,7 @@ mod tests {
             ("care_build", json!({"card": "card:X"})),
             ("care_apply", json!({"card": "card:X"})),
             ("care_undo", json!({"card": "card:X"})),
+            ("firmware_fetch", json!({})),
         ] {
             let r = call(&s, tool, args);
             assert_eq!(r["result"]["isError"], true, "{tool}");
@@ -3773,6 +3842,7 @@ mod tests {
         ("care_apply", "cmd_care_apply"),
         ("care_undo", "cmd_care_undo"),
         ("firmware_latest", "cmd_firmware_latest"),
+        ("firmware_fetch", "cmd_firmware_fetch"),
         ("icon_get", "cmd_icon_get"),
         ("catalog_list", "cmd_catalog_list"),
         ("helper_status", "cmd_games_helper_status"),

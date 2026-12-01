@@ -125,6 +125,8 @@ export function createMockApi(options: MockOptions = {}): GamesApi {
   // Cards "made current" in this session (the status then shows nothing to do) and the plans that were made.
   const careApplied = new Map<string, { run: string; plan: CarePlan }>();
   const carePlans = new Map<string, CarePlan>();
+  /** The system software a change put in a card's firmware folder (card label to version). */
+  const firmwarePlaced = new Map<string, string>();
   const listeners = new Set<(c: CardInfo[]) => void>();
   let cancelled = false;
   let counter = 0;
@@ -218,7 +220,7 @@ export function createMockApi(options: MockOptions = {}): GamesApi {
         await sleep(delay);
       }
       const now = new Date().toISOString();
-      const status = mockCareStatus(found, careApplied.has(label) ? "current" : (options.careScenario ?? "updates"), request.deep === true, now);
+      const status = mockCareStatus(found, careApplied.has(label) ? "current" : (options.careScenario ?? "updates"), request.deep === true, now, firmwarePlaced.get(label) ?? null);
       return { looked_at: now, write_lock: mockCareCards(cards, now).write_lock, online: mockOnline(options.careOnline ?? "ok", request.refresh), cards: [status] };
     },
     async iconGet(request) {
@@ -234,7 +236,7 @@ export function createMockApi(options: MockOptions = {}): GamesApi {
       narration.emit({ stage: "plan", message: t("care.plan.finding") });
       await sleep(options.paced ? 500 : delay);
       const now = new Date().toISOString();
-      const plan = mockCarePlan(mockCareStatus(found, careApplied.has(label) ? "current" : (options.careScenario ?? "updates"), false, now), request, now);
+      const plan = mockCarePlan(mockCareStatus(found, careApplied.has(label) ? "current" : (options.careScenario ?? "updates"), false, now, firmwarePlaced.get(label) ?? null), request, now, firmwarePlaced.get(label) ?? null);
       carePlans.set(plan.plan_hash, plan);
       return plan;
     },
@@ -262,6 +264,7 @@ export function createMockApi(options: MockOptions = {}): GamesApi {
       }
       const run = `20261128-1800${carePlans.size}-${planHash.slice(0, 8)}`;
       careApplied.set(label, { run, plan });
+      if (plan.firmware) firmwarePlaced.set(label, plan.firmware.version);
       return mockCareApplied(plan, run);
     },
     async careUndo(cardRef, runId) {
@@ -270,6 +273,7 @@ export function createMockApi(options: MockOptions = {}): GamesApi {
       if (!done || done.run !== runId) throw new UiErrorException({ kind: "card_changed", detail: "There is no such run to put back." });
       await sleep(options.paced ? 400 : delay);
       careApplied.delete(label);
+      if (done.plan.firmware) firmwarePlaced.delete(label);
       return mockCareUndone(cardRef, runId, done.plan);
     },
     async careRuns(cardRef) {

@@ -809,7 +809,7 @@ enum Commands {
     },
     /// Runs a whole hardware lab as a scenario with every step asserted (PASS or FAIL in plain words on standard error, a
     /// JSON report saved): `care-install`, `care-replace`, `care-refuse-changed`, `care-nothing-to-do`, `care-themes`,
-    /// `care-interrupt`, or `all`. With `--dir FOLDER` it runs on a generated lab card with the fake sources (no network,
+    /// `care-firmware`, `care-interrupt`, or `all`. With `--dir FOLDER` it runs on a generated lab card with the fake sources (no network,
     /// no hardware: what CI runs). With `--target card:LABEL --real --yes --item ID` it runs the same steps on a real test
     /// card with the real sources; the main card is refused and the card is put back at the end of every scenario.
     LabRun {
@@ -1594,17 +1594,6 @@ enum FirmwareAction {
         /// prod.keys path; defaults to <sd>/switch/prod.keys.
         #[arg(long)]
         keys: Option<PathBuf>,
-    },
-    /// Download a firmware ZIP, verify its SHA-256 and replace SD/firmware with its files.
-    Download {
-        /// A version such as 23.5.0, or "latest".
-        version: String,
-        /// Confirm that SD/firmware may be replaced. Without it only a plan is shown.
-        #[arg(long)]
-        yes: bool,
-        /// GitHub repository to use instead of the default catalog.
-        #[arg(long)]
-        repo: Option<String>,
     },
 }
 
@@ -4121,63 +4110,6 @@ async fn run_firmware_action(
                 }
             }
             Ok(if report.version.is_some() { 0 } else { 1 })
-        }
-        FirmwareAction::Download { version, yes, repo } => {
-            let (repo, releases) = catalog(repo).await?;
-            let release = if version.eq_ignore_ascii_case("latest") {
-                releases.first()
-            } else {
-                releases.iter().find(|r| {
-                    Some(&r.version)
-                        == fw::parse_version(&version)
-                            .map(|(a, b, c)| format!("{a}.{b}.{c}"))
-                            .as_ref()
-                })
-            }
-            .ok_or_else(|| format!("Firmware {version} is not in the catalog {repo}"))?
-            .clone();
-            let sd_root = state.config_mgr.lock().unwrap().sd_root.clone();
-            let plan = serde_json::json!({
-                "firmware": release.version,
-                "asset": release.asset_name,
-                "sha256": release.sha256,
-                "destination": sd_root.join("firmware"),
-                "effect": "The existing contents of SD/firmware are replaced after the download is verified.",
-                "confirmed": yes,
-            });
-            if !yes {
-                if json {
-                    print_json(&plan);
-                } else {
-                    println!(
-                        "Would download firmware {} ({}) and replace {}.",
-                        release.version,
-                        release.asset_name,
-                        sd_root.join("firmware").display()
-                    );
-                    println!("Re-run with --yes to do it. Nothing was changed.");
-                }
-                return Ok(2);
-            }
-            if release.sha256.is_none() {
-                return Err("The catalog entry has no SHA-256 digest; refusing to install unverified firmware".to_string());
-            }
-            let message = lib::commands::firmware::download_firmware_logic(
-                state,
-                None,
-                release.version.clone(),
-                release.url.clone(),
-                release.sha256.as_deref(),
-            )
-            .await?;
-            if json {
-                print_json(
-                    &serde_json::json!({ "status": "ok", "firmware": release.version, "message": message }),
-                );
-            } else {
-                println!("{message}");
-            }
-            Ok(0)
         }
     }
 }
@@ -8011,7 +7943,7 @@ mod cli_help_tests {
 
     /// Words that look like a command of this program but are ordinary names (never commands).
     /// Hyphenated words in help text that are not commands (the lab scenarios are named like commands but are arguments of `lab-run`).
-    const KEBAB_NOT_COMMANDS: [&str; 10] = [
+    const KEBAB_NOT_COMMANDS: [&str; 11] = [
         "sd-mgr",
         "sd-manager",
         "sd-backups",
@@ -8021,6 +7953,7 @@ mod cli_help_tests {
         "care-refuse-changed",
         "care-nothing-to-do",
         "care-themes",
+        "care-firmware",
         "care-interrupt",
     ];
 

@@ -11,8 +11,8 @@
 use crate::core::api::{
     self, ApiError, ApiResult, CareApplyView, CareBuildView, CareConfirmRequest, CarePlanRequest,
     CareRunsRequest, CareRunsView, CareStatusRequest, CareUndoView, CareVerifyRequest,
-    CareVerifyView, CatalogListRequest, CatalogListView, ErrorCode, FirmwareLatestRequest,
-    FnProgress, IconRequest, IconView, ProgressEvent,
+    CareVerifyView, CatalogListRequest, CatalogListView, ErrorCode, FirmwareFetchRequest,
+    FirmwareFetchView, FirmwareLatestRequest, FnProgress, IconRequest, IconView, ProgressEvent,
 };
 use crate::core::care::{CareCardsView, CareStatusView, FirmwareLatestView};
 use crate::core::carecurrent::CarePlan;
@@ -73,6 +73,24 @@ pub async fn cmd_care_status(
 #[tauri::command]
 pub async fn cmd_firmware_latest(request: FirmwareLatestRequest) -> ApiResult<FirmwareLatestView> {
     blocking(move || api::firmware_latest(&request)).await
+}
+
+/// Downloads a system update from the firmware source (or reuses the proven copy on this computer) and proves it: the SHA-256 GitHub published, the
+/// whole zip, its contents (only system update files, no key file, each file's own hash) and the room on `request.card`. Writes only the downloads
+/// folder on this computer, never a card. `request.confirm` is the version. Progress on `games://progress` (`operation: "firmware_fetch"`, stages
+/// `download` and `prove`, with `found.bytes` and `found.bytes_total`).
+#[tauri::command]
+pub async fn cmd_firmware_fetch(
+    app: tauri::AppHandle,
+    request: FirmwareFetchRequest,
+) -> ApiResult<FirmwareFetchView> {
+    blocking(move || {
+        let progress = FnProgress(move |event: &ProgressEvent| {
+            let _ = app.emit(PROGRESS_EVENT, event);
+        });
+        api::firmware_fetch(&request, api::MAIN_CARD_LABEL, &progress)
+    })
+    .await
 }
 
 /// One app icon as a data URL: `request.kind` `nro` (the picture inside an app file on `request.card`, at `request.path`) or `catalog`

@@ -21,7 +21,6 @@ export const TAB_LABELS: Record<ActiveTab, StringKey> = {
   updates: "tools.updates",
   sources: "tools.sources",
   config: "tools.config",
-  firmware: "nav.system",
   apps: "tools.apps",
   catalog: "tools.catalog",
   remote: "tools.ssh",

@@ -41,7 +41,6 @@ import { SourcesView } from "./views/SourcesView";
 import { SettingsView } from "./views/SettingsView";
 import { HelpView } from "./views/HelpView";
 import { ConfigView } from "./views/ConfigView";
-import { FirmwareView } from "./views/FirmwareView";
 import { AppsView } from "./views/AppsView";
 import { CatalogView } from "./views/CatalogView";
 import { RemoteView } from "./views/RemoteView";
@@ -65,7 +64,6 @@ const toolNavItems = [
   { id: "updates", label: "tools.updates" },
   { id: "apps", label: "tools.apps" },
   { id: "catalog", label: "tools.catalog" },
-  { id: "firmware", label: "nav.system" },
   { id: "sources", label: "tools.sources" },
   { id: "config", label: "tools.config" },
   { id: "remote", label: "tools.ssh" },
@@ -653,15 +651,6 @@ function App() {
               setRawConfigContent={setRawConfigContent}
               openRawPreview={() => setConfigPreviewMode("raw")}
               saveRawConfig={() => void saveRawConfig()}
-            />
-          )}
-
-          {activeTab === "firmware" && (
-            <FirmwareView
-              openSettings={() => setActiveTab("settings")}
-              openUpdates={() => setActiveTab("updates")}
-              sdRoot={pathConfig?.sd_root || ""}
-              allSources={sources}
             />
           )}
 

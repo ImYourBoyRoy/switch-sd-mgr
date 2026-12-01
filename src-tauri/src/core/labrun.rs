@@ -8,12 +8,15 @@
 //! * `care-replace`: an older build is placed by the fixture; the plan says "update"; the apply replaces the file; undo returns the fixture state exactly.
 //! * `care-refuse-changed`: a program file that no longer matches the card's record is kept (`different_build`), never replaced.
 //! * `care-nothing-to-do`: after an install the next plan says there is nothing to change.
+//! * `care-firmware`: the verified system software is put in the card's `firmware/` folder; the card shows exactly the planned files, a second plan says it is
+//!   already there, a changed file makes the undo refuse, and the undo returns the baseline. On a real card it runs only when named (it downloads the real release).
 //! * `care-themes`: Home Menu themes are switched off by a move (nothing deleted) and switched back on by the undo (generated card only).
 //! * `care-interrupt`: the apply is stopped at every boundary; it then resumes to the same card as an uninterrupted run, or rolls back to the
 //!   exact baseline (generated card only: a crash is simulated in code).
 //!
 //! Every scenario ends by putting the lab's changes back (the lab journal on this computer) and checking the card's manifest equals the baseline,
 //! also after a failed step. Nothing here opens a card for writing: the engine does, through the one gate (`labengine`, `api::lab_apply`).
+use super::carefirmware;
 use super::carewrite::{self, Boundary, Hooks, RECORD_REL};
 use super::labengine::{EngineError, FakeEngine, LabEngine, RealEngine};
 use super::labfake::{self, CardAge};
@@ -699,6 +702,151 @@ fn care_themes(c: &mut Ctx, rec: &mut Rec) -> Result<(), Stop> {
     )
 }
 
+/// System software: the verified firmware is put in the card's `firmware/` folder through the care pipeline (the fake source serves a small,
+/// valid system update), the card shows exactly the planned files, a second plan says it is already there, a file changed afterwards makes the
+/// undo refuse, and the undo returns the baseline. The real-card run downloads and places the real release, so it runs only when named.
+fn care_firmware(c: &mut Ctx, rec: &mut Rec) -> Result<(), Stop> {
+    let id = carefirmware::ITEM_ID.to_string();
+    let before = c.base.clone();
+    let plan = rec.run(
+        "Plan: put the system software in the card's firmware folder",
+        (|| {
+            let plan = c.engine.plan(std::slice::from_ref(&id)).map_err(eng)?;
+            match plan.step(&id) {
+                Some(step) if step.kind == "system" && step.action == "place" && plan.executable => {
+                    let detail = format!(
+                        "the plan says: place system software {} in firmware/ ({} Home Menu themes are switched off first)",
+                        step.to.clone().unwrap_or_default(),
+                        plan.themes
+                    );
+                    Ok((plan.clone(), detail))
+                }
+                Some(step) => Err(format!(
+                    "the plan for the system software is \"{}\" (executable: {})",
+                    step.action, plan.executable
+                )),
+                None => Err(format!(
+                    "the plan has no system software step: {}",
+                    plan.left_out_code(&id).map_or_else(
+                        || plan.sentence.clone(),
+                        |l| format!("{} ({})", l.what_happened, l.code)
+                    )
+                )),
+            }
+        })(),
+    )?;
+    let build = build_untouched(c, rec, &plan.plan_hash, &before)?;
+    rec.check(
+        "The build touches only the firmware folder, the card's record and the themes",
+        {
+            let odd: Vec<String> = build
+                .ops
+                .iter()
+                .filter(|o| {
+                    let lower = o.path.to_ascii_lowercase();
+                    !(o.item == id && lower.starts_with("firmware/") && lower.ends_with(".nca"))
+                        && o.path != RECORD_REL
+                        && o.action != "switch_off"
+                })
+                .map(|o| format!("{} {}", o.action, o.path))
+                .collect();
+            if odd.is_empty() {
+                Ok(format!(
+                    "{} firmware files: {} to create, {} to replace, {} older ones to remove",
+                    build.ops.iter().filter(|o| o.item == id).count(),
+                    build
+                        .ops
+                        .iter()
+                        .filter(|o| o.item == id && o.action == "create")
+                        .count(),
+                    build
+                        .ops
+                        .iter()
+                        .filter(|o| o.item == id && o.action == "replace")
+                        .count(),
+                    build.paths("remove").len()
+                ))
+            } else {
+                Err(format!("unexpected operations: {odd:?}"))
+            }
+        },
+    )?;
+    let run = apply_checked(c, rec, &plan.plan_hash, &build)?;
+    verify_checked(c, rec, &run)?;
+    let after = rec.run(
+        "Look at the card again",
+        snapshot_of(c).map(|m| {
+            let detail = format!("{} files", m.files.len());
+            (m, detail)
+        }),
+    )?;
+    rec.check(
+        "The card shows exactly the planned firmware files (and the record and themes), nothing else",
+        expect_changes(&before, &after, &build),
+    )?;
+    let again = (|| {
+        let again = c.engine.plan(std::slice::from_ref(&id)).map_err(eng)?;
+        match again.left_out_code(&id) {
+            Some(left) if !again.executable && left.code == "already_placed" => Ok((
+                (),
+                format!("\"{}\" (reason: {})", again.sentence, left.code),
+            )),
+            Some(left) => Err(format!(
+                "the second plan left the system software out as \"{}\", not as already placed: {}",
+                left.code,
+                tidy(&left.what_happened)
+            )),
+            None => Err(format!(
+                "the second plan did not say the system software is already there: {:?}",
+                again.steps
+            )),
+        }
+    })();
+    rec.run("Plan again: the files are already in place", again)?;
+    rec.check(
+        "The second plan changed nothing on the card",
+        same_as(&*c.engine, &after, "the card"),
+    )?;
+    let tampered = rec.run(
+        "Change one placed firmware file by a byte, as if someone edited the card",
+        labfixture::modified(&mut *c.engine, &id)
+            .map_err(eng)
+            .map(|f| {
+                let detail = f.detail.clone();
+                (f, detail)
+            }),
+    )?;
+    let refusal = match c.engine.undo(&run) {
+        Err(e) if e.code == "card_changed" || e.code == "confirmation_required" => {
+            Ok(format!("refused ({}): {}", e.code, tidy(&e.message)))
+        }
+        Err(e) => Err(format!(
+            "the undo was refused, but for another reason ({}): {}",
+            e.code,
+            tidy(&e.message)
+        )),
+        Ok(_) => Err(format!(
+            "the undo went ahead although {} was changed after the update",
+            tampered.path
+        )),
+    };
+    rec.check(
+        "Undo refuses while a placed file was changed (the card moved on)",
+        refusal,
+    )?;
+    undo_checked(c, rec, &tampered.run, "Undo the one-byte change")?;
+    undo_checked(
+        c,
+        rec,
+        &run,
+        "Undo the firmware placement (every file removed again, the folder pruned, the themes back on)",
+    )?;
+    rec.check(
+        "After the undo the card equals the baseline",
+        same_as(&*c.engine, &before, "the card"),
+    )
+}
+
 /// A fresh generated card with a prepared (planned and built) default plan, in its own folders below `base`.
 fn prepared(base: &Path, tag: &str) -> Result<(FakeEngine, String), String> {
     let root = base.join(format!("{tag}-card"));
@@ -866,6 +1014,10 @@ pub struct Scenario {
     pub real_ok: bool,
     /// The age of the generated card it needs.
     age: CardAge,
+    /// Always works on this item, whatever `--item` says (the system software has one id).
+    fixed_item: Option<&'static str>,
+    /// Big and slow on a real card (it downloads and writes hundreds of megabytes): run on a real card only when named, never as part of `all`.
+    heavy: bool,
     /// None for the scenario that makes its own cards (`care-interrupt`).
     run: Option<ScenarioFn>,
 }
@@ -876,6 +1028,8 @@ pub const SCENARIOS: &[Scenario] = &[
         about: "Install an app the card lacks: the card shows exactly the planned files, and the undo returns the baseline.",
         real_ok: true,
         age: CardAge::Current,
+        fixed_item: None,
+        heavy: false,
         run: Some(care_install),
     },
     Scenario {
@@ -883,6 +1037,8 @@ pub const SCENARIOS: &[Scenario] = &[
         about: "Update an older build: the fixture places it, the plan says update, the apply replaces the file, the undo returns the older state exactly.",
         real_ok: true,
         age: CardAge::Current,
+        fixed_item: None,
+        heavy: false,
         run: Some(care_replace),
     },
     Scenario {
@@ -890,6 +1046,8 @@ pub const SCENARIOS: &[Scenario] = &[
         about: "A program file changed after its install is kept, never replaced (different_build).",
         real_ok: true,
         age: CardAge::Current,
+        fixed_item: None,
+        heavy: false,
         run: Some(care_refuse_changed),
     },
     Scenario {
@@ -897,6 +1055,8 @@ pub const SCENARIOS: &[Scenario] = &[
         about: "After an install the next plan says there is nothing to change.",
         real_ok: true,
         age: CardAge::Current,
+        fixed_item: None,
+        heavy: false,
         run: Some(care_nothing_to_do),
     },
     Scenario {
@@ -904,13 +1064,26 @@ pub const SCENARIOS: &[Scenario] = &[
         about: "Home Menu themes are switched off by a move (nothing deleted) and back on by the undo. Generated card only.",
         real_ok: false,
         age: CardAge::Behind,
+        fixed_item: None,
+        heavy: false,
         run: Some(care_themes),
+    },
+    Scenario {
+        name: "care-firmware",
+        about: "Put the verified system software in the card's firmware folder: exactly the planned files appear, a second plan says it is already there, a changed file makes the undo refuse, and the undo returns the baseline. On a real card only when named (it downloads the real release).",
+        real_ok: true,
+        age: CardAge::Current,
+        fixed_item: Some(carefirmware::ITEM_ID),
+        heavy: true,
+        run: Some(care_firmware),
     },
     Scenario {
         name: "care-interrupt",
         about: "The apply is stopped at every step, then resumes to the same card or rolls back to the baseline. Generated card only.",
         real_ok: false,
         age: CardAge::Behind,
+        fixed_item: None,
+        heavy: false,
         run: None,
     },
 ];
@@ -1087,7 +1260,7 @@ pub fn run_fake(
         Ok(execute(
             &mut engine,
             scenario,
-            labfake::ITEM_ID,
+            scenario.fixed_item.unwrap_or(labfake::ITEM_ID),
             "fake",
             sink,
         ))
@@ -1110,14 +1283,15 @@ pub fn run_real(
             "{name} runs only on a generated lab card (use --dir with the fake sources): it simulates a crash or changes the Home Menu themes, which no real card is put through."
         ));
     }
-    if item.trim().is_empty() {
+    let item = scenario.fixed_item.unwrap_or(item.trim());
+    if item.is_empty() {
         return Err(
             "a real run needs --item, the app to install and update (its id as My SD shows it)."
                 .to_string(),
         );
     }
     let mut engine = RealEngine::new(label, verbose).map_err(eng)?;
-    Ok(execute(&mut engine, scenario, item.trim(), "real", sink))
+    Ok(execute(&mut engine, scenario, item, "real", sink))
 }
 
 /// Runs every scenario on generated cards: each in its own folder below `base`.
@@ -1137,7 +1311,7 @@ pub fn run_all_real(
 ) -> Result<Vec<Report>, String> {
     SCENARIOS
         .iter()
-        .filter(|s| s.real_ok)
+        .filter(|s| s.real_ok && !s.heavy)
         .map(|s| run_real(s.name, label, item, verbose, sink))
         .collect()
 }
@@ -1147,12 +1321,18 @@ pub fn real_plan_text(name: &str, label: &str, item: &str) -> String {
     let which: Vec<&str> = if name == "all" {
         SCENARIOS
             .iter()
-            .filter(|s| s.real_ok)
+            .filter(|s| s.real_ok && !s.heavy)
             .map(|s| s.name)
             .collect()
     } else {
         vec![name]
     };
+    if name == "care-firmware" {
+        return format!(
+            "This will run care-firmware on card:{label}: it downloads the newest system software that the latest Atmosphere and Hekate support from the firmware source (hundreds of megabytes, checked: the SHA-256 GitHub published, the whole zip, only system update files, every file's own hash), puts it in the card's firmware/ folder through the journaled writer (older .nca files already there are saved first and replaced; anything else in that folder is never touched), switches off Home Menu themes first (moved, never deleted), and writes the card's record (switch/switch-sd-mgr/installed.json). \
+             It then changes one placed file by a byte to prove the undo refuses, and puts everything back: the lab checks that every file on the card equals what it was before (Nintendo/ is not looked at). Nothing on the console changes. The main card is refused, and a failed step still puts the card back."
+        );
+    }
     format!(
         "This will run {} on card:{label}, installing and updating \"{item}\" from the real online sources.\n\
          It writes to the card: the files of that app and the card's record (switch/switch-sd-mgr/installed.json), through the journaled writer, \
@@ -1206,6 +1386,15 @@ mod tests {
     #[test]
     fn care_themes_passes_on_a_generated_card() {
         run("care-themes");
+    }
+
+    #[test]
+    fn care_firmware_passes_on_a_generated_card() {
+        let report = run("care-firmware");
+        assert!(report.steps.iter().any(|s| {
+            s.name
+                .starts_with("Undo refuses while a placed file was changed")
+        }));
     }
 
     #[test]

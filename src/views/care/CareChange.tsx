@@ -7,10 +7,11 @@
 import { Check, CircleAlert } from "lucide-react";
 import { t } from "../../i18n";
 import type { StringKey } from "../../i18n";
-import type { CareApplyView, CareUndoView } from "../../api/careTypes";
+import type { CareApplyView, CarePlan, CareUndoView } from "../../api/careTypes";
 import type { UiError } from "../../api/types";
 import { Disclosure, Drawer, ErrorPanel, JobProgress, LoadingPanel, UndoBar } from "../../components/kit";
-import { CareReview } from "./CareReview";
+import { CareReview, FirmwareNext } from "./CareReview";
+import { CareStageStrip } from "./CareStageStrip";
 import type { CareChangeControls } from "./useCareChange";
 
 /** The engine's own three parts for a refusal or a stopped change (the care commands write them in plain words); the generic kind text otherwise. */
@@ -41,7 +42,7 @@ export function CareError({ error, onRetry }: { error: UiError; onRetry?: () => 
   );
 }
 
-function Result({ applied, onUndo, onClose }: { applied: CareApplyView; onUndo: () => void; onClose: () => void }) {
+function Result({ applied, plan, onUndo, onClose }: { applied: CareApplyView; plan: CarePlan | null; onUndo: () => void; onClose: () => void }) {
   const v = applied.verify;
   const odd = v.items.filter((i) => i.state !== "current" && i.state !== "ahead");
   const changed = applied.files_written;
@@ -65,6 +66,12 @@ function Result({ applied, onUndo, onClose }: { applied: CareApplyView; onUndo: 
         {t("care.done.files", { count: changed, removed: applied.files_removed })}
         {v.now_current && v.verify.mismatches.length === 0 ? ` ${t("care.done.checked")}` : ""}
       </p>
+      {plan?.firmware ? (
+        <>
+          <p className="care-done-firmware">{t("care.done.firmware")}</p>
+          <FirmwareNext plan={plan} afterwards />
+        </>
+      ) : null}
       {applied.themes_switched_off > 0 ? <p className="care-review-themes">{t("care.done.themes", { count: applied.themes_switched_off })}</p> : null}
       {odd.length > 0 || v.verify.mismatches.length > 0 ? (
         <Disclosure>
@@ -106,9 +113,10 @@ export function CareChange({ flow, confirmLabel, cardName }: { flow: CareChangeC
     <Drawer label={state.label} onClose={flow.close} locked={working}>
       {state.phase === "planning" ? <LoadingPanel scene="stages" title={t("care.change.planning")} /> : null}
       {state.phase === "review" ? <CareReview plan={state.plan} confirmLabel={confirmLabel} onConfirm={flow.confirm} onBack={flow.close} /> : null}
-      {state.phase === "working" ? <JobProgress title={t("care.work.title", { name: cardName })} progress={progress} steps={steps} onCancel={canStop ? flow.stop : undefined} /> : null}
+      {state.phase === "working" && state.plan.firmware ? <CareStageStrip title={t("care.work.title.firmware", { name: cardName })} progress={progress} onCancel={canStop ? flow.stop : undefined} /> : null}
+      {state.phase === "working" && !state.plan.firmware ? <JobProgress title={t("care.work.title", { name: cardName })} progress={progress} steps={steps} onCancel={canStop ? flow.stop : undefined} /> : null}
       {state.phase === "undoing" ? <JobProgress title={t("care.undo.title")} progress={progress} /> : null}
-      {state.phase === "done" ? <Result applied={state.applied} onUndo={() => flow.undo(state.applied.undo_id, state.label, state.applied)} onClose={flow.close} /> : null}
+      {state.phase === "done" ? <Result applied={state.applied} plan={state.plan} onUndo={() => flow.undo(state.applied.undo_id, state.label, state.applied)} onClose={flow.close} /> : null}
       {state.phase === "undone" ? <Undone result={state.result} onClose={flow.close} /> : null}
       {state.phase === "error" ? (
         <>

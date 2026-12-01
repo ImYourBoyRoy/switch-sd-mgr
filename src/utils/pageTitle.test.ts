@@ -17,7 +17,7 @@ describe("the window title", () => {
       expect(t(key), tab).not.toBe(key);
       expect(pageTitle(tab as ActiveTab)).toContain(t("app.name"));
     }
-    expect(Object.keys(TAB_LABELS)).toHaveLength(22);
+    expect(Object.keys(TAB_LABELS)).toHaveLength(21);
   });
 
   it("follows the screen", () => {

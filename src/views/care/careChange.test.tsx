@@ -294,7 +294,7 @@ describe("the plan tells the truth about files", () => {
         steps: [],
         downloads: [],
         themes: [],
-        sentence: { updates: 0, adds: 0, bytes: 0, themes_switched_off: 0, text: t("care.review.nothing") },
+        sentence: { updates: 0, adds: 0, bytes: 0, themes_switched_off: 0, system: null, themes_because: "atmosphere" as const, text: t("care.review.nothing") },
         left_out: [{ code: "files_identical", item: "sys_patch", name: "sys-patch", what_happened: "sys-patch is already current.", still_safe: "Nothing was changed.", what_to_do: "Nothing to do." }],
       };
     };

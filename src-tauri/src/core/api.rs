@@ -12,11 +12,11 @@
 //! `ApiError` values with stable codes. Nothing here types, reads or stores a password.
 use super::deltaapply::{ApplyReport, ApplyStatus};
 use super::{
-    cardapply, cardhealth, cards, care, careapps, carecontent, carecurrent, careonline, carestage,
-    carewrite, catalog, finishjournal, fwinstall, gamelibrary, guard, installer as inst,
-    installplan, keyfile, library, moveplan, mover, nand, nspfile, nspwrite, overlay as ov,
-    sdinstall as sdi, sdstorage as sdx, setup, titleinfo, titlenames, titles, uninstallplan as up,
-    userdata,
+    cardapply, cardhealth, cards, care, careapps, carecontent, carecurrent, carefirmware,
+    careonline, carestage, carewrite, catalog, finishjournal, fwinstall, gamelibrary, guard,
+    installer as inst, installplan, keyfile, library, moveplan, mover, nand, nspfile, nspwrite,
+    overlay as ov, sdinstall as sdi, sdstorage as sdx, setup, titleinfo, titlenames, titles,
+    uninstallplan as up, userdata,
 };
 use crate::platform::{self, GateError};
 use anyhow::{Context, anyhow};
@@ -4954,6 +4954,25 @@ fn care_time() -> String {
     chrono::Utc::now().to_rfc3339()
 }
 
+/// The release of the system software that the card's status recommends (the newest version that Atmosphere and Hekate both support and that
+/// has a published SHA-256), found in the firmware source's catalogue. None when nothing is recommended or the catalogue lacks it.
+fn firmware_offer(
+    latest: &careonline::Latest,
+    status: &care::CardStatus,
+) -> Option<carecurrent::FirmwareOffer> {
+    let wanted = status.firmware.verdict.recommended?;
+    let release = latest
+        .catalog
+        .as_ref()?
+        .iter()
+        .find(|r| super::fwverdict::Hos::parse(&r.version) == Some(wanted) && r.sha256.is_some())?
+        .clone();
+    Some(carecurrent::FirmwareOffer {
+        release,
+        repo: latest.firmware_repo.clone(),
+    })
+}
+
 /// Plans making one card current. Read-only: the card, the online answers (with `refresh`) and the catalogue are read; the plan is saved
 /// on this computer under its hash. Returns the exact steps, sizes, where each download comes from, the Home Menu themes that are
 /// switched off first, what could not be planned and why, and the `plan_hash` the build and apply need as `confirm`.
@@ -5010,9 +5029,14 @@ pub fn care_plan_with(
     let root = PathBuf::from(status.card.mount.clone().unwrap_or_default());
     let packages_path = care_packages_path();
     let now = care_time();
+    // The system software on offer: what the card's status recommends, from the catalogue the status just looked at (the saved answers).
+    let offer = care_latest(false, None)
+        .ok()
+        .and_then(|latest| firmware_offer(&latest, status));
     let (plan, saved) = carecurrent::make_plan(
         &carecurrent::PlanContext {
             status,
+            firmware: offer.as_ref(),
             starters: &starters,
             source_defs: &source_defs,
             catalogue: catalogue.as_ref(),
@@ -5064,23 +5088,37 @@ pub struct CareBuildView {
 }
 
 fn care_build_event(event: &carestage::Event) -> ProgressEvent {
+    care_stage_event("care_build", event)
+}
+
+/// An engine staging event as a progress event: the stage names the work (`download`, `verify`, `unpack`, `check`), and while bytes are moving the
+/// running counts carry them (`bytes`, `bytes_total`) so a screen can draw one honest bar for a big download.
+fn care_stage_event(operation: &str, event: &carestage::Event) -> ProgressEvent {
     let name = event.item.clone().unwrap_or_default();
     let message = match event.stage {
         "download" => format!("Downloading {name}"),
+        "prove" => format!("Checking {name}"),
         "unpack" => format!("Unpacking {name}"),
         "check" => format!("Checked {name}"),
         _ => "Preparing the files".to_string(),
     };
+    let mut found = BTreeMap::from([
+        ("items".to_string(), event.items_done),
+        ("files".to_string(), event.files),
+    ]);
+    if matches!(event.stage, "download" | "prove") {
+        found.insert("bytes".to_string(), event.done);
+        if let Some(total) = event.total {
+            found.insert("bytes_total".to_string(), total);
+        }
+    }
     ProgressEvent {
-        operation: "care_build".to_string(),
+        operation: operation.to_string(),
         stage: event.stage.to_string(),
         message,
         done: Some(event.done),
         total: event.total,
-        found: Some(BTreeMap::from([
-            ("items".to_string(), event.items_done),
-            ("files".to_string(), event.files),
-        ])),
+        found: Some(found),
         discovered: if event.stage == "check" {
             vec![Discovery {
                 id: name.clone(),
@@ -5116,6 +5154,14 @@ fn care_stage_error(error: carestage::StageError) -> ApiError {
         "checksum_mismatch" | "size_mismatch" | "archive_damaged" | "archive_refused" => (
             ErrorCode::Refused,
             "try again later; if it keeps happening the file at the source changed or is damaged, so leave it out",
+        ),
+        "key_file" | "unsafe_name" | "not_a_system_update" | "content_mismatch" => (
+            ErrorCode::Refused,
+            "do not use this download: it is not an unchanged system update, so nothing from it was kept; tell the source, or wait for a good release",
+        ),
+        "firmware_not_folder" | "name_clash" => (
+            ErrorCode::Refused,
+            "fix the firmware folder on the card by hand (it must be one folder named firmware), then plan again",
         ),
         _ => (
             ErrorCode::Refused,
@@ -5267,7 +5313,12 @@ fn care_steps_of(record: &carewrite::RunRecord) -> Vec<(String, String, Option<S
     record
         .steps
         .iter()
-        .filter(|s| matches!(s["kind"].as_str(), Some("startup") | Some("app")))
+        .filter(|s| {
+            matches!(
+                s["kind"].as_str(),
+                Some("startup") | Some("app") | Some("system")
+            ) && s["action"].as_str() != Some("none")
+        })
         .map(|s| {
             (
                 s["id"].as_str().unwrap_or_default().to_string(),
@@ -5311,6 +5362,18 @@ fn care_verify_run(
     let mut items = Vec::new();
     for (id, name, expected, kind) in care_steps_of(record) {
         let (found, state) = match (status, kind.as_str(), id.as_str()) {
+            // The system software is a set of files in the firmware folder: it is right when every one of them is as the run made it.
+            (_, "system", _) => {
+                let bad = verify
+                    .mismatches
+                    .iter()
+                    .any(|m| m.path.to_ascii_lowercase().starts_with("firmware/"));
+                if bad {
+                    (None, "behind")
+                } else {
+                    (expected.clone(), "current")
+                }
+            }
             (Some(s), "startup", "atmosphere") => (
                 s.start_up.atmosphere.installed.map(|v| v.to_string()),
                 s.start_up.atmosphere.status,
@@ -5553,7 +5616,10 @@ fn care_write_event(
         message,
         done: Some(step.done as u64),
         total: Some(step.total as u64),
-        found: Some(BTreeMap::from([("files".to_string(), step.done as u64)])),
+        found: Some(BTreeMap::from([
+            ("files".to_string(), step.done as u64),
+            ("files_total".to_string(), step.total as u64),
+        ])),
         discovered: Vec::new(),
     }
 }
@@ -5727,6 +5793,217 @@ pub fn care_undo_with(
         files_removed: outcome.files_removed,
         themes_switched_on: outcome.themes_switched_on,
         summary,
+    })
+}
+
+// ---------------------------------------------------------------------------------------------
+// System software: fetch and prove (writes only on this computer)
+
+/// What `firmware_fetch` is asked.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct FirmwareFetchRequest {
+    /// The version to fetch (`x.y.z`). Left out: the newest verified one that the latest Atmosphere and Hekate both support.
+    #[serde(default)]
+    pub version: Option<String>,
+    /// A card (`card:LABEL`) to check the room against. It is only read: nothing is written to it.
+    #[serde(default)]
+    pub card: Option<String>,
+    /// Look again first: ask the online sources for the newest versions and checksums.
+    #[serde(default)]
+    pub refresh: bool,
+    /// The version being fetched, to confirm it (the download is hundreds of megabytes).
+    #[serde(default)]
+    pub confirm: String,
+    /// Do not use the network (the file must already be on this computer, proven).
+    #[serde(default)]
+    pub offline: bool,
+    /// The firmware source as `owner/name` (the project's earlier source when empty).
+    #[serde(default)]
+    pub firmware_repo: Option<String>,
+}
+
+/// The result of `firmware_fetch`: the download kept on this computer and the checks it passed.
+#[derive(Debug, Clone, Serialize)]
+pub struct FirmwareFetchView {
+    pub version: String,
+    pub asset: String,
+    /// The release feed it came from (`owner/name`) and the host it was downloaded from.
+    pub repo: String,
+    pub host: String,
+    /// The archive's size and SHA-256 (equal to what the host published).
+    pub bytes: u64,
+    pub sha256: String,
+    /// Where the proven archive is kept on this computer.
+    pub path: String,
+    /// It was on this computer already, so nothing was downloaded again.
+    pub reused: bool,
+    pub files: usize,
+    pub nca_files: usize,
+    pub meta_files: usize,
+    /// What it unpacks to.
+    pub unpacked_bytes: u64,
+    /// The four checks (`checksum`, `archive`, `contents`, `space`); a refusal is an error, never a failed check in a result.
+    pub checks: Vec<carefirmware::Check>,
+    pub card: Option<String>,
+    pub free_bytes: Option<u64>,
+    /// The most Atmosphere and Hekate support (what the version was held to).
+    pub wanted: Option<String>,
+    pub summary: String,
+    /// What to do next, in words.
+    pub next: String,
+}
+
+/// Downloads a system update from the firmware source (or reuses the proven copy already on this computer) and proves it: the SHA-256 GitHub
+/// published, the whole zip, its contents (only system update files, no key or private console file, every file's own hash) and the room on a card
+/// when one is named. A release that fails any check is refused and thrown away. Writes only in this computer's downloads folder; no card is
+/// written. Putting it on a card is part of `care_plan` (`only: ["system_software"]`), `care_build` and `care_apply`.
+pub fn firmware_fetch(
+    request: &FirmwareFetchRequest,
+    main_label: &str,
+    progress: &dyn Progress,
+) -> ApiResult<FirmwareFetchView> {
+    firmware_fetch_with(request, main_label, progress, &care_dirs())
+}
+
+pub fn firmware_fetch_with(
+    request: &FirmwareFetchRequest,
+    main_label: &str,
+    progress: &dyn Progress,
+    dirs: &carewrite::CareDirs,
+) -> ApiResult<FirmwareFetchView> {
+    use super::fwverdict::Hos;
+    let latest = care_latest(request.refresh, request.firmware_repo.as_deref())?;
+    let verdict = care::firmware_latest(&latest, &care_time());
+    let wanted_text = verdict.wanted.map(|v| v.to_string());
+    // The version asked for: `version`, else the one `confirm` names, else the recommended one (which then still has to be confirmed).
+    let asked = request
+        .version
+        .as_deref()
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+        .or_else(|| Some(request.confirm.trim()).filter(|c| Hos::parse(c).is_some()));
+    let chosen: Hos = match asked {
+        Some(text) => Hos::parse(text).ok_or_else(|| {
+            ApiError::new(
+                ErrorCode::InvalidArgument,
+                format!("\"{text}\" is not a system software version."),
+            )
+            .hint("use a version such as 23.5.0, or leave the version out for the newest one that fits")
+            .safe("Nothing was downloaded.")
+        })?,
+        None => verdict.recommended.ok_or_else(|| {
+            ApiError::refused(
+                "There is no verified copy of the system software that the latest Atmosphere and Hekate both support: it was not looked up yet, or the firmware source does not have it with a published checksum.",
+            )
+            .hint("run it again with refresh while this computer is online")
+            .safe("Nothing was downloaded.")
+        })?,
+    };
+    if let Some(wanted) = verdict.wanted
+        && chosen > wanted
+    {
+        return Err(ApiError::refused(format!(
+            "System software {chosen} is newer than the newest one Atmosphere and Hekate support ({wanted}), so it is not offered."
+        ))
+        .hint(format!("use {wanted} or an older version, or wait for Atmosphere and Hekate to support {chosen}"))
+        .safe("Nothing was downloaded."));
+    }
+    let release = latest
+        .catalog
+        .as_ref()
+        .and_then(|list| {
+            list.iter()
+                .find(|r| Hos::parse(&r.version) == Some(chosen))
+                .cloned()
+        })
+        .ok_or_else(|| {
+            ApiError::new(
+                ErrorCode::NotFound,
+                format!("The firmware source does not list system software {chosen}."),
+            )
+            .hint("run it again with refresh while this computer is online, or choose another version")
+            .safe("Nothing was downloaded.")
+        })?;
+    let spec = carefirmware::spec_of(&release).map_err(|problem| {
+        ApiError::refused(format!(
+            "System software {chosen} cannot be used: {}.",
+            problem.message
+        ))
+        .hint("choose a version that has a published checksum")
+        .safe("Nothing was downloaded.")
+    })?;
+    if request.confirm.trim() != chosen.to_string() {
+        return Err(ApiError::new(
+            ErrorCode::ConfirmationRequired,
+            format!(
+                "This would download system software {chosen} ({}) from {} and keep it on this computer after checking it.",
+                release
+                    .size
+                    .map_or_else(|| "size not published".to_string(), |b| format!("{:.1} MB", b as f64 / 1_000_000.0)),
+                spec.host()
+            ),
+        )
+        .hint(format!("run it again with confirm \"{chosen}\" to download and check it"))
+        .safe("Nothing was downloaded or changed."));
+    }
+    let (card_ref, free_bytes) = match request
+        .card
+        .as_deref()
+        .map(str::trim)
+        .filter(|c| !c.is_empty())
+    {
+        Some(reference) => {
+            let (card, label) = care_find(main_label, reference)?;
+            let looked = care::care_card(&card, &care_time());
+            (Some(format!("card:{label}")), looked.free_bytes)
+        }
+        None => (None, None),
+    };
+    let _guard = OperationGuard::acquire("firmware_fetch")?;
+    let sources = carestage::NetSources::new(care_releases_path(), false)
+        .map(|s| s.allow_downloads(!request.offline))
+        .map_err(|message| {
+            ApiError::new(
+                ErrorCode::Io,
+                format!("the download could not start: {message}"),
+            )
+            .safe("Nothing was downloaded.")
+        })?;
+    let fetched = carefirmware::fetch_and_verify(
+        &sources,
+        &spec,
+        &dirs.downloads_root,
+        free_bytes,
+        &|| progress.is_cancelled(),
+        &mut |event| progress.report(&care_stage_event("firmware_fetch", &event)),
+    )
+    .map_err(care_stage_error)?;
+    let layout = &fetched.layout;
+    let summary = format!(
+        "System software {chosen} is on this computer and passed every check: {} files ({} bytes) from {}.",
+        layout.entries.len(),
+        layout.total_bytes,
+        spec.host()
+    );
+    Ok(FirmwareFetchView {
+        version: chosen.to_string(),
+        asset: spec.name.clone(),
+        repo: latest.firmware_repo.clone(),
+        host: spec.host(),
+        bytes: fetched.proven.blob.size,
+        sha256: fetched.proven.blob.sha256.clone(),
+        path: fetched.proven.path.display().to_string(),
+        reused: fetched.proven.reused,
+        files: layout.entries.len(),
+        nca_files: layout.nca_files,
+        meta_files: layout.meta_files,
+        unpacked_bytes: layout.total_bytes,
+        checks: fetched.checks.clone(),
+        card: card_ref,
+        free_bytes,
+        wanted: wanted_text,
+        summary,
+        next: "To put it on a card, plan it with care_plan (only: [\"system_software\"]), then care_build and care_apply with the plan_hash; the console is updated afterwards with Daybreak.".to_string(),
     })
 }
 

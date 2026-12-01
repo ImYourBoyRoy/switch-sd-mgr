@@ -14,11 +14,13 @@
 use super::cards::{Card, CardPartition};
 use super::care::{self, AppsRead, CardStatus, DeepRead};
 use super::careapps::{AppIcon, AppItem, AppReason, InstalledApp, LatestApp};
-use super::careonline::{AtmosphereLatest, HekateLatest, Latest, OnlineState};
+use super::carecurrent::FirmwareOffer;
+use super::careonline::{AtmosphereLatest, HekateLatest, Latest, OfficialFirmware, OnlineState};
 use super::carestage::{
     DownloadSpec, ReleaseInfo, ReleaseQuery, SourceError, Sources as SourcesTrait,
 };
 use super::downloader::{Asset, Source};
+use super::firmware::FirmwareRelease;
 use super::fwverdict::Hos;
 use super::{cardrecord, catalog, guard};
 use sha2::{Digest, Sha256};
@@ -184,6 +186,44 @@ fn hekate_zip() -> Vec<u8> {
     ])
 }
 
+/// The fake system update: its version, archive name, address and how many files it has.
+pub const FIRMWARE_VERSION: &str = "23.5.0";
+pub const FIRMWARE_ASSET: &str = "Firmware.23.5.0.zip";
+pub const FIRMWARE_URL: &str = "https://github.com/lab/Firmware.23.5.0.zip";
+pub const FIRMWARE_REPO: &str = "lab/firmware";
+pub const FIRMWARE_FILES: usize = 30;
+
+/// One fake system update file: its bytes depend on `seed`, and (like a real NCA) its name is the first 32 hex characters of its own SHA-256.
+pub fn firmware_nca(seed: u8, meta: bool) -> (String, Vec<u8>) {
+    let mut bytes = filler(seed, 700 + usize::from(seed) * 3);
+    bytes.extend_from_slice(if meta { b"CNMT" } else { b"NCA3" });
+    let id = sha256_hex(&bytes)[..32].to_string();
+    (
+        if meta {
+            format!("{id}.cnmt.nca")
+        } else {
+            format!("{id}.nca")
+        },
+        bytes,
+    )
+}
+
+/// A fake system update of `count` files (every fifth one a content meta); another `seed_base` makes another version's set.
+pub fn firmware_files(count: usize, seed_base: u8) -> Vec<(String, Vec<u8>)> {
+    (0..count)
+        .map(|i| firmware_nca(seed_base.wrapping_add(i as u8), i % 5 == 0))
+        .collect()
+}
+
+/// The zip of a fake system update.
+pub fn firmware_zip(files: &[(String, Vec<u8>)]) -> Vec<u8> {
+    let entries: Vec<(&str, &[u8])> = files
+        .iter()
+        .map(|(name, bytes)| (name.as_str(), bytes.as_slice()))
+        .collect();
+    zip_of(&entries)
+}
+
 // ---------------------------------------------------------------------------------------------
 // The generated card
 
@@ -296,6 +336,8 @@ pub struct FakeWorld {
     pub sources: FakeSources,
     pub latest: Latest,
     pub source_defs: Vec<Source>,
+    /// The fake system update the firmware source offers (`FIRMWARE_VERSION`, `FIRMWARE_FILES` files).
+    pub firmware: FirmwareOffer,
 }
 
 fn online_state() -> OnlineState {
@@ -327,6 +369,15 @@ impl FakeWorld {
         let ams = ams_zip();
         let hekate = hekate_zip();
         let item = item_zip();
+        let firmware_bytes = firmware_zip(&firmware_files(FIRMWARE_FILES, 1));
+        let firmware_release = FirmwareRelease {
+            version: FIRMWARE_VERSION.to_string(),
+            asset_name: FIRMWARE_ASSET.to_string(),
+            url: FIRMWARE_URL.to_string(),
+            sha256: Some(sha256_hex(&firmware_bytes)),
+            size: Some(firmware_bytes.len() as u64),
+            published: None,
+        };
         let release = |repo: &str, tag: &str, assets: Vec<Asset>| ReleaseInfo {
             tag: tag.into(),
             published: None,
@@ -370,9 +421,14 @@ impl FakeWorld {
             ] {
                 files.insert(format!("https://github.com/lab/{name}"), bytes);
             }
+            files.insert(FIRMWARE_URL.to_string(), firmware_bytes.clone());
         }
         let mut latest = Latest {
-            official: None,
+            official: Some(OfficialFirmware {
+                version: Hos(23, 5, 0),
+                published: None,
+                source: "lab",
+            }),
             atmosphere: Some(AtmosphereLatest {
                 release: Hos(1, 12, 2),
                 published: None,
@@ -387,8 +443,8 @@ impl FakeWorld {
                 read_from: "lab",
             }),
             hekate_releases: Vec::new(),
-            catalog: None,
-            firmware_repo: String::new(),
+            catalog: Some(vec![firmware_release.clone()]),
+            firmware_repo: FIRMWARE_REPO.to_string(),
             online: online_state(),
             catalogue: None,
             catalogue_from: None,
@@ -408,6 +464,10 @@ impl FakeWorld {
             sources,
             latest,
             source_defs,
+            firmware: FirmwareOffer {
+                release: firmware_release,
+                repo: FIRMWARE_REPO.to_string(),
+            },
         }
     }
 

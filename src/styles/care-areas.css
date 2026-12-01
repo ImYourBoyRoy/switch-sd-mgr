@@ -17,7 +17,7 @@
 
 .care-area-head {
   display: grid;
-  grid-template-columns: 10rem 10.5rem minmax(0, 1fr) auto;
+  grid-template-columns: 10rem 10.5rem minmax(0, 1fr) fit-content(16rem);
   align-items: center;
   gap: var(--space-3);
   min-height: var(--row-h);
@@ -71,6 +71,7 @@
 
 .care-area-act {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: flex-end;
   gap: var(--space-2);

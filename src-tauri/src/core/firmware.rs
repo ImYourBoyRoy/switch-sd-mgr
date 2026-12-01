@@ -16,6 +16,8 @@ pub struct FirmwareRelease {
     pub asset_name: String,
     pub url: String,
     pub sha256: Option<String>,
+    /// The archive's size in bytes as the host reports it.
+    pub size: Option<u64>,
     pub published: Option<String>,
 }
 
@@ -66,6 +68,7 @@ pub fn releases_from_metadata(metadata: Vec<ReleaseMetadata>) -> Vec<FirmwareRel
                     .sha256
                     .as_deref()
                     .map(|digest| digest.trim_start_matches("sha256:").to_ascii_lowercase()),
+                size: asset.size,
                 published: release
                     .published_at
                     .map(|date| date.format("%Y-%m-%d").to_string()),

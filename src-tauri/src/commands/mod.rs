@@ -1,11 +1,10 @@
 // ./src-tauri/src/commands/mod.rs
 //! Domain-specific command aggregators for Switch SD environment manager.
-//! Operational Notes: Exposes and registers SSH, paths, UI, blacklist, updates, configs, sources, homebrew, workspace, and firmware commands.
+//! Operational Notes: Exposes and registers SSH, paths, UI, blacklist, updates, configs, sources, homebrew and workspace commands.
 pub mod app_update;
 pub mod blacklist;
 pub mod care;
 pub mod configs;
-pub mod firmware;
 pub mod games;
 pub mod homebrew;
 pub mod keys;

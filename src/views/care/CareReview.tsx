@@ -20,19 +20,24 @@ export function spaceOf(plan: CarePlan): SpaceCheck {
 
 /** The first sentence: what is updated, what is added, how big. */
 export function reviewSentence(plan: CarePlan): string {
-  const { updates, adds, bytes } = plan.sentence;
+  const { updates, adds, bytes, system } = plan.sentence;
   const parts: string[] = [];
   if (updates > 0) parts.push(t("care.review.part.updates", { count: updates }));
   if (adds > 0) parts.push(t("care.review.part.adds", { count: adds }));
+  if (system) parts.push(t("care.review.part.system", { version: system }));
   if (parts.length === 0) return t("care.review.nothing");
   return t("care.review.sentence", { what: parts.join(` ${t("common.and")} `), size: formatBytes(bytes) });
 }
 
 /** Findings that are good news or nothing to act on: they are not listed as "left out". */
-const QUIET = new Set(["already_current", "nothing_to_do", "not_newer", "files_identical"]);
+const QUIET = new Set(["already_current", "nothing_to_do", "not_newer", "files_identical", "already_placed"]);
 
 function stepLine(step: CarePlanStep): { title: string; sub: string; size: string } {
   if (step.kind === "cleanup") return { title: t("care.review.step.themes", { count: step.themes.length }), sub: t("care.review.step.themes.note"), size: "" };
+  if (step.kind === "system" && step.action === "place") {
+    const where = step.origin ? t("care.review.from", { host: step.origin.host }) : "";
+    return { title: t("care.review.step.system.place", { version: step.to ?? "" }), sub: [t("care.review.step.system.place.sub"), where].filter(Boolean).join(" · "), size: step.bytes !== null ? formatBytes(step.bytes) : "" };
+  }
   if (step.kind === "system") return { title: t("care.review.step.system", { from: step.from ?? "", to: step.to ?? "" }), sub: t("care.review.step.system.note"), size: "" };
   const version = versionText(step.from, step.to, step.action === "update");
   const where = step.origin ? t("care.review.from", { host: step.origin.host }) : "";
@@ -55,6 +60,25 @@ function Notes({ title, notes, tone }: { title: string; notes: CarePlanNote[]; t
   );
 }
 
+/** What happens on the console after the files are on the card, said before anything is written: nothing changes until the person runs Daybreak. */
+export function FirmwareNext({ plan, afterwards = false }: { plan: CarePlan; afterwards?: boolean }) {
+  if (!plan.firmware) return null;
+  return (
+    <div className="care-firmware" data-after={afterwards ? "true" : undefined}>
+      <h3>{t("care.review.firmware.title")}</h3>
+      <p>{afterwards ? t("care.done.firmware.next") : t("care.review.firmware.intro")}</p>
+      <ol className="care-firmware-steps">
+        {FIRMWARE_STEPS.map((key) => (
+          <li key={key}>{t(key)}</li>
+        ))}
+      </ol>
+      {afterwards ? null : <p className="job-note">{t("care.review.firmware.checks")}</p>}
+    </div>
+  );
+}
+
+const FIRMWARE_STEPS = ["care.review.firmware.step1", "care.review.firmware.step2", "care.review.firmware.step3", "care.review.firmware.step4", "care.review.firmware.step5", "care.review.firmware.step6"] as const;
+
 export function CareReview({ plan, confirmLabel, onConfirm, onBack }: { plan: CarePlan; confirmLabel: string; onConfirm: () => void; onBack: () => void }) {
   const blocked = plan.refusals.length > 0;
   const nothing = !plan.executable && !blocked;
@@ -68,7 +92,7 @@ export function CareReview({ plan, confirmLabel, onConfirm, onBack }: { plan: Ca
       </h2>
       {themes > 0 ? (
         <p className="care-review-themes" data-tone="warn">
-          {t("care.review.themes", { count: themes })}
+          {t(plan.sentence.themes_because === "system_software" ? "care.review.themes.system" : "care.review.themes", { count: themes })}
         </p>
       ) : null}
       {plan.steps.length > 0 ? (
@@ -104,6 +128,7 @@ export function CareReview({ plan, confirmLabel, onConfirm, onBack }: { plan: Ca
           </ol>
         </div>
       ) : null}
+      {plan.firmware ? <FirmwareNext plan={plan} /> : null}
       {!nothing ? <SpaceCheckBar check={spaceOf(plan)} /> : null}
       {plan.space.estimate && !nothing ? <p className="job-note">{t("care.review.estimate")}</p> : null}
       <Notes title={t("care.review.blocked")} notes={plan.refusals} tone="danger" />
