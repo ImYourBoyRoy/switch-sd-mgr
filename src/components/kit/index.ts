@@ -4,6 +4,8 @@ export * from "./basics";
 export * from "./Button";
 export * from "./StatusPill";
 export * from "./Panels";
+export * from "./Care";
+export * from "./Settings";
 export * from "./ItemRow";
 export * from "./CardTile";
 export * from "./GameViews";

@@ -4,13 +4,12 @@
  * ("show after": what changed, what was checked, an Undo) and the three-part error. The engine decides everything; this shows it. While the files
  * are going onto the card the panel cannot be closed by accident.
  */
-import { Check, CircleAlert } from "lucide-react";
 import { t } from "../../i18n";
 import type { StringKey } from "../../i18n";
 import type { CareApplyView, CarePlan, CareUndoView } from "../../api/careTypes";
 import type { UiError } from "../../api/types";
-import { Disclosure, Drawer, ErrorPanel, JobProgress, LoadingPanel, UndoBar } from "../../components/kit";
-import { CareReview, FirmwareNext } from "./CareReview";
+import { Button, Disclosure, Drawer, ErrorPanel, ErrorParts, JobProgress, LoadingPanel, StatusPill, UndoBar } from "../../components/kit";
+import { CareReview, FirmwareNext, confirmWords } from "./CareReview";
 import { CareStageStrip } from "./CareStageStrip";
 import type { CareChangeControls } from "./useCareChange";
 
@@ -18,27 +17,15 @@ import type { CareChangeControls } from "./useCareChange";
 export function CareError({ error, onRetry }: { error: UiError; onRetry?: () => void }) {
   if (!error.detail || !error.stillSafe) return <ErrorPanel error={error} onRetry={onRetry} />;
   return (
-    <section className="error-panel" data-tone={error.kind === "cancelled" || error.kind === "protected" ? "calm" : "problem"} role="alert">
-      <div className="error-block" data-part="what">
-        <h3>{t("error.what")}</h3>
-        <p>{error.detail}</p>
-      </div>
-      <div className="error-block" data-part="safe">
-        <h3>{t("error.safe")}</h3>
-        <p>{error.stillSafe}</p>
-      </div>
-      <div className="error-block" data-part="next">
-        <h3>{t("error.next")}</h3>
-        <p>{error.hint ?? t("error.unknown.next")}</p>
-      </div>
+    <ErrorParts what={error.detail} safe={error.stillSafe} next={error.hint ?? t("error.unknown.next")} calm={error.kind === "cancelled" || error.kind === "protected"}>
       {onRetry && error.kind !== "protected" ? (
         <div className="error-actions">
-          <button type="button" className="btn-primary" onClick={onRetry}>
+          <Button variant="primary" onClick={onRetry}>
             {t("common.tryAgain")}
-          </button>
+          </Button>
         </div>
       ) : null}
-    </section>
+    </ErrorParts>
   );
 }
 
@@ -48,6 +35,7 @@ function Result({ applied, plan, onUndo, onClose }: { applied: CareApplyView; pl
   const changed = applied.files_written;
   return (
     <section className="care-result" aria-labelledby="care-result-title">
+      <StatusPill tone={v.now_current ? "good" : "warn"}>{t(v.now_current ? "care.done.eyebrow" : "care.done.eyebrow.differs")}</StatusPill>
       <h2 className="plan-headline" id="care-result-title">
         {v.now_current ? t("care.done.headline") : t("care.done.headline.differs")}
       </h2>
@@ -55,9 +43,11 @@ function Result({ applied, plan, onUndo, onClose }: { applied: CareApplyView; pl
         <ul className="care-after">
           {v.items.map((item) => (
             <li key={item.id} data-state={item.state}>
-              {item.state === "current" || item.state === "ahead" ? <Check size={16} strokeWidth={2.25} aria-hidden="true" /> : <CircleAlert size={16} strokeWidth={2.25} aria-hidden="true" />}
-              <span className="care-name">{item.name}</span>
-              <span className="care-sub">{[item.found ?? item.expected, t(`care.done.item.${item.state}` as StringKey)].filter(Boolean).join(" · ")}</span>
+              <span className="care-after-main">
+                <span className="care-name">{item.name}</span>
+                <span className="care-sub">{[item.found ?? item.expected, t(`care.done.item.${item.state}` as StringKey)].filter(Boolean).join(" · ")}</span>
+              </span>
+              <StatusPill tone={item.state === "current" || item.state === "ahead" ? "good" : "warn"}>{t(item.state === "current" || item.state === "ahead" ? "result.step.ok" : "result.step.look")}</StatusPill>
             </li>
           ))}
         </ul>
@@ -83,9 +73,9 @@ function Result({ applied, plan, onUndo, onClose }: { applied: CareApplyView; pl
       <UndoBar message={t("care.done.undoMessage")} onUndo={onUndo} onDismiss={onClose} />
       <p className="job-note">{t("care.done.undoKept")}</p>
       <p className="care-eject">{t("care.done.eject")}</p>
-      <button type="button" className="btn-primary" onClick={onClose}>
+      <Button variant="primary" size="lg" onClick={onClose}>
         {t("common.done")}
-      </button>
+      </Button>
     </section>
   );
 }
@@ -97,9 +87,9 @@ function Undone({ result, onClose }: { result: CareUndoView; onClose: () => void
         {t("care.undo.done")}
       </h2>
       <p>{result.state === "rolled_back" && result.files_restored + result.files_removed + result.themes_switched_on === 0 ? t("care.undo.done.stopped") : t("care.undo.done.detail", { restored: result.files_restored, removed: result.files_removed, themes: result.themes_switched_on })}</p>
-      <button type="button" className="btn-primary" onClick={onClose}>
+      <Button variant="primary" size="lg" onClick={onClose}>
         {t("common.done")}
-      </button>
+      </Button>
     </section>
   );
 }
@@ -114,7 +104,7 @@ export function CareChange({ flow, confirmLabel, cardName }: { flow: CareChangeC
   return (
     <Drawer label={state.label} onClose={flow.close} locked={working}>
       {state.phase === "planning" ? <LoadingPanel scene="stages" title={t("care.change.planning")} /> : null}
-      {state.phase === "review" ? <CareReview plan={state.plan} confirmLabel={confirmLabel} onConfirm={flow.confirm} onBack={flow.close} onApproveEmpty={() => flow.start(state.label, ["system_software"], true)} /> : null}
+      {state.phase === "review" ? <CareReview plan={state.plan} confirmLabel={confirmWords(state.plan, confirmLabel)} onConfirm={flow.confirm} onBack={flow.close} onApproveEmpty={() => flow.start(state.label, ["system_software"], true)} /> : null}
       {state.phase === "working" && state.plan.firmware ? <CareStageStrip title={t("care.work.title.firmware", { name: cardName })} progress={progress} onCancel={canStop ? flow.stop : undefined} /> : null}
       {state.phase === "working" && !state.plan.firmware ? <JobProgress title={t("care.work.title", { name: cardName })} progress={progress} steps={steps} onCancel={canStop ? flow.stop : undefined} /> : null}
       {state.phase === "undoing" ? <JobProgress title={t("care.undo.title")} progress={progress} /> : null}
@@ -123,9 +113,7 @@ export function CareChange({ flow, confirmLabel, cardName }: { flow: CareChangeC
       {state.phase === "error" ? (
         <>
           <CareError error={state.error} onRetry={state.error.kind === "protected" ? undefined : flow.retry} />
-          <button type="button" className="btn-secondary" onClick={flow.close}>
-            {t("plan.back")}
-          </button>
+          <Button onClick={flow.close}>{t("plan.back")}</Button>
         </>
       ) : null}
     </Drawer>

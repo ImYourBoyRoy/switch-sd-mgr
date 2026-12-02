@@ -25,10 +25,11 @@
 .care-steps {
   display: flex;
   flex-direction: column;
+  gap: var(--space-2);
   margin: 0;
   padding: 0;
   list-style: none;
-  border-top: 1px solid var(--border);
+  counter-reset: care-step;
 }
 
 .care-step {
@@ -36,8 +37,10 @@
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: baseline;
   gap: var(--space-3);
-  padding: var(--space-2) 0;
-  border-bottom: 1px solid var(--border);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--bg);
 }
 
 .care-step-main {
@@ -87,28 +90,31 @@
 .care-after {
   display: flex;
   flex-direction: column;
+  gap: var(--space-2);
   margin: 0;
   padding: 0;
   list-style: none;
-  border-top: 1px solid var(--border);
 }
 
 .care-after li {
   display: grid;
-  grid-template-columns: 1.25rem minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
-  gap: var(--space-2);
-  padding: var(--space-2) 0;
-  border-bottom: 1px solid var(--border);
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--bg);
 }
 
-.care-after li[data-state="current"] svg,
-.care-after li[data-state="ahead"] svg {
-  color: var(--good);
+.care-after-main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
 }
 
-.care-after li svg {
-  color: var(--warn);
+.care-after .care-name {
+  font-weight: var(--weight-strong);
 }
 
 .care-runs,

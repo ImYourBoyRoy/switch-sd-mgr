@@ -1,19 +1,27 @@
-// ./src/views/games/MakeRoomView.tsx
-/** Make room: the space map, friendly ideas, leftovers and one-click tidy. */
+/**
+ * Make room: what is using the card (three numbers and the space map), ideas to free space (each one a plan first, nothing removed until it is confirmed)
+ * and the leftovers nobody uses. The one filled button is the one-click tidy; removing a single game is an outlined button on its own row.
+ */
 import { useMemo, useState } from "react";
+import { Layers, PackageMinus, Sparkles, Trash2, TriangleAlert } from "lucide-react";
 import { t } from "../../i18n";
 import type { StringKey } from "../../i18n";
 import { formatBytes } from "../../api/format";
 import { useGamesApi } from "../../api/gamesApi";
 import type { Advice, Game, RemoveItem } from "../../api/types";
-import { PageHeader } from "../../components/ui";
-import { Badge, EmptyState, ErrorPanel, LoadingPanel, SpaceBar } from "../../components/kit";
+import { Badge, Button, EmptyState, ErrorPanel, GameArt, IconTile, ItemRow, ListSection, LoadingPanel, ScreenHead, SpaceBar, StatGrid, StatTile, StatusPill, SummaryPanel } from "../../components/kit";
 import type { SpaceSegment } from "../../components/kit";
+import { ItemList } from "../care/CareRows";
 import { ActionFlow } from "./ActionFlow";
 import type { ActionRequest } from "./ActionFlow";
 import { tidyLabel } from "./actionLabels";
 import { RemoveFlow } from "./RemoveFlow";
 import { useCardData, useGames } from "./GamesContext";
+
+/** The bytes an idea would free. "folders" carries a count in `savesBytes`, and "balance" frees nothing: neither is a size. */
+export function freeableBytes(advice: readonly Advice[]): number {
+  return advice.filter((a) => a.kind !== "folders" && a.kind !== "balance").reduce((sum, a) => sum + a.savesBytes, 0);
+}
 
 export function MakeRoomView() {
   const api = useGamesApi();
@@ -39,70 +47,95 @@ export function MakeRoomView() {
 
   const adviceText = (a: Advice) => t(`room.advice.${a.kind}` as StringKey, { size: formatBytes(a.savesBytes) });
   const writable = card?.writable ?? false;
+  const safe = data ? freeableBytes(data.advice) : 0;
+  const tidy = data?.advice.find((a) => a.fixId);
+  const usedBytes = data ? Math.max(0, data.totalBytes - data.freeBytes) : 0;
+  const freePercent = data && data.totalBytes > 0 ? Math.round((data.freeBytes / data.totalBytes) * 100) : 0;
+  const tidyButton = tidy ? (
+    writable ? (
+      <Button variant="primary" size="lg" icon={<Sparkles size={18} aria-hidden="true" />} onClick={() => setAction({ kind: "fix" })}>
+        {tidyLabel(tidy)}
+      </Button>
+    ) : null
+  ) : null;
 
   return (
-    <div className="view room-view">
-      <PageHeader title={t("room.title")} subtitle={t("room.subtitle")} />
-      <div className="flow-column">
+    <div className="view care-view room-view">
+      <ScreenHead title={t("room.title")} subtitle={t("room.subtitle")} />
       {error ? <ErrorPanel error={error} onRetry={reload} /> : null}
       {loading && !data ? <LoadingPanel scene="card" topic="space" rows="plain" rowCount={3} /> : null}
       {data ? (
-        <>
-          <section className="section" aria-labelledby="room-space">
-            <h2 id="room-space">{t("room.space.title")}</h2>
+        <div className="care-body">
+          <SummaryPanel
+            id="room-summary-title"
+            mood={safe > 0 ? "behind" : "current"}
+            icon={PackageMinus}
+            title={safe > 0 ? t("room.summary.title", { size: formatBytes(safe) }) : t("room.summary.title.none")}
+            action={tidyButton}
+          >
+            <p>{t(safe > 0 ? "room.summary.line" : "room.summary.line.none", { free: formatBytes(data.freeBytes), total: formatBytes(data.totalBytes) })}</p>
+          </SummaryPanel>
+          <StatGrid columns={3}>
+            <StatTile icon={Layers} title={t("room.stat.used")} value={formatBytes(usedBytes)} line={t("room.stat.used.line", { percent: 100 - freePercent })} />
+            <StatTile icon={Sparkles} tone="good" title={t("room.stat.free")} value={formatBytes(data.freeBytes)} line={t("room.stat.free.line", { percent: freePercent })} />
+            <StatTile icon={Trash2} tone={safe > 0 ? "accent" : "neutral"} title={t("room.stat.safe")} value={safe > 0 ? formatBytes(safe) : t("room.stat.safe.none")} line={t("room.stat.safe.line")} />
+          </StatGrid>
+          <section className="space-card" aria-labelledby="room-space">
+            <h2 id="room-space">{t("room.map.title")}</h2>
             <SpaceBar segments={segments} total={data.totalBytes} />
-            <p className="drawer-note">{t("room.legend")}</p>
+            <p className="care-quiet">{t("room.legend")}</p>
           </section>
-          <section className="section" aria-labelledby="room-advice">
-            <h2 id="room-advice">{t("room.advice.title")}</h2>
-            {data.advice.length === 0 ? <EmptyState title={t("room.advice.none")} /> : null}
-            <ul className="advice-list">
-              {data.advice.map((a) => (
-                <li key={a.id} className="advice-item">
-                  <p>{adviceText(a)}</p>
-                  {a.kind === "big_unplayed" ? (
-                    <ul className="part-list">
-                      {a.gameIds.map((id) => byId.get(id)).filter((g): g is Game => Boolean(g)).map((g) => (
-                        <li className="part-item" key={g.id}>
-                          <span>{g.name}</span>
-                          <span>
-                            {formatBytes(g.sizeBytes)}{" "}
-                            {writable ? (
-                              <button type="button" className="btn-ghost" onClick={() => setRemoving([{ gameId: g.id, parts: "everything" }])}>
+          <ListSection title={t("room.advice.title")} count={data.advice.length} note={data.advice.length > 0 ? t("room.ideas.note") : undefined}>
+            {data.advice.length === 0 ? <EmptyState icon={<Sparkles size={28} aria-hidden="true" />} title={t("room.advice.none")} /> : null}
+            {data.advice.map((a) => (
+              <div key={a.id} className="idea">
+                <p className="idea-text">
+                  <IconTile icon={a.kind === "big_unplayed" ? PackageMinus : a.kind === "folders" ? Layers : TriangleAlert} tone={a.kind === "big_unplayed" ? "accent" : "neutral"} />
+                  <span>{adviceText(a)}</span>
+                </p>
+                {a.kind === "big_unplayed" ? (
+                  <ItemList>
+                    {a.gameIds
+                      .map((id) => byId.get(id))
+                      .filter((g): g is Game => Boolean(g))
+                      .map((g) => (
+                        <ItemRow
+                          key={g.id}
+                          art={<GameArt url={g.iconUrl} name={g.name} size="sm" />}
+                          name={g.name}
+                          sub={t("room.idea.game.sub", { size: formatBytes(g.sizeBytes) })}
+                          status={<StatusPill tone="neutral" icon={null}>{t("room.idea.frees", { size: formatBytes(g.sizeBytes) })}</StatusPill>}
+                          action={
+                            writable ? (
+                              <Button size="sm" aria-label={`${t("common.remove")} ${g.name}`} onClick={() => setRemoving([{ gameId: g.id, parts: "everything" }])}>
                                 {t("common.remove")}
-                              </button>
-                            ) : null}
-                          </span>
-                        </li>
+                              </Button>
+                            ) : null
+                          }
+                        />
                       ))}
-                    </ul>
-                  ) : null}
-                  {a.fixId && writable ? (
-                    <button type="button" className="btn-primary" onClick={() => setAction({ kind: "fix" })}>
-                      {tidyLabel(a)}
-                    </button>
-                  ) : null}
-                </li>
-              ))}
-            </ul>
-          </section>
-          <section className="section" aria-labelledby="room-left">
-            <h2 id="room-left">{t("room.left.title")}</h2>
-            {data.leftovers.length === 0 ? <p>{t("room.left.none")}</p> : null}
-            <ul className="part-list">
+                  </ItemList>
+                ) : null}
+              </div>
+            ))}
+          </ListSection>
+          <ListSection title={t("room.left.title")} count={data.leftovers.length}>
+            {data.leftovers.length === 0 ? <p className="care-quiet">{t("room.left.none")}</p> : null}
+            <ItemList>
               {data.leftovers.map((l) => (
-                <li className="part-item" key={l.id}>
-                  <span>{t(`room.left.${l.kind}` as StringKey)}</span>
-                  <span>
-                    <Badge tone="neutral">{t("room.left.count", { count: l.count })}</Badge> {l.sizeBytes ? formatBytes(l.sizeBytes) : ""}
-                  </span>
-                </li>
+                <ItemRow
+                  key={l.id}
+                  art={<IconTile icon={Trash2} />}
+                  name={t(`room.left.${l.kind}` as StringKey)}
+                  sub={t("room.left.sub")}
+                  version={l.sizeBytes ? formatBytes(l.sizeBytes) : undefined}
+                  status={<Badge tone="neutral">{t("room.left.count", { count: l.count })}</Badge>}
+                />
               ))}
-            </ul>
-          </section>
-        </>
+            </ItemList>
+          </ListSection>
+        </div>
       ) : null}
-      </div>
       {removing ? <RemoveFlow items={removing} onClose={() => { setRemoving(null); reload(); }} /> : null}
       {action ? <ActionFlow request={action} onClose={() => { setAction(null); reload(); }} /> : null}
     </div>

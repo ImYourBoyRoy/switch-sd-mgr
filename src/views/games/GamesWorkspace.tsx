@@ -86,7 +86,7 @@ export function GamesWorkspace({ view, setView, preselected, setPreselected }: {
   } else if (card) {
     body =
       view === "card" ? (
-        <MyGamesView key={key} openAdd={() => setView("add")} />
+        <MyGamesView key={key} openAdd={() => setView("add")} openUpdates={() => setView("update")} />
       ) : view === "add" ? (
         <AddGamesView key={`${key}:${preselected.join(",")}`} openGames={() => setView("card")} openLibrary={() => setView("folders")} preselected={preselected} />
       ) : (

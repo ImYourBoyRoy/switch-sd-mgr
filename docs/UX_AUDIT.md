@@ -560,3 +560,20 @@ Owner review: "still terrible and not premium designed, feels dev built, the col
 **Honest assessment of what is still weak:** the Games, Card health, Make room, Backups, Clone, Settings, Help screens, the plan and result dialogs, the first-run setup and the loading scenes wear the new colours on their old structure (a flat list, rows with hairlines, text-heavy blocks); they will look a generation behind the three redesigned screens until phase B. The card illustration is a simple microSD glyph. Real artwork for Atmosphere, Hekate and the system software is a letter on a tile.
 
 **Phase B must cover:** Games (the library list and the grid on item-row cards, the filter chips, update ready as a pill), Card care (Make room, Card health, Backups and undo, Clone) on summary panels, stat tiles and item rows; Settings and Help as grouped cards with plain headings; the plan review, the result and the confirmation dialogs (`dialogs.css`, `care-change.css`, `flows.css`, `PlanReview`) with the same mood colours and button hierarchy; the first-run setup (`SetupModal`) and the empty onboarding; the loader scenes in the new palette; `Wizard` steps; the 375 px layouts of all of these; and a check of every screen in both themes with the real Tauri window.
+
+
+## Phase B: every other screen on the phase A kit (2026-12-01)
+
+Owner brief: nothing may look a generation behind the three phase A screens. Screenshots: `scratch/ui-review/phase-b/` (git-ignored; `final/` has light and dark at 1280 and 375 px). What changed is in `docs/UX.md` section 8.10.
+
+| Screen | Before | After | Still weak |
+| --- | --- | --- | --- |
+| Games, On your card | a header with two buttons, a Filter menu, hairline rows, a grey tile with a gamepad when there was no art, status as small text | summary panel, search, sort, view toggle, chips with counts, one list card with status pills and an Update button, picture cards, monogram tiles | at 1280x800 the panel, toolbar and chips leave room for about six rows; the list is windowed so the card scrolls inside |
+| Games, In your folders | three number boxes, a Filter menu, two badges per row | number cards (two are filters), chips, one calm tag per row, the list as a card | the folder strip and its "Manage folders" still wrap on a mid-width window; the list is short at 800 px high |
+| Games, Add / Update | flat lists | rail and plan cards from the shared pieces; Update has a result card, an undo card and a settings card | Add games is still the old list layout under the new rail |
+| Make room, Card health, Backups and undo, Waiting list, Clone | text headings, divider lists, a coloured icon by inline style | summary panels, stat tiles, rows and cards, a timeline, a rail; no inline colours | the Backups timeline was only seen in tests (the mock has no entries); Clone's category tiles are the old tiles |
+| Plan, result, error | one column of text with hairlines | before / after labels, card items, a green safe panel, specific confirm labels, a visible Undo card, a designed three-part error | the dialogs are still a 30 rem side panel |
+| Settings, Help | sections with hairlines | grouped cards, theme picker with previews, switches, answer cards, a filterable Activity | the setup modal could not be run in the preview, so its steps are checked only by tests |
+| Item rows at 375 px | name and sentence cut to one line beside the button | stacked, wrapping, the action under the text | |
+
+The loader scenes were left as they were: the gallery (`?mock=1&gallery=1`) shows them already in the phase A palette. Not verified: the real Tauri window, hover and focus states on a touch device, a screen reader.

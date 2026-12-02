@@ -132,3 +132,42 @@
   }
 }
 
+
+/* A phone: the picture and the whole name and sentence on top (they wrap, nothing is cut to one line), the version and the status under them, and the action under that,
+   so the text gets the full width instead of what is left beside a button. A cell with nothing in it takes no room. */
+@media (max-width: 40rem) {
+  .item-row,
+  .item-list[data-columns="2"] .item-row,
+  .item-list[data-compact] .item-row {
+    grid-template-columns: var(--art-sm) minmax(0, 1fr) auto;
+    grid-template-areas:
+      "art main main"
+      ". meta status"
+      ". action action";
+    row-gap: var(--space-2);
+  }
+
+  .item-name {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .item-sub {
+    -webkit-line-clamp: 3;
+  }
+
+  .item-meta,
+  .item-status {
+    align-items: center;
+  }
+
+  .item-meta:empty,
+  .item-status:empty,
+  .item-action:empty {
+    display: none;
+  }
+
+  .item-action {
+    justify-content: flex-start;
+  }
+}

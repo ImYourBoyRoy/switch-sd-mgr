@@ -296,7 +296,7 @@ describe("InlineLoader", () => {
 });
 
 describe("skeleton rows follow the real rows", () => {
-  const signature = (el: Element) => [...el.children].map((child) => `${child.tagName}:${["game-col-version", "game-col-storage", "game-col-status", "num", "game-row-main", "kit-art"].filter((c) => child.classList.contains(c)).join("+")}`);
+  const signature = (el: Element) => [...el.children].map((child) => `${child.tagName}:${["game-col-version", "game-col-storage", "game-col-status", "game-col-action", "num", "game-row-main", "kit-art"].filter((c) => child.classList.contains(c)).join("+")}`);
 
   it("has the same columns, in the same order and with the same column classes, as a My Games row", () => {
     const real = render(<GameRow game={buildGames()[0]} favourite={false} onOpen={() => undefined} onToggleFavourite={() => undefined} />);

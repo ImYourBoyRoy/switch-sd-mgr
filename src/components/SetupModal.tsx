@@ -182,7 +182,7 @@ export function SetupModal({ open, rerun, controller, browse, useStarter, import
                         {card.hasKeys ? ` · ${t("setup.card.hasKeys")}` : ""}
                       </small>
                     </div>
-                    <button type="button" className={card.selected ? "btn-secondary" : "btn-primary"} disabled={busy || card.selected} onClick={() => void chooseCard(card)} aria-label={`${card.selected ? t("setup.card.inUse") : t("setup.card.use")}: ${cardName(card)}`}>
+                    <button type="button" className="btn-secondary" disabled={busy || card.selected} onClick={() => void chooseCard(card)} aria-label={`${card.selected ? t("setup.card.inUse") : t("setup.card.use")}: ${cardName(card)}`}>
                       {card.selected ? t("setup.card.inUse") : t("setup.card.use")}
                     </button>
                   </li>

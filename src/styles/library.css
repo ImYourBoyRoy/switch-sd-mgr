@@ -9,7 +9,7 @@
   width: var(--art-md);
   aspect-ratio: 1;
   overflow: hidden;
-  border-radius: var(--radius);
+  border-radius: var(--radius-lg);
   background: var(--art-bg);
   border: 1px solid var(--border);
   color: var(--muted);
@@ -24,7 +24,7 @@
 
 .kit-art[data-size="sm"] {
   width: var(--art-sm);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius);
 }
 
 .kit-art[data-size="lg"] {
@@ -33,7 +33,7 @@
 
 .kit-art[data-size="fill"] {
   width: 100%;
-  border-radius: var(--radius);
+  border-radius: var(--radius-lg);
 }
 
 /* ---- The scrolling region: only what is on screen is drawn, so 1000 games stay smooth ---- */
@@ -43,8 +43,19 @@
   min-height: 12rem;
   overflow-x: hidden;
   overflow-y: auto;
-  border-top: 1px solid var(--border);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  box-shadow: var(--shadow-card);
   container: games / inline-size;
+}
+
+/* Pictures sit on the page, not inside a card: each picture is its own card. */
+.game-scroll[data-mode="grid"] {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
 }
 
 /* ---- List: name, version, where, size, status. One hairline between rows. ---- */
@@ -53,20 +64,26 @@
   display: grid;
   align-items: center;
   column-gap: var(--space-4);
-  padding: 0 var(--space-3);
-  grid-template-columns: var(--art-sm) minmax(8rem, 1fr) 6rem 9.5rem 5.5rem minmax(8rem, 11rem) 2.5rem;
+  padding: 0 var(--space-3) 0 var(--space-4);
+  grid-template-columns: var(--art-sm) minmax(8rem, 1fr) 5rem 9rem 5.5rem 9.5rem 4.75rem 2.5rem;
 }
 
 .game-head[data-selecting="true"],
 .game-row[data-selecting="true"] {
-  grid-template-columns: 1.5rem var(--art-sm) minmax(8rem, 1fr) 6rem 9.5rem 5.5rem minmax(8rem, 11rem) 2.5rem;
+  grid-template-columns: 1.5rem var(--art-sm) minmax(8rem, 1fr) 5rem 9rem 5.5rem 9.5rem 4.75rem 2.5rem;
 }
 
+/* The column labels stay at the top of the card while the rows scroll under them. */
 .game-head {
-  min-height: 2rem;
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  min-height: 2.25rem;
+  border-bottom: 1px solid var(--border);
+  background: var(--sunken);
   color: var(--muted);
   font-size: var(--text-caption);
-  font-weight: var(--weight-medium);
+  font-weight: var(--weight-strong);
 }
 
 .game-head .num,
@@ -83,6 +100,10 @@
   position: relative;
   height: var(--row-h);
   border-bottom: 1px solid var(--border);
+}
+
+.game-row:last-child {
+  border-bottom: 0;
 }
 
 .game-row:hover {
@@ -126,7 +147,7 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-weight: var(--weight-medium);
+  font-weight: var(--weight-strong);
 }
 
 .game-sub {
@@ -177,32 +198,20 @@
 /* Status: a small mark and a word. Never colour alone. */
 .status-list {
   display: inline-flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0 var(--space-3);
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
 }
 
-.status-item {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  font-size: var(--text-caption);
-  font-weight: var(--weight-medium);
+.game-cell.game-col-action {
+  display: flex;
+  justify-content: flex-end;
+  overflow: visible;
 }
 
-.status-item[data-kind="update"] {
-  color: var(--accent);
-}
-
-.status-item[data-kind="problem"] {
-  color: var(--warn);
-}
-
-.status-item[data-kind="extra"],
-.status-item[data-kind="archived"],
-.status-item[data-kind="archivedUpdate"],
-.status-item[data-kind="archivedExtra"] {
-  color: var(--muted);
+.game-col-action button {
+  position: relative;
+  z-index: 1;
 }
 
 .archived-intro {
@@ -259,18 +268,27 @@
   flex-direction: column;
   gap: var(--space-2);
   min-width: 0;
+  padding: var(--space-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xl);
+  background: var(--surface);
+  box-shadow: var(--shadow-card);
+}
+
+.game-tile:hover {
+  border-color: var(--control-border);
+  box-shadow: var(--shadow-lift);
 }
 
 .game-tile-art {
   position: relative;
-  border-radius: var(--radius);
+  border-radius: var(--radius-lg);
 }
 
 .game-tile-open {
   display: flex;
   flex-direction: column;
-  gap: var(--space-2);
-  padding: 0;
+  padding: 0 var(--space-1);
   border: 0;
   background: transparent;
   color: inherit;
@@ -278,11 +296,16 @@
   min-width: 0;
 }
 
+.game-tile-open::after {
+  inset: 0;
+  border-radius: var(--radius-xl);
+}
+
 .game-tile-text {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  height: 4.75rem;
+  height: 3.75rem;
   overflow: hidden;
 }
 
@@ -291,7 +314,7 @@
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
-  font-weight: var(--weight-medium);
+  font-weight: var(--weight-strong);
   line-height: var(--leading-tight);
 }
 
@@ -303,11 +326,14 @@
   color: var(--muted);
 }
 
-.game-tile:hover .kit-art {
-  border-color: var(--control-border);
+.game-tile-status {
+  display: flex;
+  align-items: center;
+  min-height: 1.5rem;
+  padding: 0 var(--space-1) var(--space-1);
 }
 
-.game-tile[data-selected="true"] .kit-art {
+.game-tile[data-selected="true"] {
   border-color: var(--accent);
   box-shadow: 0 0 0 2px var(--accent);
 }

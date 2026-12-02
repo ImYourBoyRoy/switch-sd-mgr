@@ -30,7 +30,8 @@ Owner direction (`docs/UX_AUDIT.md`, "no Advanced, only features"): the sidebar 
 ## Premium design pass (2026-12-01, front end; working tree, not committed)
 
 - **done (phase A)** New design foundation and the three main screens: indigo identity with a light and a dark palette designed separately, contrast proven by `src/styles/contrast.test.ts`, a real type scale, the card tile and icon sidebar, the kit (`Button`, `StatusPill`, `SummaryPanel`, `StatTile`, `ItemRow`, `StepTrack`, `Fold`, `FilterChips`, `CardTile`), and My SD (four tiles), Homebrew (item row cards, chips) and System software (three steps, "Read it" before "Update"). Details and the honest list of what is still weak: `docs/UX_AUDIT.md`, "Premium design pass, phase A"; the rules: `docs/UX.md` 8.2 and 8.9.
-- **next (phase B)** Games, Card care (Make room, Card health, Backups and undo, Clone), Settings, Help, the plan review and result dialogs, the first-run setup, the onboarding and the loader on the same kit; then a look at every screen in the native window.
+- **done (phase B, working tree, not committed)** Games, Card care (Make room, Card health, Backups and undo, Clone, Waiting list), Settings, Help, the plan, result and error dialogs, the wizard rail, the setup modal shapes, the onboarding and the narrow item rows on the phase A kit (`docs/UX.md` 8.10, `docs/UX_AUDIT.md` last section).
+- **next** Add games on the new kit; the Games list at 800 px high; real artwork for Atmosphere and Hekate; a look at every screen in the native Tauri window (nothing was run there).
 
 ## UX audit (2026-11-30)
 

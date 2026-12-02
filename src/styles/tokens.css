@@ -72,7 +72,8 @@
   --ease: cubic-bezier(0.2, 0, 0, 1);
 }
 
-/* ---- Light: a cool white page, white cards lifted by a soft shadow, near-black ink, indigo ---- */
+/* ---- Light (also inside a [data-theme-preview] element: the theme picker shows both palettes side by side): a cool white page, white cards lifted by a soft shadow, near-black ink, indigo ---- */
+[data-theme-preview="light"],
 :root,
 :root[data-theme="light"] {
   color-scheme: light;
@@ -116,9 +117,23 @@
   --series-6: #2a9a9a;
   --series-7: #a88a2a;
   --series-8: #6b7a8f;
+  /* Monogram tiles: the picture of a thing that has none (a coloured tile with its initials), six hues chosen by the name. */
+  --mono-1-bg: #e1e3ff;
+  --mono-1-fg: #2f2a9e;
+  --mono-2-bg: #d3f1ee;
+  --mono-2-fg: #0b5550;
+  --mono-3-bg: #fbdfea;
+  --mono-3-fg: #8a1f55;
+  --mono-4-bg: #fbe8c8;
+  --mono-4-fg: #7a4300;
+  --mono-5-bg: #d8f0df;
+  --mono-5-fg: #14612f;
+  --mono-6-bg: #eadcfb;
+  --mono-6-fg: #5a2a96;
 }
 
 /* ---- Dark: ink blue, each surface lighter than the one behind it, a light periwinkle accent ---- */
+[data-theme-preview="dark"],
 :root[data-theme="dark"] {
   color-scheme: dark;
   --bg: #0e0f17;
@@ -161,6 +176,18 @@
   --series-6: #5fc7c7;
   --series-7: #d4bb5e;
   --series-8: #9aa8bb;
+  --mono-1-bg: #2a2e6b;
+  --mono-1-fg: #c9ceff;
+  --mono-2-bg: #14403d;
+  --mono-2-fg: #a8ecdf;
+  --mono-3-bg: #4a1f37;
+  --mono-3-fg: #ffc4dd;
+  --mono-4-bg: #4a3410;
+  --mono-4-fg: #ffd998;
+  --mono-5-bg: #17391f;
+  --mono-5-fg: #b4eec5;
+  --mono-6-bg: #3b2563;
+  --mono-6-fg: #dcc6ff;
 }
 
 /* The focus ring: always visible, 3:1 against every surface in both themes. */

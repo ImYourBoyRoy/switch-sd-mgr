@@ -67,7 +67,10 @@ describe("words", () => {
 
   it("shows at most two tags, the problems first in the library and what adding does in the Add step", () => {
     const g = game("1", "A", { tags: ["complete", "not_on_card", "damaged", "new_to_card", "update_ready"] });
-    expect(visibleTags(g, "library")).toEqual(["damaged", "complete"]);
+    expect(visibleTags(g, "library")).toEqual(["damaged"]);
+    // Nothing wrong: one calm word, where it stands against the card, else that it has everything.
+    expect(visibleTags(game("2", "A", { tags: ["complete", "not_on_card"] }), "library")).toEqual(["not_on_card"]);
+    expect(visibleTags(game("3", "A", { tags: ["complete"] }), "library")).toEqual(["complete"]);
     expect(visibleTags(g, "add")).toEqual(["damaged", "new_to_card"]);
   });
 });

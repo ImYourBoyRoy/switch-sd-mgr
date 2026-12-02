@@ -1,14 +1,13 @@
 // ./src/views/games/MyGamesView.tsx
 /** My Games: pictures or a list of everything on the selected card, with search, filters, favourites and a detail panel. */
 import { useEffect, useMemo, useState } from "react";
-import { Archive, Plus } from "lucide-react";
+import { Archive, Gamepad2, ListChecks, Plus, SearchX } from "lucide-react";
 import { t } from "../../i18n";
 import type { StringKey } from "../../i18n";
 import { formatBytes } from "../../api/format";
 import { useGamesApi } from "../../api/gamesApi";
 import type { Game, NamesStatus, RemoveItem } from "../../api/types";
-import { PageHeader } from "../../components/ui";
-import { Disclosure, Drawer, EmptyState, ErrorPanel, FilterMenu, GameArt, GameGrid, LoadingStrip, SearchBox, SkeletonRows, SortSelect, StatusLegend, StorageChip, ViewToggle } from "../../components/kit";
+import { Button, Disclosure, Drawer, EmptyState, ErrorPanel, FilterChips, GameArt, GameGrid, LoadingStrip, SearchBox, SkeletonRows, SortSelect, StorageChip, SummaryPanel, ViewToggle } from "../../components/kit";
 import type { LoaderSnapshot } from "../../components/kit";
 import type { GameStream } from "../../api/gameStream";
 import { useGamesList } from "./useGamesList";
@@ -31,8 +30,8 @@ function readMode(): "grid" | "list" {
   }
 }
 
-// "archived" is its own list (the chip beside the search), not one of the filters in the menu.
-const FILTER_IDS: FilterId[] = ["console", "card", "update", "extra", "problem", "favourite"];
+// One row of chips narrows the list (one at a time); archived games are the last chip, their own list.
+const FILTER_IDS: FilterId[] = ["update", "problem", "extra", "console", "card", "favourite", "archived"];
 
 /** An archived game: the console remembers it, the files are gone. Two ways forward: install it again, or clear the leftover entry. */
 function ArchivedDrawer({ game, writable, onClose, onInstallAgain, onRemove }: { game: Game; writable: boolean; onClose: () => void; onInstallAgain: () => void; onRemove: () => void }) {
@@ -156,7 +155,7 @@ function readingSnapshot(stream: GameStream): LoaderSnapshot {
   return { stage: stream.stage, message: t(STAGE_WORDS[stream.stage]), done: stream.done, total: stream.total, found: { games: stream.games, archived: stream.archived }, discovered: [], steps: {} };
 }
 
-export function MyGamesView({ openAdd }: { openAdd: () => void }) {
+export function MyGamesView({ openAdd, openUpdates }: { openAdd: () => void; openUpdates?: () => void }) {
   const api = useGamesApi();
   const { card } = useGames();
   const { games: data, final, loading, stream, error, reload } = useGamesList();
@@ -234,57 +233,70 @@ export function MyGamesView({ openAdd }: { openAdd: () => void }) {
   };
   const allShownSelected = shown.length > 0 && shown.every((g) => selected.has(g.id));
   const writable = card?.writable ?? false;
-  const toggleFilter = (id: FilterId) =>
-    setFilters((current) => {
-      const next = new Set(current);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
 
   const sortOptions = [{ id: "name" as SortId, label: t("games.sort.name") }, { id: "size" as SortId, label: t("games.sort.size") }, { id: "recent" as SortId, label: t("games.sort.recent") }];
   const menuActive = useMemo(() => new Set([...filters].filter((f) => f !== "archived")), [filters]);
   const filtered = query.trim() !== "" || menuActive.size > 0;
   // Nothing is installed but the console remembers some games: say so instead of "nothing matches".
   const onlyArchived = !showingArchived && libraryCount === 0 && archivedGames.length > 0 && query.trim() === "";
+  const setChip = (id: FilterId | "all") => setFilters(id === "all" ? new Set() : new Set<FilterId>([id]));
+  const chipValue: FilterId | "all" = [...filters][0] ?? "all";
+  const chipChoices = [{ id: "all" as const, label: t("games.chip.all"), count: libraryCount }, ...FILTER_IDS.filter((id) => counts[id] > 0 || filters.has(id)).map((id) => ({ id, label: t(`games.chip.${id}` as StringKey), count: counts[id] }))];
+  const usedBytes = games.reduce((sum, g) => (g.archived ? sum : sum + g.sizeBytes), 0);
+  const updateCount = counts.update;
+  const problemCount = counts.problem;
+  const summaryLine = [
+    t("games.summary.used", { size: formatBytes(usedBytes) }),
+    updateCount > 0 ? t("games.summary.updates", { count: updateCount }) : null,
+    problemCount > 0 ? t("games.summary.problems", { count: problemCount }) : null,
+    headerArchived > 0 ? t("games.summary.archived", { count: headerArchived }) : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  const addButton = (
+    <Button variant={updateCount > 0 ? "secondary" : "primary"} size="lg" icon={<Plus size={18} aria-hidden="true" />} onClick={openAdd} disabled={!writable}>
+      {t("nav.add")}
+    </Button>
+  );
   return (
     <div className="view view-fill games-view">
-      <PageHeader
-        title={t("games.title")}
-        subtitle={headerArchived > 0 ? t("games.header.counts", { count: headerGames, archived: headerArchived }) : t("games.subtitle")}
-        actions={
-          <>
-            {games.length > 0 ? (
-              <button type="button" className="btn-secondary" aria-pressed={selecting} onClick={() => (selecting ? stopSelecting() : setSelecting(true))} disabled={!writable}>
-                {t("select.toggle")}
-              </button>
-            ) : null}
-            <button type="button" className="btn-primary" onClick={openAdd} disabled={!writable}>
-              <Plus size={18} aria-hidden="true" /> {t("nav.add")}
-            </button>
-          </>
-        }
-      />
+      {data && games.length > 0 ? (
+        <SummaryPanel
+          id="games-summary-title"
+          compact
+          mood={updateCount > 0 ? "behind" : problemCount > 0 ? "attention" : "current"}
+          icon={updateCount === 0 && problemCount === 0 ? Gamepad2 : undefined}
+          title={t("games.summary.title", { count: headerGames, name: card?.label ?? "" })}
+          action={
+            <>
+              {updateCount > 0 && writable && openUpdates ? (
+                <Button variant="primary" size="lg" onClick={openUpdates}>
+                  {t("games.summary.updateAll", { count: updateCount })}
+                </Button>
+              ) : null}
+              {addButton}
+            </>
+          }
+        >
+          <p>{summaryLine}</p>
+        </SummaryPanel>
+      ) : null}
       {error ? <ErrorPanel error={error} onRetry={reload} /> : null}
       {!final && !error ? <LoadingStrip snapshot={readingSnapshot(stream)} title={t("games.reading.title")} slowNote={t("games.reading.slow")} /> : null}
       {final && doneShown ? <LoadingStrip snapshot={readingSnapshot(stream)} title="" finished={t("games.reading.done", { count: libraryCount })} onGone={() => setDoneShown(false)} /> : null}
-      {loading && !data ? <SkeletonRows kind="games" count={5} /> : null}
-      {data && games.length === 0 ? <EmptyState title={t("games.empty.title")} body={t("games.empty.body")} action={<button type="button" className="btn-primary" onClick={openAdd}>{t("games.empty.action")}</button>} /> : null}
+      {loading && !data ? <SkeletonRows kind="games" count={6} /> : null}
+      {data && games.length === 0 ? <EmptyState icon={<Gamepad2 size={28} aria-hidden="true" />} title={t("games.empty.title")} body={t("games.empty.body")} action={<Button variant="primary" size="lg" onClick={openAdd} disabled={!writable}>{t("games.empty.action")}</Button>} /> : null}
       {games.length > 0 ? (
         <>
-          <div className="toolbar">
-              <SearchBox value={query} onChange={setQuery} />
-              {showingArchived ? null : <FilterMenu<FilterId> label={t("games.filter.button")} active={menuActive} onToggle={toggleFilter} onClear={() => setFilters(new Set())} options={FILTER_IDS.filter((id) => counts[id] > 0 || filters.has(id)).map((id) => ({ id, label: t(`games.filter.${id}` as StringKey), count: counts[id] }))} />}
-              {archivedGames.length > 0 ? (
-                <button type="button" className="btn-secondary" aria-pressed={showingArchived} onClick={() => setFilters(showingArchived ? new Set() : new Set<FilterId>(["archived"]))}>
-                  <Archive size={16} aria-hidden="true" /> {showingArchived ? t("games.archived.chip.hide") : t("games.archived.chip", { count: archivedGames.length })}
-                </button>
-              ) : null}
-              <SortSelect<SortId> label={t("games.sort.label")} value={sort} onChange={setSort} options={sortOptions} />
-              <span className="toolbar-end">
-                <ViewToggle mode={mode} onChange={setMode} />
-              </span>
-            </div>
+          <div className="toolbar games-toolbar">
+            <SearchBox value={query} onChange={setQuery} />
+            <SortSelect<SortId> label={t("games.sort.label")} value={sort} onChange={setSort} options={sortOptions} />
+            <ViewToggle mode={mode} onChange={setMode} />
+            <Button icon={<ListChecks size={16} aria-hidden="true" />} aria-pressed={selecting} onClick={() => (selecting ? stopSelecting() : setSelecting(true))} disabled={!writable}>
+              {t("select.toggle")}
+            </Button>
+          </div>
+          <FilterChips<FilterId | "all"> label={t("games.chips.label")} value={chipValue} onChange={setChip} choices={chipChoices} />
           {selecting ? (
             <div className="select-bar" role="group" aria-label={t("select.bar")}>
               <label className="switch-row">
@@ -316,14 +328,13 @@ export function MyGamesView({ openAdd }: { openAdd: () => void }) {
           ) : null}
           <div className="toolbar-meta">
             <span aria-live="polite">{filtered ? t("games.count.filtered", { shown: shown.length, total: games.length }) : t("games.count", { count: shown.length })}</span>
-            {mode === "grid" ? <StatusLegend archived={showingArchived} /> : null}
           </div>
           {shown.length === 0 && onlyArchived ? (
-            <EmptyState icon={<Archive size={28} aria-hidden="true" />} title={t("games.archived.none.title")} body={t("games.archived.none.body", { count: archivedGames.length })} action={<button type="button" className="btn-secondary" onClick={() => setFilters(new Set<FilterId>(["archived"]))}>{t("games.archived.chip", { count: archivedGames.length })}</button>} />
+            <EmptyState icon={<Archive size={28} aria-hidden="true" />} title={t("games.archived.none.title")} body={t("games.archived.none.body", { count: archivedGames.length })} action={<Button onClick={() => setFilters(new Set<FilterId>(["archived"]))}>{t("games.chip.archived")}</Button>} />
           ) : shown.length === 0 ? (
-            <EmptyState title={t("games.noMatch.title")} body={t("games.noMatch.body")} action={<button type="button" className="btn-secondary" onClick={() => { setQuery(""); setFilters(new Set()); }}>{t("games.noMatch.action")}</button>} />
+            <EmptyState icon={<SearchX size={28} aria-hidden="true" />} title={t("games.noMatch.title")} body={t("games.noMatch.body")} action={<button type="button" className="btn-secondary" onClick={() => { setQuery(""); setFilters(new Set()); }}>{t("games.noMatch.action")}</button>} />
           ) : (
-            <GameGrid games={shown} mode={mode} favourites={favourites} onOpen={setOpen} onToggleFavourite={(g) => toggleFavourite(g.id)} selecting={selecting} selectedIds={selected} onToggleSelect={toggleSelect} />
+            <GameGrid games={shown} mode={mode} favourites={favourites} onOpen={setOpen} onToggleFavourite={(g) => toggleFavourite(g.id)} selecting={selecting} selectedIds={selected} onToggleSelect={toggleSelect} onUpdate={writable ? (g) => setAction({ kind: "update", game: g }) : undefined} />
           )}
         </>
       ) : null}

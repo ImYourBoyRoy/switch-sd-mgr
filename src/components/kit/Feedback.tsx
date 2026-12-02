@@ -2,10 +2,12 @@
 /** Toasts, the three-part ErrorPanel (what happened / what is still safe / what to do) and the UndoBar. */
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
-import { CheckCircle2, Undo2, X } from "lucide-react";
+import { ArrowRight, CheckCircle2, CircleAlert, OctagonAlert, ShieldCheck, Undo2, X } from "lucide-react";
+import type { LucideIcon } from "lucide-react";
 import { hasString, t } from "../../i18n";
 import type { StringKey } from "../../i18n";
 import type { UiError } from "../../api/types";
+import { Button } from "./Button";
 import { Disclosure } from "./PlanReview";
 
 export interface ToastInput {
@@ -102,6 +104,42 @@ export function useToast() {
   return ctx;
 }
 
+const PART_ICON: Record<"what" | "safe" | "next", LucideIcon> = { what: CircleAlert, safe: ShieldCheck, next: ArrowRight };
+
+/** The three parts of an error as a designed panel: a title, then what happened, what is still safe and what to do, each with its own mark. `calm` is for things that are not a fault (stopped, busy, protected). */
+export function ErrorParts({ what, safe, next, calm, id, children }: { what: ReactNode; safe: ReactNode; next: ReactNode; calm: boolean; id?: string; children?: ReactNode }) {
+  const parts: Array<{ key: "what" | "safe" | "next"; label: string; body: ReactNode }> = [
+    { key: "what", label: t("error.what"), body: what },
+    { key: "safe", label: t("error.safe"), body: safe },
+    { key: "next", label: t("error.next"), body: next },
+  ];
+  return (
+    <section className="error-panel" data-tone={calm ? "calm" : "problem"} role="alert" aria-labelledby={id}>
+      <p className="error-title">
+        {calm ? <CircleAlert size={18} aria-hidden="true" /> : <OctagonAlert size={18} aria-hidden="true" />}
+        {t(calm ? "error.title.calm" : "error.title.problem")}
+      </p>
+      <div className="error-blocks">
+        {parts.map((part) => {
+          const Icon = PART_ICON[part.key];
+          return (
+            <div className="error-block" data-part={part.key} key={part.key}>
+              <span className="error-icon" aria-hidden="true">
+                <Icon size={18} />
+              </span>
+              <div>
+                <h3>{part.label}</h3>
+                <p id={part.key === "what" ? id : undefined}>{part.body}</p>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+      {children}
+    </section>
+  );
+}
+
 /** The friendly three-part message for any error kind. Technical text only appears under Details. */
 export function ErrorPanel({ error, onRetry, onAction }: { error: UiError; onRetry?: () => void; onAction?: (kind: UiError["kind"]) => void }) {
   const base = `error.${error.kind}`;
@@ -111,29 +149,17 @@ export function ErrorPanel({ error, onRetry, onAction }: { error: UiError; onRet
   const actionKey = `${base}.action`;
   const calm = error.kind === "cancelled" || error.kind === "busy" || error.kind === "protected";
   return (
-    <section className="error-panel" data-tone={calm ? "calm" : "problem"} role="alert" aria-labelledby={`${base}-what`}>
-      <div className="error-block" data-part="what">
-        <h3>{t("error.what")}</h3>
-        <p id={`${base}-what`}>{what}</p>
-      </div>
-      <div className="error-block" data-part="safe">
-        <h3>{t("error.safe")}</h3>
-        <p>{safe}</p>
-      </div>
-      <div className="error-block" data-part="next">
-        <h3>{t("error.next")}</h3>
-        <p>{next}</p>
-      </div>
+    <ErrorParts what={what} safe={safe} next={next} calm={calm} id={`${base}-what`}>
       <div className="error-actions">
         {hasString(actionKey) && onAction ? (
-          <button type="button" className="btn-primary" onClick={() => onAction(error.kind)}>
+          <Button variant="primary" onClick={() => onAction(error.kind)}>
             {t(actionKey)}
-          </button>
+          </Button>
         ) : null}
         {onRetry && error.kind !== "no_emummc" ? (
-          <button type="button" className={hasString(actionKey) && onAction ? "btn-secondary" : "btn-primary"} onClick={onRetry}>
+          <Button variant={hasString(actionKey) && onAction ? "secondary" : "primary"} onClick={onRetry}>
             {t("common.tryAgain")}
-          </button>
+          </Button>
         ) : null}
       </div>
       {error.kind === "helper_missing" && error.hint ? (
@@ -146,18 +172,24 @@ export function ErrorPanel({ error, onRetry, onAction }: { error: UiError; onRet
           <pre className="details-box">{[error.detail, error.hint].filter(Boolean).join("\n")}</pre>
         </Disclosure>
       ) : null}
-    </section>
+    </ErrorParts>
   );
 }
 
+/** The line that keeps "Undo" in sight after a change: what was done, a clear Undo button, and a way to dismiss it. */
 export function UndoBar({ message, onUndo, onDismiss }: { message: string; onUndo: () => void; onDismiss: () => void }) {
   return (
     <div className="undo-bar" role="status">
-      <CheckCircle2 size={18} aria-hidden="true" />
-      <span className="undo-bar-text">{message}</span>
-      <button type="button" className="btn-secondary" onClick={onUndo}>
-        <Undo2 size={16} aria-hidden="true" /> {t("undo.bar.action")}
-      </button>
+      <span className="undo-bar-icon" aria-hidden="true">
+        <Undo2 size={18} />
+      </span>
+      <span className="undo-bar-text">
+        <strong>{t("care.done.undoTitle")}</strong>
+        {message}
+      </span>
+      <Button icon={<Undo2 size={16} aria-hidden="true" />} onClick={onUndo}>
+        {t("undo.bar.action")}
+      </Button>
       <button type="button" className="btn-ghost" onClick={onDismiss} aria-label={t("undo.bar.dismiss")}>
         <X size={16} aria-hidden="true" />
       </button>

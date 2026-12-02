@@ -1,0 +1,101 @@
+/* ./src/styles/art.css */
+/*
+ * The picture of a thing with no picture of its own (src/components/kit/monogram.ts): a coloured tile with its initials, six colours chosen by the name,
+ * in both themes, each pair contrast-checked (src/styles/contrast.test.ts). Also the designed empty state. Tokens only.
+ */
+.kit-art[data-mono],
+.care-icon[data-mono] {
+  border-color: transparent;
+}
+
+.kit-mono,
+.care-mono {
+  font-weight: var(--weight-bold);
+  letter-spacing: 0.02em;
+  line-height: 1;
+}
+
+.kit-mono {
+  font-size: var(--text-body);
+}
+
+.kit-art[data-size="lg"] .kit-mono,
+.kit-art[data-size="fill"] .kit-mono {
+  font-size: var(--text-title);
+}
+
+.kit-art[data-size="md"] .kit-mono,
+.kit-art:not([data-size]) .kit-mono {
+  font-size: var(--text-lead);
+}
+
+.kit-art[data-size="sm"] .kit-mono {
+  font-size: var(--text-caption);
+}
+
+.kit-art[data-mono="1"],
+.care-icon[data-mono="1"] {
+  background: var(--mono-1-bg);
+  color: var(--mono-1-fg);
+}
+
+.kit-art[data-mono="2"],
+.care-icon[data-mono="2"] {
+  background: var(--mono-2-bg);
+  color: var(--mono-2-fg);
+}
+
+.kit-art[data-mono="3"],
+.care-icon[data-mono="3"] {
+  background: var(--mono-3-bg);
+  color: var(--mono-3-fg);
+}
+
+.kit-art[data-mono="4"],
+.care-icon[data-mono="4"] {
+  background: var(--mono-4-bg);
+  color: var(--mono-4-fg);
+}
+
+.kit-art[data-mono="5"],
+.care-icon[data-mono="5"] {
+  background: var(--mono-5-bg);
+  color: var(--mono-5-fg);
+}
+
+.kit-art[data-mono="6"],
+.care-icon[data-mono="6"] {
+  background: var(--mono-6-bg);
+  color: var(--mono-6-fg);
+}
+
+/* ---- The empty state: an icon tile, one sentence, one line of why, one button, centred in the space it leaves ---- */
+.empty-kit {
+  align-items: center;
+  width: 100%;
+  max-width: var(--measure);
+  margin: var(--space-6) auto;
+  padding: var(--space-7) var(--space-5);
+  border: 1px dashed var(--control-border);
+  border-radius: var(--radius-xl);
+  background: var(--surface);
+  text-align: center;
+}
+
+.empty-kit .empty-icon {
+  display: grid;
+  place-items: center;
+  width: var(--tile-icon-lg);
+  height: var(--tile-icon-lg);
+  border-radius: var(--radius-xl);
+  background: var(--tint);
+  color: var(--accent);
+}
+
+.empty-kit h2 {
+  font-size: var(--text-headline);
+}
+
+.empty-kit p {
+  max-width: 36rem;
+}

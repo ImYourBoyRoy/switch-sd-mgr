@@ -70,7 +70,7 @@ describe("My Games read in stages", () => {
     expect(rows().every((r) => r.getAttribute("data-pending") === "true")).toBe(true);
     expect(rows()[0].querySelectorAll('[data-waiting="true"]').length).toBeGreaterThan(0);
     // The header and the strip follow the engine's counts while it works.
-    expect(screen.getByText(t("games.header.counts", { count: 3, archived: 45 }))).toBeTruthy();
+    expect(screen.getByText(/used.* · 45 archived$/)).toBeTruthy();
     const chips = document.querySelector(".ls-chips") as HTMLElement;
     expect(chips.textContent).toContain(t("loader.count.games", { count: 3 }));
     expect(chips.textContent).toContain(t("loader.count.archived", { count: 45 }));

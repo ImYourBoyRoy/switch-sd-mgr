@@ -56,7 +56,7 @@ describe("one workspace for the games", () => {
     expect(tabs.map((b) => b.textContent?.replace(/\d+$/, ""))).toEqual([t("games.view.card"), t("games.view.folders"), t("games.view.add"), t("games.view.update")]);
     expect((await tab("games.view.card")).getAttribute("aria-selected")).toBe("true");
     // The inner screen's own title sits one level down.
-    expect(await screen.findByRole("heading", { level: 2, name: t("games.title") })).toBeTruthy();
+    expect(await screen.findByRole("heading", { level: 2, name: /games on / })).toBeTruthy();
     expect(document.querySelectorAll("h1")).toHaveLength(1);
   });
 

@@ -353,3 +353,47 @@
     transition: opacity var(--motion-base) var(--ease);
   }
 }
+
+/* Inside the Games workspace (which has the page's h1) a screen's head is an h2: a section title, not a second page title. */
+.care-head-copy h2 {
+  font-size: var(--text-section);
+  font-weight: var(--weight-bold);
+  letter-spacing: var(--tracking-heading);
+}
+
+/* A phone: the summary's buttons keep their words on one line (they wrap onto the next line instead), and the Games toolbar is a search row and one row of small controls. */
+@media (max-width: 40rem) {
+  .summary-action {
+    flex-wrap: wrap;
+  }
+
+  .summary-action > button {
+    flex: 1 1 auto;
+    white-space: nowrap;
+  }
+
+  .games-toolbar > div:has(.sort-select) {
+    flex: 1 1 9rem;
+  }
+
+  .games-toolbar .sort-select {
+    width: 100%;
+    min-width: 0;
+  }
+
+  .games-toolbar .segmented button,
+  .games-toolbar > .btn-secondary {
+    gap: 0;
+    font-size: 0;
+  }
+
+  .games-toolbar > .btn-secondary {
+    min-width: var(--control-h);
+    padding-inline: var(--space-3);
+  }
+}
+
+/* In the Games view the list takes what is left; everything above it keeps its own height (a row of chips is never squeezed to a sliver). */
+.games-view > :not(.game-scroll) {
+  flex-shrink: 0;
+}

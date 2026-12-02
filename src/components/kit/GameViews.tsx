@@ -4,6 +4,9 @@
  */
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, Archive, ArrowUpCircle, Package, Star } from "lucide-react";
+import { Button } from "./Button";
+import { StatusPill } from "./StatusPill";
+import type { PillTone } from "./StatusPill";
 import { t } from "../../i18n";
 import type { StringKey } from "../../i18n";
 import { formatBytes, relativeTime } from "../../api/format";
@@ -34,17 +37,19 @@ export function StatusIcon({ kind, size = 14 }: { kind: StatusKind; size?: numbe
   return <Package size={size} aria-hidden="true" />;
 }
 
-/** Status as small text with a mark (the list). */
+/** How each status is said: the tone of its pill. "Update ready" is the accent (something to do, nothing wrong), a problem is amber, everything else is information. */
+export const STATUS_TONE: Record<StatusKind, PillTone> = { problem: "warn", update: "accent", extra: "neutral", archived: "neutral", archivedUpdate: "neutral", archivedExtra: "neutral" };
+
+/** Status as pills (the list and the pictures): a mark and two or three words, never colour alone, at most two per game. */
 export function GameStatus({ game, max = 2, id }: { game: Game; max?: number; id?: string }) {
   const kinds = gameStatuses(game).slice(0, max);
   if (kinds.length === 0) return null;
   return (
     <span className="status-list" id={id}>
       {kinds.map((kind) => (
-        <span className="status-item" data-kind={kind} key={kind}>
-          <StatusIcon kind={kind} />
+        <StatusPill key={kind} tone={STATUS_TONE[kind]} icon={<StatusIcon kind={kind} size={13} />}>
           {t(STATUS_KEY[kind])}
-        </span>
+        </StatusPill>
       ))}
     </span>
   );
@@ -76,6 +81,18 @@ interface ItemProps {
   selecting?: boolean;
   selected?: boolean;
   onToggleSelect?: (game: Game) => void;
+  /** The one action of a game with an update waiting: opens the same plan as the details panel. Left out on a card this app may not change. */
+  onUpdate?: (game: Game) => void;
+}
+
+/** "Update" for a game with an update ready: a small outlined button (the filled one is the page's, never a row's). */
+function UpdateButton({ game, onUpdate }: { game: Game; onUpdate?: (game: Game) => void }) {
+  if (!onUpdate || !game.update || game.archived) return null;
+  return (
+    <Button size="sm" aria-label={t("games.row.updateNamed", { name: game.name })} onClick={() => onUpdate(game)}>
+      {t("games.row.update")}
+    </Button>
+  );
 }
 
 function SelectBox({ game, selected, onToggleSelect }: Pick<ItemProps, "game" | "selected" | "onToggleSelect">) {
@@ -90,23 +107,14 @@ function FavButton({ game, favourite, onToggleFavourite }: Pick<ItemProps, "game
   );
 }
 
-/** A picture tile: art first, the name under it, at most two marks on the art. */
+/** A picture card: the art (its own, or a coloured tile with initials), the name, where it lives and size, and one status pill; the whole card opens the game. */
 export function GameCard({ game, favourite, onOpen, onToggleFavourite, selecting, selected, onToggleSelect }: ItemProps) {
-  const kinds = gameStatuses(game).slice(0, 2);
+  const kinds = gameStatuses(game).slice(0, 1);
   const noteId = `note-${game.id}`;
   return (
     <div className="game-tile" role="listitem" data-selected={selected ? "true" : undefined} data-archived={game.archived ? "true" : undefined}>
       <div className="game-tile-art">
         {game.pending ? <span className="kit-art sk-bar" data-size="fill" aria-hidden="true" /> : <GameArt url={game.iconUrl} name={game.name} size="fill" />}
-        {kinds.length > 0 ? (
-          <span className="tile-marks">
-            {kinds.map((kind) => (
-              <span className="tile-mark" data-kind={kind} key={kind}>
-                <StatusIcon kind={kind} size={14} />
-              </span>
-            ))}
-          </span>
-        ) : null}
         {selecting ? (
           <span className="tile-corner top-left">
             <SelectBox game={game} selected={selected} onToggleSelect={onToggleSelect} />
@@ -124,6 +132,7 @@ export function GameCard({ game, favourite, onOpen, onToggleFavourite, selecting
           </span>
         </span>
       </button>
+      <span className="game-tile-status">{game.partial ? null : <GameStatus game={game} max={1} />}</span>
       {kinds.length > 0 ? (
         <span className="sr-only" id={noteId}>
           {kinds.map((k) => t(STATUS_KEY[k])).join(", ")}
@@ -139,7 +148,7 @@ function Waiting({ short = false }: { short?: boolean }) {
 }
 
 /** A list row: icon, name, version, where it lives, size, status. The whole row opens the game. A row that is still being read says so cell by cell. */
-export function GameRow({ game, favourite, onOpen, onToggleFavourite, selecting, selected, onToggleSelect }: ItemProps) {
+export function GameRow({ game, favourite, onOpen, onToggleFavourite, selecting, selected, onToggleSelect, onUpdate }: ItemProps) {
   const sub = [game.publisher, game.lastPlayed ? t("games.lastPlayed", { when: relativeTime(game.lastPlayed) }) : ""].filter(Boolean).join(" · ");
   return (
     <div className="game-row" role="listitem" data-selected={selected ? "true" : undefined} data-selecting={selecting ? "true" : undefined} data-archived={game.archived ? "true" : undefined} data-pending={game.pending ? "true" : undefined} data-settled={game.partial && !game.pending ? "true" : undefined}>
@@ -159,6 +168,7 @@ export function GameRow({ game, favourite, onOpen, onToggleFavourite, selecting,
       </span>
       <span className="game-cell num">{game.partial ? <Waiting short /> : game.archived ? t("games.archived.size") : formatBytes(game.sizeBytes)}</span>
       <span className="game-cell game-col-status">{game.partial ? <Waiting /> : <GameStatus game={game} />}</span>
+      <span className="game-cell game-col-action">{game.partial ? null : <UpdateButton game={game} onUpdate={onUpdate} />}</span>
       <FavButton game={game} favourite={favourite} onToggleFavourite={onToggleFavourite} />
     </div>
   );
@@ -166,7 +176,7 @@ export function GameRow({ game, favourite, onOpen, onToggleFavourite, selecting,
 
 const GRID_MIN_REM = 10.5;
 const GAP_PX = 16;
-const TILE_TEXT_REM = 4.75;
+const TILE_TEXT_REM = 6.25;
 const TILE_GAP_PX = 8;
 const ROW_REM = 3.5;
 
@@ -179,6 +189,7 @@ export interface GameGridProps {
   selecting?: boolean;
   selectedIds?: ReadonlySet<string>;
   onToggleSelect?: (game: Game) => void;
+  onUpdate?: (game: Game) => void;
 }
 
 /** Pure windowing math, exported for tests. */
@@ -195,7 +206,7 @@ function rootFontPx(): number {
   return Number.isFinite(value) && value > 0 ? value : 16;
 }
 
-export function GameGrid({ games, mode, favourites, onOpen, onToggleFavourite, selecting, selectedIds, onToggleSelect }: GameGridProps) {
+export function GameGrid({ games, mode, favourites, onOpen, onToggleFavourite, selecting, selectedIds, onToggleSelect, onUpdate }: GameGridProps) {
   const ref = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ width: 1000, height: 640, rem: 16 });
   const [scrollTop, setScrollTop] = useState(0);
@@ -231,6 +242,7 @@ export function GameGrid({ games, mode, favourites, onOpen, onToggleFavourite, s
           <span className="num">{t("games.col.size")}</span>
           <span className="game-col-status">{t("games.col.status")}</span>
           <span />
+          <span />
         </div>
       ) : null}
       <div style={{ height: range.total, position: "relative" }}>
@@ -239,7 +251,7 @@ export function GameGrid({ games, mode, favourites, onOpen, onToggleFavourite, s
             mode === "grid" ? (
               <GameCard key={game.id} game={game} favourite={favourites.has(game.id)} onOpen={onOpen} onToggleFavourite={onToggleFavourite} selecting={selecting} selected={selectedIds?.has(game.id)} onToggleSelect={onToggleSelect} />
             ) : (
-              <GameRow key={game.id} game={game} favourite={favourites.has(game.id)} onOpen={onOpen} onToggleFavourite={onToggleFavourite} selecting={selecting} selected={selectedIds?.has(game.id)} onToggleSelect={onToggleSelect} />
+              <GameRow key={game.id} game={game} favourite={favourites.has(game.id)} onOpen={onOpen} onToggleFavourite={onToggleFavourite} selecting={selecting} selected={selectedIds?.has(game.id)} onToggleSelect={onToggleSelect} onUpdate={onUpdate} />
             ),
           )}
         </div>

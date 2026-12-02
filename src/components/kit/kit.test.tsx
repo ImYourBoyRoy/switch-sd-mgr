@@ -6,6 +6,7 @@ import { t } from "../../i18n";
 import type { Plan, UiError } from "../../api/types";
 import { ConfirmDialog, ErrorPanel, FilterMenu, GameCard, GameGrid, Modal, PlanReview, SpaceBar, SpaceCheckBar, Stepper, Term, gameStatuses, windowRange } from "./index";
 import { buildGames } from "../../api/mockData";
+import { initials, monoIndex } from "./monogram";
 
 afterEach(cleanup);
 
@@ -254,23 +255,24 @@ describe("small pieces", () => {
 });
 
 describe("My Games list and marks", () => {
-  it("shows at most two marks on a picture and says them in words for screen readers", () => {
+  it("shows one status pill under a picture (the most important) and says it in words for screen readers", () => {
     const base = buildGames()[0];
     const game = { ...base, problems: [{ code: "content_missing" as const }], update: { toVersion: "2.0.0", sizeBytes: 1, sourceLabel: "x" }, parts: [...base.parts, { titleId: "e1", kind: "extra" as const, version: 0, storage: "card" as const, sizeBytes: 1 }] };
     expect(gameStatuses(game)).toEqual(["problem", "update", "extra"]);
     render(<GameCard game={game} favourite={false} onOpen={() => undefined} onToggleFavourite={() => undefined} />);
-    expect(document.querySelectorAll(".tile-mark")).toHaveLength(2);
+    expect(document.querySelectorAll(".game-tile-status .pill")).toHaveLength(1);
     const open = screen.getByRole("button", { name: t("games.open", { name: game.name }) });
     const described = document.getElementById(open.getAttribute("aria-describedby") ?? "");
-    expect(described?.textContent).toBe(`${t("games.badge.problem")}, ${t("games.badge.update")}`);
+    expect(described?.textContent).toBe(t("games.badge.problem"));
   });
 
-  it("shows the list with a column heading row and a neutral tile when there is no picture", () => {
+  it("shows the list with a column heading row and a coloured tile with the initials when there is no picture", () => {
     const game = { ...buildGames()[0], iconUrl: undefined };
     render(<GameGrid games={[game]} mode="list" favourites={new Set()} onOpen={() => undefined} onToggleFavourite={() => undefined} />);
     expect(screen.getByText(t("games.col.size"))).toBeTruthy();
     expect(document.querySelector(".kit-art img")).toBeNull();
-    expect(document.querySelector(".kit-art svg")).toBeTruthy();
+    const tile = document.querySelector(".kit-art[data-mono]");
+    expect(tile?.textContent).toBe(initials(game.name));
   });
 });
 
@@ -320,5 +322,20 @@ describe("Modal (the older tool dialogs)", () => {
     expect(document.activeElement).toBe(within(dialog).getByRole("button", { name: "First" }));
     fireEvent.keyDown(dialog, { key: "Escape" });
     expect(onClose).toHaveBeenCalled();
+  });
+});
+
+describe("the picture of a game or an app with none of its own", () => {
+  it("is a coloured tile with initials: two letters from two words, two from one, and a stable colour from the name", () => {
+    expect(initials("Castle Builders")).toBe("CB");
+    expect(initials("Hekate")).toBe("HE");
+    expect(initials("  nx-shell ")).toBe("NS");
+    expect(initials("Pokémon Legends: Z-A")).toBe("PL");
+    expect(initials("!!!")).toBe("?");
+    expect(monoIndex("Castle Builders")).toBe(monoIndex("  castle   builders "));
+    const seen = new Set(["Atmosphere", "Hekate", "Checkpoint", "DBI", "ftpd", "Tesla Menu", "JKSV", "Goldleaf", "Awoo Installer", "Lockpick RCM"].map(monoIndex));
+    for (const index of seen) expect(index).toBeGreaterThanOrEqual(1);
+    for (const index of seen) expect(index).toBeLessThanOrEqual(6);
+    expect(seen.size).toBeGreaterThan(2);
   });
 });

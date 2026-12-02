@@ -156,20 +156,88 @@
   flex-direction: column;
   gap: var(--space-3);
   padding: var(--space-4);
-  border-left: 3px solid var(--danger);
-  border-radius: 0 var(--radius) var(--radius) 0;
+  border: 1px solid var(--danger-tint);
+  border-left: 4px solid var(--danger);
+  border-radius: var(--radius-lg);
   background: var(--danger-tint);
 }
 
 .error-panel[data-tone="calm"] {
+  border-color: var(--border);
   border-left-color: var(--control-border);
   background: var(--sunken);
 }
 
-.error-block h3 {
-  font-size: var(--text-caption);
-  font-weight: var(--weight-medium);
+.error-title {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0;
+  font-size: var(--text-lead);
+  font-weight: var(--weight-bold);
+}
+
+.error-title svg {
+  color: var(--danger);
+}
+
+.error-panel[data-tone="calm"] .error-title svg {
   color: var(--muted);
+}
+
+.error-blocks {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.error-block {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--space-3);
+  align-items: start;
+}
+
+.error-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 2rem;
+  height: 2rem;
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--muted);
+}
+
+.error-block[data-part="safe"] .error-icon {
+  color: var(--good);
+}
+
+.error-block[data-part="next"] .error-icon {
+  color: var(--accent);
+}
+
+.error-block[data-part="what"] .error-icon {
+  color: var(--danger);
+}
+
+.error-panel[data-tone="calm"] .error-block[data-part="what"] .error-icon {
+  color: var(--muted);
+}
+
+.error-panel .error-block h3 {
+  font-size: var(--text-caption);
+  font-weight: var(--weight-strong);
+  color: var(--muted);
+}
+
+.error-block p {
+  margin: 0;
+}
+
+@media (min-width: 62rem) {
+  .view .error-blocks {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: var(--space-5);
+  }
 }
 
 .error-actions {
@@ -179,22 +247,40 @@
 }
 
 .undo-bar {
+  position: relative;
   display: flex;
   align-items: center;
   gap: var(--space-3);
   flex-wrap: wrap;
   padding: var(--space-3) var(--space-4);
-  border-left: 3px solid var(--good);
-  border-radius: 0 var(--radius) var(--radius) 0;
+  border: 1px solid var(--good-tint);
+  border-left: 4px solid var(--good);
+  border-radius: var(--radius-lg);
   background: var(--good-tint);
+  padding-right: var(--space-6);
 }
 
-.undo-bar > svg {
-  color: var(--good);
+.undo-bar > .btn-ghost {
+  position: absolute;
+  top: var(--space-1);
+  right: var(--space-1);
+}
+
+.undo-bar-icon {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 2rem;
+  height: 2rem;
+  border-radius: var(--radius);
+  background: var(--good);
+  color: var(--good-on);
 }
 
 .undo-bar-text {
+  display: flex;
   flex: 1;
+  flex-direction: column;
   min-width: 12rem;
 }
 

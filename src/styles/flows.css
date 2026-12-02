@@ -41,39 +41,42 @@
   margin-left: auto;
 }
 
-/* ---- Stepper: numbered steps on a hairline; the current one is bold with an accent rule ---- */
+/* ---- Stepper: a rounded track of numbered steps; done steps get a green tick, the current one is an accent pill ---- */
 .wizard-steps {
   display: flex;
-  gap: var(--space-5);
+  gap: var(--space-1);
   margin: 0;
-  padding: 0;
+  padding: var(--space-1);
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  background: var(--surface);
+  box-shadow: var(--shadow-card);
   list-style: none;
-  border-bottom: 1px solid var(--border);
 }
 
 .wizard-step {
-  position: relative;
   display: flex;
+  flex: 1 1 0;
   align-items: center;
+  justify-content: center;
   gap: var(--space-2);
-  padding: var(--space-2) 0 var(--space-3);
+  min-height: 2.25rem;
+  padding: 0 var(--space-3);
+  border-radius: var(--radius-pill);
   color: var(--muted);
+  font-weight: var(--weight-medium);
   white-space: nowrap;
 }
 
 .wizard-step[data-state="current"] {
-  color: var(--text);
+  background: var(--tint);
+  color: var(--accent);
   font-weight: var(--weight-strong);
 }
 
-.wizard-step[data-state="current"]::after {
-  content: "";
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: -1px;
-  height: 2px;
-  background: var(--accent);
+.wizard-step[data-state="done"] {
+  color: var(--text);
 }
 
 .wizard-num {
@@ -95,16 +98,18 @@
 
 .wizard-step[data-state="done"] .wizard-num {
   border-color: var(--good);
-  color: var(--good);
+  background: var(--good);
+  color: var(--good-on);
 }
 
 @media (max-width: 700px) {
   .wizard-steps {
-    gap: var(--space-3);
+    gap: 0;
   }
 
   .wizard-step[data-state="todo"],
   .wizard-step[data-state="done"] {
+    flex: 0 0 auto;
     font-size: 0;
     gap: 0;
   }
@@ -122,19 +127,30 @@
   --panel-bg: inherit;
 }
 
+.plan-eyebrow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--text-caption);
+}
+
 .plan-headline {
-  font-size: var(--text-lead);
-  font-weight: var(--weight-strong);
+  font-size: var(--text-section);
+  font-weight: var(--weight-bold);
+  letter-spacing: var(--tracking-heading);
   line-height: var(--leading-tight);
 }
 
 .plan-items {
   display: flex;
   flex-direction: column;
+  gap: var(--space-2);
   margin: 0;
   padding: 0;
   list-style: none;
-  border-top: 1px solid var(--border);
 }
 
 .plan-item {
@@ -142,12 +158,21 @@
   grid-template-columns: var(--art-sm) minmax(0, 1fr) auto;
   align-items: center;
   gap: var(--space-3);
-  padding: var(--space-2) 0;
-  border-bottom: 1px solid var(--border);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--bg);
+}
+
+.plan-item-more {
+  display: flex;
+  padding: 0;
+  border: 0;
+  background: transparent;
 }
 
 .plan-item-name {
-  font-weight: var(--weight-medium);
+  font-weight: var(--weight-strong);
   overflow-wrap: anywhere;
 }
 
@@ -167,7 +192,7 @@
   padding: var(--space-3) var(--space-4);
   border-left: 3px solid var(--control-border);
   background: var(--sunken);
-  border-radius: 0 var(--radius) var(--radius) 0;
+  border-radius: 0 var(--radius-lg) var(--radius-lg) 0;
 }
 
 .plan-notes[data-tone="danger"] {
@@ -185,11 +210,15 @@
   padding-left: var(--space-4);
 }
 
+/* What stays safe: a calm green panel, so "say before" always ends with the reassurance. */
 .plan-reassure {
   display: flex;
   align-items: flex-start;
   gap: var(--space-2);
-  color: var(--muted);
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-lg);
+  background: var(--good-tint);
+  color: var(--text);
 }
 
 .plan-reassure svg {

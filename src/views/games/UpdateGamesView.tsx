@@ -1,12 +1,11 @@
 // ./src/views/games/UpdateGamesView.tsx
 /** Update my games: what is newer in the library, one button, and the saved update policy. */
 import { useEffect, useState } from "react";
-import { RefreshCw } from "lucide-react";
+import { CircleCheck, RefreshCw, Settings2 } from "lucide-react";
 import { t } from "../../i18n";
 import { useGamesApi } from "../../api/gamesApi";
 import type { Plan } from "../../api/types";
-import { PageHeader } from "../../components/ui";
-import { EmptyState, ErrorPanel, JobProgress, PlanReview, LoadingPanel, UndoBar, useToast } from "../../components/kit";
+import { Button, EmptyState, ErrorPanel, JobProgress, PlanReview, LoadingPanel, ScreenHead, SettingRow, SettingsCard, SummaryPanel, UndoBar, useToast } from "../../components/kit";
 import { useCardData, useGames, useJob } from "./GamesContext";
 
 const POLICY_KEY = "ssm.updatePolicy";
@@ -87,24 +86,24 @@ export function UpdateGamesView() {
     ) : null;
 
   return (
-    <div className="view update-view">
-      <PageHeader
+    <div className="view care-view update-view">
+      <ScreenHead
         title={t("update.title")}
         subtitle={t("update.subtitle")}
-        actions={
-          <button type="button" className="btn-ghost" onClick={reload}>
-            <RefreshCw size={16} aria-hidden="true" /> {t("update.check")}
-          </button>
+        action={
+          <Button icon={<RefreshCw size={16} aria-hidden="true" />} onClick={reload}>
+            {t("update.check")}
+          </Button>
         }
       />
-      <div className="flow-column">
+      <div className="care-body">
       {error ? <ErrorPanel error={error} onRetry={reload} /> : null}
       {loading && !data ? <LoadingPanel scene="updates" topic="updates" rows="plain" rowCount={3} /> : null}
       {job.state === "running" ? <JobProgress title={t("update.running")} progress={job.progress} onCancel={job.cancel} /> : null}
       {job.state === "error" && job.error ? <ErrorPanel error={job.error} onRetry={() => { job.reset(); void run(); }} /> : null}
       {job.state === "done" ? (
         <>
-          <h2>{t("update.done")}</h2>
+          <SummaryPanel mood="current" icon={CircleCheck} title={t("update.done")} />
           {undoId ? <UndoBar message={t("run.undoHint")} onUndo={() => void undo()} onDismiss={() => setUndoId(null)} /> : null}
         </>
       ) : null}
@@ -130,15 +129,14 @@ export function UpdateGamesView() {
           </>
         )
       ) : null}
-      <section className="section">
-        <h2>{t("update.policy.title")}</h2>
-        <label className="switch-row">
-          <input type="checkbox" checked={policy.extras} onChange={() => setFlag("extras")} /> {t("update.policy.extras")}
-        </label>
-        <label className="switch-row">
-          <input type="checkbox" checked={policy.skipBig} onChange={() => setFlag("skipBig")} /> {t("update.policy.skipBig")}
-        </label>
-      </section>
+      <SettingsCard icon={Settings2} title={t("update.policy.title")}>
+        <SettingRow label={t("update.policy.extras")}>
+          <input type="checkbox" aria-label={t("update.policy.extras")} checked={policy.extras} onChange={() => setFlag("extras")} />
+        </SettingRow>
+        <SettingRow label={t("update.policy.skipBig")}>
+          <input type="checkbox" aria-label={t("update.policy.skipBig")} checked={policy.skipBig} onChange={() => setFlag("skipBig")} />
+        </SettingRow>
+      </SettingsCard>
       </div>
     </div>
   );

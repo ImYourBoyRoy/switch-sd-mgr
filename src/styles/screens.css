@@ -187,18 +187,6 @@
 }
 
 /* ---- Welcome (no card yet) ---- */
-.onboarding-steps {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
-  align-items: flex-start;
-}
-
-.onboarding-steps ol {
-  margin: 0;
-  padding-left: var(--space-5);
-}
-
 /* ---- Counters under a heading (health, space) ---- */
 .stat-item {
   display: flex;

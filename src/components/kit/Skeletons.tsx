@@ -51,6 +51,7 @@ function GamesRow({ row }: { row: number }) {
       <span className="game-cell game-col-status">
         <span className="sk-bar sk-line sk-mid" />
       </span>
+      <span className="game-cell game-col-action" />
       <span className="sk-fav" />
     </div>
   );

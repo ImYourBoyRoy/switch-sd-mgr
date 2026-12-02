@@ -5,12 +5,12 @@
  * with where each file comes from, the space check, what was left out and why (the engine's own three parts), what is kept, and that Undo is
  * available. One primary button confirms; nothing happens until it is pressed.
  */
-import { CheckCircle2, ShieldCheck } from "lucide-react";
+import { CheckCircle2, Eye, ShieldCheck } from "lucide-react";
 import { t } from "../../i18n";
 import { formatBytes } from "../../api/format";
 import type { CarePlan, CarePlanNote, CarePlanStep } from "../../api/careTypes";
 import type { SpaceCheck } from "../../api/types";
-import { Disclosure, SpaceCheckBar } from "../../components/kit";
+import { Button, Disclosure, SpaceCheckBar, StatusPill } from "../../components/kit";
 import { versionText } from "./careModel";
 
 /** The engine's space guess in the shape the shared space bar takes. */
@@ -27,6 +27,18 @@ export function reviewSentence(plan: CarePlan): string {
   if (system) parts.push(t(plan.firmware?.route === "emummc" ? "care.review.part.systemEmummc" : "care.review.part.system", { version: system }));
   if (parts.length === 0) return t("care.review.nothing");
   return t("care.review.sentence", { what: parts.join(` ${t("common.and")} `), size: formatBytes(bytes) });
+}
+
+/**
+ * The confirm button names what it will do and how many things: "Update 3 things", "Add 2 things", "Apply 4 changes". A single named thing ("Update sys-patch")
+ * and the system software (its own sentence) keep the label they were opened with.
+ */
+export function confirmWords(plan: CarePlan, label: string): string {
+  if (label !== t("care.action.makeCurrent") || plan.sentence.system || plan.firmware) return label;
+  const { updates, adds } = plan.sentence;
+  const count = updates + adds;
+  if (count <= 0) return label;
+  return t(adds === 0 ? "care.confirm.update" : updates === 0 ? "care.confirm.add" : "care.confirm.apply", { count });
 }
 
 /** Findings that are good news or nothing to act on: they are not listed as "left out". */
@@ -101,6 +113,12 @@ export function CareReview({ plan, confirmLabel, onConfirm, onBack, onApproveEmp
   const needsApproval = plan.left_out.some((n) => n.code === "firmware_folder_not_empty");
   return (
     <section className="plan-review care-review" aria-labelledby="care-review-headline">
+      <p className="plan-eyebrow">
+        <StatusPill tone="neutral" icon={<Eye size={14} strokeWidth={2.5} aria-hidden="true" />}>
+          {t("plan.eyebrow")}
+        </StatusPill>
+        <span>{t("plan.eyebrow.note")}</span>
+      </p>
       <h2 className="plan-headline" id="care-review-headline">
         {reviewSentence(plan)}
       </h2>
@@ -176,19 +194,18 @@ export function CareReview({ plan, confirmLabel, onConfirm, onBack, onApproveEmp
       ) : null}
       {unproven && !blocked ? <p className="job-note">{t("care.review.proof.none")}</p> : null}
       <div className="wizard-footer">
-        <button type="button" className="btn-secondary" onClick={onBack}>
+        <Button size="lg" onClick={onBack}>
           {t("plan.back")}
-        </button>
+        </Button>
         {nothing && needsApproval && onApproveEmpty ? (
-          <button type="button" className="btn-primary" onClick={onApproveEmpty}>
+          <Button variant="primary" size="lg" onClick={onApproveEmpty}>
             {t("care.review.firmware.approveEmpty")}
-          </button>
+          </Button>
         ) : null}
         {nothing ? null : (
-          <button type="button" className="btn-primary" onClick={onConfirm} disabled={blocked}>
-            <CheckCircle2 size={18} aria-hidden="true" />
+          <Button variant="primary" size="lg" icon={<CheckCircle2 size={18} aria-hidden="true" />} onClick={onConfirm} disabled={blocked}>
             {confirmLabel}
-          </button>
+          </Button>
         )}
       </div>
     </section>

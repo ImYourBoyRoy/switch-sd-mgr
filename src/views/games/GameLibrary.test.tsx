@@ -141,14 +141,13 @@ describe("the list", () => {
       </Providers>,
     );
     await waitFor(() => expect(items().length).toBeGreaterThan(5));
-    fireEvent.click(screen.getByRole("button", { name: new RegExp(t("library.filter.button")) }));
-    const option = await screen.findByRole("checkbox", { name: new RegExp(t("library.filter.damaged")) });
-    const count = Number(option.closest("label")?.querySelector(".count")?.textContent);
+    const option = await screen.findByRole("radio", { name: new RegExp(`^${t("library.filter.damaged")}`) });
+    const count = Number(option.querySelector(".chip-count")?.textContent);
     expect(count).toBe(1);
     fireEvent.click(option);
     expect(await screen.findByText(t("library.count.filtered", { shown: count, total: 80 }))).toBeTruthy();
     await waitFor(() => expect(items().length).toBeLessThanOrEqual(count + 1));
-    fireEvent.click(screen.getByRole("button", { name: t("games.filter.clear") }));
+    fireEvent.click(screen.getByRole("radio", { name: new RegExp(`^${t("library.chip.all")}`) }));
     fireEvent.change(screen.getByPlaceholderText(t("library.search")), { target: { value: "zzzz nothing like this" } });
     expect(await screen.findByText(t("games.noMatch.title"))).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: t("games.noMatch.action") }));
@@ -180,8 +179,7 @@ describe("the detail drawer and adding", () => {
     );
     await waitFor(() => expect(items().length).toBeGreaterThan(5));
     // A game the card does not hold yet, so it can be added.
-    fireEvent.click(screen.getByRole("button", { name: new RegExp(t("library.filter.button")) }));
-    fireEvent.click(await screen.findByRole("checkbox", { name: new RegExp(t("library.filter.not_on_card")) }));
+    fireEvent.click(await screen.findByRole("radio", { name: new RegExp(`^${t("library.filter.not_on_card")}`) }));
     await screen.findByText(/^\d+ of \d+ games$/, { selector: ".lib-count" });
     await waitFor(() => expect(screen.getAllByRole("button", { name: /^Open / }).length).toBeGreaterThan(0));
     fireEvent.click(screen.getAllByRole("button", { name: /^Open / })[0]);

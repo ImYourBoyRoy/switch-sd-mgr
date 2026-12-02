@@ -375,12 +375,19 @@ external tool is required to use any feature; shell scripts exist only for build
 | `src/components/kit/basics.tsx` | Small building blocks: Badge, StorageChip, GameArt, EmptyState, Term (glossary tooltip). |
 | `src/components/kit/Button.tsx` | The button hierarchy: primary (the one filled next step), secondary, quiet and danger, in small, normal and large; a label is a short verb and never wraps, and a busy button keeps its label. |
 | `src/components/kit/StatusPill.tsx` | The status pill (words and a mark, in good, accent, warn, danger or neutral) and the version chip "1.12.1 -> 1.12.2" (read aloud as "from to to"). |
-| `src/components/kit/Panels.tsx` | The panels of a card screen: the summary panel coloured by mood (behind, current, attention, neutral), the stat tile, the step track, the fold, the filter chips and the mood icon. |
+| `src/components/kit/Care.tsx` | Shared pieces of the card-care screens: the screen head, a list section with its count, the icon tile, stat grid, the three-part message and the timeline of changes. |
+| `src/components/kit/Settings.tsx` | The grouped settings card, a setting row (label and hint, control on the right) and the theme picker (System, Light, Dark as three live previews). |
+| `src/components/kit/monogram.ts` | The picture of a thing with no icon: initials and one of six colours chosen by the name (the same name always gets the same colour). |
+| `src/styles/art.css` | Monogram tiles (six contrast-checked colour pairs per theme) and the designed empty state. |
+| `src/styles/kit-extras.css` | Phase B kit styles: compact summary panel, danger mood, icon tile, three-part message, timeline, finding cards, space card, clone step numbers, the Games toolbar and chips, onboarding hero. |
+| `src/views/games/careScreens.test.ts` | Tests for the pure parts of Make room (what the ideas free) and Card health (how findings split into three numbers). |
+| `src/views/HelpView.test.tsx` | Tests for Help: the Activity filter keeps one kind of line in order, the chips carry counts, and an empty list says so. |
+| `src/components/kit/Panels.tsx` | The panels of a card screen: the summary panel coloured by mood (behind, current, attention, danger, neutral; `compact` for Games), the stat tile, the step track, the fold, the filter chips and the mood icon. |
 | `src/components/kit/ItemRow.tsx` | The item row card: a picture, a name with one line, the version or the change chip, a status pill and one action. |
 | `src/components/kit/CardTile.tsx` | The card as an object: a memory card picture inside a capacity ring, its picker, the space in words and the health chip. |
 | `src/components/kit/pieces.test.tsx` | Tests for the card-screen pieces: button levels, pills, chips, panels, tiles, the step track, the fold, filter chips, the item row and the card tile. |
 | `src/components/kit/Dialogs.tsx` | Accessible modal pieces: focus trap hook, ConfirmDialog (typed-name for destructive actions), the side Drawer (lockable while a job runs) and Modal (the setup's dialog shell). |
-| `src/components/kit/Feedback.tsx` | Toasts (they wait while hovered or focused), the three-part ErrorPanel (what happened / what is still safe / what to do) and the UndoBar. |
+| `src/components/kit/Feedback.tsx` | Toasts (they wait while hovered or focused), the three-part error as a designed panel (`ErrorParts`, `ErrorPanel`: a title, then what happened / what is still safe / what to do, each with its own mark) and the UndoBar (what can be undone and a clear Undo). |
 | `src/components/kit/GameViews.tsx` | The list rows (default) and picture tiles of My Games, status marks with their legend, and the hand-windowed GameGrid (renders only what is on screen, so 1000+ games stay smooth). |
 | `src/components/kit/index.ts` | The kit: friendly, accessible building blocks for every game-management screen (Button, StatusPill, SummaryPanel, StatTile, StepTrack, ItemRow, CardTile and the rest). |
 | `src/components/kit/JobProgress.tsx` | Calm progress for long jobs: a staged picture (or a quiet orbit), a real bar, one sentence, reassurance, and a safe Stop button. |
@@ -468,11 +475,11 @@ external tool is required to use any feature; shell scripts exist only for build
 
 | File | What it does |
 | --- | --- |
-| `src/views/HelpView.tsx` | Help: what each page is for, the short answers (safe, undo, which card), why some extras have no name, Activity (what the app did in this session) and the support link. |
+| `src/views/HelpView.tsx` | Help: three short answers as cards, what each page is for, why some extras have no name, Activity (what the app did in this session, a status pill per line and a chip per kind to filter) and the support link. |
 | `src/views/LoaderGallery.test.tsx` | Tests for the loader gallery: events built from the scripts, every scene present, playing over time, the reduced-motion switch. |
 | `src/views/LoaderGallery.tsx` | The hidden loader gallery (`?mock=1&gallery=1`): every loading scene played with made-up progress and discoveries, a reduced-motion switch, known or unknown totals, and the skeleton rows. |
 | `src/views/SettingsUpdates.test.tsx` | Tests for the Updates section of Settings: the one update_check setting, a check on request, an install only with a click. |
-| `src/views/SettingsView.tsx` | Settings: appearance and run setup again, the app's own updates, the names of extra content and the data folder. |
+| `src/views/SettingsView.tsx` | Settings as grouped cards: appearance (the three-preview theme picker, run setup again), the app's own updates (status pill, check, install), the names of extra content (a switch) and the data folder. |
 
 ### `src/views/care`
 
@@ -522,8 +529,8 @@ external tool is required to use any feature; shell scripts exist only for build
 | `src/views/games/actionLabels.ts` | The words of a confirm button: every one names its act and object ("Move Castle Builders", "Remove 4 empty folders"), never "Do it" or "Fix it". |
 | `src/views/games/AddGamesView.tsx` | Add games wizard: where from (the Game library's folders, looked through here), choose (per game, see AddPicker), check, add, done. Plain words, one primary button per step. |
 | `src/views/games/AddPicker.tsx` | The "Choose what to add" step as a per-GAME list from `library_list` with the card: filter chips with counts, the games chosen with their default parts, "Choose parts" in the drawer, "Choose everything new" and "Clear choices". |
-| `src/views/games/BackupsView.tsx` | Backups and undo: undo files that are still valid. |
-| `src/views/games/CardHealthView.tsx` | Card health: findings in three parts, fixes and system software version. |
+| `src/views/games/BackupsView.tsx` | Backups and undo: a summary of what can be put back on this card, then a timeline of the changes with a status pill and an Undo on each entry. |
+| `src/views/games/CardHealthView.tsx` | Card health: a summary panel, three numbers (passed, worth a look, to fix), each finding as a card in three parts with its fix, and the checks that came out fine. |
 | `src/views/games/CardSwitcher.tsx` | The card tile at the top of the sidebar: the chosen card as an object (capacity ring, name as the picker, space in words, health and look-only chips). The main card is always look-only. |
 | `src/views/games/CloneParts.tsx` | The pieces of the Clone screen: a category tile (tick, size, plain sentence, what is inside with a tick per folder or game), a layout choice, the one-click "Leave out X" buttons and the "Clone writing is coming next" summary. |
 | `src/views/games/cloneState.test.ts` | Tests for the Clone screen's rules: selection to request, locked tiles, the greyed-out Clone button, the over-space numbers and "Leave out X". |
@@ -537,7 +544,7 @@ external tool is required to use any feature; shell scripts exist only for build
 | `src/views/games/GameLibrary.test.tsx` | The Game library screen and the Add games step against the mock engine: folders, a scan that fills the list, the 2,000-game DOM budget, search, filters with live counts, grouping, the drawer, choosing and the parts. |
 | `src/views/games/gamesWorkspace.test.tsx` | The Games workspace against the mock engine: one h1 and four tabs, the screens behind them, arrow keys, the updates badge, folders with no card, and the no-emuMMC message inside the tab. |
 | `src/views/games/GamesWorkspace.tsx` | Games: the one workspace for the games, with a row of tabs (On your card, In your folders, Add games, Update my games) and the screens behind them; carries games ticked in the folders to Add games. |
-| `src/views/games/Onboarding.tsx` | The first screen with no card attached: what to do and one Look again. |
+| `src/views/games/Onboarding.tsx` | The first screen with no card attached: one hero with three numbered steps and one Look again. |
 | `src/views/games/GameLibraryView.tsx` | The Game library: collection totals, folders, scan progress, shared search/filter/sort/group controls, art-led windowed game rows, detail drawer and "Add to card". |
 | `src/views/games/GamesContext.tsx` | Shared state for the game screens: connected cards, the selected card, the update count the games plan found (the sidebar badge), a job runner and local favourites. |
 | `src/views/games/GamesShell.tsx` | Wires the card screens into the app: the navigation model (what the sidebar holds, in order) and the routed views. |
@@ -548,11 +555,11 @@ external tool is required to use any feature; shell scripts exist only for build
 | `src/views/games/LibraryRows.tsx` | One row per game (cover, name and maker, versions, extras, size, tags) and the hand-windowed list with group headers and a sticky bar; shared by the library and the Add games step. |
 | `src/views/games/LibraryToolbar.tsx` | Search, filter menu with live counts, folder, sort and group-by above the library list. |
 | `src/views/games/useLibrary.ts` | Shared state of the library screens: the folder list (counts from the saved index) and the scan (progress, safe stop, summary). |
-| `src/views/games/MakeRoomView.tsx` | Make room: the space map, friendly ideas, leftovers and one-click tidy. |
+| `src/views/games/MakeRoomView.tsx` | Make room: a summary of what can be freed (the one tidy button), three stat tiles, the space map, ideas as rows with their own Remove, and the leftovers. |
 | `src/views/games/MyGamesView.tsx` | My Games: a list (default) or pictures of everything on the selected card, with search, a filter menu, favourites and a detail panel; archived games sit behind one chip with their own panel and the "Clean up archived games" button. |
 | `src/views/games/partsModel.test.ts` | Tests for the extras list: numbers, stand-ins, search, state filter, sort and "remove all extras" over a game with 6 and one with 99 extras. |
 | `src/views/games/partsModel.ts` | Pure search, filter, sort and summary of a game's extras (kept separate so it is unit tested); numbers and names are the engine's. |
-| `src/views/games/QueueView.tsx` | Waiting list: queued installs, removals and moves with plain states and retry. |
+| `src/views/games/QueueView.tsx` | Waiting list: queued installs, removals and moves as rows with a state pill, the plain help for a job that stopped, and the one button that runs them. |
 | `src/views/games/primaries.test.tsx` | Sweeps every game screen (and the My SD states) for "no screen has two filled primary buttons". |
 | `src/views/games/RepairFlow.tsx` | A game whose move was left half done: the plain two-choice screen, then the usual review, progress and checks. |
 | `src/views/games/RemoveFlow.tsx` | Remove games: multi-select, confirmation by name, optional NSP copy first; archived games are removed as leftover entries (own words, no copy option). |

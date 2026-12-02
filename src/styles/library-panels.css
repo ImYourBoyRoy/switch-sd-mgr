@@ -140,15 +140,15 @@
 }
 
 /* ---- Narrower lists: fewer columns, the same information in the name line. Measured on the list itself, not the window. ---- */
-@container games (max-width: 760px) {
+@container games (max-width: 860px) {
   .game-head,
   .game-row {
-    grid-template-columns: var(--art-sm) minmax(8rem, 1fr) 9.5rem 5rem minmax(7rem, 9rem) 2.25rem;
+    grid-template-columns: var(--art-sm) minmax(8rem, 1fr) 9rem 5rem 9rem 4.5rem 2.25rem;
   }
 
   .game-head[data-selecting="true"],
   .game-row[data-selecting="true"] {
-    grid-template-columns: 1.5rem var(--art-sm) minmax(8rem, 1fr) 9.5rem 5rem minmax(7rem, 9rem) 2.25rem;
+    grid-template-columns: 1.5rem var(--art-sm) minmax(8rem, 1fr) 9rem 5rem 9rem 4.5rem 2.25rem;
   }
 
   .game-col-version {
@@ -160,29 +160,43 @@
   }
 }
 
-@container games (max-width: 600px) {
+@container games (max-width: 700px) {
   .game-head,
   .game-row {
-    grid-template-columns: var(--art-sm) minmax(6rem, 1fr) 5rem minmax(6.5rem, 8rem) 2.25rem;
+    grid-template-columns: var(--art-sm) minmax(7rem, 1fr) 9rem 4.5rem 2.25rem;
     column-gap: var(--space-3);
   }
 
   .game-head[data-selecting="true"],
   .game-row[data-selecting="true"] {
-    grid-template-columns: 1.5rem var(--art-sm) minmax(6rem, 1fr) 5rem minmax(6.5rem, 8rem) 2.25rem;
+    grid-template-columns: 1.5rem var(--art-sm) minmax(7rem, 1fr) 9rem 4.5rem 2.25rem;
   }
 
-  .game-col-storage {
+  .game-col-storage,
+  .game-head .num,
+  .game-row > .num {
     display: none;
   }
 
   .game-sub .game-where {
     display: inline;
   }
+}
 
-  .status-list {
-    flex-direction: column;
-    align-items: flex-start;
+@container games (max-width: 520px) {
+  .game-head,
+  .game-row {
+    grid-template-columns: var(--art-sm) minmax(5rem, 1fr) minmax(6rem, 8rem) 2.25rem;
+    padding-left: var(--space-3);
+  }
+
+  .game-head[data-selecting="true"],
+  .game-row[data-selecting="true"] {
+    grid-template-columns: 1.5rem var(--art-sm) minmax(5rem, 1fr) minmax(6rem, 8rem) 2.25rem;
+  }
+
+  .game-cell.game-col-action {
+    display: none;
   }
 }
 

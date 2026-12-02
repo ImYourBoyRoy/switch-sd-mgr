@@ -1,13 +1,13 @@
 // ./src/views/SettingsView.tsx
 /** Settings: appearance, the app's own updates, the names of extra content, and the folders where the app keeps its own files. */
 import { useEffect, useState } from "react";
-import { Copy, FolderOpen, LifeBuoy } from "lucide-react";
+import { Copy, FolderOpen, HardDrive, LifeBuoy, Palette, RefreshCw, Tags } from "lucide-react";
 import { t } from "../i18n";
 import type { StringKey } from "../i18n";
-import { PageHeader, PathValue, ThemeChoiceControl } from "../components/ui";
+import { PageHeader, PathValue } from "../components/ui";
 import { toUiError, useGamesApi } from "../api/gamesApi";
 import type { AppUpdateInfo, AppUpdateResult, NamesStatus, UiError } from "../api/types";
-import { Disclosure, ErrorPanel, InlineLoader } from "../components/kit";
+import { Button, Disclosure, ErrorPanel, InlineLoader, SettingRow, SettingsCard, StatusPill, ThemePicker } from "../components/kit";
 import type { ThemeChoice } from "../theme";
 import type { PathConfig, UiSettings } from "../app-types";
 
@@ -120,50 +120,65 @@ function UpdatesSection({ uiSettings, saveUiSettings, notice }: Pick<SettingsVie
               ? t("settings.updates.available", { version: info.latestVersion ?? "" })
               : t("settings.updates.current");
 
+  const current = !checking && !installing && !result && info !== null && info.state !== "unavailable" && !info.newer;
+  const ready = !result && Boolean(info?.newer);
   return (
-    <section className="section" aria-labelledby="settings-updates">
-      <h2 id="settings-updates">{t("settings.updates.title")}</h2>
-      <p>{version || info?.currentVersion ? t("settings.updates.version", { version: version || info?.currentVersion || "" }) : t("settings.updates.versionUnknown")}</p>
-      <p aria-live="polite" className="muted-color">
-        {checking || installing ? <InlineLoader label={status} /> : status}
-      </p>
+    <SettingsCard id="settings-updates" icon={RefreshCw} title={t("settings.updates.title")} help={version || info?.currentVersion ? t("settings.updates.version", { version: version || info?.currentVersion || "" }) : t("settings.updates.versionUnknown")}>
+      <SettingRow>
+        <span className="setting-status" aria-live="polite">
+          {current ? <StatusPill tone="good">{t("settings.updates.pill.current")}</StatusPill> : null}
+          {ready ? <StatusPill tone="accent">{t("settings.updates.pill.available")}</StatusPill> : null}
+          <span className="muted-color">{checking || installing ? <InlineLoader label={status} /> : status}</span>
+        </span>
+      </SettingRow>
       {info?.newer && !result ? (
-        <>
-          {info.notes ? (
-            <div className="drawer-note">
-              <strong>{t("settings.updates.notes")}</strong>
-              <pre className="details-box">{info.notes}</pre>
-            </div>
-          ) : null}
-          {!canInstall ? (
-            <div className="plan-notes" data-tone="warn">
-              <p>{info.install.reason ?? (info.hasChecksums ? t("settings.updates.cannot") : t("settings.updates.noChecksums"))}</p>
-              {info.install.whatToDo ? <p>{info.install.whatToDo}</p> : null}
-            </div>
-          ) : null}
-        </>
+        <SettingRow>
+          <div className="setting-wide">
+            {info.notes ? (
+              <div className="drawer-note">
+                <strong>{t("settings.updates.notes")}</strong>
+                <pre className="details-box">{info.notes}</pre>
+              </div>
+            ) : null}
+            {!canInstall ? (
+              <div className="plan-notes" data-tone="warn">
+                <p>{info.install.reason ?? (info.hasChecksums ? t("settings.updates.cannot") : t("settings.updates.noChecksums"))}</p>
+                {info.install.whatToDo ? <p>{info.install.whatToDo}</p> : null}
+              </div>
+            ) : null}
+          </div>
+        </SettingRow>
       ) : null}
       {result?.verifyHint ? (
-        <Disclosure label={t("settings.updates.verify")}>
-          <pre className="details-box">{result.verifyHint}</pre>
-        </Disclosure>
+        <SettingRow>
+          <Disclosure label={t("settings.updates.verify")}>
+            <pre className="details-box">{result.verifyHint}</pre>
+          </Disclosure>
+        </SettingRow>
       ) : null}
-      {error ? <ErrorPanel error={error} onRetry={() => void check()} /> : null}
-      <div className="button-row">
-        <button type="button" className="btn-secondary" onClick={() => void check()} disabled={checking || installing}>
-          {t("settings.updates.check")}
-        </button>
-        {canInstall && !result ? (
-          <button type="button" className="btn-primary" onClick={() => void install()} disabled={installing}>
-            {t("settings.updates.install")}
-          </button>
-        ) : null}
-      </div>
-      <label className="switch-row">
-        <input type="checkbox" checked={auto} onChange={(e) => void saveUiSettings({ update_check: e.target.checked }).catch(() => undefined)} /> {t("settings.updates.auto")}
-      </label>
-      <p className="drawer-note">{t("settings.updates.autoHint")}</p>
-    </section>
+      {error ? (
+        <SettingRow>
+          <div className="setting-wide">
+            <ErrorPanel error={error} onRetry={() => void check()} />
+          </div>
+        </SettingRow>
+      ) : null}
+      <SettingRow>
+        <div className="button-row">
+          <Button onClick={() => void check()} disabled={checking || installing}>
+            {t("settings.updates.check")}
+          </Button>
+          {canInstall && !result ? (
+            <Button variant="primary" onClick={() => void install()} disabled={installing}>
+              {t("settings.updates.install")}
+            </Button>
+          ) : null}
+        </div>
+      </SettingRow>
+      <SettingRow label={t("settings.updates.auto")} hint={t("settings.updates.autoHint")}>
+        <input type="checkbox" aria-label={t("settings.updates.auto")} checked={auto} onChange={(e) => void saveUiSettings({ update_check: e.target.checked }).catch(() => undefined)} />
+      </SettingRow>
+    </SettingsCard>
   );
 }
 
@@ -201,23 +216,18 @@ function NamesSection({ uiSettings, saveUiSettings }: Pick<SettingsViewProps, "u
   };
   const line = !on || !status ? t("settings.names.state.off") : status.state === "cached" || status.state === "fresh" || status.state === "checked" ? (status.state !== "cached" ? t("settings.names.state.checked", { count: status.titlesKnown }) : (status.ageDays ?? 0) >= 1 ? t("settings.names.state.cached", { count: status.titlesKnown, days: status.ageDays ?? 0 }) : t("settings.names.state.cached_today", { count: status.titlesKnown })) : t(`settings.names.state.${status.state}` as StringKey);
   return (
-    <section className="section" aria-labelledby="settings-names">
-      <h2 id="settings-names">{t("settings.names.title")}</h2>
-      <label className="switch-row">
-        <input type="checkbox" checked={on} onChange={(e) => toggle(e.target.checked)} /> {t("settings.names.label")}
-      </label>
-      <p className="drawer-note">{t("settings.names.hint")}</p>
-      <p className="drawer-note" aria-live="polite">
-        {line}
-      </p>
-      {on ? (
-        <div className="button-row">
-          <button type="button" className="btn-secondary" onClick={() => void lookAgain()} disabled={looking}>
+    <SettingsCard id="settings-names" icon={Tags} title={t("settings.names.title")}>
+      <SettingRow label={t("settings.names.label")} hint={t("settings.names.hint")}>
+        <input type="checkbox" aria-label={t("settings.names.label")} checked={on} onChange={(e) => toggle(e.target.checked)} />
+      </SettingRow>
+      <SettingRow hint={<span aria-live="polite">{line}</span>}>
+        {on ? (
+          <Button onClick={() => void lookAgain()} disabled={looking}>
             {looking ? t("settings.names.looking") : t("settings.names.again")}
-          </button>
-        </div>
-      ) : null}
-    </section>
+          </Button>
+        ) : null}
+      </SettingRow>
+    </SettingsCard>
   );
 }
 
@@ -225,50 +235,42 @@ export function SettingsView({ themeChoice, setThemeChoice, setShowWalkthrough, 
   const pathCards = pathConfig ? ([["data_root", "settings.path.data", "settings.path.data.help"]] as const) : [];
 
   return (
-    <section className="view view-narrow fade-in">
+    <section className="view settings-view fade-in">
       <PageHeader title={t("settings.title")} subtitle={t("settings.subtitle")} />
 
-      <section className="section" aria-labelledby="settings-appearance">
-        <h2 id="settings-appearance">{t("settings.appearance.title")}</h2>
-        <p className="muted-color">{t("settings.appearance.help")}</p>
-        <ThemeChoiceControl choice={themeChoice} onChange={setThemeChoice} />
-        <div className="button-row">
-          <button className="btn-secondary" onClick={() => setShowWalkthrough(true)}>
-            <LifeBuoy size={16} aria-hidden="true" />
+      <SettingsCard id="settings-appearance" icon={Palette} title={t("settings.appearance.title")} help={t("settings.appearance.help")}>
+        <SettingRow>
+          <ThemePicker choice={themeChoice} onChange={setThemeChoice} />
+        </SettingRow>
+        <SettingRow label={t("settings.walkthrough")} hint={t("settings.walkthrough.hint")}>
+          <Button icon={<LifeBuoy size={16} aria-hidden="true" />} onClick={() => setShowWalkthrough(true)}>
             {t("settings.walkthrough")}
-          </button>
-        </div>
-      </section>
+          </Button>
+        </SettingRow>
+      </SettingsCard>
 
       <UpdatesSection uiSettings={uiSettings} saveUiSettings={saveUiSettings} notice={availableUpdate} />
 
       <NamesSection uiSettings={uiSettings} saveUiSettings={saveUiSettings} />
 
-      <section className="section" aria-labelledby="settings-folders">
-        <h2 id="settings-folders">{t("settings.folders.title")}</h2>
+      <SettingsCard id="settings-folders" icon={HardDrive} title={t("settings.folders.title")}>
         {pathCards.map(([key, label, helper]) => (
-          <div key={key} className="path-row">
-            <div className="path-row-head">
-              <div>
-                <h3>{t(label)}</h3>
-                <small>{t(helper)}</small>
-              </div>
-              <div className="button-row">
-                <button className="btn-ghost icon-only" onClick={() => copyToClipboard(pathConfig?.[key as keyof PathConfig] as string, t(label))} title={t("settings.copy")} aria-label={`${t("settings.copy")}: ${t(label)}`}>
-                  <Copy size={16} aria-hidden="true" />
-                </button>
-                <button className="btn-ghost icon-only" onClick={() => openPathInManager(pathConfig?.[key as keyof PathConfig] as string)} title={t("settings.open")} aria-label={`${t("settings.open")}: ${t(label)}`}>
-                  <FolderOpen size={16} aria-hidden="true" />
-                </button>
-                <button className="btn-secondary" onClick={() => choosePath(key as keyof PathConfig)}>
-                  {t("settings.browse")}
-                </button>
-              </div>
-            </div>
-            <PathValue path={pathConfig?.[key as keyof PathConfig] as string} />
-          </div>
+          <SettingRow key={key} label={t(label)} hint={t(helper)}>
+            <button className="btn-ghost icon-only" onClick={() => copyToClipboard(pathConfig?.[key as keyof PathConfig] as string, t(label))} title={t("settings.copy")} aria-label={`${t("settings.copy")}: ${t(label)}`}>
+              <Copy size={16} aria-hidden="true" />
+            </button>
+            <button className="btn-ghost icon-only" onClick={() => openPathInManager(pathConfig?.[key as keyof PathConfig] as string)} title={t("settings.open")} aria-label={`${t("settings.open")}: ${t(label)}`}>
+              <FolderOpen size={16} aria-hidden="true" />
+            </button>
+            <Button onClick={() => choosePath(key as keyof PathConfig)}>{t("settings.browse")}</Button>
+          </SettingRow>
         ))}
-      </section>
+        {pathCards.map(([key]) => (
+          <SettingRow key={`${key}-path`}>
+            <PathValue path={pathConfig?.[key as keyof PathConfig] as string} />
+          </SettingRow>
+        ))}
+      </SettingsCard>
     </section>
   );
 }

@@ -9,8 +9,7 @@ import { Layers, ShieldCheck } from "lucide-react";
 import { t } from "../../i18n";
 import { formatBytes } from "../../api/format";
 import type { CloneCategory, CloneDeselect, ClonePlan } from "../../api/types";
-import { PageHeader } from "../../components/ui";
-import { EmptyState, ErrorPanel, LiveLoader, SpaceCheckBar, useSnapshotOf } from "../../components/kit";
+import { Button, EmptyState, ErrorPanel, LiveLoader, ScreenHead, SpaceCheckBar, Stepper, useSnapshotOf } from "../../components/kit";
 import { useGames } from "./GamesContext";
 import { CategoryTile, CloneSummary, LayoutChoice, LeaveOutButtons } from "./CloneParts";
 import {
@@ -35,6 +34,8 @@ import type { ButtonReason, CloneChoices } from "./cloneState";
 import { useClonePlan } from "./useClonePlan";
 
 const PRESETS_GB = [64, 128, 256, 512, 1000];
+/** Where the person is on the way to a clone, as a progress rail: the card to copy, where to, what to copy, then the check. */
+const CLONE_STEPS = ["from", "to", "parts", "check"] as const;
 
 function sourceFacts(plan: ClonePlan): string {
   const s = plan.source;
@@ -78,8 +79,8 @@ export function CloneView({ debounceMs }: { debounceMs?: number } = {}) {
 
   if (sources.length === 0) {
     return (
-      <div className="view clone-view">
-        <PageHeader title={t("clone.title")} subtitle={t("clone.subtitle")} />
+      <div className="view care-view clone-view">
+        <ScreenHead title={t("clone.title")} subtitle={t("clone.subtitle")} />
         <EmptyState icon={<Layers size={36} strokeWidth={1.5} />} title={t("clone.source.none")} />
       </div>
     );
@@ -116,16 +117,18 @@ export function CloneView({ debounceMs }: { debounceMs?: number } = {}) {
   const visibleCategories = plan ? plan.categories.filter((c) => c.present) : [];
   const needsText = (names: string) => t("clone.tile.needs", { names });
   const reasonId = "clone-button-reason";
+  const cloneStep: (typeof CLONE_STEPS)[number] = !plan || destination.kind === "none" ? (choices.source ? "to" : "from") : choices.layout ? "check" : "parts";
 
   return (
-    <div className="view clone-view">
-      <PageHeader title={t("clone.title")} subtitle={t("clone.subtitle")} />
+    <div className="view care-view clone-view">
+      <ScreenHead title={t("clone.title")} subtitle={t("clone.subtitle")} />
       <div className="clone-column">
+        <Stepper label={t("clone.steps.label")} current={cloneStep} steps={CLONE_STEPS.map((id) => ({ id, label: t(`clone.step.${id}` as const) }))} />
         <p className="plan-reassure">
           <ShieldCheck size={18} aria-hidden="true" /> {t("clone.reassure")}
         </p>
 
-        <section className="section" aria-labelledby={`${ids.source}-h`}>
+        <section className="section clone-step" aria-labelledby={`${ids.source}-h`}>
           <h2 id={`${ids.source}-h`}>{t("clone.source.title")}</h2>
           <div className="clone-field">
             <label htmlFor={ids.source}>{t("clone.source.label")}</label>
@@ -141,7 +144,7 @@ export function CloneView({ debounceMs }: { debounceMs?: number } = {}) {
           <p className="drawer-note">{plan && !stale ? sourceFacts(plan) : t("clone.source.hint")}</p>
         </section>
 
-        <section className="section" aria-labelledby={`${ids.mode}-h`}>
+        <section className="section clone-step" aria-labelledby={`${ids.mode}-h`}>
           <h2 id={`${ids.mode}-h`}>{t("clone.dest.title")}</h2>
           <div className="segmented" role="group" aria-label={t("clone.dest.mode")}>
             <button type="button" aria-pressed={choices.destMode === "card"} onClick={() => edit((c) => ({ ...c, destMode: "card" }))}>
@@ -211,7 +214,7 @@ export function CloneView({ debounceMs }: { debounceMs?: number } = {}) {
 
         {plan ? (
           <>
-            <section className="section" aria-labelledby="clone-parts-h" aria-busy={stale || loading}>
+            <section className="section clone-step" aria-labelledby="clone-parts-h" aria-busy={stale || loading}>
               <div className="section-head">
                 <div>
                   <h2 id="clone-parts-h">{t("clone.parts.title")}</h2>
@@ -225,7 +228,7 @@ export function CloneView({ debounceMs }: { debounceMs?: number } = {}) {
               </ul>
             </section>
 
-            <section className="section" aria-labelledby="clone-layout-h">
+            <section className="section clone-step" aria-labelledby="clone-layout-h">
               <div className="section-head">
                 <div>
                   <h2 id="clone-layout-h">{t("clone.layout.title")}</h2>
@@ -284,9 +287,9 @@ export function CloneView({ debounceMs }: { debounceMs?: number } = {}) {
             <p className="drawer-note" id={reasonId} aria-live="polite">
               {stale || loading ? t("clone.updating") : reasonText[button.reason]}
             </p>
-            <button type="button" className="btn-primary" disabled={!button.enabled} aria-describedby={reasonId} onClick={() => setSummaryOpen(true)}>
+            <Button variant="primary" size="lg" disabled={!button.enabled} aria-describedby={reasonId} onClick={() => setSummaryOpen(true)}>
               {t("clone.button")}
-            </button>
+            </Button>
           </div>
         </div>
       </div>

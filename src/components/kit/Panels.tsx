@@ -6,13 +6,13 @@
  */
 import { useId, useState } from "react";
 import type { ReactNode } from "react";
-import { ArrowRight, ChevronDown, ChevronRight, CircleAlert, CircleArrowUp, CircleCheck, Info } from "lucide-react";
+import { ArrowRight, ChevronDown, ChevronRight, CircleAlert, CircleArrowUp, CircleCheck, Info, OctagonAlert } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 
-/** How a panel feels: `behind` (something can be updated), `current` (all good), `attention` (something needs a look), `neutral` (information only). */
-export type Mood = "behind" | "current" | "attention" | "neutral";
+/** How a panel feels: `behind` (something can be updated), `current` (all good), `attention` (something needs a look), `danger` (something is wrong), `neutral` (information only). */
+export type Mood = "behind" | "current" | "attention" | "danger" | "neutral";
 
-const MOOD_ICON: Record<Mood, LucideIcon> = { behind: CircleArrowUp, current: CircleCheck, attention: CircleAlert, neutral: Info };
+const MOOD_ICON: Record<Mood, LucideIcon> = { behind: CircleArrowUp, current: CircleCheck, attention: CircleAlert, danger: OctagonAlert, neutral: Info };
 
 /** The icon in its rounded square, filled in the colour of the mood. */
 export function MoodIcon({ mood, icon: Icon, size = "md" }: { mood: Mood; icon?: LucideIcon; size?: "md" | "lg" }) {
@@ -40,15 +40,17 @@ export interface SummaryPanelProps {
   id?: string;
   /** True while the card's saved answers are shown and the online check has not run: the panel is calmer. */
   stale?: boolean;
+  /** A slimmer panel for a screen whose list needs the room (Games): smaller icon and sentence, less padding. */
+  compact?: boolean;
 }
 
 /** The panel at the top of a screen: the card's one sentence, what it means, the one button. */
-export function SummaryPanel({ mood, icon, title, children, action, note, id, stale }: SummaryPanelProps) {
+export function SummaryPanel({ mood, icon, title, children, action, note, id, stale, compact }: SummaryPanelProps) {
   const auto = useId();
   const headingId = id ?? auto;
   return (
-    <section className="summary-panel" data-mood={mood} data-stale={stale ? "true" : undefined} aria-labelledby={headingId}>
-      <MoodIcon mood={mood} icon={icon} size="lg" />
+    <section className="summary-panel" data-mood={mood} data-stale={stale ? "true" : undefined} data-compact={compact ? "true" : undefined} aria-labelledby={headingId}>
+      <MoodIcon mood={mood} icon={icon} size={compact ? "md" : "lg"} />
       <div className="summary-copy">
         <h2 id={headingId}>{title}</h2>
         {children ? <div className="summary-text">{children}</div> : null}
@@ -70,7 +72,7 @@ export interface StatTileProps {
   value?: ReactNode;
   /** One action (a secondary button), or two when one is a quiet jump. */
   action?: ReactNode;
-  tone?: "good" | "accent" | "warn" | "neutral";
+  tone?: "good" | "accent" | "warn" | "danger" | "neutral";
 }
 
 /** One area of the card: a name with its icon, a status, one line, one action. */

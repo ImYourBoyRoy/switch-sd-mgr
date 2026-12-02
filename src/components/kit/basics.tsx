@@ -6,15 +6,22 @@ import { Gamepad2, HardDrive, Smartphone } from "lucide-react";
 import { t } from "../../i18n";
 import type { StringKey } from "../../i18n";
 import type { StorageKind } from "../../api/types";
+import { initials, monoIndex } from "./monogram";
+import { StatusPill } from "./StatusPill";
+import type { PillTone } from "./StatusPill";
 
 export type Tone = "good" | "info" | "warn" | "danger" | "neutral" | "accent";
 
+/** A small named state: it is the status pill (a mark and words, tinted by tone) so every list says "Update ready", "Needs you" or "Up to date" the same way. */
+const BADGE_TONE: Record<Tone, PillTone> = { good: "good", info: "accent", accent: "accent", warn: "warn", danger: "danger", neutral: "neutral" };
+
 export function Badge({ tone = "accent", icon, children }: { tone?: Tone; icon?: ReactNode; children: ReactNode }) {
+  const pill = BADGE_TONE[tone];
+  // The three tones that mean good, look or stop carry their own mark; information has words only.
   return (
-    <span className="kit-badge" data-tone={tone}>
-      {icon}
+    <StatusPill tone={pill} icon={icon !== undefined ? icon : pill === "good" || pill === "warn" || pill === "danger" ? undefined : null}>
       {children}
-    </span>
+    </StatusPill>
   );
 }
 
@@ -29,12 +36,15 @@ export function StorageChip({ storage }: { storage: StorageKind | "both" }) {
   );
 }
 
-/** The game's own icon, or a neutral tile with one simple glyph. The name is always written next to it, so the art is decorative. */
-export function GameArt({ url, size }: { url?: string; name?: string; size?: "sm" | "md" | "lg" | "fill" }) {
-  const glyph = size === "sm" ? 18 : size === "lg" || size === "fill" ? 36 : 26;
+/**
+ * The game's own icon, or (when it has none) a coloured tile with its initials: the colour comes from the name, so the same game always looks the same and
+ * a library without pictures still reads as a set of games, not a column of identical grey squares. The name is always written next to it, so the art is decorative.
+ */
+export function GameArt({ url, name, size }: { url?: string; name?: string; size?: "sm" | "md" | "lg" | "fill" }) {
+  const label = name?.trim() ?? "";
   return (
-    <span className="kit-art" data-size={size} aria-hidden="true">
-      {url ? <img src={url} alt="" loading="lazy" draggable={false} /> : <Gamepad2 size={glyph} strokeWidth={1.5} />}
+    <span className="kit-art" data-size={size} data-mono={url || !label ? undefined : monoIndex(label)} aria-hidden="true">
+      {url ? <img src={url} alt="" loading="lazy" draggable={false} /> : label ? <span className="kit-mono">{initials(label)}</span> : <Gamepad2 size={size === "sm" ? 18 : 26} strokeWidth={1.5} />}
     </span>
   );
 }

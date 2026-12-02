@@ -6,12 +6,13 @@
  * games. Nothing here changes a card or a file: it reads the folders and says what it found.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Search } from "lucide-react";
+import { CirclePlus, FolderOpen, Gamepad2, Package, Search, SearchX, ArrowUpCircle } from "lucide-react";
+import type { LucideIcon } from "lucide-react";
 import { t } from "../../i18n";
 import { toUiError, useGamesApi } from "../../api/gamesApi";
 import type { LibraryFilterId, LibraryGame, LibraryGroup, LibraryList, LibrarySort, UiError } from "../../api/types";
 import { PageHeader } from "../../components/ui";
-import { EmptyState, ErrorPanel, LiveLoader, SkeletonRows, useSnapshotOf, useToast } from "../../components/kit";
+import { Button, EmptyState, ErrorPanel, LiveLoader, SkeletonRows, useSnapshotOf, useToast } from "../../components/kit";
 import { useGames } from "./GamesContext";
 import { AddFolderEmpty, LibraryFolders } from "./LibraryFolders";
 import { LibraryDrawer } from "./LibraryDrawer";
@@ -27,6 +28,28 @@ function scanCounts(snapshot: { done: number | null; total: number | null; found
   const counts = t("library.scan.counts", { games: found.games ?? 0, updates: found.updates ?? 0, extras: found.extras ?? 0 });
   return snapshot.done !== null && snapshot.total !== null && snapshot.total > 0 ? `${t("library.scan.progress", { done: Math.min(snapshot.done, snapshot.total), total: snapshot.total })} ${counts}` : counts;
 }
+/** One number of the overview with its icon; the ones about the card are buttons that show just those games. */
+function Stat({ icon: Icon, value, label, tone, onShow, active }: { icon: LucideIcon; value: number; label: string; tone?: "accent"; onShow?: () => void; active?: boolean }) {
+  const body = (
+    <>
+      <span className="tile-icon" data-tone={tone} aria-hidden="true">
+        <Icon size={20} strokeWidth={2} />
+      </span>
+      <span className="library-overview-text">
+        <strong className="num">{value}</strong>
+        <span>{label}</span>
+      </span>
+    </>
+  );
+  return onShow ? (
+    <button type="button" className="library-overview-stat" data-action="true" aria-pressed={active} title={t("library.summary.showThese")} onClick={onShow}>
+      {body}
+    </button>
+  ) : (
+    <div className="library-overview-stat">{body}</div>
+  );
+}
+
 const GROUPS: LibraryGroup[] = ["none", "letter", "folder", "status"];
 
 function readGroup(): LibraryGroup {
@@ -118,6 +141,7 @@ export function GameLibraryView({ openAdd }: { openAdd: (applicationIds: string[
   const hasFolders = (folders.data?.folders.length ?? 0) > 0;
   const noFolders = folders.data !== null && !hasFolders;
   const canLook = gameFolders.some((f) => f.enabled) && !scanning;
+  const setOnly = (id: LibraryFilterId) => setFilters((current) => (current.has(id) ? new Set() : new Set([id])));
   const toggleFilter = (id: LibraryFilterId) =>
     setFilters((current) => {
       const next = new Set(current);
@@ -150,7 +174,9 @@ export function GameLibraryView({ openAdd }: { openAdd: (applicationIds: string[
   const errors = error ?? folders.error ?? scan.error;
   // One filled button at a time: the empty state's own Look button, or the selection bar's Add, takes it from the header.
   const nothingFound = hasFolders && list !== null && list.total === 0 && !scanning && !error;
-  const headerLookClass = nothingFound || selecting ? "btn-secondary" : "btn-primary";
+  // The next step is adding what the card is missing when the card is compared and something is new to it; otherwise it is looking for games.
+  const addNext = withCard && writable && !selecting && Boolean(counts && (counts.not_on_card > 0 || counts.update_ready > 0));
+  const lookPrimary = !(nothingFound || selecting || addNext);
 
   return (
     <div className="view view-fill library-view">
@@ -160,32 +186,29 @@ export function GameLibraryView({ openAdd }: { openAdd: (applicationIds: string[
         actions={
           <>
             {list && list.total > 0 ? (
-              <button type="button" className="btn-secondary" aria-pressed={selecting} onClick={() => (selecting ? stopSelecting() : setSelecting(true))} disabled={!writable} title={writable ? undefined : t("library.choose.none")}>
+              <Button variant={addNext ? "primary" : "secondary"} aria-pressed={selecting} onClick={() => (selecting ? stopSelecting() : setSelecting(true))} disabled={!writable} title={writable ? undefined : t("library.choose.none")}>
                 {t("library.choose")}
-              </button>
+              </Button>
             ) : null}
             {hasFolders ? (
-              <button type="button" className={headerLookClass} onClick={() => look()} disabled={!canLook}>
-                <Search size={18} aria-hidden="true" /> {list && list.total > 0 ? t("library.look.again") : t("library.look")}
-              </button>
+              <Button variant={lookPrimary ? "primary" : "secondary"} icon={<Search size={18} aria-hidden="true" />} onClick={() => look()} disabled={!canLook}>
+                {list && list.total > 0 ? t("library.look.again") : t("library.look")}
+              </Button>
             ) : null}
           </>
         }
       />
       {hasFolders && list && list.total > 0 ? (
         <section className="library-overview" aria-label={t("library.summary.label")}>
-          <div className="library-overview-stat">
-            <strong>{list.total}</strong>
-            <span>{t("library.summary.games")}</span>
-          </div>
-          <div className="library-overview-stat">
-            <strong>{list.packages}</strong>
-            <span>{t("library.summary.packages")}</span>
-          </div>
-          <div className="library-overview-stat">
-            <strong>{gameFolders.length}</strong>
-            <span>{t("library.summary.folders")}</span>
-          </div>
+          <Stat icon={Gamepad2} value={list.total} label={t("library.summary.games")} />
+          {withCard ? null : <Stat icon={Package} value={list.packages} label={t("library.summary.packages")} />}
+          {withCard ? null : <Stat icon={FolderOpen} value={gameFolders.length} label={t("library.summary.folders")} />}
+          {withCard && counts ? (
+            <>
+              <Stat icon={CirclePlus} tone="accent" value={counts.not_on_card} label={t("library.summary.notOnCard", { card: cardLabel ?? "" })} onShow={() => setOnly("not_on_card")} active={filters.has("not_on_card")} />
+              <Stat icon={ArrowUpCircle} tone="accent" value={counts.update_ready} label={t("library.summary.updateReady")} onShow={() => setOnly("update_ready")} active={filters.has("update_ready")} />
+            </>
+          ) : null}
         </section>
       ) : null}
       {errors ? <ErrorPanel error={errors} onRetry={() => { setError(null); folders.clearError(); scan.clearError(); setTick((n) => n + 1); }} /> : null}
@@ -221,7 +244,7 @@ export function GameLibraryView({ openAdd }: { openAdd: (applicationIds: string[
       {hasFolders && list && list.namesPending > 0 && !scanning ? <p className="drawer-note">{t("library.names.pending", { count: list.namesPending })}</p> : null}
       {hasFolders && list && list.total === 0 && !scanning && !error ? (
         <div className="library-nothing">
-          <EmptyState icon={<Search size={28} aria-hidden="true" />} title={t("library.nothing.title")} body={t("library.nothing.body")} action={canLook ? <button type="button" className="btn-primary" onClick={() => look()}>{t("library.look")}</button> : undefined} />
+          <EmptyState icon={<Search size={28} aria-hidden="true" />} title={t("library.nothing.title")} body={t("library.nothing.body")} action={canLook ? <Button variant="primary" size="lg" onClick={() => look()}>{t("library.look")}</Button> : undefined} />
         </div>
       ) : null}
       {hasFolders && list && list.total > 0 && counts ? (
@@ -243,7 +266,7 @@ export function GameLibraryView({ openAdd }: { openAdd: (applicationIds: string[
             </div>
           ) : null}
           {rows.length === 0 ? (
-            <EmptyState title={t("games.noMatch.title")} body={t("games.noMatch.body")} action={<button type="button" className="btn-secondary" onClick={() => { setQuery(""); setFilters(new Set()); setFolder(""); }}>{t("games.noMatch.action")}</button>} />
+            <EmptyState icon={<SearchX size={28} aria-hidden="true" />} title={t("games.noMatch.title")} body={t("games.noMatch.body")} action={<Button onClick={() => { setQuery(""); setFilters(new Set()); setFolder(""); }}>{t("games.noMatch.action")}</Button>} />
           ) : (
             <LibraryListView list={list} group={group} mode="library" cardLabel={cardLabel} selectable={selecting} selectedIds={selected} onOpen={open_} onToggle={toggleSelect} />
           )}

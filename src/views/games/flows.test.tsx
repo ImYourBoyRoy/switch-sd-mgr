@@ -354,15 +354,15 @@ describe("My Games: archived games", () => {
       </Providers>,
     );
 
-  it("says 'N on the card, M archived', keeps the archived games out of the library and behind one chip, collapsed by default", async () => {
+  it("says how many games are on the card and how many are archived, keeps the archived games out of the library and behind one chip, collapsed by default", async () => {
     renderGames(mock());
     const list = await screen.findByRole("list", { name: t("games.listLabel") });
-    expect(screen.getByText(t("games.header.counts", { count: 15, archived: 8 }))).toBeTruthy();
+    expect(screen.getByText(new RegExp(t("games.summary.archived", { count: 8 }) + "$"))).toBeTruthy();
     expect(screen.queryByText(/51 games/)).toBeNull();
     // The library is the focus: not one archived game, not one "needs attention" mark for them.
     expect(within(list).queryByText("Lantern Quest")).toBeNull();
     expect(screen.getByText(t("games.count", { count: 15 }))).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: t("games.archived.chip", { count: 8 }) }));
+    fireEvent.click(screen.getByRole("radio", { name: /^Archived\s*8$/ }));
     const archived = await screen.findByRole("list", { name: t("games.listLabel") });
     await waitFor(() => expect(within(archived).getAllByRole("listitem")).toHaveLength(8));
     expect(within(archived).getByText("Lantern Quest")).toBeTruthy();
@@ -373,7 +373,7 @@ describe("My Games: archived games", () => {
     expect(within(archived).queryByText(t("games.badge.problem"))).toBeNull();
     expect(screen.getByText(t("games.archived.intro"))).toBeTruthy();
     // And back to the library with the same chip.
-    fireEvent.click(screen.getByRole("button", { name: t("games.archived.chip.hide") }));
+    fireEvent.click(screen.getByRole("radio", { name: /^All\s*15$/ }));
     await waitFor(() => expect(screen.queryByText("Lantern Quest")).toBeNull());
   });
 
@@ -383,7 +383,7 @@ describe("My Games: archived games", () => {
       addOpened += 1;
     });
     await screen.findByRole("list", { name: t("games.listLabel") });
-    fireEvent.click(screen.getByRole("button", { name: t("games.archived.chip", { count: 8 }) }));
+    fireEvent.click(screen.getByRole("radio", { name: /^Archived\s*8$/ }));
     fireEvent.click(await screen.findByRole("button", { name: t("games.open", { name: "Lantern Quest" }) }));
     const drawer = await screen.findByRole("dialog", { name: "Lantern Quest" });
     expect(drawer.textContent).toContain(t("drawer.archived.what"));
@@ -398,7 +398,7 @@ describe("My Games: archived games", () => {
     const api = mock();
     renderGames(api);
     await screen.findByRole("list", { name: t("games.listLabel") });
-    fireEvent.click(screen.getByRole("button", { name: t("games.archived.chip", { count: 8 }) }));
+    fireEvent.click(screen.getByRole("radio", { name: /^Archived\s*8$/ }));
     fireEvent.click(await screen.findByRole("button", { name: t("games.open", { name: "Lantern Quest" }) }));
     const drawer = await screen.findByRole("dialog", { name: "Lantern Quest" });
     fireEvent.click(within(drawer).getByRole("button", { name: t("drawer.archived.remove") }));
@@ -422,7 +422,7 @@ describe("My Games: archived games", () => {
     const api = mock();
     renderGames(api);
     await screen.findByRole("list", { name: t("games.listLabel") });
-    fireEvent.click(screen.getByRole("button", { name: t("games.archived.chip", { count: 8 }) }));
+    fireEvent.click(screen.getByRole("radio", { name: /^Archived\s*8$/ }));
     fireEvent.click(await screen.findByRole("button", { name: t("games.archived.cleanup") }));
     const flow = await screen.findByRole("dialog", { name: t("remove.archived.many", { count: 8 }) });
     await within(flow).findByText(t("plan.summary.removeArchived", { games: t("plan.games", { count: 8 }) }));

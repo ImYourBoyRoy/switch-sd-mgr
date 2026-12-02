@@ -3,7 +3,7 @@
 import { t } from "../../i18n";
 import type { StringKey } from "../../i18n";
 import type { LibraryCounts, LibraryFilterId, LibraryGroup, LibrarySort } from "../../api/types";
-import { FilterMenu, SearchBox, SortSelect } from "../../components/kit";
+import { FilterChips, SearchBox, SortSelect } from "../../components/kit";
 import { CARD_FILTERS, LIBRARY_FILTERS } from "./libraryModel";
 
 export interface LibraryToolbarProps {
@@ -27,13 +27,19 @@ export interface LibraryToolbarProps {
 }
 
 export function LibraryToolbar({ query, onQuery, filters, onToggleFilter, onClearFilters, counts, withCard, sort, onSort, group, onGroup, folders, folder, onFolder, countText }: LibraryToolbarProps) {
-  const options = LIBRARY_FILTERS.filter((id) => withCard || !CARD_FILTERS.includes(id))
+  const choices = LIBRARY_FILTERS.filter((id) => withCard || !CARD_FILTERS.includes(id))
     .filter((id) => counts[id] > 0 || filters.has(id))
     .map((id) => ({ id, label: t(`library.filter.${id}` as StringKey), count: counts[id] }));
+  // One chip at a time: tapping the chosen one (or "Everything") shows everything again.
+  const chosen: LibraryFilterId | "all" = [...filters][0] ?? "all";
+  const choose = (id: LibraryFilterId | "all") => {
+    onClearFilters();
+    if (id !== "all") onToggleFilter(id);
+  };
   return (
+    <>
     <div className="toolbar lib-toolbar">
       <SearchBox value={query} onChange={onQuery} placeholder={t("library.search")} />
-      <FilterMenu<LibraryFilterId> label={t("library.filter.button")} active={filters} onToggle={onToggleFilter} onClear={onClearFilters} options={options} />
       {folders.length > 1 ? (
         <div>
           <label htmlFor="library-folder" className="sr-only">
@@ -76,5 +82,7 @@ export function LibraryToolbar({ query, onQuery, filters, onToggleFilter, onClea
         />
       </span>
     </div>
+    <FilterChips<LibraryFilterId | "all"> label={t("library.chips.label")} value={chosen} onChange={choose} choices={[{ id: "all", label: t("library.chip.all"), count: counts.all }, ...choices]} />
+    </>
   );
 }

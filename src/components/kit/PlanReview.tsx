@@ -2,12 +2,14 @@
 /** The "say before" screen: one plain sentence, what changes, space, good-to-know notes, then one primary button. */
 import { useState } from "react";
 import type { ReactNode } from "react";
-import { CheckCircle2, ChevronDown, ChevronRight, ShieldCheck } from "lucide-react";
+import { CheckCircle2, ChevronDown, ChevronRight, Eye, ShieldCheck } from "lucide-react";
 import { t } from "../../i18n";
 import type { StringKey } from "../../i18n";
 import { formatBytes } from "../../api/format";
 import type { Plan } from "../../api/types";
 import { GameArt } from "./basics";
+import { Button } from "./Button";
+import { StatusPill } from "./StatusPill";
 import { SpaceCheckBar } from "./SpaceCheck";
 
 export function Disclosure({ label, children }: { label?: string; children: ReactNode }) {
@@ -58,6 +60,12 @@ export function PlanReview({ plan, confirmLabel, confirmTone = "primary", confir
   const warningText = (w: Plan["warnings"][number]) => t(`plan.warning.${w.code}` as StringKey, { game: w.gameName ?? "", detail: w.detail ?? "" });
   return (
     <section className="plan-review" aria-labelledby="plan-headline">
+      <p className="plan-eyebrow">
+        <StatusPill tone="neutral" icon={<Eye size={14} strokeWidth={2.5} aria-hidden="true" />}>
+          {t("plan.eyebrow")}
+        </StatusPill>
+        <span>{t("plan.eyebrow.note")}</span>
+      </p>
       <h2 className="plan-headline" id="plan-headline">
         {nothing ? t("plan.nothing") : planHeadline(plan)}
       </h2>
@@ -126,16 +134,15 @@ export function PlanReview({ plan, confirmLabel, confirmTone = "primary", confir
       </Disclosure>
       <div className="wizard-footer">
         {onBack ? (
-          <button type="button" className="btn-secondary" onClick={onBack} disabled={busy}>
+          <Button size="lg" onClick={onBack} disabled={busy}>
             {t("plan.back")}
-          </button>
+          </Button>
         ) : (
           <span />
         )}
-        <button type="button" className={confirmTone === "danger" ? "btn-danger" : "btn-primary"} onClick={onConfirm} disabled={blocked || nothing || busy || confirmDisabled}>
-          <CheckCircle2 size={18} aria-hidden="true" />
+        <Button variant={confirmTone === "danger" ? "danger" : "primary"} size="lg" icon={<CheckCircle2 size={18} aria-hidden="true" />} onClick={onConfirm} disabled={blocked || nothing || busy || confirmDisabled}>
           {confirmLabel}
-        </button>
+        </Button>
       </div>
     </section>
   );

@@ -14,12 +14,13 @@ import { GamesApiProvider, UiErrorException } from "../../api/gamesApi";
 import type { GamesApi } from "../../api/gamesApi";
 import { createMockApi } from "../../api/mockApi";
 import type { MockOptions } from "../../api/mockApi";
-import type { CarePlanRequest } from "../../api/careTypes";
+import type { CarePlan, CarePlanRequest } from "../../api/careTypes";
 import { ToastProvider } from "../../components/kit";
 import { GamesProvider } from "../games/GamesContext";
 import { MySdView } from "./MySdView";
 import { HomebrewView } from "../homebrew/HomebrewView";
 import { versionText } from "./careModel";
+import { confirmWords } from "./CareReview";
 
 function Providers({ api, children }: { api: GamesApi; children: ReactNode }) {
   return (
@@ -55,6 +56,9 @@ async function openWholePlan() {
   fireEvent.click(await screen.findByRole("button", { name: t("care.hero.action", { count: 3 }) }));
   return screen.findByRole("dialog", { name: t("care.action.makeCurrent") });
 }
+
+/** The confirm button names what it does and how many things ("Update 3 things"), not the panel's title. */
+const CONFIRM = /^(Update \d+ things?|Add \d+ things?|Apply \d+ changes?|Make this card current)$/;
 
 describe("the plan (say before)", () => {
   it("says what it will do in one sentence, names the themes in advance, lists the steps in order and writes nothing until it is confirmed", async () => {
@@ -146,7 +150,7 @@ describe("the change (working, then show after)", () => {
     choose("card-test");
     view(mock());
     const dialog = await openWholePlan();
-    fireEvent.click(await within(dialog).findByRole("button", { name: t("care.action.makeCurrent") }));
+    fireEvent.click(await within(dialog).findByRole("button", { name: CONFIRM }));
     expect(await screen.findByRole("heading", { name: t("care.done.headline") })).toBeTruthy();
     const after = screen.getByRole("dialog");
     expect(within(after).getByText("Atmosphere")).toBeTruthy();
@@ -164,7 +168,7 @@ describe("the change (working, then show after)", () => {
     choose("card-test");
     view(mock());
     const dialog = await openWholePlan();
-    fireEvent.click(await within(dialog).findByRole("button", { name: t("care.action.makeCurrent") }));
+    fireEvent.click(await within(dialog).findByRole("button", { name: CONFIRM }));
     await screen.findByRole("heading", { name: t("care.done.headline") });
     // While the result is open the only Undo is the panel's, and the only filled button is its Done.
     expect(screen.getAllByRole("button", { name: t("undo.bar.action") })).toHaveLength(1);
@@ -180,7 +184,7 @@ describe("the change (working, then show after)", () => {
     choose("card-test");
     view(mock());
     const dialog = await openWholePlan();
-    fireEvent.click(await within(dialog).findByRole("button", { name: t("care.action.makeCurrent") }));
+    fireEvent.click(await within(dialog).findByRole("button", { name: CONFIRM }));
     await screen.findByRole("heading", { name: t("care.done.headline") });
     expect(within(screen.getByRole("dialog")).getByText(t("care.done.eject"))).toBeTruthy();
   });
@@ -194,7 +198,7 @@ describe("the change (working, then show after)", () => {
     expect((await row()).textContent).toContain("Atmosphere 1.12.1");
     fireEvent.click(screen.getByRole("button", { name: t("care.hero.action", { count: 3 }) }));
     const dialog = await screen.findByRole("dialog", { name: t("care.action.makeCurrent") });
-    fireEvent.click(await within(dialog).findByRole("button", { name: t("care.action.makeCurrent") }));
+    fireEvent.click(await within(dialog).findByRole("button", { name: CONFIRM }));
     await screen.findByRole("heading", { name: t("care.done.headline") });
     fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: t("common.done") }));
     await waitFor(async () => expect((await row()).textContent).toContain("Atmosphere 1.12.2"));
@@ -204,7 +208,7 @@ describe("the change (working, then show after)", () => {
     choose("card-test");
     view(mock());
     const dialog = await openWholePlan();
-    fireEvent.click(await within(dialog).findByRole("button", { name: t("care.action.makeCurrent") }));
+    fireEvent.click(await within(dialog).findByRole("button", { name: CONFIRM }));
     await screen.findByRole("heading", { name: t("care.done.headline") });
     fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: t("undo.bar.action") }));
     expect(await screen.findByRole("heading", { name: t("care.undo.done") })).toBeTruthy();
@@ -217,7 +221,7 @@ describe("the change (working, then show after)", () => {
     choose("card-test");
     view(mock({ failNextRun: "no_space" }));
     const dialog = await openWholePlan();
-    fireEvent.click(await within(dialog).findByRole("button", { name: t("care.action.makeCurrent") }));
+    fireEvent.click(await within(dialog).findByRole("button", { name: CONFIRM }));
     const alert = await screen.findByRole("alert");
     expect(within(alert).getByText(t("error.no_space.what"))).toBeTruthy();
     expect(within(alert).getByText(t("error.no_space.safe"))).toBeTruthy();
@@ -234,7 +238,7 @@ describe("the change (working, then show after)", () => {
     api.careMakeCurrent = (card, hash, onProgress) => new Promise((resolve, reject) => (release = () => original(card, hash, onProgress).then(resolve, reject)));
     view(api);
     const dialog = await openWholePlan();
-    fireEvent.click(await within(dialog).findByRole("button", { name: t("care.action.makeCurrent") }));
+    fireEvent.click(await within(dialog).findByRole("button", { name: CONFIRM }));
     await waitFor(() => expect(within(screen.getByRole("dialog")).getByText(t("care.work.title", { name: "SWITCHTEST" }))).toBeTruthy());
     fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
     expect(screen.getByRole("dialog")).toBeTruthy();
@@ -349,5 +353,20 @@ describe("a fresh install from a row", () => {
     fireEvent.click(await within(dialog).findByRole("button", { name: t("care.change.install", { name: "sphaira" }) }));
     expect(await screen.findByRole("heading", { name: t("care.done.headline") })).toBeTruthy();
     expect(applied.length).toBe(1);
+  });
+});
+
+describe("the confirm button names what it will do", () => {
+  const plan = (sentence: Partial<CarePlan["sentence"]>, firmware: CarePlan["firmware"] = null) => ({ sentence: { updates: 0, adds: 0, bytes: 1, system: null, ...sentence }, firmware }) as unknown as CarePlan;
+
+  it("says how many things are updated, added or both, and keeps a named single thing or the system software as it was opened", () => {
+    const generic = t("care.action.makeCurrent");
+    expect(confirmWords(plan({ updates: 3 }), generic)).toBe("Update 3 things");
+    expect(confirmWords(plan({ updates: 1 }), generic)).toBe("Update 1 thing");
+    expect(confirmWords(plan({ adds: 2 }), generic)).toBe("Add 2 things");
+    expect(confirmWords(plan({ updates: 1, adds: 2 }), generic)).toBe("Apply 3 changes");
+    expect(confirmWords(plan({ updates: 1 }), "Update sys-patch")).toBe("Update sys-patch");
+    expect(confirmWords(plan({ updates: 1, system: "23.0.1" }), generic)).toBe(generic);
+    expect(confirmWords(plan({}), generic)).toBe(generic);
   });
 });

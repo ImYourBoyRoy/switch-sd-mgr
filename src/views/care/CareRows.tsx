@@ -49,7 +49,7 @@ export function StartUpRow({ kind, item, ctx }: { kind: "atmosphere" | "hekate";
   const name = t(kind === "atmosphere" ? "care.row.atmosphere" : "care.row.hekate");
   return (
     <ItemRow
-      art={<PlainIcon letter={kind === "atmosphere" ? "A" : "H"} />}
+      art={<PlainIcon letter={kind === "atmosphere" ? "A" : "H"} name={name} />}
       name={name}
       sub={startUpSub(kind, item, ctx)}
       change={behind && item.installed && item.latest ? { from: item.installed, to: item.latest } : null}
@@ -79,7 +79,7 @@ export function AppRow({ app, ctx }: { app: CareApp; ctx: RowContext }) {
   const behind = app.status === "behind" && have !== null && newest !== null;
   return (
     <ItemRow
-      art={<CareIcon icon={app.icon} card={ctx.card} network={ctx.network} />}
+      art={<CareIcon icon={app.icon} card={ctx.card} network={ctx.network} name={app.name} />}
       name={app.name}
       sub={[sub, app.kind === "overlay" ? t("care.kind.overlay") : app.kind === "module" ? t("care.kind.module") : null, origin].filter(Boolean).join(" · ") || null}
       change={behind ? { from: have, to: newest } : null}

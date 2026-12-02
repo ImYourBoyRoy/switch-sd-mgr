@@ -118,11 +118,17 @@ export function extrasText(game: Pick<LibraryGame, "extras">): string {
 /** The version a card holds, in words (an update's release number, a game's original release or version). */
 export const cardVersionText = numberWords;
 
-/** The tags worth showing on a row, most important first, at most `max`. "Complete" and the plain card tags only appear when nothing needs a look. */
+/** The tags worth showing on a row, most important first, at most `max`. In the library "Complete" and the plain card tags are one calm word, and only when nothing needs a look. */
 export function visibleTags(game: LibraryGame, mode: "library" | "add", max = 2): LibraryTag[] {
   // The library says what is wrong with a game's files and where it stands against the card; the add step says what adding would do.
   const order: LibraryTag[] = mode === "add" ? ["cant_add", "damaged", "new_to_card", "update_ready", "extras_ready", "no_base", "missing_update", "missing_extras", "duplicate"] : ["damaged", "no_base", "missing_update", "missing_extras", "duplicate", "complete", "on_card", "not_on_card"];
-  return order.filter((tag) => game.tags.includes(tag)).slice(0, max);
+  const present = order.filter((tag) => game.tags.includes(tag));
+  if (mode === "add") return present.slice(0, max);
+  // The library: something to look at first; with nothing to look at, one calm word (where it stands against the card, else "Has everything"), never a row of badges.
+  const problems = present.filter((tag) => tag !== "complete" && tag !== "on_card" && tag !== "not_on_card");
+  if (problems.length > 0) return problems.slice(0, max);
+  const calm: LibraryTag[] = [...present.filter((tag) => tag === "on_card" || tag === "not_on_card"), ...present.filter((tag) => tag === "complete")];
+  return calm.slice(0, 1);
 }
 
 export const TAG_TONE: Record<LibraryTag, "good" | "info" | "warn" | "danger" | "neutral"> = {

@@ -1,0 +1,489 @@
+/* ./src/styles/kit-extras.css */
+/*
+ * Phase B additions to the card-screen kit: the compact summary panel, the section card, the timeline (Backups and undo), the finding row, the result steps and the
+ * three-part error panel. Tokens only; mood and tone colours are written out per variant so src/styles/contrast.test.ts can read every pair.
+ */
+/* ---- A slimmer summary panel (Games: the list needs the room) ---- */
+.summary-panel[data-compact="true"] {
+  gap: var(--space-3) var(--space-4);
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-lg);
+}
+
+.summary-panel[data-compact="true"] .summary-copy {
+  gap: var(--space-1);
+}
+
+.summary-panel[data-compact="true"] h2 {
+  font-size: var(--text-section);
+}
+
+.summary-panel[data-compact="true"] .summary-text {
+  font-size: var(--text-body);
+}
+
+@media (max-width: 62rem) {
+  .summary-panel[data-compact="true"] {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+
+  .summary-panel[data-compact="true"] .summary-action {
+    grid-column: 1 / -1;
+    flex-wrap: wrap;
+  }
+}
+
+/* ---- Games: the toolbar row (search grows, the rest keep their size) ---- */
+.games-toolbar .kit-search {
+  flex: 1 1 14rem;
+  min-width: 0;
+}
+
+/* Narrow: the chips are one row that scrolls sideways instead of four rows that push the list off the screen. */
+@media (max-width: 40rem) {
+  .chips {
+    flex-wrap: nowrap;
+    margin-inline: calc(var(--space-4) * -1);
+    padding: 0 var(--space-4) var(--space-1);
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .chip {
+    flex: none;
+  }
+}
+
+/* ---- The danger mood and tone (something is wrong): the wash and the icon are the danger tint and the danger fill ---- */
+.mood-icon[data-mood="danger"] {
+  background: var(--danger);
+  color: var(--danger-on);
+}
+
+.summary-panel[data-mood="danger"] {
+  --mood-edge: var(--danger-tint);
+  --mood-wash: var(--danger-tint);
+}
+
+.stat-tile[data-tone="danger"] .tile-icon,
+.icon-tile[data-tone="danger"] {
+  background: var(--danger-tint);
+  color: var(--danger);
+}
+
+/* ---- The icon tile (a leftover, a finding, a step) and three stat tiles in a row ---- */
+.icon-tile {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: var(--art-sm);
+  height: var(--art-sm);
+  border-radius: var(--radius);
+  background: var(--sunken);
+  color: var(--muted);
+}
+
+.icon-tile[data-tone="accent"] {
+  background: var(--tint);
+  color: var(--accent);
+}
+
+.icon-tile[data-tone="good"] {
+  background: var(--good-tint);
+  color: var(--good);
+}
+
+.icon-tile[data-tone="warn"] {
+  background: var(--warn-tint);
+  color: var(--warn);
+}
+
+.item-row > .icon-tile,
+.item-row > .kit-art {
+  grid-area: art;
+}
+
+.stat-grid[data-columns="3"] {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+@media (max-width: 62rem) {
+  .stat-grid[data-columns="3"] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* ---- The three-part message: what happened, what is still safe, what to do (a label above each, a rule on the left) ---- */
+.three-part {
+  display: grid;
+  gap: var(--space-3);
+  margin: 0;
+  padding: var(--space-3) var(--space-4);
+  border-left: 3px solid var(--control-border);
+  border-radius: 0 var(--radius) var(--radius) 0;
+  background: var(--sunken);
+}
+
+.three-part[data-tone="danger"] {
+  border-left-color: var(--danger);
+}
+
+.three-part[data-tone="warn"] {
+  border-left-color: var(--warn);
+}
+
+.three-part[data-tone="good"] {
+  border-left-color: var(--good);
+}
+
+.three-part[data-tone="accent"] {
+  border-left-color: var(--accent);
+}
+
+.three-part-item {
+  display: grid;
+  gap: 2px;
+}
+
+.three-part dt {
+  color: var(--muted);
+  font-size: var(--text-caption);
+  font-weight: var(--weight-strong);
+}
+
+.three-part dd {
+  margin: 0;
+  color: var(--text);
+}
+
+@media (min-width: 62rem) {
+  .three-part[data-wide="true"] {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: var(--space-5);
+  }
+}
+
+/* ---- The timeline (Backups and undo): a line, a dot per change, a card per entry ---- */
+.timeline {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0 0 0 var(--space-6);
+  list-style: none;
+}
+
+.timeline::before {
+  content: "";
+  position: absolute;
+  top: var(--space-4);
+  bottom: var(--space-4);
+  left: 0.5rem;
+  width: 2px;
+  background: var(--border);
+}
+
+.timeline-entry {
+  position: relative;
+}
+
+.timeline-dot {
+  position: absolute;
+  top: var(--space-4);
+  left: calc(var(--space-6) * -1 + 0.25rem);
+  width: 0.75rem;
+  height: 0.75rem;
+  box-sizing: content-box;
+  border: 3px solid var(--bg);
+  border-radius: var(--radius-pill);
+  background: var(--control-border);
+}
+
+.timeline-entry[data-tone="accent"] .timeline-dot {
+  background: var(--accent);
+}
+
+.timeline-entry[data-tone="good"] .timeline-dot {
+  background: var(--good);
+}
+
+.timeline-entry[data-tone="warn"] .timeline-dot {
+  background: var(--warn);
+}
+
+.timeline-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: var(--space-2) var(--space-4);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  box-shadow: var(--shadow-card);
+}
+
+.timeline-title {
+  margin: 0;
+  font-weight: var(--weight-strong);
+  overflow-wrap: anywhere;
+}
+
+.timeline-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--space-3);
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--text-caption);
+}
+
+.timeline-action {
+  display: flex;
+  justify-content: flex-end;
+}
+
+@media (max-width: 40rem) {
+  .timeline {
+    padding-left: var(--space-5);
+  }
+
+  .timeline-dot {
+    left: calc(var(--space-5) * -1 + 0.25rem);
+  }
+
+  .timeline-card {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .timeline-main {
+    grid-column: 1 / -1;
+  }
+}
+
+/* ---- Make room: the space map card and one idea (a sentence with its icon, then the rows it names) ---- */
+.space-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-5);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  box-shadow: var(--shadow-card);
+}
+
+.space-card h2 {
+  font-size: var(--text-lead);
+}
+
+.idea {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.idea-text {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  margin: 0;
+  font-size: var(--text-lead);
+  font-weight: var(--weight-medium);
+}
+
+/* ---- Card health: a finding as a card (icon tile, title, severity pill, the three parts, the fix) ---- */
+.finding-cards {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.finding-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-4) var(--space-5);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  box-shadow: var(--shadow-card);
+}
+
+.finding-card[data-tone="danger"] {
+  border-color: var(--danger-tint);
+}
+
+.finding-card[data-tone="warn"] {
+  border-color: var(--warn-tint);
+}
+
+.finding-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.finding-card-head h3 {
+  flex: 1 1 14rem;
+  min-width: 0;
+  font-size: var(--text-lead);
+}
+
+.finding-card p {
+  margin: 0;
+}
+
+.finding-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+/* The checks that came out fine are calm: a title and a pill, no three parts. */
+.finding-cards[data-quiet="true"] .three-part {
+  display: none;
+}
+
+.finding-cards[data-quiet="true"] .finding-card {
+  padding: var(--space-3) var(--space-4);
+  box-shadow: none;
+}
+
+.timeline-note {
+  max-width: 18rem;
+  color: var(--muted);
+  font-size: var(--text-caption);
+  text-align: right;
+}
+
+@media (max-width: 40rem) {
+  .timeline-note {
+    max-width: none;
+    text-align: left;
+  }
+}
+
+/* ---- Clone: the steps are numbered headings (the rail at the top says where you are) ---- */
+.clone-column {
+  counter-reset: clone-step;
+}
+
+.clone-step > h2,
+.clone-step > .section-head h2 {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.clone-step > h2::before,
+.clone-step > .section-head h2::before {
+  content: counter(clone-step);
+  counter-increment: clone-step;
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 1.75rem;
+  height: 1.75rem;
+  border-radius: var(--radius-pill);
+  background: var(--tint);
+  color: var(--accent);
+  font-size: var(--text-caption);
+  font-weight: var(--weight-bold);
+}
+
+/* A row whose second line is a sentence (the Waiting list): it wraps instead of being cut off, and the help sits under the card's name. */
+.queue-view .item-sub {
+  white-space: normal;
+}
+
+.item-help {
+  display: block;
+}
+
+/* ---- Welcome (no card yet): one hero with three numbered steps and the one button ---- */
+.onboarding-hero {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-4);
+  max-width: 40rem;
+  margin: var(--space-6) auto;
+  padding: var(--space-7) var(--space-5);
+  border: 1px solid var(--tint-border);
+  border-radius: var(--radius-xl);
+  background: linear-gradient(150deg, var(--tint) 0%, var(--surface) 70%);
+  box-shadow: var(--shadow-card);
+  text-align: center;
+}
+
+.onboarding-icon {
+  display: inline-grid;
+  place-items: center;
+  width: var(--art-lg);
+  height: var(--art-lg);
+  border-radius: var(--radius-xl);
+  background: var(--accent);
+  color: var(--accent-on);
+}
+
+.onboarding-hero h1,
+.onboarding-hero h2 {
+  font-size: var(--text-title);
+}
+
+.onboarding-body {
+  max-width: 32rem;
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--text-lead);
+}
+
+.onboarding-steps {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  width: 100%;
+  max-width: 30rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  text-align: left;
+}
+
+.onboarding-step {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+}
+
+.onboarding-num {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 1.75rem;
+  height: 1.75rem;
+  border-radius: var(--radius-pill);
+  background: var(--tint);
+  color: var(--accent);
+  font-size: var(--text-caption);
+  font-weight: var(--weight-bold);
+}
+
+.onboarding-safe {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--text-caption);
+}
