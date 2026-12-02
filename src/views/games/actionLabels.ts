@@ -10,22 +10,28 @@ import type { ActionRequest } from "./ActionFlow";
 const FOLDERS = new Set(["empty_folders", "folders_leftover"]);
 const FILES = new Set(["leftover_files", "content_unused"]);
 
-/** The count a finding carries, from its own number or the list of things it names. */
-function countOf(finding: Pick<HealthFinding, "count" | "details">): number {
-  return finding.count ?? finding.details?.length ?? 0;
+/** The count a finding carries: the engine's own number (what the clean-up removes when it says so), else the list of things it names. */
+function countOf(finding: Pick<HealthFinding, "count" | "fixCount" | "details">): number {
+  return finding.fixCount ?? finding.count ?? finding.details?.length ?? 0;
 }
 
 /** The button of a finding that can be fixed on the spot: what it will do, and to how many things. */
-export function fixLabel(finding: Pick<HealthFinding, "code" | "count" | "details">): string {
+export function fixLabel(finding: Pick<HealthFinding, "code" | "count" | "fixCount" | "details">): string {
   const count = countOf(finding);
   if (FOLDERS.has(finding.code) && count > 0) return t("fix.label.folders", { count });
   if (FILES.has(finding.code) && count > 0) return t("fix.label.files", { count });
   return t("fix.label.card");
 }
 
-/** The tidy button of a Make room idea. */
-export function tidyLabel(advice: Pick<Advice, "kind" | "savesBytes">): string {
-  if (advice.kind === "folders" && advice.savesBytes > 0) return t("fix.label.folders", { count: advice.savesBytes });
+/** The one-click tidy button: empty folders and folder markers, each named for what it is. */
+export function tidyLabel(advice: Pick<Advice, "kind" | "savesBytes" | "folders" | "markers">): string {
+  if (advice.kind === "folders") {
+    const folders = advice.folders ?? advice.savesBytes;
+    const markers = advice.markers ?? 0;
+    if (folders > 0 && markers > 0) return t("fix.label.foldersAndMarkers", { folders, markers });
+    if (folders > 0) return t("fix.label.folders", { count: folders });
+    if (markers > 0) return t("fix.label.markers", { count: markers });
+  }
   if (advice.kind === "duplicate") return t("fix.label.duplicates");
   return t("fix.label.leftovers");
 }

@@ -38,7 +38,7 @@ function titleOf(f: HealthFinding): string {
   return hasString(key) ? t(key as StringKey, { count: f.count ?? 0 }) : f.code;
 }
 
-function FindingCard({ finding, canFix, onFix, names, onRepair }: { finding: HealthFinding; canFix: boolean; onFix: () => void; names: Map<string, string>; onRepair: (gameId: string) => void }) {
+function FindingCard({ finding, canFix, onFix, names, onRepair, partial }: { finding: HealthFinding; canFix: boolean; onFix: () => void; names: Map<string, string>; onRepair: (gameId: string) => void; partial?: string | null }) {
   const Icon = ICONS[finding.severity];
   const tone = TONE[finding.severity];
   const threePart = Boolean(finding.whatHappened);
@@ -64,6 +64,7 @@ function FindingCard({ finding, canFix, onFix, names, onRepair }: { finding: Hea
           {finding.fixId && canFix ? <Button onClick={onFix}>{fixLabel(finding)}</Button> : null}
         </div>
       ) : null}
+      {finding.fixId && canFix && partial ? <p className="care-quiet">{partial}</p> : null}
       {finding.details && finding.details.length > 0 ? (
         <Disclosure label={t("health.technical")}>
           <pre className="details-box">{finding.details.join("\n")}</pre>
@@ -87,6 +88,9 @@ export function CardHealthView() {
   const writable = card?.writable ?? false;
   const split = data ? splitFindings(data.findings) : null;
   const toDo = split ? [...split.problems, ...split.look] : [];
+  // When only some of the empty folders can be removed here, one short sentence says which (the same numbers Make room shows).
+  const tidy = data?.tidy;
+  const partial = tidy && tidy.emptyFoldersRemovable > 0 && tidy.emptyFoldersRemovable < tidy.emptyFoldersFound ? t("room.left.partial", { removable: tidy.emptyFoldersRemovable, found: tidy.emptyFoldersFound, rest: tidy.emptyFoldersFound - tidy.emptyFoldersRemovable }) : null;
   const fixable = Boolean(data?.findings.some((f) => writable && (f.fixId || (f.repairGameIds?.length ?? 0) > 0)));
   return (
     <div className="view care-view health-view">
@@ -121,7 +125,7 @@ export function CardHealthView() {
             <ListSection title={t("health.section.look")} count={toDo.length}>
               <ul className="finding-cards">
                 {toDo.map((f) => (
-                  <FindingCard key={f.id} finding={f} canFix={writable} onFix={() => setTidying(true)} names={names} onRepair={setRepairing} />
+                  <FindingCard key={f.id} finding={f} canFix={writable} onFix={() => setTidying(true)} names={names} onRepair={setRepairing} partial={f.code === "empty_folders" ? partial : null} />
                 ))}
               </ul>
             </ListSection>

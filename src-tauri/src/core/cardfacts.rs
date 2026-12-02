@@ -182,6 +182,23 @@ pub fn hekate_version_from_name(name: &str) -> Option<Hos> {
     Hos::parse(first)
 }
 
+/// Where Nyx (Hekate's menu program) keeps its version: four ASCII bytes, `major`, `minor`, `hotfix` and a release byte, at 0x9C of
+/// `bootloader/sys/nyx.bin` (`NYX_VER_OFF` in Hekate's `bootloader/main.c`; Hekate compares the first three digits with the Nyx it
+/// expects and prints "Old Nyx GUI found!" when the file is older).
+pub const NYX_VERSION_OFFSET: usize = 0x9C;
+/// Bytes read from `nyx.bin` to find its version.
+pub const NYX_HEADER_BYTES: usize = 0x100;
+
+/// The Nyx version stamped in the head of a `nyx.bin`: three ASCII digits at 0x9C. None when the bytes are too short or not digits.
+pub fn parse_nyx_version(bytes: &[u8]) -> Option<Hos> {
+    let at = bytes.get(NYX_VERSION_OFFSET..NYX_VERSION_OFFSET + 4)?;
+    Some(Hos(
+        version_digit(at[0])?,
+        version_digit(at[1])?,
+        version_digit(at[2])?,
+    ))
+}
+
 /// One Hekate payload file on the card.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct HekatePayload {
@@ -190,6 +207,9 @@ pub struct HekatePayload {
     pub size_bytes: u64,
     /// The version from the payload's own block.
     pub version: Option<Hos>,
+    /// `start_up` (`bootloader/update.bin`, the copy Hekate starts itself from), `restart` (`atmosphere/reboot_payload.bin`, the copy
+    /// Atmosphere restarts into; listed only when it is a Hekate payload) or `extra` (a `hekate_ctcaer_*.bin` in the card's main folder).
+    pub role: &'static str,
 }
 
 /// Hekate on a card.
@@ -208,6 +228,8 @@ pub struct HekateFacts {
     pub payloads: Vec<HekatePayload>,
     pub update_bin: bool,
     pub nyx_bin: bool,
+    /// The Nyx version stamped in `bootloader/sys/nyx.bin` (None when the file is missing or carries no readable stamp).
+    pub nyx_version: Option<Hos>,
     /// More than one version of Hekate sits on the card (an update left old copies behind).
     pub stale_payloads: bool,
 }
@@ -255,9 +277,21 @@ pub fn read_hekate(root: &Path) -> HekateFacts {
             path: path.clone(),
             size_bytes,
             version,
+            role: if path == "bootloader/update.bin" {
+                "start_up"
+            } else {
+                "extra"
+            },
         });
     }
     let present = update_bin || nyx_bin || !payloads.is_empty();
+    let nyx_version = if nyx_bin {
+        read_prefix(&root.join("bootloader/sys/nyx.bin"), NYX_HEADER_BYTES)
+            .ok()
+            .and_then(|bytes| parse_nyx_version(&bytes))
+    } else {
+        None
+    };
     // The first payload with the block wins (`bootloader/update.bin` comes first), then the highest root payload.
     let from_block = payloads
         .iter()
@@ -281,13 +315,26 @@ pub fn read_hekate(root: &Path) -> HekateFacts {
             }
         }
     };
-    let mut distinct: Vec<Hos> = payloads.iter().filter_map(|p| p.version).collect();
-    distinct.sort();
-    distinct.dedup();
     let root_payloads = payloads
         .iter()
         .filter(|p| !p.path.starts_with("bootloader/"))
         .count();
+    // The copy Atmosphere restarts into is Hekate's only when it carries Hekate's stamp (it may be Atmosphere's own payload or another
+    // one the person chose: then it is theirs and is not part of Hekate). It never decides the version or whether Hekate is present.
+    let restart = "atmosphere/reboot_payload.bin";
+    if let Ok(bytes) = read_prefix(&root.join(restart), HEKATE_HEADER_BYTES)
+        && let Some(info) = parse_hekate_payload(&bytes)
+    {
+        payloads.push(HekatePayload {
+            path: restart.to_string(),
+            size_bytes: std::fs::metadata(root.join(restart)).map_or(0, |m| m.len()),
+            version: Some(info.version),
+            role: "restart",
+        });
+    }
+    let mut distinct: Vec<Hos> = payloads.iter().filter_map(|p| p.version).collect();
+    distinct.sort();
+    distinct.dedup();
     HekateFacts {
         folder,
         present,
@@ -297,6 +344,7 @@ pub fn read_hekate(root: &Path) -> HekateFacts {
         payloads,
         update_bin,
         nyx_bin,
+        nyx_version,
         stale_payloads: distinct.len() > 1 || root_payloads > 1,
     }
 }
@@ -910,6 +958,79 @@ mod tests {
             (None, "unknown_layout", true)
         );
         for dir in [root, other, odd] {
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    }
+
+    #[test]
+    fn every_hekate_file_is_read_from_the_card_the_payload_copies_with_their_role_and_nyx_with_its_stamp()
+     {
+        let root = temp("hekate-set");
+        write(
+            &root,
+            "bootloader/update.bin",
+            &hekate(&[6, 5, 5], 0x118, 0x200),
+        );
+        let mut nyx = vec![0u8; 0x200];
+        nyx[0x9c..0xa0].copy_from_slice(b"1700");
+        write(&root, "bootloader/sys/nyx.bin", &nyx);
+        write(
+            &root,
+            "atmosphere/reboot_payload.bin",
+            &hekate(&[6, 5, 5], 0x118, 0x200),
+        );
+        write(
+            &root,
+            "hekate_ctcaer_6.3.1.bin",
+            &hekate(&[6, 3, 1], 0x118, 0x200),
+        );
+        let facts = read_hekate(&root);
+        assert_eq!(facts.nyx_version, Some(Hos(1, 7, 0)));
+        let by_role: Vec<(&str, &str, Option<Hos>)> = facts
+            .payloads
+            .iter()
+            .map(|p| (p.role, p.path.as_str(), p.version))
+            .collect();
+        assert_eq!(
+            by_role,
+            vec![
+                ("start_up", "bootloader/update.bin", Some(Hos(6, 5, 5))),
+                ("extra", "hekate_ctcaer_6.3.1.bin", Some(Hos(6, 3, 1))),
+                (
+                    "restart",
+                    "atmosphere/reboot_payload.bin",
+                    Some(Hos(6, 5, 5))
+                ),
+            ]
+        );
+        assert_eq!(
+            facts.version,
+            Some(Hos(6, 5, 5)),
+            "the start-up copy decides, as before"
+        );
+        assert!(facts.stale_payloads);
+        // A restart payload that is not Hekate's (Atmosphere's own, or one the person chose) is theirs: not listed, never counted.
+        write(&root, "atmosphere/reboot_payload.bin", &[7u8; 0x300]);
+        assert!(
+            read_hekate(&root)
+                .payloads
+                .iter()
+                .all(|p| p.role != "restart")
+        );
+        // A Nyx with no readable stamp is not guessed at.
+        write(&root, "bootloader/sys/nyx.bin", b"nyx");
+        let facts = read_hekate(&root);
+        assert!(facts.nyx_bin && facts.nyx_version.is_none());
+        // A card with only the restart copy has no Hekate on it: the copy never makes Hekate "present".
+        let alone = temp("hekate-restart-only");
+        write(
+            &alone,
+            "atmosphere/reboot_payload.bin",
+            &hekate(&[6, 5, 5], 0x118, 0x200),
+        );
+        let facts = read_hekate(&alone);
+        assert!(!facts.present && facts.version.is_none());
+        for dir in [root, alone] {
             let _ = std::fs::remove_dir_all(dir);
         }
     }

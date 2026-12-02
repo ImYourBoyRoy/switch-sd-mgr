@@ -683,6 +683,8 @@ pub struct ReleaseNote {
     /// The date (`2026-11-11`).
     pub published: Option<String>,
     pub body: String,
+    /// The Nyx version the release ships with (Hekate releases only), from its title, its asset names or its notes: `hekate v6.5.5 and Nyx v1.9.5`.
+    pub nyx: Option<Hos>,
 }
 
 /// The stable releases of a GitHub release list, newest first as GitHub lists them. None when the text is not a release list.
@@ -701,6 +703,7 @@ pub fn parse_release_notes(text: &str) -> Option<Vec<ReleaseNote>> {
                     .as_str()
                     .map(|d| d.chars().take(10).collect()),
                 body: r["body"].as_str().unwrap_or("").to_string(),
+                nyx: nyx_in_release(r),
             })
         })
         .collect();
@@ -769,6 +772,7 @@ pub fn parse_releases_atom(text: &str) -> Option<Vec<ReleaseNote>> {
             let published = between(entry, "<updated>", "</updated>")
                 .map(|d| d.trim().chars().take(10).collect::<String>())
                 .filter(|d| d.len() == 10);
+            let title = between(entry, "<title>", "</title>").map(plain_text_of_html);
             let body = entry
                 .find("<content")
                 .and_then(|start| {
@@ -778,14 +782,55 @@ pub fn parse_releases_atom(text: &str) -> Option<Vec<ReleaseNote>> {
                     Some(plain_text_of_html(&after[open..close]))
                 })
                 .unwrap_or_default();
+            let nyx = parse_nyx_version_text(title.as_deref().unwrap_or(""))
+                .or_else(|| parse_nyx_version_text(&body));
             Some(ReleaseNote {
                 tag,
                 published,
                 body,
+                nyx,
             })
         })
         .collect();
     Some(notes)
+}
+
+/// The Nyx version named in a text: `hekate v6.5.5 and Nyx v1.9.5`, `hekate_ctcaer_6.5.5_Nyx_1.9.5.zip` (the first `Nyx` followed by a version).
+pub fn parse_nyx_version_text(text: &str) -> Option<Hos> {
+    let lower = text.to_ascii_lowercase();
+    let mut from = 0;
+    while let Some(at) = lower[from..].find("nyx") {
+        let after = &lower[from + at + 3..];
+        let start = after.find(|c: char| c.is_ascii_digit());
+        // Only a few separator characters may sit between the word and its number (`_`, ` `, `v`).
+        if let Some(start) = start.filter(|s| *s <= 3) {
+            let token: String = after[start..]
+                .chars()
+                .take_while(|c| c.is_ascii_digit() || *c == '.')
+                .collect();
+            if let Some(v) = Hos::parse(token.trim_end_matches('.')) {
+                return Some(v);
+            }
+        }
+        from += at + 3;
+    }
+    None
+}
+
+/// The Nyx version of one release of a GitHub release list: its name, then its asset names, then its notes.
+fn nyx_in_release(release: &serde_json::Value) -> Option<Hos> {
+    release["name"]
+        .as_str()
+        .and_then(parse_nyx_version_text)
+        .or_else(|| {
+            release["assets"].as_array()?.iter().find_map(|a| {
+                a["name"]
+                    .as_str()
+                    .filter(|n| n.to_ascii_lowercase().ends_with(".zip"))
+                    .and_then(parse_nyx_version_text)
+            })
+        })
+        .or_else(|| release["body"].as_str().and_then(parse_nyx_version_text))
 }
 
 /// The version after "Latest HOS supported" in a Hekate release's notes (`### Latest HOS supported: 23.5.0`).
@@ -821,6 +866,8 @@ pub struct AtmosphereLatest {
 pub struct HekateLatest {
     pub release: Hos,
     pub published: Option<String>,
+    /// The Nyx version that release ships (the menu program in its `bootloader/sys/nyx.bin`); None when the release does not say.
+    pub nyx: Option<Hos>,
     /// None when the release notes do not say.
     pub supports_up_to: Option<Hos>,
     pub read_from: &'static str,
@@ -1187,6 +1234,7 @@ pub fn collect_with(
             Some(HekateLatest {
                 release: Hos::parse(&n.tag)?,
                 published: n.published.clone(),
+                nyx: n.nyx,
                 supports_up_to: parse_hekate_support(&n.body),
                 read_from: "release_notes",
             })
@@ -1196,6 +1244,7 @@ pub fn collect_with(
             Some(HekateLatest {
                 release: Hos::parse(&package.version)?,
                 published: package.updated.clone(),
+                nyx: None,
                 supports_up_to: None,
                 read_from: "appstore",
             })

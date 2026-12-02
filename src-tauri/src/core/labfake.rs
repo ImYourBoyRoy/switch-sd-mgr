@@ -448,6 +448,7 @@ impl FakeWorld {
             hekate: Some(HekateLatest {
                 release: Hos(6, 5, 5),
                 published: None,
+                nyx: None,
                 supports_up_to: Some(Hos(23, 5, 0)),
                 read_from: "lab",
             }),

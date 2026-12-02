@@ -21,11 +21,15 @@ export interface ItemRowProps {
   action?: ReactNode;
   /** Which way it leans: `update` tints the edge in the accent. */
   lean?: "update" | "quiet";
+  /** The sentence under the name is longer than one line (it wraps, up to three lines, instead of being cut). */
+  longSub?: boolean;
+  /** The action is a longer phrase ("Reinstall the current version"): its column is wide enough for it, so nothing is covered. */
+  wideAction?: boolean;
 }
 
-export function ItemRow({ art, name, sub, change, version, status, action, lean = "quiet" }: ItemRowProps) {
+export function ItemRow({ art, name, sub, change, version, status, action, lean = "quiet", longSub, wideAction }: ItemRowProps) {
   return (
-    <li className="item-row" data-lean={lean}>
+    <li className="item-row" data-lean={lean} data-long={longSub ? "true" : undefined} data-wide={wideAction ? "true" : undefined}>
       {art}
       <span className="item-main">
         <span className="item-name">{name}</span>

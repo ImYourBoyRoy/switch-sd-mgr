@@ -548,7 +548,12 @@ export interface Leftover {
   id: string;
   kind: "unused_content" | "empty_folders" | "duplicate_content" | "broken_record";
   sizeBytes: number;
+  /** How many the check found, the engine's own count (never the length of a sample). */
   count: number;
+  /** Empty folders: how many of them the safe clean-up removes (the memory card's are found and left alone). Less than `count` says so in one sentence. */
+  removable?: number;
+  /** Present when the engine can tidy this up with one click (the same plan as the idea above). */
+  fixId?: string;
 }
 
 export type AdviceKind = "big_unplayed" | "duplicate" | "balance" | "leftovers" | "folders";
@@ -558,6 +563,9 @@ export interface Advice {
   kind: AdviceKind;
   gameIds: string[];
   savesBytes: number;
+  /** `folders` only: how many empty folders the clean-up removes, and how many folder markers it fixes (two different things, counted apart). */
+  folders?: number;
+  markers?: number;
   /** Present when the engine can tidy this up with one click. */
   fixId?: string;
 }
@@ -587,7 +595,10 @@ export interface HealthFinding {
   id: string;
   code: string;
   severity: Severity;
+  /** How many there are in all (the engine's own count; `details` is only a sample). */
   count?: number;
+  /** How many of them the safe clean-up removes (empty folders: the console storage only). */
+  fixCount?: number;
   /** Present when a safe one-click fix exists and the engine can apply it. */
   fixId?: string;
   /** The engine's three plain sentences, shown as written. */
@@ -606,10 +617,18 @@ export interface HealthFinding {
 
 export type OverallHealth = "good" | "attention" | "problem";
 
+/** The one set of tidy-up numbers every screen shows (the engine's `tidy`). */
+export interface TidyCounts {
+  emptyFoldersFound: number;
+  emptyFoldersRemovable: number;
+  archiveMarkers: number;
+}
+
 export interface HealthReport {
   overall: OverallHealth;
   headline?: string;
   findings: HealthFinding[];
+  tidy?: TidyCounts;
   /** What could not be checked, in plain words. */
   notChecked: string[];
 }

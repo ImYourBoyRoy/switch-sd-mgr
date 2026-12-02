@@ -58,6 +58,13 @@ pub struct Finding {
     pub bytes: Option<u64>,
     /// A safe, automatic fix exists (see `SafeFixPlan`).
     pub safe_fix: bool,
+    /// How many things there are in all, when `details` is only a sample of them (capped at 20); None when `details` is the whole list.
+    /// Every screen shows this number, never the length of `details`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub count: Option<usize>,
+    /// How many of them the safe clean-up removes (`empty_folders` only: the console storage; the memory card's are found and left alone).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fix_count: Option<usize>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -255,6 +262,17 @@ pub fn parse_repair_choice(half: &HalfMove, text: &str) -> Result<RepairDirectio
     }
 }
 
+/// What the check found to tidy and what the safe clean-up would change, counted once for every screen.
+#[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
+pub struct TidyCounts {
+    /// Empty folders found, on every storage that was read.
+    pub empty_folders_found: usize,
+    /// ... of which the safe clean-up removes (the console storage only; the memory card's are found and left alone).
+    pub empty_folders_removable: usize,
+    /// Folders that miss the archive marker the console looks for; the safe clean-up sets it.
+    pub archive_markers: usize,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct HealthReport {
     /// `good`, `needs_attention` or `problem`: the one word for the top of the screen.
@@ -265,6 +283,8 @@ pub struct HealthReport {
     pub space_map: Vec<SpaceEntry>,
     pub suggestions: Vec<Suggestion>,
     pub safe_fixes: SafeFixPlan,
+    /// The one set of tidy-up numbers every screen shows (Make room, Card health, the clean-up plan).
+    pub tidy: TidyCounts,
     /// Games stuck half way through a move between storages, with plans to finish or undo the move
     /// (plans only: nothing here is applied automatically).
     pub repairs: Vec<RepairPlan>,
@@ -811,6 +831,8 @@ pub fn analyze(inputs: &HealthInputs) -> HealthReport {
             ),
             bytes: Some(bytes),
             safe_fix: false,
+            count: None,
+            fix_count: None,
         });
     }
 
@@ -865,6 +887,8 @@ pub fn analyze(inputs: &HealthInputs) -> HealthReport {
             details: capped(broken),
             bytes: None,
             safe_fix: false,
+            count: None,
+            fix_count: None,
         });
     }
 
@@ -898,6 +922,8 @@ pub fn analyze(inputs: &HealthInputs) -> HealthReport {
             ),
             bytes: None,
             safe_fix: false,
+            count: None,
+            fix_count: None,
         });
     }
     if !archived_parts.is_empty() {
@@ -914,6 +940,8 @@ pub fn analyze(inputs: &HealthInputs) -> HealthReport {
             details: capped(archived_parts),
             bytes: None,
             safe_fix: false,
+            count: None,
+            fix_count: None,
         });
     }
     if !elsewhere.is_empty() {
@@ -930,6 +958,8 @@ pub fn analyze(inputs: &HealthInputs) -> HealthReport {
             details: Vec::new(),
             bytes: None,
             safe_fix: false,
+            count: None,
+            fix_count: None,
         });
     }
     if !unlisted.is_empty() {
@@ -946,6 +976,8 @@ pub fn analyze(inputs: &HealthInputs) -> HealthReport {
             details: capped(unlisted),
             bytes: None,
             safe_fix: false,
+            count: None,
+            fix_count: None,
         });
     }
 
@@ -975,6 +1007,8 @@ pub fn analyze(inputs: &HealthInputs) -> HealthReport {
             details: capped(odd),
             bytes: None,
             safe_fix: false,
+            count: None,
+            fix_count: None,
         });
     }
 
@@ -1003,6 +1037,8 @@ pub fn analyze(inputs: &HealthInputs) -> HealthReport {
             details: capped(unreadable),
             bytes: None,
             safe_fix: false,
+            count: None,
+            fix_count: None,
         });
     }
 
@@ -1021,6 +1057,8 @@ pub fn analyze(inputs: &HealthInputs) -> HealthReport {
             details: capped(inputs.corrupt.clone()),
             bytes: None,
             safe_fix: false,
+            count: None,
+            fix_count: None,
         });
     } else if inputs.verified > 0 {
         findings.push(Finding {
@@ -1036,6 +1074,8 @@ pub fn analyze(inputs: &HealthInputs) -> HealthReport {
             details: Vec::new(),
             bytes: None,
             safe_fix: false,
+            count: None,
+            fix_count: None,
         });
     } else {
         not_checked.push(
@@ -1062,6 +1102,12 @@ pub fn analyze(inputs: &HealthInputs) -> HealthReport {
                 details: capped(scan.empty_folders.clone()),
                 bytes: None,
                 safe_fix: *storage == Storage::Console,
+                count: Some(scan.empty_folders.len()),
+                fix_count: Some(if *storage == Storage::Console {
+                    scan.empty_folders.len()
+                } else {
+                    0
+                }),
             });
             if *storage == Storage::Console {
                 safe.empty_hash_folders.extend(scan.empty_folders.clone());
@@ -1081,6 +1127,8 @@ pub fn analyze(inputs: &HealthInputs) -> HealthReport {
                 details: Vec::new(),
                 bytes: None,
                 safe_fix: false,
+                count: None,
+                fix_count: None,
             });
         }
     }
@@ -1125,6 +1173,8 @@ pub fn analyze(inputs: &HealthInputs) -> HealthReport {
             ),
             bytes: Some(bytes),
             safe_fix: false,
+            count: None,
+            fix_count: None,
         });
     }
 
@@ -1172,6 +1222,8 @@ pub fn analyze(inputs: &HealthInputs) -> HealthReport {
             ),
             bytes: None,
             safe_fix: false,
+            count: None,
+            fix_count: None,
         });
     }
 
@@ -1197,6 +1249,8 @@ pub fn analyze(inputs: &HealthInputs) -> HealthReport {
             details: capped(no_archive.clone()),
             bytes: None,
             safe_fix: true,
+            count: None,
+            fix_count: None,
         });
         safe.archive_bits = no_archive;
     }
@@ -1234,6 +1288,8 @@ pub fn analyze(inputs: &HealthInputs) -> HealthReport {
             details: capped(disagreements.clone()),
             bytes: None,
             safe_fix: false,
+            count: None,
+            fix_count: None,
         });
     }
 
@@ -1250,6 +1306,8 @@ pub fn analyze(inputs: &HealthInputs) -> HealthReport {
             details: Vec::new(),
             bytes: None,
             safe_fix: false,
+            count: None,
+            fix_count: None,
         }),
         Some(true) => findings.push(Finding {
             code: "card_matches",
@@ -1261,6 +1319,8 @@ pub fn analyze(inputs: &HealthInputs) -> HealthReport {
             details: Vec::new(),
             bytes: None,
             safe_fix: false,
+            count: None,
+            fix_count: None,
         }),
         None => {}
     }
@@ -1294,6 +1354,8 @@ pub fn analyze(inputs: &HealthInputs) -> HealthReport {
                     details: Vec::new(),
                     bytes: Some(free_bytes),
                     safe_fix: false,
+                    count: None,
+                    fix_count: None,
                 });
             }
         }
@@ -1448,7 +1510,30 @@ pub fn analyze(inputs: &HealthInputs) -> HealthReport {
     };
     safe.empty_hash_folders.sort();
     safe.empty_hash_folders.dedup();
+    // A capped list ends with "... and N more": the real count is what was kept plus N.
+    for finding in findings.iter_mut() {
+        if finding.count.is_none()
+            && let Some(more) = finding
+                .details
+                .last()
+                .and_then(|l| l.strip_prefix("... and "))
+                .and_then(|l| l.strip_suffix(" more"))
+                .and_then(|n| n.parse::<usize>().ok())
+        {
+            finding.count = Some(finding.details.len() - 1 + more);
+        }
+    }
+    let tidy = TidyCounts {
+        empty_folders_found: scans
+            .iter()
+            .filter_map(|(_, scan, _)| scan.as_ref())
+            .map(|scan| scan.empty_folders.len())
+            .sum(),
+        empty_folders_removable: safe.empty_hash_folders.len(),
+        archive_markers: safe.archive_bits.len(),
+    };
     HealthReport {
+        tidy,
         overall,
         headline,
         findings,
@@ -2082,6 +2167,80 @@ mod tests {
             .find(|s| s.kind == "duplicate_content")
             .unwrap();
         assert_eq!(duplicate.bytes_freed, 1000);
+    }
+
+    /// The owner's card (2026-12-02): Make room said 218, its Leftovers row 21 (the length of the capped detail list), Card health "218" in
+    /// the text and 21 on its button. One truthful set of numbers now comes from the engine: the real count of every finding, and the
+    /// tidy counts for every screen, with the memory card's empty folders found but left alone.
+    #[test]
+    fn the_empty_folder_numbers_are_counted_once_the_real_count_not_the_length_of_the_sample() {
+        let mut inputs = healthy_inputs();
+        let console = inputs.console_scan.as_mut().unwrap();
+        console.empty_folders = (0..218).map(|n| format!("{n:08X}")).collect();
+        let card = inputs.card_scan.as_mut().unwrap();
+        card.empty_folders = (0..12).map(|n| format!("C{n:07X}")).collect();
+        let report = analyze(&inputs);
+        let findings: Vec<&Finding> = report
+            .findings
+            .iter()
+            .filter(|f| f.code == "empty_folders")
+            .collect();
+        assert_eq!(findings.len(), 2, "one per storage");
+        let console_finding = findings
+            .iter()
+            .find(|f| f.title.contains("console"))
+            .unwrap();
+        assert_eq!(
+            console_finding.details.len(),
+            21,
+            "the sample is capped (20 and a line)"
+        );
+        assert_eq!(
+            console_finding.count,
+            Some(218),
+            "the real count is not the sample's length"
+        );
+        assert_eq!(console_finding.fix_count, Some(218));
+        assert!(console_finding.safe_fix);
+        let card_finding = findings
+            .iter()
+            .find(|f| f.title.contains("memory card"))
+            .unwrap();
+        assert_eq!(
+            (card_finding.count, card_finding.fix_count),
+            (Some(12), Some(0))
+        );
+        assert!(
+            !card_finding.safe_fix,
+            "the memory card's folders are found and left alone"
+        );
+        assert_eq!(
+            report.tidy,
+            TidyCounts {
+                empty_folders_found: 230,
+                empty_folders_removable: 218,
+                archive_markers: 0,
+            }
+        );
+        assert_eq!(report.safe_fixes.empty_hash_folders.len(), 218);
+        // The JSON says it too (the same JSON for the app, the command line and the MCP server).
+        let json = serde_json::to_value(&report).unwrap();
+        assert_eq!(json["tidy"]["empty_folders_found"], 230);
+        assert_eq!(json["tidy"]["empty_folders_removable"], 218);
+        // Every other capped list carries its real count as well.
+        let mut many = healthy_inputs();
+        many.console_scan
+            .as_mut()
+            .unwrap()
+            .empty_folders
+            .push("00000001".into());
+        let few = analyze(&many);
+        let one = few
+            .findings
+            .iter()
+            .find(|f| f.code == "empty_folders")
+            .unwrap();
+        assert_eq!((one.details.len(), one.count), (1, Some(1)));
     }
 
     #[test]

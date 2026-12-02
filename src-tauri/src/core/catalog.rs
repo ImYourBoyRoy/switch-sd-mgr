@@ -160,13 +160,69 @@ pub enum VersionOrder {
     Unknown,
 }
 
+/// Words a version may start with (`nxt-3.0.2`, `version 2.1`, `release-1.0`): dropped when a number follows.
+const VERSION_WORDS: [&str; 6] = ["version", "ver", "release", "rel", "nxt", "tag"];
+
+/// Drops what only decorates a version: a leading `v` (`v1.2`) and a known word with a separator (`nxt-3.0.2`, `version 2.1`, `release_1.0`).
 fn normalise_version(text: &str) -> String {
-    let text = text.trim();
-    let text = match text.strip_prefix(['v', 'V']) {
-        Some(rest) if rest.starts_with(|c: char| c.is_ascii_digit()) => rest,
-        _ => text,
-    };
+    let mut text = text.trim();
+    loop {
+        if let Some(rest) = text
+            .strip_prefix(['v', 'V'])
+            .filter(|r| r.starts_with(|c: char| c.is_ascii_digit()))
+        {
+            text = rest;
+            continue;
+        }
+        let lower = text.to_ascii_lowercase();
+        let cut = VERSION_WORDS.iter().find_map(|word| {
+            let after = lower.strip_prefix(word)?;
+            let rest = after.trim_start_matches(['-', '_', ' ', '.']);
+            let digits = rest.strip_prefix('v').unwrap_or(rest);
+            (rest.len() < after.len() && digits.starts_with(|c: char| c.is_ascii_digit()))
+                .then(|| lower.len() - rest.len())
+        });
+        match cut {
+            Some(cut) => text = &text[cut..],
+            None => break,
+        }
+    }
     text.to_string()
+}
+
+/// A leading date and the version after it (`20241005-1.2.3`, `2024-10-05_v1.2`): the date as one number, and the rest. None unless a
+/// dotted version follows the date (a lone date, `2024-10-05-1`, stays what it is).
+fn split_date_prefix(text: &str) -> Option<(u64, &str)> {
+    let bytes = text.as_bytes();
+    let digits = |from: usize, count: usize| {
+        bytes.len() >= from + count && bytes[from..from + count].iter().all(u8::is_ascii_digit)
+    };
+    let sep = |at: usize| {
+        bytes
+            .get(at)
+            .is_some_and(|b| matches!(b, b'-' | b'.' | b'_'))
+    };
+    let (end, date) = if digits(0, 8) && !digits(0, 9) {
+        (8, text[..8].parse::<u64>().ok()?)
+    } else if digits(0, 4) && sep(4) && digits(5, 2) && sep(7) && digits(8, 2) {
+        (
+            10,
+            format!("{}{}{}", &text[..4], &text[5..7], &text[8..10])
+                .parse()
+                .ok()?,
+        )
+    } else {
+        return None;
+    };
+    let rest = text[end..].trim_start_matches(['-', '_', ' ']);
+    let version = rest
+        .strip_prefix(['v', 'V'])
+        .filter(|r| r.starts_with(|c: char| c.is_ascii_digit()))
+        .unwrap_or(rest);
+    (rest.len() < text.len() - end
+        && version.contains('.')
+        && version.starts_with(|c: char| c.is_ascii_digit()))
+    .then_some((date, version))
 }
 
 /// The numbers at the start of a version (`1.2.3` of `1.2.3-beta`) and what follows them (`-beta`).
@@ -211,43 +267,88 @@ fn date_like(numbers: &[u64]) -> bool {
     numbers.first().is_some_and(|n| *n >= 1_000_000)
 }
 
-/// Compares the version found on a card (`installed`) with the newest one named (`latest`). Free text is the rule in this world
-/// (dates, `1.0b`, `n/a`), so the answer is `Older` or `Newer` only when it can be proven from the numbers; anything else that is
-/// different is `Unknown`, and the caller says "different, can't tell which is newer", never "update ready".
-pub fn compare_versions(installed: &str, latest: &str) -> VersionOrder {
-    let (installed, latest) = (normalise_version(installed), normalise_version(latest));
-    if installed.eq_ignore_ascii_case(&latest) {
-        return VersionOrder::Same;
+/// A tail that says "a fix of this version": `-fix`, `-hotfix`, `.fix`, `-patch`, `-fix2` (a bare `fix` counts as the first).
+fn fix_tail(rest: &str) -> Option<(String, u64)> {
+    let rest = rest.trim_start_matches(['-', '_', '.', ' ', '+']);
+    let word: String = rest
+        .chars()
+        .take_while(|c| c.is_ascii_alphabetic())
+        .collect();
+    if !matches!(word.as_str(), "fix" | "hotfix" | "patch") {
+        return None;
     }
-    let (Some((a, a_rest)), Some((b, b_rest))) =
-        (split_numbers(&installed), split_numbers(&latest))
+    let digits = rest[word.len()..].trim_start_matches(['-', '_', '.', ' ']);
+    if digits.is_empty() {
+        return Some((word, 1));
+    }
+    digits.parse::<u64>().ok().map(|n| (word, n))
+}
+
+/// Two normalised versions, by their numbers: any number of dotted parts (a missing part is 0, `1.14` is after `1.0.13`, a four-part version after
+/// `1.5.6`), then the tail. A fix tail (`-fix`, `-hotfix`, `-patch`) is after the same numbers without one.
+fn compare_plain(installed: &str, latest: &str) -> VersionOrder {
+    let (Some((a, a_rest)), Some((b, b_rest))) = (split_numbers(installed), split_numbers(latest))
     else {
         return VersionOrder::Unknown;
     };
     if date_like(&a) != date_like(&b) {
         return VersionOrder::Unknown;
     }
-    // Numbers of different lengths that share a first number but not the rest (`1.0.14` and `1.14`) are not one scheme: the numbers cannot say which is newer. A different first number decides (`0.9` is older than `1.0.0`).
-    if a.len() != b.len() {
-        let shared = a.len().min(b.len());
-        if a[..shared] != b[..shared] && a[0] == b[0] {
-            return VersionOrder::Unknown;
-        }
-    }
     match compare_numbers(&a, &b) {
-        // The same numbers: only equal text after them is the same version; a different tail (`1.3` and `1.3b`) cannot be ordered.
-        // Semver build metadata (`1.4.1+r5`) never changes which version it is.
-        std::cmp::Ordering::Equal
-            if a_rest == b_rest
-                || a_rest.split('+').next().unwrap_or_default()
-                    == b_rest.split('+').next().unwrap_or_default() =>
-        {
-            VersionOrder::Same
-        }
-        std::cmp::Ordering::Equal => VersionOrder::Unknown,
         // Different numbers decide, whatever follows them (1.3-beta is still after 1.2).
         std::cmp::Ordering::Less => VersionOrder::Older,
         std::cmp::Ordering::Greater => VersionOrder::Newer,
+        // The same numbers: equal text after them is the same version (semver build metadata, `1.4.1+r5`, never changes which version it is);
+        // a fix tail puts a version after the same one without it; any other different tail (`1.3` and `1.3b`) cannot be ordered.
+        std::cmp::Ordering::Equal => {
+            if a_rest == b_rest
+                || a_rest.split('+').next().unwrap_or_default()
+                    == b_rest.split('+').next().unwrap_or_default()
+            {
+                return VersionOrder::Same;
+            }
+            match (a_rest.is_empty(), b_rest.is_empty()) {
+                (true, false) if fix_tail(&b_rest).is_some() => VersionOrder::Older,
+                (false, true) if fix_tail(&a_rest).is_some() => VersionOrder::Newer,
+                (false, false) => match (fix_tail(&a_rest), fix_tail(&b_rest)) {
+                    (Some((wa, na)), Some((wb, nb))) if wa == wb => match na.cmp(&nb) {
+                        std::cmp::Ordering::Less => VersionOrder::Older,
+                        std::cmp::Ordering::Equal => VersionOrder::Same,
+                        std::cmp::Ordering::Greater => VersionOrder::Newer,
+                    },
+                    _ => VersionOrder::Unknown,
+                },
+                _ => VersionOrder::Unknown,
+            }
+        }
+    }
+}
+
+/// Compares the version found on a card (`installed`) with the newest one named (`latest`). Free text is the rule in this world
+/// (dates, `1.0b`, `n/a`), so the answer is `Older` or `Newer` only when it can be proven from the numbers; anything else that is
+/// different is `Unknown`, and the caller then offers the newest version as the person's own choice, never as "update ready".
+///
+/// What is understood: a leading `v`, `nxt-`, `version ` or `release-` (`nxt-3.0.2` is `3.0.2`); a date before a version
+/// (`20241005-1.2.3`; two dates order by the date first); dotted numbers of any length compared one by one with a missing part as 0
+/// (`1.0.13` is older than `1.14`, a three-part version older than a later four-part one); and a `-fix`, `-hotfix` or `-patch` tail, which is after the same numbers
+/// without it (`2.0.1` is older than `2.0.1-fix`).
+pub fn compare_versions(installed: &str, latest: &str) -> VersionOrder {
+    let (installed, latest) = (normalise_version(installed), normalise_version(latest));
+    if installed.eq_ignore_ascii_case(&latest) {
+        return VersionOrder::Same;
+    }
+    match (split_date_prefix(&installed), split_date_prefix(&latest)) {
+        (Some((x, _)), Some((y, _))) if x != y => {
+            if x < y {
+                VersionOrder::Older
+            } else {
+                VersionOrder::Newer
+            }
+        }
+        (Some((_, a)), Some((_, b))) => compare_plain(a, b),
+        (Some((_, a)), None) => compare_plain(a, &latest),
+        (None, Some((_, b))) => compare_plain(&installed, b),
+        (None, None) => compare_plain(&installed, &latest),
     }
 }
 
@@ -714,10 +815,11 @@ mod tests {
             "numbers, not text"
         );
         assert_eq!(compare_versions("1.0", "1.0.0"), Same);
-        // Two schemes (segment counts differ and the shared part differs): the numbers never decide.
-        assert_eq!(compare_versions("1.0.14", "1.14"), Unknown);
+        // Parts of different lengths are compared one by one with a missing part as 0 (1.14 is after 1.13, and after 1.0.14).
+        assert_eq!(compare_versions("1.0.14", "1.14"), Older);
         assert_eq!(compare_versions("0.9", "1.0.0"), Older);
-        assert_eq!(compare_versions("1.14", "1.0.14"), Unknown);
+        assert_eq!(compare_versions("1.14", "1.0.14"), Newer);
+        assert_eq!(compare_versions("1.13", "1.14"), Older);
         assert_eq!(compare_versions("2.0", "2.0.1"), Older);
         assert_eq!(compare_versions("2", "2.0.1"), Older);
         // A suffix after different numbers still orders; a different suffix on the same numbers does not.
@@ -735,6 +837,56 @@ mod tests {
         assert_eq!(compare_versions("2024-05-01", "2024-06-01"), Unknown);
         assert_eq!(compare_versions("", "1.0"), Unknown);
         assert_eq!(compare_versions("1.0", ""), Unknown);
+    }
+
+    /// The six cards the owner found under "Worth a look" (2026-12-02), with the exact strings the card and the list showed.
+    #[test]
+    fn the_strings_of_the_owners_worth_a_look_list_are_ordered_where_they_can_be_proven() {
+        use VersionOrder::*;
+        // Sigpatch Module: installed 1.5.6, list 1.6.3 with a fourth part 0 (parts of different lengths; the list's string is built from its four parts).
+        let four = ["1", "6", "3", "0"].join(".");
+        assert_eq!(compare_versions("1.5.6", &four), Older);
+        assert_eq!(compare_versions(&four, "1.5.6"), Newer);
+        assert_eq!(compare_versions("1.6.3", &four), Same);
+        // Overclock Module: installed 2.0.1, list 2.0.1-fix (a fix is after the base).
+        assert_eq!(compare_versions("2.0.1", "2.0.1-fix"), Older);
+        assert_eq!(compare_versions("2.0.1-fix", "2.0.1"), Newer);
+        assert_eq!(compare_versions("2.0.1", "2.0.1-hotfix"), Older);
+        assert_eq!(compare_versions("2.0.1", "2.0.1.fix"), Older);
+        assert_eq!(compare_versions("2.0.1-fix", "2.0.1-fix"), Same);
+        assert_eq!(compare_versions("2.0.1-fix", "2.0.1-fix2"), Older);
+        assert_eq!(compare_versions("2.0.1-fix", "2.0.1-hotfix"), Unknown);
+        assert_eq!(compare_versions("2.0.1", "2.0.2-fix"), Older);
+        assert_eq!(
+            compare_versions("2.0.1", "2.0.1-beta"),
+            Unknown,
+            "a pre-release tail is not a fix"
+        );
+        // switch-ezremote-client: installed 1.0.13, list 1.14.
+        assert_eq!(compare_versions("1.0.13", "1.14"), Older);
+        assert_eq!(compare_versions("1.14", "1.13"), Newer);
+        // switch_theme_injector: installed 2.8.2, list nxt-3.0.2 (the word is dropped).
+        assert_eq!(compare_versions("2.8.2", "nxt-3.0.2"), Older);
+        assert_eq!(compare_versions("nxt-3.0.2", "3.0.2"), Same);
+        assert_eq!(compare_versions("NXT_3.0.2", "v3.0.2"), Same);
+        assert_eq!(compare_versions("version 2.1", "release-2.2"), Older);
+        // Overlay Loader and Breeze-Beta: nothing to compare (the card's version cannot be read), so nothing is claimed.
+        assert_eq!(compare_versions("", "1.0.7"), Unknown);
+        assert_eq!(compare_versions("", "beta129.06"), Unknown);
+        assert_eq!(compare_versions("beta108.4c", "beta129.06"), Unknown);
+    }
+
+    #[test]
+    fn dates_before_a_version_are_set_aside_and_two_dates_order_by_the_date() {
+        use VersionOrder::*;
+        assert_eq!(compare_versions("20241005-1.2.3", "1.3.0"), Older);
+        assert_eq!(compare_versions("1.3.0", "2024-10-05_v1.2.3"), Newer);
+        assert_eq!(compare_versions("20241005-1.2.3", "20250102-1.2.3"), Older);
+        assert_eq!(compare_versions("20250102-1.0.0", "20241005-9.9.9"), Newer);
+        assert_eq!(compare_versions("20241005-1.2.3", "20241005-1.2.4"), Older);
+        // A lone date, or a date and a build number, is never turned into a version.
+        assert_eq!(compare_versions("20241005", "1.2.3"), Unknown);
+        assert_eq!(compare_versions("2024-10-05-1", "2024-10-06-1"), Unknown);
     }
 
     fn starters() -> Vec<Starter> {

@@ -68,7 +68,7 @@ export function mockCarePlan(status: CardStatus, request: CarePlanRequest, now: 
   const savedLeft = new Set<string>([...(status.start_up.atmosphere.left_alone ? ["atmosphere"] : []), ...(status.start_up.hekate.left_alone ? ["hekate"] : []), ...status.apps.items.filter((a) => a.left_alone).map((a) => a.id), ...(status.firmware.left_alone ? ["system_software"] : [])]);
   const thisTime = new Set((request.leave_alone ?? []).map((i) => i.toLowerCase()));
   const isLeft = (id: string) => savedLeft.has(id) || thisTime.has(id);
-  const addChoice = (c: Pick<CarePlanChoice, "id" | "name" | "kind" | "from" | "to">, selected: boolean) => choices.push({ ...c, selected: selected && !isLeft(c.id), left_alone: isLeft(c.id), left_alone_saved: savedLeft.has(c.id), locked: false, required_by: [], why: null });
+  const addChoice = (c: Pick<CarePlanChoice, "id" | "name" | "kind" | "from" | "to">, selected: boolean, unordered = false) => choices.push({ ...c, selected: selected && !isLeft(c.id), left_alone: isLeft(c.id), left_alone_saved: savedLeft.has(c.id), locked: false, required_by: [], why: null, unordered });
   const startUp = [
     { id: "atmosphere", name: "Atmosphere", item: status.start_up.atmosphere, to: status.start_up.atmosphere.latest },
     { id: "hekate", name: "Hekate", item: status.start_up.hekate, to: status.start_up.hekate.latest },
@@ -80,8 +80,10 @@ export function mockCarePlan(status: CardStatus, request: CarePlanRequest, now: 
     steps.push(startUpStep(s.id, s.name, { installed: s.item.installed, latest: s.to }));
   }
   for (const app of status.apps.items) {
-    const needs = app.status === "behind" || (chosen !== undefined && app.status === "not_installed");
-    if (app.latest && (app.status === "behind" || (wants(app.id) && needs))) addChoice({ id: app.id, name: app.name, kind: "app", from: app.installed?.version ?? null, to: app.latest.version }, wants(app.id) && needs);
+    // An order that cannot be proven is the person's own choice: listed, never ticked by "update everything", ticked when asked for by name (like the engine).
+    const unordered = app.status === "different" || app.status === "version_unknown";
+    const needs = app.status === "behind" || (chosen !== undefined && app.status === "not_installed") || (unordered && chosen !== undefined && wants(app.id));
+    if (app.latest && (app.status === "behind" || unordered || (wants(app.id) && needs))) addChoice({ id: app.id, name: app.name, kind: "app", from: app.installed?.version ?? null, to: app.latest.version }, wants(app.id) && needs, unordered);
     if (!wants(app.id) || !needs || !app.latest || isLeft(app.id)) continue;
     const store = app.latest.from === "appstore";
     const changes = mockChanges(app.id, !!app.installed);

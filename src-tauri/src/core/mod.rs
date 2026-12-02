@@ -18,6 +18,7 @@ pub mod careapps;
 pub mod carecontent;
 pub mod carecurrent;
 pub mod carefirmware;
+pub mod carehekate;
 pub mod careonline;
 pub mod carestage;
 pub mod carewrite;

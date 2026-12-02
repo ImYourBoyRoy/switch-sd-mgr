@@ -88,6 +88,20 @@
 }
 
 /* Two columns, or a narrow window: the picture, the name and the action stay on top; the version and the status go under the name. */
+/* A longer sentence under the name wraps (up to three lines); a longer action phrase gets a column that fits it. Wide windows only: narrower ones already wrap and stack. */
+.item-row[data-long] .item-sub {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  white-space: normal;
+}
+
+@media (min-width: 62.01rem) {
+  .item-list:not([data-columns="2"]):not([data-compact]) .item-row[data-wide] {
+    grid-template-columns: var(--art-sm) minmax(0, 1fr) auto 9rem 15rem;
+  }
+}
+
 .item-list[data-columns="2"] .item-row,
 .item-list[data-compact] .item-row {
   grid-template-columns: var(--art-sm) minmax(0, 1fr) auto;

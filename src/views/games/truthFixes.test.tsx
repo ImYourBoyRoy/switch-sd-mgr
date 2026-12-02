@@ -1,0 +1,145 @@
+// @vitest-environment jsdom
+// ./src/views/games/truthFixes.test.tsx
+/**
+ * Make room and Card health tell one story with the same numbers (the owner's real card said 218, 21 and 218/21 for the same empty folders), and
+ * the action bar of the ticked games never moves when a box is ticked.
+ */
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import type { ReactNode } from "react";
+import { t } from "../../i18n";
+import { GamesApiProvider } from "../../api/gamesApi";
+import type { GamesApi } from "../../api/gamesApi";
+import { createMockApi } from "../../api/mockApi";
+import { mapHealth, mapSpaceReport } from "../../api/realMap";
+import type { RustHealth } from "../../api/realMap";
+import { ToastProvider } from "../../components/kit";
+import { GamesProvider } from "./GamesContext";
+import { MakeRoomView, leftoverSub } from "./MakeRoomView";
+import { CardHealthView } from "./CardHealthView";
+import { fixLabel, tidyLabel } from "./actionLabels";
+
+function Providers({ api, children }: { api: GamesApi; children: ReactNode }) {
+  return (
+    <GamesApiProvider api={api}>
+      <ToastProvider>
+        <GamesProvider>{children}</GamesProvider>
+      </ToastProvider>
+    </GamesApiProvider>
+  );
+}
+
+const mock = () => createMockApi({ delayMs: 0 });
+
+beforeEach(() => window.localStorage.clear());
+afterEach(cleanup);
+
+/** The health report of the owner's card as the engine sends it: 218 empty folders on the console storage (the sample is capped at 20 and a line), 12 on the memory card. */
+function ownersReport(): RustHealth {
+  const sample = (n: number) => [...Array.from({ length: 20 }, (_, i) => `${String(i).padStart(8, "0")}`), `... and ${n - 20} more`];
+  return {
+    overall: "needs_attention",
+    headline: "",
+    tidy: { empty_folders_found: 230, empty_folders_removable: 218, archive_markers: 0 },
+    safe_fixes: { archive_bits: [], empty_hash_folders: Array.from({ length: 218 }, (_, i) => String(i)) },
+    findings: [
+      { code: "empty_folders", severity: "info", title: "Empty folders on the console storage", what_happened: "218 empty folder(s) are left over from removed games.", still_safe: "They are harmless.", what_to_do: "You can tidy them up.", details: sample(218), safe_fix: true, count: 218, fix_count: 218 },
+      { code: "empty_folders", severity: "info", title: "Empty folders on the memory card", what_happened: "12 empty folder(s) are left over from removed games.", still_safe: "They are harmless.", what_to_do: "Nothing to do.", details: sample(12).slice(0, 13), safe_fix: false, count: 12, fix_count: 0 },
+    ],
+  };
+}
+
+describe("one set of empty-folder numbers", () => {
+  it("shows the engine's real count everywhere, never the length of the capped sample (218, not 21)", () => {
+    const report = ownersReport();
+    const health = mapHealth(report);
+    const console = health.findings[0];
+    expect(console.details).toHaveLength(21);
+    expect(console.count).toBe(218);
+    expect(console.fixCount).toBe(218);
+    expect(fixLabel(console)).toBe("Remove 218 empty folders");
+    const space = mapSpaceReport(report, new Map(), { total: 1, free: 1 });
+    const row = space.leftovers.find((l) => l.kind === "empty_folders");
+    expect(row).toMatchObject({ count: 230, removable: 218, fixId: "safe-fixes" });
+    const tidy = space.advice.find((a) => a.kind === "folders");
+    expect(tidy).toMatchObject({ folders: 218, markers: 0 });
+    expect(tidyLabel(tidy!)).toBe("Remove 218 empty folders");
+    // One short sentence when only some are removed.
+    expect(leftoverSub(row!)).toBe("218 of the 230 can be removed here. The other 12 are on the memory card and stay as they are.");
+    // Folder markers are a different thing and are counted apart, never added to the folders.
+    expect(tidyLabel({ kind: "folders", savesBytes: 0, folders: 218, markers: 3 })).toBe("Remove 218 empty folders and fix 3 folder markers");
+    expect(tidyLabel({ kind: "folders", savesBytes: 0, folders: 0, markers: 1 })).toBe("Fix 1 folder marker");
+    expect(leftoverSub({ id: "x", kind: "empty_folders", sizeBytes: 0, count: 5, removable: 5 })).toBe(t("room.left.sub"));
+  });
+
+  it("falls back to the engine's older shape (no counts) without inventing a number", () => {
+    const old: RustHealth = { overall: "good", headline: "", findings: [{ code: "empty_folders", severity: "info", title: "", what_happened: "", still_safe: "", what_to_do: "", details: ["a", "b"], safe_fix: true }], safe_fixes: { archive_bits: [], empty_hash_folders: ["a", "b"] } };
+    expect(mapHealth(old).findings[0].count).toBe(2);
+    expect(mapSpaceReport(old, new Map(), { total: 1, free: 1 }).leftovers[0]).toMatchObject({ count: 2, removable: 2 });
+  });
+});
+
+describe("Make room", () => {
+  it("says the same numbers in the header, the Leftovers row and the idea, with one sentence about the ones that stay, and the action in the row", async () => {
+    render(
+      <Providers api={mock()}>
+        <MakeRoomView />
+      </Providers>,
+    );
+    // The header's button names what the one plan does: 4 empty folders and 2 folder markers (two different things, counted apart).
+    const header = await screen.findByRole("button", { name: t("fix.label.foldersAndMarkers", { folders: 4, markers: 2 }) });
+    expect(header).toBeTruthy();
+    // The Leftovers row: 6 found, the sentence that says 4 can be removed here, and the button for exactly those 4 (the action lives on the row).
+    const row = screen.getByText(t("room.left.empty_folders")).closest("li") as HTMLElement;
+    expect(within(row).getByText(t("room.left.count", { count: 6 }))).toBeTruthy();
+    expect(within(row).getByText(t("room.left.partial", { removable: 4, found: 6, rest: 2 }))).toBeTruthy();
+    fireEvent.click(within(row).getByRole("button", { name: t("fix.label.folders", { count: 4 }) }));
+    const flow = await screen.findByRole("dialog", { name: t("fix.title") });
+    await within(flow).findByText(t("plan.summary.fix"));
+    // The plan lists the same two numbers.
+    expect(within(flow).getByText(t("fix.what.count", { count: 4 }))).toBeTruthy();
+    expect(within(flow).getByText(t("fix.what.count", { count: 2 }))).toBeTruthy();
+  });
+
+  it("keeps the action bar of the ticked games in one place: the same two parts, the button always last, whatever is ticked", async () => {
+    render(
+      <Providers api={mock()}>
+        <MakeRoomView />
+      </Providers>,
+    );
+    const first = (await screen.findAllByRole("checkbox"))[0] as HTMLInputElement;
+    const bar = () => document.querySelector(".room-bar") as HTMLElement;
+    const shape = () => [...bar().children].map((c) => c.tagName + (c.matches("button") ? ":" + c.textContent : ""));
+    const before = shape();
+    expect(before).toEqual(["SPAN", `BUTTON:${t("room.choose.action")}`]);
+    expect(bar().textContent).toContain(t("room.choose.nothing"));
+    expect((within(bar()).getByRole("button") as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(first);
+    expect(first.checked).toBe(true);
+    // Ticked: the same two parts in the same order, the button enabled, the left side says what is ticked and what it frees.
+    expect(shape()).toEqual(before);
+    expect(bar().textContent).toMatch(/1 game ticked\. Removing it frees /);
+    expect((within(bar()).getByRole("button") as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.click(first);
+    expect(shape()).toEqual(before);
+    expect(bar().textContent).toContain(t("room.choose.nothing"));
+  });
+});
+
+describe("Card health", () => {
+  it("names the same numbers on its button, says in one sentence that only some can be removed, and leaves the memory card's alone", async () => {
+    render(
+      <Providers api={mock()}>
+        <CardHealthView />
+      </Providers>,
+    );
+    await screen.findByText(t("health.attention.title"));
+    const console = screen.getByText("Empty folders on the console storage").closest("li") as HTMLElement;
+    expect(within(console).getByText("4 empty folders are left over from removed games.")).toBeTruthy();
+    expect(within(console).getByRole("button", { name: t("fix.label.folders", { count: 4 }) })).toBeTruthy();
+    expect(within(console).getByText(t("room.left.partial", { removable: 4, found: 6, rest: 2 }))).toBeTruthy();
+    const card = screen.getByText("Empty folders on the memory card").closest("li") as HTMLElement;
+    expect(within(card).queryByRole("button", { name: /^Remove/ })).toBeNull();
+    expect(within(card).getByText("2 empty folders are left over from removed games.")).toBeTruthy();
+  });
+});

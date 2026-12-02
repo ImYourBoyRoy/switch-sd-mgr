@@ -10,6 +10,8 @@ use super::cardfacts::{self, CardFacts, Classification, ClassifyInput, ContentsF
 use super::cardrecord::{self, LibgetRead, RecordRead};
 use super::cards::{Card, CardPartition};
 use super::careapps::{self, AppsInput, AppsStatus, CatalogueInfo, NroScan};
+use super::carecontent::PackageCache;
+use super::carehekate::{self, HekateSet};
 use super::careonline::{
     AtmosphereLatest, FirmwareSourceView, HekateLatest, Latest, OfficialFirmware, OnlineState,
 };
@@ -239,6 +241,9 @@ pub struct StartUpItem {
     pub supports_up_to: Option<Hos>,
     /// The newest system software the latest release supports.
     pub latest_supports_up_to: Option<Hos>,
+    /// Hekate only: every file of Hekate judged against the newest release (see `carehekate`); absent for Atmosphere and when the card was not read.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub set: Option<HekateSet>,
     /// The card's record says "leave this one alone": it is not counted as behind and "make this card current" skips it.
     pub left_alone: bool,
 }
@@ -575,28 +580,39 @@ fn issues_for(
                 "Nothing to do now; updating Hekate replaces the file with one that can be read.",
             ));
         }
+        let old_files = start_up
+            .hekate
+            .set
+            .as_ref()
+            .filter(|s| !s.old.is_empty())
+            .map(carehekate::describe);
         if start_up.hekate.status == "behind" && !start_up.hekate.left_alone {
+            let latest = start_up
+                .hekate
+                .latest
+                .map_or(String::new(), |v| v.to_string());
             issues.push(issue(
                 "hekate_behind",
                 "out_of_date",
                 "advice",
                 "hekate",
-                format!(
-                    "Hekate on {name} is {}; {} is the newest.",
-                    start_up
-                        .hekate
-                        .installed
-                        .map_or(String::new(), |v| v.to_string()),
-                    start_up
-                        .hekate
-                        .latest
-                        .map_or(String::new(), |v| v.to_string())
-                ),
+                match &old_files {
+                    // Some of its files are old: say which, in plain words (the payload Hekate starts from may already be the newest).
+                    Some(files) => format!(
+                        "Hekate on {name} is not fully up to date ({latest} is the newest): {files}."
+                    ),
+                    None => format!(
+                        "Hekate on {name} is {}; {latest} is the newest.",
+                        start_up
+                            .hekate
+                            .installed
+                            .map_or(String::new(), |v| v.to_string())
+                    ),
+                },
                 "Everything on the card keeps working as it is.",
-                "Update Hekate (and Atmosphere) before the console's system software is updated.",
+                "Update Hekate (and Atmosphere) before the console's system software is updated; the update replaces the whole set together, keeps your own menu settings and saves the old files first.",
             ));
-        }
-        if hek.stale_payloads {
+        } else if hek.stale_payloads {
             issues.push(issue(
                 "hekate_stale_payloads",
                 "attention",
@@ -798,6 +814,8 @@ pub(crate) fn summarise(card: &CareCard, issues: &[Issue], apps: &AppsStatus) ->
 pub struct AppsRead<'a> {
     pub starters: &'a [Starter],
     pub nros: NroScan,
+    /// The remembered file lists of packages (`care-packages.json`): with the newest Hekate release's list in it, Hekate's files are compared byte for byte.
+    pub packages: Option<&'a PackageCache>,
 }
 
 impl AppsRead<'static> {
@@ -806,6 +824,7 @@ impl AppsRead<'static> {
         AppsRead {
             starters: &[],
             nros: NroScan::default(),
+            packages: None,
         }
     }
 }
@@ -850,12 +869,25 @@ pub fn card_status_with_apps(
                 f.atmosphere.supports_up_to,
             )
         });
-    let (hek_present, hek_version) = care
-        .facts
-        .as_ref()
-        .map_or((false, None), |f| (f.hekate.present, f.hekate.version));
     let ams_latest = latest.atmosphere.as_ref().map(|a| a.release);
     let hek_latest = latest.hekate.as_ref().map(|h| h.release);
+    // Hekate is judged from ALL of its files (`carehekate`): what the card's Hekate really is, is its OLDEST payload copy, and the row is
+    // behind when any copy that matters is old, whatever the payload Hekate itself starts from says.
+    let hek_package = apps_read.packages.and_then(|cache| {
+        latest
+            .hekate
+            .as_ref()
+            .and_then(|h| cache.get("hekate", &h.release.to_string()))
+    });
+    let hek_set = care
+        .facts
+        .as_ref()
+        .map(|f| carehekate::evaluate(mount, &f.hekate, latest.hekate.as_ref(), hek_package));
+    let hek_present = care.facts.as_ref().is_some_and(|f| f.hekate.present);
+    let hek_version = hek_set
+        .as_ref()
+        .and_then(|s| s.oldest)
+        .or_else(|| care.facts.as_ref().and_then(|f| f.hekate.version));
     let hek_supports_card = hek_version.and_then(|v| latest.hekate_supports(v));
     let left_alone = |id: &str| {
         record
@@ -870,14 +902,19 @@ pub fn card_status_with_apps(
             latest: ams_latest,
             supports_up_to: ams_supports,
             latest_supports_up_to: latest.atmosphere.as_ref().map(|a| a.supports_up_to),
+            set: None,
             left_alone: left_alone("atmosphere"),
         },
         hekate: StartUpItem {
-            status: compare(hek_present, hek_version, hek_latest),
+            status: match hek_set.as_ref() {
+                Some(set) => carehekate::status_of(hek_present, hek_version, hek_latest, set),
+                None => compare(hek_present, hek_version, hek_latest),
+            },
             installed: hek_version,
             latest: hek_latest,
             supports_up_to: hek_supports_card,
             latest_supports_up_to: latest.hekate.as_ref().and_then(|h| h.supports_up_to),
+            set: hek_set,
             left_alone: left_alone("hekate"),
         },
     };
@@ -1122,6 +1159,7 @@ mod tests {
             hekate: Some(HekateLatest {
                 release: Hos::parse(hekate).unwrap(),
                 published: None,
+                nyx: None,
                 supports_up_to: Hos::parse(hekate_supports),
                 read_from: "release_notes",
             }),
@@ -1563,5 +1601,119 @@ mod tests {
             seen.iter().all(|s| s == &seen[0]),
             "the apps found depend on the emuMMC: {seen:?}"
         );
+    }
+
+    /// SWITCH2 on 2026-12-02 (read-only): Hekate's own payload copies say 6.5.5 (Hekate saved itself there when it was started over RCM), but the
+    /// `bootloader/` folder is the 6.3.1 release (Nyx 1.7.0) and an old `hekate_ctcaer_6.3.1.bin` sits in the main folder. The status must be
+    /// behind, name the old files, agree with the issues, and become current only when every copy agrees.
+    #[test]
+    fn hekate_is_behind_when_any_copy_that_matters_is_old_even_if_its_own_payload_is_current() {
+        let root = temp("hekate-mixed");
+        write(
+            &root,
+            "atmosphere/package3",
+            &package3(0x010c_0200, 0x1705_0000),
+        );
+        write(&root, "bootloader/update.bin", &hekate(6, 5, 5));
+        write(&root, "atmosphere/reboot_payload.bin", &hekate(6, 5, 5));
+        write(&root, "hekate_ctcaer_6.3.1.bin", &hekate(6, 3, 1));
+        let mut nyx = vec![0u8; 0x200];
+        nyx[0x9c..0xa0].copy_from_slice(b"1700");
+        write(&root, "bootloader/sys/nyx.bin", &nyx);
+        write(&root, "hbmenu.nro", b"x");
+        let mut l = latest("1.12.2", "23.5.0", "6.5.5", "23.5.0", "23.5.0");
+        l.hekate.as_mut().unwrap().nyx = Some(Hos(1, 9, 5));
+        let c = card("other", Some("SWITCH2"), Some(&root), false);
+        let status = card_status(&c, "now", &l, &DeepRead::default());
+        let hek = &status.start_up.hekate;
+        assert_eq!(hek.status, "behind");
+        assert_eq!(
+            hek.installed,
+            Some(Hos(6, 3, 1)),
+            "what the card's Hekate really is"
+        );
+        assert_eq!(hek.latest, Some(Hos(6, 5, 5)));
+        let set = hek.set.as_ref().unwrap();
+        assert_eq!(set.state, "behind");
+        assert_eq!(
+            set.old.iter().map(|o| o.path.as_str()).collect::<Vec<_>>(),
+            vec!["bootloader/sys/nyx.bin", "hekate_ctcaer_6.3.1.bin"]
+        );
+        // The findings say the same thing, once, in plain words: no separate "more than one copy" finding on top.
+        let behind = status
+            .issues
+            .iter()
+            .find(|i| i.code == "hekate_behind")
+            .expect("the finding");
+        assert!(
+            behind.what_happened.contains(
+                "Nyx (its menu, bootloader/sys/nyx.bin) is 1.7.0 and 1.9.5 is the newest"
+            )
+        );
+        assert!(
+            behind
+                .what_happened
+                .contains("hekate_ctcaer_6.3.1.bin is an old copy of Hekate (6.3.1)")
+        );
+        assert!(!codes(&status).contains(&"hekate_stale_payloads"));
+        let json = serde_json::to_value(&status).unwrap();
+        assert_eq!(json["start_up"]["hekate"]["set"]["old"][0]["part"], "menu");
+        assert_eq!(json["start_up"]["hekate"]["set"]["proof"], "versions");
+        // The same card with every copy brought to the newest release is current, with no finding.
+        write(&root, "bootloader/sys/nyx.bin", &{
+            let mut n = vec![0u8; 0x200];
+            n[0x9c..0xa0].copy_from_slice(b"1950");
+            n
+        });
+        std::fs::remove_file(root.join("hekate_ctcaer_6.3.1.bin")).unwrap();
+        write(&root, "hekate_ctcaer_6.5.5.bin", &hekate(6, 5, 5));
+        let status = card_status(&c, "now", &l, &DeepRead::default());
+        assert_eq!(status.start_up.hekate.status, "current");
+        assert_eq!(status.start_up.hekate.installed, Some(Hos(6, 5, 5)));
+        assert!(
+            !codes(&status).contains(&"hekate_behind")
+                && !codes(&status).contains(&"hekate_stale_payloads")
+        );
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// The one thing the payload Hekate starts from cannot tell: Nyx alone is old while every payload says the newest version.
+    #[test]
+    fn an_old_nyx_alone_makes_hekate_behind_and_the_older_than_all_copy_defines_what_it_supports() {
+        let root = temp("hekate-nyx");
+        write(
+            &root,
+            "atmosphere/package3",
+            &package3(0x010c_0200, 0x1705_0000),
+        );
+        write(&root, "bootloader/update.bin", &hekate(6, 5, 5));
+        let mut nyx = vec![0u8; 0x200];
+        nyx[0x9c..0xa0].copy_from_slice(b"1840");
+        write(&root, "bootloader/sys/nyx.bin", &nyx);
+        let mut l = latest("1.12.2", "23.5.0", "6.5.5", "23.5.0", "23.5.0");
+        l.hekate.as_mut().unwrap().nyx = Some(Hos(1, 9, 5));
+        let c = card("other", Some("SWITCH2"), Some(&root), false);
+        let status = card_status(&c, "now", &l, &DeepRead::default());
+        assert_eq!(status.start_up.hekate.status, "behind");
+        assert_eq!(status.start_up.hekate.installed, Some(Hos(6, 5, 5)));
+        let behind = status
+            .issues
+            .iter()
+            .find(|i| i.code == "hekate_behind")
+            .unwrap();
+        assert!(
+            behind.what_happened.contains("Nyx (its menu"),
+            "{}",
+            behind.what_happened
+        );
+        // Offline (no newest release): nothing is claimed, the row says it cannot compare.
+        l.hekate = None;
+        let status = card_status(&c, "now", &l, &DeepRead::default());
+        assert_eq!(status.start_up.hekate.status, "latest_unknown");
+        assert_eq!(
+            status.start_up.hekate.set.as_ref().unwrap().state,
+            "not_checked"
+        );
+        let _ = std::fs::remove_dir_all(root);
     }
 }

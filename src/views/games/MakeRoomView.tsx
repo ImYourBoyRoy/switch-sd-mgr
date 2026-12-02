@@ -8,7 +8,7 @@ import { t } from "../../i18n";
 import type { StringKey } from "../../i18n";
 import { formatBytes } from "../../api/format";
 import { useGamesApi } from "../../api/gamesApi";
-import type { Advice, Game, RemoveItem } from "../../api/types";
+import type { Advice, Game, Leftover, RemoveItem } from "../../api/types";
 import { Badge, Button, EmptyState, ErrorPanel, GameArt, IconTile, ItemRow, ListSection, LoadingPanel, ScreenHead, SpaceBar, StatGrid, StatTile, StatusPill, StepChecklist, SummaryPanel } from "../../components/kit";
 import type { SpaceSegment } from "../../components/kit";
 import { ItemList } from "../care/CareRows";
@@ -18,9 +18,23 @@ import { tidyLabel } from "./actionLabels";
 import { RemoveFlow } from "./RemoveFlow";
 import { useCardData, useGames } from "./GamesContext";
 
-/** The bytes an idea would free. "folders" carries a count in `savesBytes`, and "balance" frees nothing: neither is a size. */
+/** The bytes an idea would free. "folders" counts folders and markers (not bytes), and "balance" frees nothing: neither is a size. */
 export function freeableBytes(advice: readonly Advice[]): number {
   return advice.filter((a) => a.kind !== "folders" && a.kind !== "balance").reduce((sum, a) => sum + a.savesBytes, 0);
+}
+
+/** What the row of a leftover says under its name: the usual line, or, when only some of the empty folders can be removed here, one short sentence that says which. */
+export function leftoverSub(l: Leftover): string {
+  if (l.kind === "empty_folders" && l.removable !== undefined && l.removable < l.count) return t("room.left.partial", { removable: l.removable, found: l.count, rest: l.count - l.removable });
+  return t("room.left.sub");
+}
+
+/** The left side of the action bar: nothing ticked yet, or how many are ticked and what removing them frees. Always some text, so the bar never changes shape. */
+function tickedLine(ids: readonly string[], ticked: ReadonlySet<string>, byId: ReadonlyMap<string, Game>): string {
+  const chosen = ids.filter((id) => ticked.has(id) && byId.has(id));
+  if (chosen.length === 0) return t("room.choose.nothing");
+  const bytes = chosen.reduce((sum, id) => sum + (byId.get(id)?.sizeBytes ?? 0), 0);
+  return t("room.choose.ticked", { count: chosen.length, size: formatBytes(bytes) });
 }
 
 export function MakeRoomView() {
@@ -109,7 +123,11 @@ export function MakeRoomView() {
                         .map((g) => ({ id: g.id, name: g.name, sub: t("room.idea.game.sub", { size: formatBytes(g.sizeBytes) }), meta: formatBytes(g.sizeBytes), checked: ticked.has(g.id) }))}
                       onToggle={(id) => setTicked((current) => { const next = new Set(current); if (next.has(id)) next.delete(id); else next.add(id); return next; })}
                     />
-                    <div className="wizard-footer">
+                    {/* The action bar has the same two parts whatever is ticked (what is ticked on the left, the button on the right), so nothing moves when a box is ticked. */}
+                    <div className="wizard-footer room-bar">
+                      <span className="drawer-note" role="status" aria-live="polite">
+                        {tickedLine(a.gameIds, ticked, byId)}
+                      </span>
                       <Button
                         variant="secondary"
                         disabled={!a.gameIds.some((id) => ticked.has(id))}
@@ -117,7 +135,6 @@ export function MakeRoomView() {
                       >
                         {t("room.choose.action")}
                       </Button>
-                      {!a.gameIds.some((id) => ticked.has(id)) ? <span className="drawer-note">{t("room.choose.nothing")}</span> : null}
                     </div>
                   </>
                 ) : null}
@@ -155,9 +172,16 @@ export function MakeRoomView() {
                   key={l.id}
                   art={<IconTile icon={Trash2} />}
                   name={t(`room.left.${l.kind}` as StringKey)}
-                  sub={t("room.left.sub")}
+                  sub={leftoverSub(l)}
                   version={l.sizeBytes ? formatBytes(l.sizeBytes) : undefined}
                   status={<Badge tone="neutral">{t("room.left.count", { count: l.count })}</Badge>}
+                  action={
+                    l.fixId && writable && (l.removable ?? 0) > 0 ? (
+                      <Button size="sm" onClick={() => setAction({ kind: "fix" })}>
+                        {t("fix.label.folders", { count: l.removable ?? 0 })}
+                      </Button>
+                    ) : null
+                  }
                 />
               ))}
             </ItemList>

@@ -736,11 +736,12 @@ export function createMockApi(options: MockOptions = {}): GamesApi {
         totalBytes: c.sizeBytes,
         freeBytes: c.freeBytes ?? 0,
         slices,
+        // The same numbers the health report carries: 6 empty folders found (4 on the console storage are removed by the clean-up, 2 on the memory card stay), 2 folder markers.
         leftovers: [
           { id: "lo1", kind: "unused_content", sizeBytes: 0.9 * GB, count: 3 },
-          { id: "lo2", kind: "empty_folders", sizeBytes: 0, count: 4 },
+          { id: "lo2", kind: "empty_folders", sizeBytes: 0, count: tidy ? 6 : 2, removable: tidy ? 4 : 0, fixId: tidy ? "fix-folders" : undefined },
         ],
-        advice: big.length ? [{ id: "ad1", kind: "big_unplayed", gameIds: big.map((b) => b.gameId), savesBytes: big.reduce((s, b) => s + b.sizeBytes, 0) }, { id: "ad2", kind: "leftovers", gameIds: [], savesBytes: 0.9 * GB }, ...(tidy ? [{ id: "ad3", kind: "folders" as const, gameIds: [], savesBytes: 4, fixId: "fix-folders" }] : [])] : [{ id: "ad2", kind: "leftovers", gameIds: [], savesBytes: 0.9 * GB }, ...(tidy ? [{ id: "ad3", kind: "folders" as const, gameIds: [], savesBytes: 4, fixId: "fix-folders" }] : [])],
+        advice: big.length ? [{ id: "ad1", kind: "big_unplayed", gameIds: big.map((b) => b.gameId), savesBytes: big.reduce((s, b) => s + b.sizeBytes, 0) }, { id: "ad2", kind: "leftovers", gameIds: [], savesBytes: 0.9 * GB }, ...(tidy ? [{ id: "ad3", kind: "folders" as const, gameIds: [], savesBytes: 0, folders: 4, markers: 2, fixId: "fix-folders" }] : [])] : [{ id: "ad2", kind: "leftovers", gameIds: [], savesBytes: 0.9 * GB }, ...(tidy ? [{ id: "ad3", kind: "folders" as const, gameIds: [], savesBytes: 0, folders: 4, markers: 2, fixId: "fix-folders" }] : [])],
       };
     },
     async cardHealth(cardId): Promise<HealthReport> {
@@ -765,6 +766,7 @@ export function createMockApi(options: MockOptions = {}): GamesApi {
       }
       if (!tidy) {
         report.findings = report.findings.filter((f) => !f.fixId);
+        report.tidy = { emptyFoldersFound: 2, emptyFoldersRemovable: 0, archiveMarkers: 0 };
       }
       return report;
     },

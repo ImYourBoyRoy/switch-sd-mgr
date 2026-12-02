@@ -4619,6 +4619,7 @@ pub fn care_status(
             &care::AppsRead {
                 starters: &starters,
                 nros: scan,
+                packages: Some(&package_cache),
             },
         );
         // What the plan found out about each package's files (no download here): identical files make an app current, and a file that is part

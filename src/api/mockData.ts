@@ -271,9 +271,12 @@ export function buildHealth(): HealthReport {
     overall: "attention",
     headline: "A few things to look at",
     notChecked: [],
+    // One set of tidy-up numbers for every screen: 6 empty folders found (4 on the console storage, which the clean-up removes; 2 on the memory card, which it leaves).
+    tidy: { emptyFoldersFound: 6, emptyFoldersRemovable: 4, archiveMarkers: 2 },
     findings: [
       { id: "f1", code: "files_verified", severity: "ok", title: "Your files are all in the right places", whatHappened: "We read the files of every game and they all look right.", stillSafe: "Your games were not changed.", whatToDo: "Nothing to do." },
-      { id: "f2", code: "empty_folders", severity: "advice", count: 4, fixId: "fix-folders", safeFix: true, title: "Some empty folders are left over", whatHappened: "4 folders on the card have nothing in them.", stillSafe: "Your games were not changed.", whatToDo: "Tidy them away.", details: ["Contents/registered/ab12", "Contents/registered/cd34"] },
+      { id: "f2", code: "empty_folders", severity: "advice", count: 4, fixCount: 4, fixId: "fix-folders", safeFix: true, title: "Empty folders on the console storage", whatHappened: "4 empty folders are left over from removed games.", stillSafe: "They are harmless; the console leaves some behind itself.", whatToDo: "You can tidy them up (a safe clean-up).", details: ["Contents/registered/ab12", "Contents/registered/cd34"] },
+      { id: "f2b", code: "empty_folders", severity: "info", count: 2, fixCount: 0, title: "Empty folders on the memory card", whatHappened: "2 empty folders are left over from removed games.", stillSafe: "They are harmless; the console leaves some behind itself.", whatToDo: "Nothing to do: the clean-up works on the console storage only.", details: ["Contents/registered/ef56", "Contents/registered/gh78"] },
       { id: "f3", code: "leftover_files", severity: "warning", count: 3, fixId: "fix-unused", safeFix: true, bytes: 900_000_000, title: "Some files are not used by any game", whatHappened: "3 files take up 900 MB and no game needs them.", stillSafe: "Your games were not changed.", whatToDo: "Tidy them away to get the space back." },
       { id: "f4", code: "broken_games", severity: "problem", count: 1, title: "One game is broken", whatHappened: "One game has its entry but some of its files are missing.", stillSafe: "Your other games are fine.", whatToDo: "Removing the game and adding it again usually does it." },
     ],

@@ -84,8 +84,12 @@ describe("every step is a real checkbox", () => {
     view(mock({ careEmummc: false }));
     const dialog = await openPlan(3);
     const boxes = within(dialog).getAllByRole("checkbox") as HTMLInputElement[];
-    expect(boxes.map((b) => b.getAttribute("aria-label"))).toEqual([pick("Atmosphere"), pick("sys-patch"), pick("Ultrahand")]);
-    expect(boxes.every((b) => b.checked && !b.disabled)).toBe(true);
+    expect(boxes.map((b) => b.getAttribute("aria-label"))).toEqual([pick("Atmosphere"), pick("sys-patch"), pick("Ultrahand"), pick("JKSV"), pick("sys-clk")]);
+    // The two whose newer version cannot be proven are listed, unticked, with the reason: "update everything" never ticks them.
+    const [proven, unordered] = [boxes.slice(0, 3), boxes.slice(3)];
+    expect(proven.every((b) => b.checked && !b.disabled)).toBe(true);
+    expect(unordered.every((b) => !b.checked && !b.disabled)).toBe(true);
+    expect(within(dialog).getByText(t("care.choose.unordered", { to: "20240501" }))).toBeTruthy();
     // The themes are not a choice of their own: a linked row says it follows Atmosphere, and it has no box.
     expect(within(dialog).getByText(t("care.choose.themes.atmosphere", { count: 2 }))).toBeTruthy();
     expect(within(dialog).queryByRole("checkbox", { name: pick(t("care.choose.themes")) })).toBeNull();

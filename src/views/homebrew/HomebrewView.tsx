@@ -137,6 +137,7 @@ export function HomebrewView({ openSystem }: { openSystem: () => void }) {
           ) : null}
           {sections.look.length > 0 ? (
             <Section id="hb-look" title={t("homebrew.section.look")} count={sections.look.length}>
+              {sections.look.some((row) => row.kind === "app" && (row.app.status === "different" || row.app.status === "version_unknown")) ? <p className="care-quiet">{t("homebrew.look.note")}</p> : null}
               <Rows rows={sections.look} ctx={ctx} />
             </Section>
           ) : null}

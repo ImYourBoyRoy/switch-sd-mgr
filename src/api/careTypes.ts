@@ -93,12 +93,44 @@ export interface OnlineState {
 
 export type StartUpStatus = "current" | "behind" | "ahead" | "unknown_version" | "latest_unknown" | "not_on_card";
 
+/** One file of Hekate's set that is older than (or differs from) the newest release (`start_up.hekate.set.old`). */
+export interface HekateOldFile {
+  /** Below the card root: `bootloader/sys/nyx.bin`, `hekate_ctcaer_6.3.1.bin`, ... */
+  path: string;
+  /** `start_up_copy` (Hekate's own copy), `restart_copy` (the copy Atmosphere restarts into), `extra_copy` (an old copy in the main folder), `menu` (Nyx) or `support_file`. */
+  part: "start_up_copy" | "restart_copy" | "extra_copy" | "menu" | "support_file";
+  /** The version the file carries, when it carries one. */
+  found: string | null;
+  /** The version the newest release has for this part. */
+  newest: string | null;
+  /** `version` (its own stamp is lower), `files` (it differs from the release's file) or `missing`. */
+  how: "version" | "files" | "missing";
+}
+
+/** Every copy of Hekate that matters, judged against the newest release by the engine (docs/DESIGN_SD_CARE.md section 33). */
+export interface HekateSet {
+  /** `current` (every copy agrees), `behind` (a file is old) or `not_checked` (no newest release to compare with). */
+  state: "current" | "behind" | "not_checked";
+  /** `files` (the release's file list was compared byte for byte) or `versions` (version stamps only). */
+  proof: "files" | "versions";
+  newest: string | null;
+  newest_nyx: string | null;
+  nyx: string | null;
+  /** The lowest version among the card's Hekate payload copies. */
+  oldest: string | null;
+  copies: number;
+  menu_checked: boolean;
+  old: HekateOldFile[];
+}
+
 export interface StartUpItem {
   status: StartUpStatus;
   installed: string | null;
   latest: string | null;
   supports_up_to: string | null;
   latest_supports_up_to: string | null;
+  /** Hekate only: every file of Hekate, judged by the engine. Absent for Atmosphere. */
+  set?: HekateSet;
   /** The card's record says "leave this one alone": it is not counted as behind and "Make this card current" skips it. */
   left_alone: boolean;
 }
@@ -296,6 +328,8 @@ export interface CarePlanChoice {
   locked: boolean;
   required_by: string[];
   why: string | null;
+  /** The order of the card's version and the newest one cannot be proven (or the card's cannot be read): "update everything" never ticks it; it is the person's own choice. */
+  unordered: boolean;
 }
 
 export interface CarePlanChange {

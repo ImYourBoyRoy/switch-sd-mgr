@@ -105,6 +105,14 @@ pub struct StageItem {
     /// System software only: `emummc` (installed into the card's emuMMC offline; nothing goes in the card's files) or empty (the `firmware/` folder).
     #[serde(default)]
     pub route: String,
+    /// The card's version is PROVEN older than this one (a start-up item the status calls behind, even when the payload Hekate starts from is current):
+    /// a program file that differs is replaced.
+    #[serde(default)]
+    pub proven_older: bool,
+    /// The person asked for exactly this version where the order of the two versions cannot be proven (or the installed one cannot be read):
+    /// program files that differ are replaced, the person's settings still never are.
+    #[serde(default)]
+    pub force: bool,
 }
 
 /// A Home Menu theme the plan switches off.
@@ -736,6 +744,8 @@ pub struct Facts {
     pub record_has_item: bool,
     /// ... and this path is one of them.
     pub in_record: bool,
+    /// The person asked for exactly this version (the order of the versions cannot be proven): a differing program file is replaced.
+    pub forced: bool,
 }
 
 /// Files whose replacement by another build can stop the console from starting: only Atmosphere and Hekate themselves replace them, with proven versions.
@@ -758,6 +768,7 @@ pub fn facts_of(kind: &str, from: Option<&str>, to: &str, update: bool) -> Facts
         update,
         record_has_item: false,
         in_record: false,
+        forced: false,
     }
 }
 
@@ -794,6 +805,7 @@ pub fn decide(
                     Decision::Keep
                 }
             } else if untouched
+                || facts.forced
                 || (facts.older_proven && (facts.startup || !boot_critical(rel_lower)))
             {
                 Decision::Replace
@@ -1164,6 +1176,41 @@ pub fn build_stage(
             });
             files_listed += 1;
         }
+        // Hekate's release also replaces the copy Atmosphere restarts into, when the person put Hekate there (it is Hekate's copy, so it
+        // must agree with the rest of the set): the release's own payload goes to `atmosphere/reboot_payload.bin`. Any other payload there is
+        // the person's choice and is never touched.
+        if item.id == "hekate"
+            && main_name.ends_with(".zip")
+            && restart_payload_is_hekate(input.card_root)
+        {
+            let payload = candidates
+                .iter()
+                .rev()
+                .find(|c| {
+                    let lower = c.rel.to_ascii_lowercase();
+                    c.item == index
+                        && !lower.contains('/')
+                        && lower.starts_with("hekate_ctcaer_")
+                        && lower.ends_with(".bin")
+                })
+                .map(|c| c.abs.clone());
+            if let Some(payload) = payload {
+                let target = work.join(RESTART_PAYLOAD);
+                if let Some(parent) = target.parent() {
+                    fs::create_dir_all(parent)
+                        .map_err(|e| stage_error("io", Some(&item.id), e.to_string()))?;
+                }
+                fs::copy(&payload, &target)
+                    .map_err(|e| stage_error("io", Some(&item.id), e.to_string()))?;
+                candidates.push(Candidate {
+                    item: index,
+                    rel: RESTART_PAYLOAD.to_string(),
+                    abs: target,
+                    mode: "U",
+                });
+                files_listed += 1;
+            }
+        }
         item_proofs.insert(index, main.blob.clone());
         progress(Event {
             stage: "check",
@@ -1252,6 +1299,8 @@ pub fn build_stage(
             &item.to,
             item.action == "update",
         );
+        facts.older_proven |= item.proven_older;
+        facts.forced = item.force;
         if let Some(entry) = full.record.as_ref().and_then(|r| r.items.get(&item.id))
             && !entry.files.is_empty()
         {
@@ -1261,14 +1310,23 @@ pub fn build_stage(
                 .iter()
                 .any(|f| f.path.eq_ignore_ascii_case(&rel));
         }
-        let decision = decide(
-            &rel_lower,
-            mode,
-            &new.sha256,
-            old.as_ref().map(|o| o.sha256.as_str()),
-            recorded_sha.as_deref(),
-            &facts,
-        );
+        // The copy Atmosphere restarts into belongs to the person when it is Hekate's: Atmosphere's own update leaves it be.
+        let decision = if rel_lower == RESTART_PAYLOAD
+            && item.id != "hekate"
+            && old.is_some()
+            && restart_payload_is_hekate(input.card_root)
+        {
+            Decision::Keep
+        } else {
+            decide(
+                &rel_lower,
+                mode,
+                &new.sha256,
+                old.as_ref().map(|o| o.sha256.as_str()),
+                recorded_sha.as_deref(),
+                &facts,
+            )
+        };
         let entry = report
             .items
             .get_mut(candidate.item)
@@ -1537,6 +1595,20 @@ fn place_loose(work: &Path, dir: &str, name: &str, source: &Path) -> Result<Path
     Ok(target)
 }
 
+/// Where Atmosphere restarts into a payload from.
+pub const RESTART_PAYLOAD: &str = "atmosphere/reboot_payload.bin";
+
+/// The card's restart payload is a Hekate payload (it carries Hekate's version block): the person restarts into Hekate from Atmosphere.
+pub fn restart_payload_is_hekate(root: &Path) -> bool {
+    let Ok(mut file) = File::open(root.join(RESTART_PAYLOAD)) else {
+        return false;
+    };
+    let mut head = vec![0u8; cardfacts::HEKATE_HEADER_BYTES];
+    let read = file.read(&mut head).unwrap_or(0);
+    head.truncate(read);
+    cardfacts::parse_hekate_payload(&head).is_some()
+}
+
 /// Hekate payloads in the card's root whose own version block is lower than `newest` and which the new release does not replace.
 fn older_hekate_payloads(
     root: &Path,
@@ -1800,6 +1872,8 @@ mod tests {
             install_dir: None,
             replace_folder: false,
             route: String::new(),
+            proven_older: false,
+            force: false,
         }
     }
 
@@ -2706,6 +2780,23 @@ mod tests {
             ..proven
         };
         assert_eq!(decide(nsp, "U", "n", Some("o"), None, &startup), Replace);
+        // An order that cannot be proven, asked for by name: the person's call. Program files and boot modules that differ are replaced,
+        // their own settings and the files the store says to write once are still kept.
+        let forced = Facts {
+            forced: true,
+            ..unproven
+        };
+        assert_eq!(
+            decide("a/x.nro", "U", "n", Some("o"), None, &forced),
+            Replace
+        );
+        assert_eq!(decide(nsp, "U", "n", Some("o"), None, &forced), Replace);
+        assert_eq!(
+            decide("config/a/c.ini", "U", "n", Some("o"), None, &forced),
+            Keep
+        );
+        assert_eq!(decide("a/x.nro", "G", "n", Some("o"), None, &forced), Keep);
+        assert_eq!(decide("a/x.nro", "U", "n", Some("N"), None, &forced), Same);
         let startup_unknown = Facts {
             older_proven: false,
             ..startup

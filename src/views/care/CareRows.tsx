@@ -7,7 +7,7 @@ import { t } from "../../i18n";
 import type { AppState, CareApp, StartUpItem } from "../../api/careTypes";
 import { Button, ItemRow, StatusPill } from "../../components/kit";
 import { CareIcon, PlainIcon } from "./CareIcon";
-import { appVersionText, pillToneOf, pillWord } from "./careModel";
+import { appVersionText, hekateFilesOnly, hekateOldWords, pillToneOf, pillWord } from "./careModel";
 
 export interface RowContext {
   /** `card:LABEL` of the card being shown (for icons). */
@@ -46,6 +46,24 @@ function RowAction({ ctx, id, name, install }: { ctx: RowContext; id: string; na
   );
 }
 
+/**
+ * The choice for an app whose two versions cannot be put in order (or whose installed version cannot be read): "Update to 1.14", or "Reinstall the current version".
+ * It is never ticked by Update everything; pressed on its row it opens the same plan (the download is checked like any update) with this one thing ticked.
+ */
+function ChoiceAction({ ctx, app }: { ctx: RowContext; app: CareApp }) {
+  const newest = app.latest?.version ?? null;
+  if (!ctx.canChange || newest === null || app.installed === null) return null;
+  const known = app.installed.version !== null;
+  const label = known ? t("care.action.updateTo", { version: newest }) : t("care.action.reinstall");
+  const aria = known ? t("care.action.updateTo.aria", { name: app.name, version: newest }) : t("care.action.reinstall.aria", { name: app.name });
+  const title = known ? t("care.change.updateTo", { name: app.name, version: newest }) : t("care.change.reinstall", { name: app.name });
+  return (
+    <Button variant="secondary" size="sm" aria-label={aria} onClick={() => ctx.onChange(title, [app.id])}>
+      {label}
+    </Button>
+  );
+}
+
 /** "Leave this one alone" / "Stop leaving it alone" for one row of a card this app may change; a quiet button beside the row's own action. */
 function LeaveAction({ ctx, id, name, left }: { ctx: RowContext; id: string; name: string; left: boolean }) {
   if (!ctx.canChange || !ctx.onLeaveAlone) return null;
@@ -60,6 +78,11 @@ function LeaveAction({ ctx, id, name, left }: { ctx: RowContext; id: string; nam
 function startUpSub(kind: "atmosphere" | "hekate", item: StartUpItem, ctx: RowContext): string {
   if (item.status === "not_on_card") return t("care.row.notOn", { card: ctx.cardName });
   if (item.status === "unknown_version") return t("care.row.versionUnreadable");
+  // Hekate is judged by all of its files: say which are old, the same words the engine's finding and the My SD tile use.
+  if (kind === "hekate" && item.status === "behind") {
+    const files = hekateOldWords(item.set);
+    if (files) return t("care.row.hekate.old", { files });
+  }
   if (item.status === "behind" && item.supports_up_to) return t("care.row.supports", { version: item.supports_up_to });
   return t(kind === "atmosphere" ? "care.row.atmosphere.what" : "care.row.hekate.what");
 }
@@ -73,10 +96,11 @@ export function StartUpRow({ kind, item, ctx }: { kind: "atmosphere" | "hekate";
       art={<PlainIcon letter={kind === "atmosphere" ? "A" : "H"} name={name} />}
       name={name}
       sub={startUpSub(kind, item, ctx)}
-      change={behind && item.installed && item.latest ? { from: item.installed, to: item.latest } : null}
-      version={behind && item.installed && item.latest ? undefined : (item.installed ?? undefined)}
+      change={behind && item.installed && item.latest && !hekateFilesOnly(item) ? { from: item.installed, to: item.latest } : null}
+      version={behind && item.installed && item.latest && !hekateFilesOnly(item) ? undefined : (item.installed ?? undefined)}
       status={left ? <LeftAlonePill /> : <StatePill state={item.status} />}
       lean={behind ? "update" : "quiet"}
+      longSub={kind === "hekate" && behind && hekateOldWords(item.set) !== ""}
       action={
         <>
           {behind || item.status === "not_on_card" ? <RowAction ctx={ctx} id={kind} name={name} install={item.status === "not_on_card"} /> : null}
@@ -104,6 +128,8 @@ export function AppRow({ app, ctx }: { app: CareApp; ctx: RowContext }) {
   const have = app.installed?.version ?? null;
   const newest = app.latest?.version ?? null;
   const behind = app.status === "behind" && !left && have !== null && newest !== null;
+  // "Update to 1.14" / "Reinstall the current version": the row has a longer action phrase.
+  const choice = !left && ctx.canChange && newest !== null && app.installed !== null && (app.status === "different" || app.status === "version_unknown");
   return (
     <ItemRow
       art={<CareIcon icon={app.icon} card={ctx.card} network={ctx.network} name={app.name} />}
@@ -113,9 +139,11 @@ export function AppRow({ app, ctx }: { app: CareApp; ctx: RowContext }) {
       version={behind ? undefined : appVersionText(app)}
       status={left ? <LeftAlonePill /> : <StatePill state={app.status} />}
       lean={app.status === "behind" && !left ? "update" : "quiet"}
+      wideAction={choice}
       action={
         <>
           {action ? <RowAction ctx={ctx} id={app.id} name={app.name} install={action === "install"} /> : null}
+          {!left && (app.status === "different" || app.status === "version_unknown") ? <ChoiceAction ctx={ctx} app={app} /> : null}
           {app.installed !== null && (left || app.status === "behind") ? <LeaveAction ctx={ctx} id={app.id} name={app.name} left={left} /> : null}
         </>
       }

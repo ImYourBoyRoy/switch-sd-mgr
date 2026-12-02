@@ -185,6 +185,9 @@ pub struct PlanChoice {
     pub locked: bool,
     pub required_by: Vec<String>,
     pub why: Option<String>,
+    /// The order of the card's version and the newest one cannot be proven (or the card's cannot be read): "update everything" never ticks it; it goes on the card
+    /// when it is asked for by name, as the person's own choice (the download is proven like any other).
+    pub unordered: bool,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -475,6 +478,10 @@ struct Want {
     present: bool,
     /// `github` or `appstore`: where the version it was compared with came from.
     prefer: &'static str,
+    /// The card's version is proven older (a start-up item that is behind).
+    proven_older: bool,
+    /// Asked for by name where the order of the versions cannot be proven.
+    force: bool,
 }
 
 /// The system software the firmware source offers for this card: the newest version that Atmosphere and Hekate both support and that has a
@@ -537,6 +544,21 @@ fn kept_builds_text(paths: &[String]) -> String {
 }
 
 /// "A different build is on your card": the card's program file differs from the package's and nothing proves it is older.
+/// The person asked for exactly this version where the app cannot tell which version is newer (or cannot read the installed one): said before, in three parts.
+fn asked_by_name_note(item: &StageItem) -> PlanNote {
+    note(
+        "asked_by_name",
+        Some(item.id.as_str()),
+        Some(item.name.as_str()),
+        format!(
+            "You asked for {} {} where this app cannot tell which version is newer, so its program files are replaced with that version's (your own settings are kept).",
+            item.name, item.to
+        ),
+        "Every file that is replaced is saved first, and Undo puts each one back exactly.",
+        "Nothing to do. If you would rather keep what is on the card, untick it.",
+    )
+}
+
 fn different_build_note(item: &StageItem, files: &str) -> PlanNote {
     note(
         "different_build",
@@ -618,6 +640,7 @@ fn resolve_github(
             )
         })?;
     if let Some(from) = &want.from
+        && !want.force
         && matches!(
             catalog::compare_versions(from, &info.tag),
             VersionOrder::Same | VersionOrder::Newer
@@ -682,11 +705,14 @@ fn resolve_github(
         install_dir: def.install_dir.clone(),
         replace_folder: false,
         route: String::new(),
+        proven_older: want.proven_older,
+        force: want.force,
     })
 }
 
 fn resolve_store(want: &Want, package: &CatalogPackage) -> Result<StageItem, Box<PlanNote>> {
     if let Some(from) = &want.from
+        && !want.force
         && matches!(
             catalog::compare_versions(from, &package.version),
             VersionOrder::Same | VersionOrder::Newer
@@ -746,6 +772,8 @@ fn resolve_store(want: &Want, package: &CatalogPackage) -> Result<StageItem, Box
         install_dir: None,
         replace_folder: false,
         route: String::new(),
+        proven_older: want.proven_older,
+        force: want.force,
     })
 }
 
@@ -967,6 +995,8 @@ fn system_item(
             install_dir: None,
             replace_folder: false,
             route: carefirmware::ROUTE_EMUMMC.to_string(),
+            proven_older: false,
+            force: false,
         });
     }
     let record = cardrecord::read_full_record(ctx.root);
@@ -1027,6 +1057,8 @@ fn system_item(
         install_dir: None,
         replace_folder: options.replace_firmware_folder,
         route: String::new(),
+        proven_older: false,
+        force: false,
     })
 }
 
@@ -1168,6 +1200,7 @@ pub fn make_plan(
                 locked: false,
                 required_by: Vec::new(),
                 why: None,
+                unordered: false,
             });
         }
         if !is_wanted {
@@ -1199,6 +1232,8 @@ pub fn make_plan(
             from: item.installed.map(|v| v.to_string()),
             present: item.status != "not_on_card",
             prefer: "github",
+            proven_older: item.status == "behind",
+            force: false,
         });
     }
     // Apps.
@@ -1210,7 +1245,8 @@ pub fn make_plan(
             "not_installed" => {
                 (explicit && is_wanted) || (options.include_recommended && app.recommended)
             }
-            "different" | "version_unknown" => true,
+            // An order that cannot be proven is the person's call: it is planned only when asked for by name.
+            "different" | "version_unknown" => explicit && is_wanted,
             _ => false,
         };
         let listed = matches!(app.status, "behind" | "different" | "version_unknown")
@@ -1228,6 +1264,7 @@ pub fn make_plan(
                 locked: false,
                 required_by: Vec::new(),
                 why: None,
+                unordered: matches!(app.status, "different" | "version_unknown"),
             });
         }
         if !is_wanted {
@@ -1271,6 +1308,8 @@ pub fn make_plan(
             from: app.installed.as_ref().and_then(|i| i.version.clone()),
             present: app.installed.is_some(),
             prefer,
+            proven_older: false,
+            force: explicit && is_wanted && matches!(app.status, "different" | "version_unknown"),
         });
     }
     if let Some(chosen) = &chosen {
@@ -1354,6 +1393,7 @@ pub fn make_plan(
             locked: false,
             required_by: Vec::new(),
             why: None,
+            unordered: false,
         });
     }
     // THE DEPENDENCY RULE of the system software. Into the card's emuMMC the system software is written by this app, so a card whose Atmosphere
@@ -1390,6 +1430,8 @@ pub fn make_plan(
                 from: item.installed.map(|v| v.to_string()),
                 present: true,
                 prefer: "github",
+                proven_older: true,
+                force: false,
             });
             pulled_in.push(id);
             warnings.push(note(
@@ -1491,7 +1533,10 @@ pub fn make_plan(
             }
         }
         if let Some((found, sizes)) = files {
-            let facts = carestage::facts_of(&item.kind, item.from.as_deref(), &item.to, present);
+            let mut facts =
+                carestage::facts_of(&item.kind, item.from.as_deref(), &item.to, present);
+            facts.older_proven |= item.proven_older;
+            facts.forced = item.force;
             let verdict =
                 carecontent::verdict(ctx.root, &item.id, &found, &record_for_content, &facts);
             if present && verdict.overlap == 0 {
@@ -1557,12 +1602,16 @@ pub fn make_plan(
                     })
                     .collect(),
             );
+            if item.force {
+                warnings.push(asked_by_name_note(&item));
+            }
             kept_items.push(item);
             continue;
         }
         // The files could not be compared (not downloaded yet, too big, or the download failed): the numbers must prove it.
         let proven = !present
             || item.kind == "startup"
+            || item.force
             || item
                 .from
                 .as_deref()
@@ -1577,6 +1626,9 @@ pub fn make_plan(
                     "Nothing was changed.",
                     "The update still goes ahead only if you confirm it; it is checked file by file when it is prepared.",
                 ));
+            }
+            if item.force {
+                warnings.push(asked_by_name_note(&item));
             }
             kept_items.push(item);
         } else {
@@ -2333,6 +2385,7 @@ mod tests {
             hekate: Some(HekateLatest {
                 release: Hos(hekate.0, hekate.1, hekate.2),
                 published: None,
+                nyx: None,
                 supports_up_to: Some(Hos(23, 5, 0)),
                 read_from: "test",
             }),
@@ -2656,6 +2709,353 @@ mod tests {
         let _ = fs::remove_dir_all(base);
     }
 
+    // ---- Hekate as one set (SWITCH2, 2026-12-02) ----
+
+    /// A Nyx file with its version stamp (`major minor hotfix release` as ASCII at 0x9C).
+    fn nyx_file(stamp: &[u8; 4], tail: &[u8]) -> Vec<u8> {
+        let mut bytes = vec![0u8; 0x200];
+        bytes[0x9c..0xa0].copy_from_slice(stamp);
+        bytes.extend_from_slice(tail);
+        bytes
+    }
+
+    /// The release zip of Hekate 6.5.5 with Nyx 1.9.5 as it is laid out upstream: the payload in the main folder and a `bootloader/` folder
+    /// (`update.bin`, `sys/*`, the two icons in `res/`). It has no `hekate_ipl.ini`, no `nyx.ini` and no `ini/` folder.
+    fn real_shaped_hekate_zip() -> Vec<u8> {
+        let payload = hekate_payload(6, 5, 5);
+        zip_of(&[
+            ("hekate_ctcaer_6.5.5.bin", &payload),
+            ("bootloader/update.bin", &payload),
+            ("bootloader/sys/nyx.bin", &nyx_file(b"1950", b"nyx 1.9.5")),
+            ("bootloader/sys/libsys_lp0.bso", b"lp0 6.5.5"),
+            ("bootloader/sys/libsys_minerva.bso", b"minerva 6.5.5"),
+            ("bootloader/sys/res.pak", b"res.pak 6.5.5"),
+            ("bootloader/sys/emummc.kipm", b"emummc 6.5.5"),
+            ("bootloader/sys/thk.bin", b"thk"),
+            ("bootloader/res/icon_switch.bmp", b"release icon"),
+        ])
+    }
+
+    /// SWITCH2 as read on 2026-12-02: Hekate's own copies (`bootloader/update.bin` and `atmosphere/reboot_payload.bin`) say 6.5.5 (Hekate saved
+    /// itself there; the bytes are not the release's), the `bootloader/` folder and the main folder's payload are the 6.3.1 release, the person's
+    /// menu settings, picture and a payload of their own are in place.
+    fn switch2_hekate_card(base: &Path) -> PathBuf {
+        let root = base.join("card");
+        put(
+            &root,
+            "atmosphere/package3",
+            &package3(0x010c0200, 0x17050000),
+        );
+        let mut saved = hekate_payload(6, 5, 5);
+        saved.extend_from_slice(b"the image Hekate saved when it started over RCM");
+        put(&root, "bootloader/update.bin", &saved);
+        put(&root, "atmosphere/reboot_payload.bin", &saved);
+        put(&root, "hekate_ctcaer_6.3.1.bin", &hekate_payload(6, 3, 1));
+        put(
+            &root,
+            "bootloader/sys/nyx.bin",
+            &nyx_file(b"1700", b"nyx 1.7.0"),
+        );
+        put(&root, "bootloader/sys/libsys_lp0.bso", b"lp0 6.3.1");
+        put(&root, "bootloader/sys/libsys_minerva.bso", b"minerva 6.3.1");
+        put(&root, "bootloader/sys/res.pak", b"res.pak 6.3.1");
+        put(&root, "bootloader/sys/emummc.kipm", b"emummc 6.3.1");
+        put(&root, "bootloader/sys/thk.bin", b"thk");
+        put(&root, "bootloader/res/icon_switch.bmp", b"my own icon");
+        put(
+            &root,
+            "bootloader/hekate_ipl.ini",
+            b"[config]\nautoboot=1\n[CFW]\nemummc_force_disable=0\n",
+        );
+        put(&root, "bootloader/nyx.ini", b"[config]\nthemecolor=300\n");
+        put(&root, "bootloader/payloads/Lockpick_RCM.bin", b"my payload");
+        put(&root, "hbmenu.nro", b"hbmenu");
+        root
+    }
+
+    fn latest_with_nyx() -> Latest {
+        let mut l = latest((1, 12, 2), (6, 5, 5));
+        l.hekate.as_mut().unwrap().nyx = Some(Hos(1, 9, 5));
+        l
+    }
+
+    fn plan_with(
+        root: &Path,
+        card: &Card,
+        sources: &FakeSources,
+        latest: &Latest,
+        options: &PlanOptions,
+    ) -> Result<(CarePlan, SavedPlan), PlanRefusal> {
+        let status = status_of(card, latest);
+        let dirs = dirs_in(root.parent().unwrap());
+        make_plan(
+            &PlanContext {
+                status: &status,
+                firmware: None,
+                starters: &[],
+                source_defs: &[],
+                catalogue: None,
+                sources,
+                online: latest.online.clone(),
+                root,
+                now: "2026-11-28T10:00:00Z",
+                dirs: &dirs,
+                packages_path: None,
+                keys_found: true,
+            },
+            options,
+        )
+    }
+
+    #[test]
+    fn the_mixed_hekate_set_of_switch2_is_planned_as_one_consistent_replacement_that_keeps_the_persons_own_files()
+     {
+        let base = temp("plan-hekate-set");
+        let root = switch2_hekate_card(&base);
+        let card = card_of(&root, "SWITCHTEST", false);
+        let l = latest_with_nyx();
+        let status = status_of(&card, &l);
+        // The truth first: the payload Hekate starts from is current, the set is not.
+        assert_eq!(status.start_up.atmosphere.status, "current");
+        assert_eq!(status.start_up.hekate.status, "behind");
+        assert_eq!(status.start_up.hekate.installed, Some(Hos(6, 3, 1)));
+        let zip = real_shaped_hekate_zip();
+        let sources = sources_with_releases(&ams_zip(), &zip);
+        let (plan, saved) = plan_with(&root, &card, &sources, &l, &PlanOptions::default()).unwrap();
+        assert!(plan.executable, "{:?}", plan.refusals);
+        assert_eq!(
+            plan.steps.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(),
+            vec!["hekate"],
+            "the behind Hekate is the whole plan; a current Atmosphere is not touched"
+        );
+        assert_eq!(plan.steps[0].from.as_deref(), Some("6.3.1"));
+        let dirs = dirs_in(&base);
+        let handle = carewrite::CardHandle {
+            identity: saved.card.clone(),
+            mount: root.clone(),
+            is_main: false,
+            kind: "switch_card".into(),
+            free_bytes: Some(40_000_000_000),
+        };
+        let wc = WritableCard::open(&handle).unwrap();
+        let (manifest, report) = build_plan(
+            &wc,
+            &saved,
+            &dirs,
+            &sources,
+            "2026-11-28T10:00:00Z",
+            &|| false,
+            &mut |_| {},
+        )
+        .unwrap();
+        let mut puts: Vec<String> = manifest
+            .ops
+            .iter()
+            .filter_map(|o| match o {
+                carewrite::Op::Put { path, .. }
+                    if path != "switch/switch-sd-mgr/installed.json" =>
+                {
+                    Some(path.clone())
+                }
+                _ => None,
+            })
+            .collect();
+        puts.sort();
+        assert_eq!(
+            puts,
+            vec![
+                "atmosphere/reboot_payload.bin",
+                "bootloader/sys/emummc.kipm",
+                "bootloader/sys/libsys_lp0.bso",
+                "bootloader/sys/libsys_minerva.bso",
+                "bootloader/sys/nyx.bin",
+                "bootloader/sys/res.pak",
+                "bootloader/update.bin",
+                "hekate_ctcaer_6.5.5.bin",
+            ],
+            "the payload copies Hekate and Atmosphere use and the changed files of bootloader/; thk.bin is already the release's"
+        );
+        let removes: Vec<String> = manifest
+            .ops
+            .iter()
+            .filter_map(|o| match o {
+                carewrite::Op::Remove { path, .. } => Some(path.clone()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            removes,
+            vec!["hekate_ctcaer_6.3.1.bin"],
+            "the stale root copy is tidied through the same plan (and saved first)"
+        );
+        // The person's own files are never in the plan: their menu settings, Nyx settings, picture, own payload.
+        for mine in [
+            "bootloader/hekate_ipl.ini",
+            "bootloader/nyx.ini",
+            "bootloader/res/icon_switch.bmp",
+            "bootloader/payloads/Lockpick_RCM.bin",
+        ] {
+            assert!(
+                !manifest.ops.iter().any(|o| match o {
+                    carewrite::Op::Put { path, .. } | carewrite::Op::Remove { path, .. } =>
+                        path == mine,
+                    _ => false,
+                }),
+                "{mine} must be left alone"
+            );
+        }
+        // The restart copy gets exactly the release's payload.
+        let payload_sha = sha256_hex(&hekate_payload(6, 5, 5));
+        assert!(manifest.ops.iter().any(|o| matches!(o, carewrite::Op::Put { path, new, .. } if path == "atmosphere/reboot_payload.bin" && new.sha256 == payload_sha)));
+        assert_eq!(report.items.len(), 1);
+        // After the apply (the same bytes put on the card by hand here) every copy agrees and the row is current, by the files too.
+        let mut cache = carecontent::PackageCache::default();
+        let files: Vec<carecontent::ManifestFile> = [
+            ("hekate_ctcaer_6.5.5.bin", hekate_payload(6, 5, 5)),
+            ("bootloader/update.bin", hekate_payload(6, 5, 5)),
+            ("bootloader/sys/nyx.bin", nyx_file(b"1950", b"nyx 1.9.5")),
+            ("bootloader/sys/libsys_lp0.bso", b"lp0 6.5.5".to_vec()),
+            (
+                "bootloader/sys/libsys_minerva.bso",
+                b"minerva 6.5.5".to_vec(),
+            ),
+            ("bootloader/sys/res.pak", b"res.pak 6.5.5".to_vec()),
+            ("bootloader/sys/emummc.kipm", b"emummc 6.5.5".to_vec()),
+            ("bootloader/sys/thk.bin", b"thk".to_vec()),
+        ]
+        .iter()
+        .map(|(path, bytes)| carecontent::ManifestFile {
+            path: (*path).to_string(),
+            sha256: sha256_hex(bytes),
+            size: bytes.len() as u64,
+            mode: "U".to_string(),
+        })
+        .collect();
+        cache.put("hekate", "6.5.5", files.clone(), vec![]);
+        let with_proof = |status_card: &Card| {
+            crate::core::care::card_status_with_apps(
+                status_card,
+                "now",
+                &l,
+                &DeepRead::default(),
+                &AppsRead {
+                    starters: &[],
+                    nros: Default::default(),
+                    packages: Some(&cache),
+                },
+            )
+        };
+        // Before: by the release's own file list the old support files are named too.
+        let before = with_proof(&card);
+        let set = before.start_up.hekate.set.as_ref().unwrap();
+        assert_eq!(set.proof, "files");
+        assert!(
+            set.old
+                .iter()
+                .any(|o| o.path == "bootloader/sys/libsys_lp0.bso" && o.how == "files")
+        );
+        for (path, bytes) in [
+            ("hekate_ctcaer_6.5.5.bin", hekate_payload(6, 5, 5)),
+            ("bootloader/update.bin", hekate_payload(6, 5, 5)),
+            ("atmosphere/reboot_payload.bin", hekate_payload(6, 5, 5)),
+            ("bootloader/sys/nyx.bin", nyx_file(b"1950", b"nyx 1.9.5")),
+            ("bootloader/sys/libsys_lp0.bso", b"lp0 6.5.5".to_vec()),
+            (
+                "bootloader/sys/libsys_minerva.bso",
+                b"minerva 6.5.5".to_vec(),
+            ),
+            ("bootloader/sys/res.pak", b"res.pak 6.5.5".to_vec()),
+            ("bootloader/sys/emummc.kipm", b"emummc 6.5.5".to_vec()),
+        ] {
+            put(&root, path, &bytes);
+        }
+        fs::remove_file(root.join("hekate_ctcaer_6.3.1.bin")).unwrap();
+        let after = with_proof(&card);
+        assert_eq!(
+            after.start_up.hekate.status, "current",
+            "{:?}",
+            after.start_up.hekate.set
+        );
+        assert_eq!(after.start_up.hekate.set.as_ref().unwrap().proof, "files");
+        let _ = fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn atmospheres_own_update_leaves_a_hekate_restart_copy_alone_and_a_plan_with_no_hekate_copy_there_adds_none()
+     {
+        let base = temp("plan-restart-copy");
+        let root = switch2_hekate_card(&base);
+        // Atmosphere is behind; Hekate is left out of the plan.
+        put(
+            &root,
+            "atmosphere/package3",
+            &package3(0x010c0100, 0x17000000),
+        );
+        let card = card_of(&root, "SWITCHTEST", false);
+        let ams = zip_of(&[
+            ("atmosphere/package3", &package3(0x010c0200, 0x17050000)),
+            (
+                "atmosphere/reboot_payload.bin",
+                b"atmospheres own restart payload",
+            ),
+            ("hbmenu.nro", b"hbmenu 2"),
+        ]);
+        let zip = real_shaped_hekate_zip();
+        let sources = sources_with_releases(&ams, &zip);
+        let l = latest_with_nyx();
+        let only_ams = PlanOptions {
+            items: Some(vec!["atmosphere".into()]),
+            ..Default::default()
+        };
+        let (_, saved) = plan_with(&root, &card, &sources, &l, &only_ams).unwrap();
+        let dirs = dirs_in(&base);
+        let handle = carewrite::CardHandle {
+            identity: saved.card.clone(),
+            mount: root.clone(),
+            is_main: false,
+            kind: "switch_card".into(),
+            free_bytes: Some(40_000_000_000),
+        };
+        let wc = WritableCard::open(&handle).unwrap();
+        let (manifest, _) = build_plan(
+            &wc,
+            &saved,
+            &dirs,
+            &sources,
+            "2026-11-28T10:00:00Z",
+            &|| false,
+            &mut |_| {},
+        )
+        .unwrap();
+        assert!(
+            !manifest.ops.iter().any(|o| matches!(o, carewrite::Op::Put { path, .. } if path == "atmosphere/reboot_payload.bin")),
+            "the person restarts into Hekate from Atmosphere: Atmosphere's update does not replace it"
+        );
+        // A card whose restart payload is not Hekate's keeps the old rule: Hekate's update does not put Hekate there.
+        put(
+            &root,
+            "atmosphere/reboot_payload.bin",
+            b"another payload the person chose",
+        );
+        let only_hekate = PlanOptions {
+            items: Some(vec!["hekate".into()]),
+            ..Default::default()
+        };
+        let (_, saved) = plan_with(&root, &card, &sources, &l, &only_hekate).unwrap();
+        let (manifest, _) = build_plan(
+            &wc,
+            &saved,
+            &dirs,
+            &sources,
+            "2026-11-28T10:00:00Z",
+            &|| false,
+            &mut |_| {},
+        )
+        .unwrap();
+        assert!(!manifest.ops.iter().any(|o| matches!(o, carewrite::Op::Put { path, .. } if path == "atmosphere/reboot_payload.bin")));
+        let _ = fs::remove_dir_all(base);
+    }
+
     // ---- content proof: the plan lists only what will really change ----
 
     fn fake_app(
@@ -2866,51 +3266,129 @@ mod tests {
         let _ = fs::remove_dir_all(base);
     }
 
+    /// A bulk plan: nothing named, so every default choice is made.
+    fn bulk_plan(
+        root: &Path,
+        card: &Card,
+        sources: &FakeSources,
+        apps: Vec<crate::core::careapps::AppItem>,
+    ) -> CarePlan {
+        let latest = latest((1, 12, 2), (6, 5, 5));
+        let mut status = status_of(card, &latest);
+        status.apps.items = apps;
+        let defs = vec![source_of("ezremote", "o/ezremote")];
+        let dirs = dirs_in(root.parent().unwrap());
+        make_plan(
+            &PlanContext {
+                status: &status,
+                firmware: None,
+                starters: &[],
+                source_defs: &defs,
+                catalogue: None,
+                sources,
+                online: latest.online.clone(),
+                root,
+                now: "2026-11-28T10:00:00Z",
+                dirs: &dirs,
+                packages_path: None,
+                keys_found: true,
+            },
+            &PlanOptions::default(),
+        )
+        .unwrap()
+        .0
+    }
+
     #[test]
-    fn version_numbers_in_two_schemes_never_decide_and_without_a_download_the_item_is_left_out_honestly()
+    fn an_order_that_cannot_be_proven_is_the_persons_choice_unticked_in_a_bulk_update_and_put_on_the_card_when_asked_for_by_name()
      {
-        let base = temp("plan-schemes");
+        let base = temp("plan-unordered");
         let root = fake_card(&base);
         let card = card_of(&root, "SWITCHTEST", false);
-        let zip = zip_of(&[("switch/ezremote-client.nro", b"program")]);
-        let sources = FakeSources {
+        let zip = zip_of(&[
+            ("switch/ezremote-client.nro", b"program 2"),
+            (
+                "atmosphere/contents/0100000000C0FFEE/exefs.nsp",
+                b"module 2",
+            ),
+            ("config/ezremote/config.ini", b"package settings"),
+        ]);
+        let online = FakeSources::default();
+        release_of(&online, "o/ezremote", "1.14", "ezremote.zip", &zip);
+        let unordered = || {
+            vec![fake_app(
+                "ezremote",
+                "ezRemote Client",
+                "different",
+                "1.0.14",
+                "1.14",
+            )]
+        };
+        // "Update everything" never ticks it, but the choice is there with the flag the screens read.
+        let bulk = bulk_plan(&root, &card, &online, unordered());
+        assert!(bulk.steps.is_empty(), "{:?}", bulk.steps);
+        let choice = bulk
+            .choices
+            .iter()
+            .find(|c| c.id == "ezremote")
+            .expect("listed");
+        assert!(!choice.selected && choice.unordered);
+        assert!(
+            !bulk
+                .choices
+                .iter()
+                .any(|c| c.id != "ezremote" && c.unordered),
+            "only the apps whose order is unknown are flagged"
+        );
+        // Asked for by name with nothing to compare against (offline): it still goes in the plan, as the person's own choice, and is checked
+        // file by file when it is prepared.
+        let offline = FakeSources {
             offline: true,
             ..Default::default()
         };
-        release_of(&sources, "o/ezremote", "1.14", "ezremote.zip", &zip);
-        let apps = vec![fake_app(
-            "ezremote",
-            "ezRemote Client",
-            "different",
-            "1.0.14",
-            "1.14",
-        )];
-        let plan = app_plan(&root, &card, &sources, apps, &["ezremote"]);
+        release_of(&offline, "o/ezremote", "1.14", "ezremote.zip", &zip);
+        let plan = app_plan(&root, &card, &offline, unordered(), &["ezremote"]);
         assert!(
-            plan.steps.is_empty(),
-            "the numbers cannot prove it: {:?}",
-            plan.steps
+            plan.steps.iter().any(|s| s.id == "ezremote"),
+            "{:?}",
+            plan.left_out
         );
-        let note = plan
-            .left_out
+        // Online and named: the program files and the module that differ are replaced (even a boot module: the person asked for exactly this
+        // version), and the person's own settings are not.
+        put(&root, "switch/ezremote-client.nro", b"program 1");
+        put(
+            &root,
+            "atmosphere/contents/0100000000C0FFEE/exefs.nsp",
+            b"module 1",
+        );
+        put(&root, "config/ezremote/config.ini", b"the persons settings");
+        let plan = app_plan(&root, &card, &online, unordered(), &["ezremote"]);
+        let step = plan
+            .steps
             .iter()
-            .find(|n| n.code == "different")
-            .expect("left out as different");
-        assert!(
-            note.what_happened.contains("do not match") && note.what_to_do.contains("files decide")
+            .find(|s| s.id == "ezremote")
+            .expect("planned");
+        let mut changes: Vec<(&str, &str)> = step
+            .changes
+            .iter()
+            .map(|c| (c.path.as_str(), c.action))
+            .collect();
+        changes.sort();
+        assert_eq!(
+            changes,
+            vec![
+                ("atmosphere/contents/0100000000C0FFEE/exefs.nsp", "replace"),
+                ("switch/ezremote-client.nro", "replace"),
+            ]
         );
-        // Online, the files decide: identical program means current.
-        put(&root, "switch/ezremote-client.nro", b"program");
-        let online = FakeSources::default();
-        release_of(&online, "o/ezremote", "1.14", "ezremote.zip", &zip);
-        let apps = vec![fake_app(
-            "ezremote",
-            "ezRemote Client",
-            "different",
-            "1.0.14",
-            "1.14",
-        )];
-        let plan = app_plan(&root, &card, &online, apps, &["ezremote"]);
+        // The same card with the package's files already in place: current by the files, nothing to do.
+        put(&root, "switch/ezremote-client.nro", b"program 2");
+        put(
+            &root,
+            "atmosphere/contents/0100000000C0FFEE/exefs.nsp",
+            b"module 2",
+        );
+        let plan = app_plan(&root, &card, &online, unordered(), &["ezremote"]);
         assert!(plan.left_out.iter().any(|n| n.code == "files_identical"));
         let _ = fs::remove_dir_all(base);
     }
@@ -3010,7 +3488,8 @@ mod tests {
     }
 
     #[test]
-    fn another_build_of_a_boot_module_with_the_same_title_id_is_kept_not_replaced() {
+    fn another_build_of_a_boot_module_with_the_same_title_id_is_kept_in_a_bulk_update_and_replaced_only_when_the_person_asks_for_it_by_name()
+     {
         let base = temp("plan-other-build");
         let root = fake_card(&base);
         let card = card_of(&root, "SWITCHTEST", false);
@@ -3035,32 +3514,74 @@ mod tests {
         ]);
         let sources = FakeSources::default();
         release_of(&sources, "o/padmacro", "1.0.7", "padmacro.zip", &zip);
-        let mut app = fake_app("padmacro", "Overlay Loader", "version_unknown", "", "1.0.7");
-        app.installed.as_mut().unwrap().version = None;
-        app.installed.as_mut().unwrap().read_from = "title_id";
-        let plan = app_plan(&root, &card, &sources, vec![app], &["padmacro"]);
-        assert!(
-            plan.steps.is_empty(),
-            "nothing may be replaced: {:?}",
-            plan.steps
-        );
-        assert!(!plan.executable);
-        let note = plan
-            .left_out
+        let overlay_loader = || {
+            let mut app = fake_app("padmacro", "Overlay Loader", "version_unknown", "", "1.0.7");
+            app.installed.as_mut().unwrap().version = None;
+            app.installed.as_mut().unwrap().read_from = "title_id";
+            vec![app]
+        };
+        // A bulk update never touches it (nothing proves the card's build is older): it is a choice, unticked.
+        let latest = latest((1, 12, 2), (6, 5, 5));
+        let mut status = status_of(&card, &latest);
+        status.apps.items = overlay_loader();
+        let dirs = dirs_in(root.parent().unwrap());
+        let (bulk, _) = make_plan(
+            &PlanContext {
+                status: &status,
+                firmware: None,
+                starters: &[],
+                source_defs: &[source_of("padmacro", "o/padmacro")],
+                catalogue: None,
+                sources: &sources,
+                online: latest.online.clone(),
+                root: &root,
+                now: "2026-11-28T10:00:00Z",
+                dirs: &dirs,
+                packages_path: None,
+                keys_found: true,
+            },
+            &PlanOptions::default(),
+        )
+        .unwrap();
+        assert!(bulk.steps.is_empty(), "{:?}", bulk.steps);
+        assert!(!bulk.executable);
+        let choice = bulk
+            .choices
             .iter()
-            .find(|n| n.code == "different_build")
-            .expect("kept as a different build");
-        assert!(
-            note.what_happened.contains("different build")
-                && note.what_happened.contains("exefs.nsp")
-        );
-        assert!(note.still_safe.contains("keeps working") && note.what_to_do.contains("Leave it"));
-        assert!(!plan.left_out.iter().any(|n| n.code == "files_identical"));
+            .find(|c| c.id == "padmacro")
+            .expect("listed");
+        assert!(!choice.selected && choice.unordered);
+        // Asked for by name ("Reinstall the current version"): the owner's choice. The boot module's program file is replaced with the list's
+        // build, the person's flag file and anything the card lacks are not touched, and the plan says before what it does.
+        let plan = app_plan(&root, &card, &sources, overlay_loader(), &["padmacro"]);
+        assert!(plan.executable, "{:?}", plan.left_out);
+        let step = plan
+            .steps
+            .iter()
+            .find(|s| s.id == "padmacro")
+            .expect("planned");
+        let changes: Vec<(&str, &str)> = step
+            .changes
+            .iter()
+            .map(|c| (c.path.as_str(), c.action))
+            .collect();
         assert_eq!(
-            plan.sentence.text,
-            "Nothing to change: everything checks out."
+            changes,
+            vec![("atmosphere/contents/420000000007E51A/exefs.nsp", "replace")]
         );
-        // The card's own file is untouched and no sample file was added.
+        let warning = plan
+            .warnings
+            .iter()
+            .find(|n| n.code == "asked_by_name")
+            .expect("said before, in three parts");
+        assert!(
+            warning
+                .what_happened
+                .contains("You asked for Overlay Loader 1.0.7")
+        );
+        assert!(warning.still_safe.contains("Undo puts each one back"));
+        assert!(!plan.left_out.iter().any(|n| n.code == "different_build"));
+        // Nothing was written by planning: the card's own file is untouched and no sample file was added.
         assert_eq!(
             fs::read(root.join("atmosphere/contents/420000000007E51A/exefs.nsp")).unwrap(),
             b"nx-ovlloader+ by ppkantorski"

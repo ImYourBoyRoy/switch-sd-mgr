@@ -34,7 +34,7 @@ export function choiceRows(plan: CarePlan, controls: ChoiceControls): ChecklistR
     const line = step ? stepLine(step) : null;
     const ticked = state.selection.includes(choice.id);
     const left = choice.left_alone && choice.left_alone_saved;
-    const sub = left ? t("care.choose.leftAlone") : line ? line.sub : ticked ? versionText(choice.from, choice.to, true) : [t("care.choose.notIncluded"), versionText(choice.from, choice.to, true)].filter(Boolean).join(" · ");
+    const sub = left ? t("care.choose.leftAlone") : line ? line.sub : ticked ? versionText(choice.from, choice.to, true) : choice.unordered ? t("care.choose.unordered", { to: choice.to ?? "" }) : [t("care.choose.notIncluded"), versionText(choice.from, choice.to, true)].filter(Boolean).join(" · ");
     const showLeaveAction = controls.canLeaveAlone && !choice.locked;
     return {
       id: choice.id,

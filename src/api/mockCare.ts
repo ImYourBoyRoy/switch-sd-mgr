@@ -8,7 +8,8 @@ import type { CardStatus, CareApp, CareCard, CareCardsView, CareKind, IconReques
 import type { CardInfo, JobProgress } from "./types";
 import { t } from "../i18n";
 
-export type CareScenario = "updates" | "current";
+/** `updates`: Atmosphere and two apps are behind; `current`: nothing to do; `mixed`: as `updates`, and Hekate's own copies are new while its menu and an old copy are not (the owner's card, 2026-12-02). */
+export type CareScenario = "updates" | "current" | "mixed";
 export type CareOnline = "ok" | "limited" | "offline";
 
 function kindOf(card: CardInfo): CareKind {
@@ -169,13 +170,40 @@ export function mockCareStatus(card: CardInfo, scenario: CareScenario, deep: boo
   const ams: StartUpItem = blank
     ? { status: "not_on_card", installed: null, latest: "1.12.2", supports_up_to: null, latest_supports_up_to: "23.5.0", left_alone: false }
     : { status: current ? "current" : "behind", installed: current ? "1.12.2" : "1.12.1", latest: "1.12.2", supports_up_to: current ? "23.5.0" : "23.0.1", latest_supports_up_to: "23.5.0", left_alone: leftAlone.has("atmosphere") };
-  const hekate: StartUpItem = blank ? { status: "not_on_card", installed: null, latest: "6.5.5", supports_up_to: null, latest_supports_up_to: "23.5.0", left_alone: false } : { status: "current", installed: "6.5.5", latest: "6.5.5", supports_up_to: "23.5.0", latest_supports_up_to: "23.5.0", left_alone: leftAlone.has("hekate") };
+  // The mixed state the owner's real card was in (2026-12-02): Hekate's own copies say 6.5.5, but the menu (Nyx 1.7.0) and an old copy in the main folder are the 6.3.1 release.
+  // The engine judges every file, so the row is behind until the whole set agrees.
+  const hekate: StartUpItem = blank
+    ? { status: "not_on_card", installed: null, latest: "6.5.5", supports_up_to: null, latest_supports_up_to: "23.5.0", left_alone: false }
+    : scenario !== "mixed" || current
+      ? { status: "current", installed: "6.5.5", latest: "6.5.5", supports_up_to: "23.5.0", latest_supports_up_to: "23.5.0", left_alone: leftAlone.has("hekate"), set: { state: "current", proof: "versions", newest: "6.5.5", newest_nyx: "1.9.5", nyx: "1.9.5", oldest: "6.5.5", copies: 2, menu_checked: true, old: [] } }
+      : {
+          status: "behind",
+          installed: "6.3.1",
+          latest: "6.5.5",
+          supports_up_to: null,
+          latest_supports_up_to: "23.5.0",
+          left_alone: leftAlone.has("hekate"),
+          set: {
+            state: "behind",
+            proof: "versions",
+            newest: "6.5.5",
+            newest_nyx: "1.9.5",
+            nyx: "1.7.0",
+            oldest: "6.3.1",
+            copies: 3,
+            menu_checked: true,
+            old: [
+              { path: "bootloader/sys/nyx.bin", part: "menu", found: "1.7.0", newest: "1.9.5", how: "version" },
+              { path: "hekate_ctcaer_6.3.1.bin", part: "extra_copy", found: "6.3.1", newest: "6.5.5", how: "version" },
+            ],
+          },
+        };
   const systemLeftAlone = leftAlone.has("system_software");
   // A system software update into the card's emuMMC shows as the installed version afterwards; one put in the firmware folder does not.
   const installedFirmware = emummc && placedFirmware && !blank ? placedFirmware : deep && !blank ? (current ? "23.5.0" : "23.0.1") : null;
   const code = blank ? "no_installed_version" : installedFirmware ? (current || installedFirmware === "23.5.0" ? "up_to_date" : "update_ready") : "no_installed_version";
   const appsBehind = apps.filter((a) => a.status === "behind" && !a.left_alone).length;
-  const behind = appsBehind + (ams.status === "behind" && !ams.left_alone ? 1 : 0) + (code === "update_ready" && !systemLeftAlone ? 1 : 0);
+  const behind = appsBehind + (ams.status === "behind" && !ams.left_alone ? 1 : 0) + (hekate.status === "behind" && !hekate.left_alone ? 1 : 0) + (code === "update_ready" && !systemLeftAlone ? 1 : 0);
   return {
     card: care,
     start_up: { atmosphere: ams, hekate },

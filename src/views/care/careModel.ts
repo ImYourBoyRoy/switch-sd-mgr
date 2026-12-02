@@ -7,7 +7,7 @@
 import { t } from "../../i18n";
 import type { StringKey } from "../../i18n";
 import { formatBytes } from "../../api/format";
-import type { AppState, CardStatus, CareApp, CareKind, CarePlanStep, OnlineState, StartUpItem } from "../../api/careTypes";
+import type { AppState, CardStatus, CareApp, CareKind, CarePlanStep, HekateSet, OnlineState, StartUpItem } from "../../api/careTypes";
 import type { Mood, PillTone } from "../../components/kit";
 
 /** What the page is about, in one word: the card is a Switch card with things to update, nothing to do, empty, or something else. */
@@ -244,6 +244,29 @@ function verdict(tone: Tone): AreaVerdict {
   return { ...CURRENT, tone, word };
 }
 
+/**
+ * Which of Hekate's files are old, in plain words, from the engine's own list (`start_up.hekate.set.old`): "the menu (Nyx) is 1.7.0, and 1.9.5 is the newest; an old copy
+ * (hekate_ctcaer_6.3.1.bin) is left in the main folder; 5 support files are from an older release". Empty when nothing is old. The engine decides what is old; this only words it.
+ */
+export function hekateOldWords(set: HekateSet | undefined): string {
+  if (!set || set.old.length === 0) return "";
+  const parts: string[] = [];
+  let support = 0;
+  for (const file of set.old) {
+    if (file.part === "menu") parts.push(file.found && file.newest ? t("care.hekate.old.menu", { found: file.found, newest: file.newest }) : t("care.hekate.old.menuPlain"));
+    else if (file.part === "start_up_copy" || file.part === "restart_copy") parts.push(t(file.part === "start_up_copy" ? "care.hekate.old.start_up_copy" : "care.hekate.old.restart_copy", { found: file.found ?? "" }));
+    else if (file.part === "extra_copy") parts.push(t("care.hekate.old.extra_copy", { path: file.path }));
+    else support += 1;
+  }
+  if (support > 0) parts.push(t("care.hekate.old.support", { count: support }));
+  return parts.join("; ");
+}
+
+/** Hekate says "behind" while its own version is already the newest (some other file of its set is old): the version change chip would say nothing. */
+export function hekateFilesOnly(item: StartUpItem): boolean {
+  return item.status === "behind" && item.installed !== null && item.installed === item.latest;
+}
+
 /** Atmosphere and Hekate together: anything behind wins, then anything missing, then anything unreadable, else current. */
 export function startUpVerdict(status: CardStatus): AreaVerdict {
   const items = [status.start_up.atmosphere, status.start_up.hekate];
@@ -259,6 +282,7 @@ export function startUpLine(status: CardStatus): string {
     if (item.status === "not_on_card") return t("care.area.startup.missing", { name });
     if (item.status === "unknown_version") return t("care.area.startup.unreadable", { name });
     if (item.status === "behind" && item.left_alone) return t("care.area.startup.leftAlone", { name, version: item.installed ?? "" }).trim();
+    if (hekateFilesOnly(item)) return t("care.area.startup.partOld", { name, version: item.installed ?? "" });
     return `${name} ${versionText(item.installed, item.latest, item.status === "behind")}`.trim();
   };
   return `${part(t("care.row.atmosphere"), status.start_up.atmosphere)}, ${part(t("care.row.hekate"), status.start_up.hekate)}`;

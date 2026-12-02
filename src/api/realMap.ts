@@ -548,11 +548,17 @@ export interface RustFinding {
   details?: string[];
   bytes?: number | null;
   safe_fix?: boolean;
+  /** The real count when `details` is only a sample (the engine caps it at 20). */
+  count?: number;
+  /** How many of them the safe clean-up removes. */
+  fix_count?: number;
 }
 export interface RustHealth {
   overall: string;
   headline: string;
   findings: RustFinding[];
+  /** The tidy-up numbers counted once for every screen. */
+  tidy?: { empty_folders_found: number; empty_folders_removable: number; archive_markers: number };
   storage?: Array<{ storage: string; total_bytes: number | null; free_bytes: number | null; games_bytes: number }>;
   safe_fixes?: { archive_bits?: string[]; empty_hash_folders?: string[] };
   space_map?: Array<{ application_id: string; storage: string; total_bytes: number; last_played?: number }>;
@@ -573,7 +579,9 @@ export function mapFinding(f: RustFinding, index: number, repairs: Array<{ appli
     id: `${f.code}:${index}`,
     code: f.code,
     severity: SEVERITIES[f.severity] ?? "info",
-    count: f.details?.length || undefined,
+    // The engine's own count; the length of the sample is only a fallback for an engine that does not send one.
+    count: f.count ?? (f.details?.length || undefined),
+    fixCount: f.fix_count,
     title: f.title,
     whatHappened: f.what_happened,
     stillSafe: f.still_safe,
@@ -591,6 +599,7 @@ export function mapHealth(report: RustHealth): HealthReport {
     overall: OVERALL[report.overall] ?? "attention",
     headline: report.headline,
     findings: report.findings.map((f, i) => mapFinding(f, i, report.repairs)),
+    tidy: report.tidy ? { emptyFoldersFound: report.tidy.empty_folders_found, emptyFoldersRemovable: report.tidy.empty_folders_removable, archiveMarkers: report.tidy.archive_markers } : undefined,
     notChecked: report.not_checked ?? [],
   };
 }
@@ -611,14 +620,20 @@ export function mapSpaceReport(report: RustHealth, names: Map<string, string>, f
     .sort((a, b) => b.sizeBytes - a.sizeBytes);
   const findings = new Map(report.findings.map((f) => [f.code, f]));
   const leftovers: Leftover[] = [];
+  // The engine's own counts (a finding's `details` is only a capped sample: its length is never a count).
+  const countOf = (f: RustFinding) => f.count ?? f.details?.length ?? 0;
+  const tidyNumbers = {
+    found: report.tidy?.empty_folders_found ?? report.findings.filter((f) => f.code === "empty_folders").reduce((n, f) => n + countOf(f), 0),
+    removable: report.tidy?.empty_folders_removable ?? report.safe_fixes?.empty_hash_folders?.length ?? 0,
+    markers: report.tidy?.archive_markers ?? report.safe_fixes?.archive_bits?.length ?? 0,
+  };
   const left = findings.get("leftover_files");
-  if (left) leftovers.push({ id: "leftover_files", kind: "unused_content", sizeBytes: left.bytes ?? 0, count: left.details?.length ?? 0 });
-  const empty = findings.get("empty_folders");
-  if (empty) leftovers.push({ id: "empty_folders", kind: "empty_folders", sizeBytes: 0, count: empty.details?.length ?? 0 });
+  if (left) leftovers.push({ id: "leftover_files", kind: "unused_content", sizeBytes: left.bytes ?? 0, count: countOf(left) });
+  if (tidyNumbers.found > 0) leftovers.push({ id: "empty_folders", kind: "empty_folders", sizeBytes: 0, count: tidyNumbers.found, removable: tidyNumbers.removable, fixId: tidyNumbers.removable > 0 ? SAFE_FIX_ID : undefined });
   const dupes = findings.get("duplicate_content");
-  if (dupes) leftovers.push({ id: "duplicate_content", kind: "duplicate_content", sizeBytes: dupes.bytes ?? 0, count: dupes.details?.length ?? 0 });
+  if (dupes) leftovers.push({ id: "duplicate_content", kind: "duplicate_content", sizeBytes: dupes.bytes ?? 0, count: countOf(dupes) });
   const broken = findings.get("broken_games");
-  if (broken) leftovers.push({ id: "broken_games", kind: "broken_record", sizeBytes: 0, count: broken.details?.length ?? 0 });
+  if (broken) leftovers.push({ id: "broken_games", kind: "broken_record", sizeBytes: 0, count: countOf(broken) });
 
   const advice: Advice[] = [];
   const bigSuggestions = (report.suggestions ?? []).filter((s) => ["never_played_with_copy", "never_played", "large_old"].includes(s.kind) && s.application_id);
@@ -628,8 +643,8 @@ export function mapSpaceReport(report: RustHealth, names: Map<string, string>, f
   const leftSuggestion = (report.suggestions ?? []).find((s) => s.kind === "leftover_files");
   // Unused files are listed but not removed automatically; only the safe clean-ups (folders) are one click.
   if (leftSuggestion) advice.push({ id: "leftovers", kind: "leftovers", gameIds: [], savesBytes: leftSuggestion.bytes_freed });
-  const tidyCount = (report.safe_fixes?.archive_bits?.length ?? 0) + (report.safe_fixes?.empty_hash_folders?.length ?? 0);
-  if (tidyCount > 0) advice.push({ id: "folders", kind: "folders", gameIds: [], savesBytes: tidyCount, fixId: SAFE_FIX_ID });
+  // The one-click tidy: empty folders and folder markers, each counted on its own (they are different things).
+  if (tidyNumbers.removable + tidyNumbers.markers > 0) advice.push({ id: "folders", kind: "folders", gameIds: [], savesBytes: 0, folders: tidyNumbers.removable, markers: tidyNumbers.markers, fixId: SAFE_FIX_ID });
   return { totalBytes: space.total ?? fallback.total, freeBytes: space.free ?? fallback.free ?? 0, slices, leftovers, advice };
 }
 
