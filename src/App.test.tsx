@@ -61,7 +61,7 @@ describe("the sidebar", () => {
     shell(api);
     const nav = await screen.findByRole("navigation", { name: t("nav.main") });
     const names = within(nav).getAllByRole("button").map((b) => (b.textContent ?? "").replace(/Preview$/, "").replace(/\d+$/, "").trim());
-    expect(names).toEqual(["My SD", "Homebrew", "Boot menu", "System software", "Games", "Make room", "Card health", "Backups and undo", "Put my emuMMC back", "Clone card", "Settings", "Help"]);
+    expect(names).toEqual(["My SD", "Homebrew", "Boot menu", "System software", "Games", "Make room", "Card health", "Backups", "Clone card", "Settings", "Help"]);
     expect(within(nav).getByRole("group", { name: t("nav.section.care") })).toBeTruthy();
     for (const retired of ["Advanced", "Dashboard", "Updates", "Sources", "Config", "Apps", "App Store", "SSH", "Utilities", "Logs", "Game library", "Add games", "Update my games"]) {
       expect(within(nav).queryByRole("button", { name: new RegExp(`^${retired}`) }), retired).toBeNull();

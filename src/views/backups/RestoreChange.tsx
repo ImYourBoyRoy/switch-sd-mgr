@@ -1,24 +1,27 @@
-// ./src/views/restore/RestoreChange.tsx
+// ./src/views/backups/RestoreChange.tsx
 /**
  * The panel that carries one restore from the comparison to the result, the same shape as every other change to a card: the comparison (read-only,
- * minutes, with the bytes, a clock and an honest "about N minutes left"), "Before you confirm" (how many places differ, how much would be written, what
- * the backup's checksum file said, what is replaced, what stays, that Undo is available), a typed confirmation of the card's name, the work in four
- * stages (the writing cannot be stopped, and it says so), "After: done and checked" with an Undo, and the three-part error. The engine decides
- * everything; this only shows it. The panel cannot be closed by accident while the card is being read or written.
+ * minutes, with the bytes, a clock and an honest "about N minutes left"), "Before you confirm" (who the backup came from, how many places differ, how
+ * much would be written, what the checksum file said, what is replaced, what stays, that a safety copy is saved first), a typed confirmation of the
+ * card's name (and, for a backup that is not known to come from this card and console, the sentence that names both and one more tick), the work in four
+ * stages (the writing cannot be stopped, and it says so), "After: done and checked", and the three-part error. The engine decides everything, the refusals
+ * of a card with no emuMMC to put it on, another size or another kind included; this only shows it. The panel cannot be closed by accident while the card
+ * is being read or written.
  */
 import { useState } from "react";
 import { CheckCircle2, Eye, ShieldCheck } from "lucide-react";
 import { t } from "../../i18n";
 import { clock, formatBytes } from "../../api/format";
-import type { EmummcRestore } from "../../api/restoreTypes";
+import type { EmummcRestore } from "../../api/backupTypes";
 import type { JobProgress } from "../../api/types";
-import { Button, ConfirmDialog, Drawer, JobProgress as SimpleProgress, StageStrip, StatusPill, UndoBar } from "../../components/kit";
+import { Button, ConfirmDialog, Drawer, JobProgress as SimpleProgress, StageStrip, StatusPill } from "../../components/kit";
 import type { StageDef } from "../../components/kit";
 import { useStageSeconds } from "../../hooks/useStageSeconds";
 import { CareError } from "../care/CareChange";
 import { timeLine } from "../care/CareStageStrip";
 import { useReachedStage } from "../care/useReachedStage";
-import { RESTORE_STAGES, restoreCanStop, restoreStageOf, reviewSentence, versionsLine } from "./restoreModel";
+import { BackupFirstNotice } from "./BackupFirstNotice";
+import { RESTORE_STAGES, guardReason, guardSentence, guardTitle, restoreCanStop, restoreStageOf, reviewSentence, versionsLine } from "./restoreModel";
 import type { RestoreStage } from "./restoreModel";
 import type { RestoreControls } from "./useRestore";
 
@@ -55,7 +58,19 @@ function RestoreStrip({ title, progress, again, onStop }: { title: string; progr
   );
 }
 
-function Review({ plan, cardName, onConfirm, onBack }: { plan: EmummcRestore; cardName: string; onConfirm: () => void; onBack: () => void }) {
+/** Who the backup came from, as a box: quiet when it is this card and console, a warning to read first when it is not or cannot be told. */
+function GuardBox({ plan, cardName }: { plan: EmummcRestore; cardName: string }) {
+  const guard = plan.guard;
+  return (
+    <div className="plan-notes restore-guard" data-tone={guard.identity === "match" ? "good" : "warn"} data-guard={guard.identity}>
+      <h3>{guardTitle(guard)}</h3>
+      <p className="restore-guard-sentence">{guardSentence(guard, cardName)}</p>
+      <p className="job-note">{guardReason(guard)}</p>
+    </div>
+  );
+}
+
+function Review({ plan, cardRef, cardName, onConfirm, onBack }: { plan: EmummcRestore; cardRef: string; cardName: string; onConfirm: () => void; onBack: () => void }) {
   const nothing = plan.outcome === "nothing_to_do";
   const versions = versionsLine(plan);
   return (
@@ -69,11 +84,13 @@ function Review({ plan, cardName, onConfirm, onBack }: { plan: EmummcRestore; ca
       <h2 className="plan-headline" id="restore-review-headline">
         {reviewSentence(plan, cardName)}
       </h2>
+      <GuardBox plan={plan} cardName={cardName} />
       {versions ? <p>{versions}</p> : null}
       {nothing ? (
         <p>{t("restore.review.nothing.detail")}</p>
       ) : (
         <>
+          <BackupFirstNotice cardRef={cardRef} />
           <div className="plan-notes" data-tone="warn">
             <h3>{t("restore.review.replaced.title")}</h3>
             <ul>
@@ -85,7 +102,7 @@ function Review({ plan, cardName, onConfirm, onBack }: { plan: EmummcRestore; ca
           <p className="job-note">{t(plan.checksum.status === "match" ? "restore.review.checksum.match" : "restore.review.checksum.absent")}</p>
           <p className="job-note">{t("restore.review.time", { time: clock(plan.compared_seconds) })}</p>
           <p className="plan-reassure">
-            <ShieldCheck size={18} aria-hidden="true" /> {t("restore.review.keep")} {t("restore.review.undo")}
+            <ShieldCheck size={18} aria-hidden="true" /> {t("restore.review.keep")} {t("restore.review.safety")}
           </p>
         </>
       )}
@@ -114,10 +131,12 @@ function Result({ applied, onUndo, onClose }: { applied: EmummcRestore; onUndo: 
       <p>{checked ? t("restore.done.checked", { areas: applied.verified?.ranges_checked ?? applied.ranges_to_write, size: formatBytes(applied.verified?.bytes_checked ?? applied.bytes_to_write) }) : applied.summary}</p>
       {applied.image_version ? <p>{t("restore.done.version", { version: applied.image_version })}</p> : null}
       {applied.undo_file ? (
-        <>
-          <UndoBar message={t("restore.done.undoMessage")} onUndo={onUndo} onDismiss={onClose} />
-          <p className="job-note">{t("restore.done.undoKept")}</p>
-        </>
+        <div className="restore-kept">
+          <p className="job-note">{t("restore.done.kept")}</p>
+          <Button size="sm" variant="quiet" onClick={onUndo}>
+            {t("restore.done.putBack")}
+          </Button>
+        </div>
       ) : null}
       <p className="care-eject">{t("restore.done.console")}</p>
       <Button variant="primary" size="lg" onClick={onClose}>
@@ -127,17 +146,18 @@ function Result({ applied, onUndo, onClose }: { applied: EmummcRestore; onUndo: 
   );
 }
 
-export function RestoreChange({ flow, cardName }: { flow: RestoreControls; cardName: string }) {
+export function RestoreChange({ flow, cardRef, cardName }: { flow: RestoreControls; cardRef: string; cardName: string }) {
   const { state, progress } = flow;
   const [asking, setAsking] = useState(false);
   if (state.phase === "idle") return null;
   const busy = state.phase === "comparing" || state.phase === "working" || state.phase === "undoing";
   const label = state.phase === "undone" ? t("care.undo.title") : t("restore.drawer.title", { name: cardName });
+  const strong = state.phase === "review" && state.plan.guard.strong_confirmation;
   return (
     <>
       <Drawer label={label} onClose={flow.close} locked={busy}>
         {state.phase === "comparing" ? <RestoreStrip title={t("restore.compare.title", { name: cardName })} progress={progress} again={false} onStop={flow.stop} /> : null}
-        {state.phase === "review" ? <Review plan={state.plan} cardName={cardName} onConfirm={() => setAsking(true)} onBack={flow.close} /> : null}
+        {state.phase === "review" ? <Review plan={state.plan} cardRef={cardRef} cardName={cardName} onConfirm={() => setAsking(true)} onBack={flow.close} /> : null}
         {state.phase === "working" ? <RestoreStrip title={t("restore.work.title", { name: cardName })} progress={progress} again onStop={flow.stop} /> : null}
         {state.phase === "undoing" ? <SimpleProgress title={t("care.undo.title")} progress={progress} /> : null}
         {state.phase === "done" ? <Result applied={state.applied} onUndo={flow.undo} onClose={flow.close} /> : null}
@@ -154,22 +174,23 @@ export function RestoreChange({ flow, cardName }: { flow: RestoreControls; cardN
         ) : null}
         {state.phase === "error" ? (
           <>
-            <CareError error={state.error} onRetry={state.error.kind === "protected" ? undefined : flow.retry} retryLabel={state.where === "work" ? t("restore.error.planAgain") : undefined} />
+            <CareError error={state.error} onRetry={state.error.kind === "protected" || state.error.kind === "refused" ? undefined : flow.retry} retryLabel={state.where === "work" ? t("restore.error.planAgain") : undefined} />
             <Button onClick={flow.close}>{t("plan.back")}</Button>
           </>
         ) : null}
       </Drawer>
       {asking && state.phase === "review" ? (
         <ConfirmDialog
-          title={t("restore.confirm.title")}
-          body={t("restore.confirm.body", { name: cardName })}
+          title={t(strong ? "restore.confirm.title.strong" : "restore.confirm.title")}
+          body={strong ? t("restore.confirm.body.strong", { sentence: guardSentence(state.plan.guard, cardName) }) : t("restore.confirm.body", { name: cardName })}
           confirmLabel={t("restore.confirm.button")}
           cancelLabel={t("common.cancel")}
           requireText={cardName}
           typeLabel={t("restore.confirm.type", { name: cardName })}
+          tickLabel={strong ? t("restore.confirm.tick") : undefined}
           onConfirm={() => {
             setAsking(false);
-            flow.confirm();
+            flow.confirm({ name: cardName, acknowledge: strong });
           }}
           onCancel={() => setAsking(false)}
         />

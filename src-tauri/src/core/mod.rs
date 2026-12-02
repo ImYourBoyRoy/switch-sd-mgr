@@ -32,6 +32,7 @@ pub mod config;
 pub mod contents;
 pub mod deltaapply;
 pub mod downloader;
+pub mod emmcbackup;
 pub mod emmcfw;
 pub mod emmcrestore;
 pub mod fatraw;

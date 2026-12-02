@@ -721,7 +721,7 @@ pub fn all_tools() -> Vec<Tool> {
         Tool {
             name: "emummc_firmware",
             title: "Update the card's emuMMC to the newest system software, offline (writes the card)",
-            description: "WRITES THE CARD'S emuMMC (never the main card): installs the newest system software that the latest Atmosphere and Hekate both support into the card's emuMMC from this computer, offline, so the card only has to go back in the console. It is the product's own route for a card that has an emuMMC (Daybreak and the firmware/ folder are for cards without one: firmware_place). The system update is found, downloaded and proven exactly as firmware_fetch does (the SHA-256 GitHub published, a complete zip, only system update files, each file's own hash). The install is the one already proven on a copy of an emuMMC image (`firmware-install`): the new system files, the rebuilt content database and the boot packages (package1 in BOOT0 and BOOT1, package2 in the four BCPKG2 partitions) are prepared on a copy-on-write overlay (the card is only read), exported as a delta file, and applied by the one card writer (`apply_delta`'s engine: label and identity checks, the old bytes of every range, an undo file written first, read-back). Which boot packages this emuMMC uses (the hardware generation) is DISCOVERED from the emuMMC itself and never asked; when it cannot be proven the call is refused in three parts and nothing is written. Refuses a downgrade, an emuMMC that already has the version, and the main card. `dry_run` downloads and checks the update on this computer and says what would change, writing nothing to the card (`plan_line`, `warning`, the counts, `installed`, `target`). A real run needs `confirm` set to the target version (say it back after the plan showed it). Returns the delta, the undo file (`undo_file`; apply it with apply_delta and `undo_confirm` as `confirm` to put the emuMMC back exactly) and what was read back (every changed area, the installed version, the boot packages). `card` may also be the path of a COPY of an emuMMC image file (never an original backup). A passwordless helper or the operating system's prompt authorises the raw write (helper_status); nothing here types or stores a password.",
+            description: "WRITES THE CARD'S emuMMC (never the main card): installs the newest system software that the latest Atmosphere and Hekate both support into the card's emuMMC from this computer, offline, so the card only has to go back in the console. It is the product's own route for a card that has an emuMMC (Daybreak and the firmware/ folder are for cards without one: firmware_place). The system update is found, downloaded and proven exactly as firmware_fetch does (the SHA-256 GitHub published, a complete zip, only system update files, each file's own hash). The install is the one already proven on a copy of an emuMMC image (`firmware-install`): the new system files, the rebuilt content database and the boot packages (package1 in BOOT0 and BOOT1, package2 in the four BCPKG2 partitions) are prepared on a copy-on-write overlay (the card is only read), exported as a delta file, and applied by the one card writer (`apply_delta`'s engine: label and identity checks, the old bytes of every range, an undo file written first, read-back). Which boot packages this emuMMC uses (the hardware generation) is DISCOVERED from the emuMMC itself and never asked; when it cannot be proven the call is refused in three parts and nothing is written. Refuses a downgrade, an emuMMC that already has the version, and the main card. `dry_run` downloads and checks the update on this computer and says what would change, writing nothing to the card (`plan_line`, `warning`, the counts, `installed`, `target`). A real run needs `confirm` set to the target version (say it back after the plan showed it). Returns the delta, the undo file (`undo_file`; apply it with apply_delta and `undo_confirm` as `confirm` to put the emuMMC back exactly) and what was read back (every changed area, the installed version, the boot packages). `card` may also be the path of a COPY of an emuMMC image file (never an original backup). THE GUARDS: the backup's record (`<image>.manifest.json`, made by `emummc_backup`) is compared with the card before anything is compared or written. `guard.identity` is `match` (the same card and the same console), `different_card` (the same console, another card), `different_console` (the console codes differ) or `unknown` (no record, or no console code on either side); every one but `match` has `guard.strong_confirmation` true and needs `confirm_name` (the card's name) and `acknowledge_replace` together with `confirm`, and `guard.sentence` names both consoles and both cards in one plain sentence. A card with no emuMMC to put the backup onto (`missing`), an emuMMC of another size (`size_differs`) or another kind, partition or files (`type_differs`), is refused in three parts: making a partition is a separate job that can erase data and is never done here. The identity of the card is checked again when the write runs. `safety_copy` says the app saves the old bytes of every changed area first (the undo file). A passwordless helper or the operating system's prompt authorises the raw write (helper_status); nothing here types or stores a password.",
             schema: schema(
                 &[
                     (
@@ -802,6 +802,18 @@ pub fn all_tools() -> Vec<Tool> {
                         "confirm",
                         s("The plan's `plan_hash` (from the dry run). Needed to write."),
                     ),
+                    (
+                        "confirm_name",
+                        s(
+                            "The card's name (its label), typed. Needed to write when the plan's `guard.strong_confirmation` is true: the backup is not known to come from this card and this console.",
+                        ),
+                    ),
+                    (
+                        "acknowledge_replace",
+                        b(
+                            "The tick \"I know this replaces the emuMMC on this card\". Needed to write when the plan's `guard.strong_confirmation` is true.",
+                        ),
+                    ),
                 ],
                 &["card", "image"],
                 false,
@@ -811,7 +823,7 @@ pub fn all_tools() -> Vec<Tool> {
         Tool {
             name: "emummc_backups",
             title: "List the backup images of an emuMMC",
-            description: "Read-only. Lists the backup images a restore (`emummc_restore`) can choose from: the `.img` files in the backups folder (`~/switch-sd-backups`, or `folder`), newest first, each with its path, size, date, whether a `.sha256` file sits next to it (`checksum`: `file` or `absent`; the restore checks the image against it) and, when `card` is given, whether it has exactly the size of that card's emuMMC partition (`fits`; null when the size is not known, for example an emuMMC kept as files). Nothing is read from the images and nothing is written: the restore's plan compares the card and the image byte for byte. A person never has to type an image path: the app lists these.",
+            description: "Read-only. Lists the backups repository: the `.img` files in the backups folder (`~/switch-sd-backups`, or `folder`), newest first, each with its path, size, date, whether a `.sha256` file sits next to it (`checksum`: `file` or `absent`), its record (`record` `present`, `absent` or `damaged`, and `manifest`: the card and console it came from, the emuMMC kind and size, the system software, the image's hash, `reason`, `verified_at`), whether it was read back and matched (`verified`: `verified`, `not_checked`, `damaged` or `changed`) and, when `card` is given, whether it is a backup of that very emuMMC (`guard`: `match`, `different_card`, `different_console` or `unknown`; `layout`: `ok`, `missing`, `size_differs` or `type_differs`; `fits`) and `for_card`: whether the repository holds a backup of this emuMMC (`none`, `unchecked` or `verified`, with the newest one's id and dates) and `card`: its kind, size and console code. Nothing is read from the images and nothing is written: only the small record files are read. `emummc_restore`'s plan compares the card and the image byte for byte. A person never has to type an image path: the app lists these.",
             schema: schema(
                 &[
                     (
@@ -826,11 +838,131 @@ pub fn all_tools() -> Vec<Tool> {
                             "A folder to list instead of the backups folder (optional, inside an allowed folder).",
                         ),
                     ),
+                    (
+                        "keys",
+                        s(
+                            "Path of prod.keys (optional, only used to name the console of the card: found by itself when left out). Never printed.",
+                        ),
+                    ),
                 ],
                 &[],
                 false,
             ),
             write: false,
+        },
+        Tool {
+            name: "emummc_backup_plan",
+            title: "Plan a backup of the card's emuMMC",
+            description: "Read-only. Says what a backup of a card's emuMMC would be, before anything is copied: which emuMMC (`kind` `partition` or `files`), its size and the size of the image file, the folder it would go to (the repository `~/switch-sd-backups`, or `folder`; never on a card), the free space of that folder and whether the copy fits with 15 GiB left free (`enough_space`, `short_by_bytes`), how long it may take (`minutes_low` to `minutes_high`, the copy and its read-back), which card and console it would be recorded for (the card's disk signature, volume serial and size, the console code made from the keys; never a key, and `unknown` when there is no code or it is all zeros), the system software when the keys let it be read, whether the repository already holds a backup of this very emuMMC (`existing`) and the `plan_hash` that `emummc_backup` needs as `confirm`. The card is only read (its first sectors for its identity); nothing is written. `card` may also be the path of a copy of an emuMMC image file.",
+            schema: schema(
+                &[
+                    (
+                        "card",
+                        s(
+                            "`card:LABEL` of the card whose emuMMC is copied (any Switch card: it is only read), or the path of a copy of an emuMMC image file inside an allowed folder.",
+                        ),
+                    ),
+                    (
+                        "folder",
+                        s(
+                            "A folder to keep the backup in instead of the backups folder (optional, inside an allowed folder, never on a card).",
+                        ),
+                    ),
+                    (
+                        "keys",
+                        s(
+                            "Path of prod.keys (optional, only used to name the console and the system software: found by itself when left out). Never printed.",
+                        ),
+                    ),
+                    (
+                        "reason",
+                        e(
+                            &["manual", "before firmware update", "before restore"],
+                            "Why the backup is made (optional, `manual` by default); kept in the record.",
+                        ),
+                    ),
+                ],
+                &["card"],
+                false,
+            ),
+            write: false,
+        },
+        Tool {
+            name: "emummc_backup",
+            title: "Back up the card's emuMMC to this computer (never writes a card)",
+            description: "WRITES A BACKUP FILE ON THIS COMPUTER (never a card): copies the card's emuMMC, read-only, into the backups repository as ONE image file, `emummc-<card>-<date>.img` (the layout the restore reads: 16 MiB, BOOT0, BOOT1, the GPP; an emuMMC kept as files is 16 MiB of zeros followed by its joined files). The plan is made again and must have the `confirm` hash. The image is written to `<name>.img.part`, hashed in the same pass, renamed when complete, and `<name>.img.sha256` and `<name>.img.manifest.json` (the record: format version, id, created, app version, the source card's label, disk signature, volume serial, size and emuMMC partition, the console code and where the keys came from, the emuMMC kind and size, the system software when readable, the image's SHA-256 and size, `reason`, `verified_at`) are written; then the finished image is read back from this computer's disk and compared with the hash before `verified_at` is set, and a copy that does not match is deleted. It refuses to start unless the folder's free space stays at least 15 GiB after the copy, and a folder on a memory card. A stop (cancel) deletes everything that was made. Progress: `operation` `emummc_backup`, stages `plan`, `backup_copy` and `backup_verify` with bytes done and total. No card is written, and nothing on the console's own storage is touched.",
+            schema: schema(
+                &[
+                    (
+                        "card",
+                        s(
+                            "`card:LABEL` of the card whose emuMMC is copied, or the path of a copy of an emuMMC image file inside an allowed folder.",
+                        ),
+                    ),
+                    (
+                        "folder",
+                        s(
+                            "A folder to keep the backup in instead of the backups folder (optional, inside an allowed folder, never on a card).",
+                        ),
+                    ),
+                    (
+                        "keys",
+                        s(
+                            "Path of prod.keys (optional, only used to name the console and the system software). Never printed.",
+                        ),
+                    ),
+                    (
+                        "reason",
+                        e(
+                            &["manual", "before firmware update", "before restore"],
+                            "Why the backup is made (optional, `manual` by default); kept in the record.",
+                        ),
+                    ),
+                    (
+                        "confirm",
+                        s("The plan's `plan_hash` (from `emummc_backup_plan`). Needed."),
+                    ),
+                ],
+                &["card", "confirm"],
+                false,
+            ),
+            write: true,
+        },
+        Tool {
+            name: "emummc_backup_verify",
+            title: "Check a backup image against its record",
+            description: "WRITES ONLY THE BACKUP'S OWN RECORD next to the image (`<image>.manifest.json`: `verified_at`, or `check_failed_at`); never a card. Reads the whole image again from this computer's disk and compares its SHA-256 with the record (else with the `.sha256` file next to it). `outcome` is `match` (it is what was recorded: `verified_at` is set), `mismatch` (it is not: the record says so from now on and the Backups screen shows it as damaged; do not restore from it) or `unrecorded` (no record and no checksum file: the hash is shown, nothing proves it). Progress: `operation` `emummc_backup_verify`, stage `backup_verify` with bytes.",
+            schema: schema(
+                &[(
+                    "image",
+                    s("The backup image in the backups repository (inside an allowed folder)."),
+                )],
+                &["image"],
+                false,
+            ),
+            write: true,
+        },
+        Tool {
+            name: "emummc_backup_record",
+            title: "Add a record to a backup image that has none",
+            description: "WRITES ONLY FILES NEXT TO THE IMAGE (`<image>.manifest.json`, and `<image>.sha256` when it is missing); never a card. For a backup that was made without a record (for example by `image-copy` or by hand): hashes the whole image (a `.sha256` file next to it is checked and a mismatch refuses), reads its system software when the keys can (`keys`, else the usual places; never printed), and writes the record. The record claims no card and no console, so every restore guard treats the backup as `unknown` and asks for the stronger confirmation. Refuses an image that already has a record. Progress: `operation` `emummc_backup_record`, stage `backup_record` with bytes.",
+            schema: schema(
+                &[
+                    (
+                        "image",
+                        s("The backup image in the backups repository (inside an allowed folder)."),
+                    ),
+                    (
+                        "keys",
+                        s(
+                            "Path of prod.keys (optional, only used to read the system software of the image). Never printed.",
+                        ),
+                    ),
+                ],
+                &["image"],
+                false,
+            ),
+            write: true,
         },
         Tool {
             name: "firmware_latest",
@@ -1872,6 +2004,10 @@ impl McpServer {
         if options.allow_write {
             let dir = api::default_delta_dir();
             let _ = std::fs::create_dir_all(&dir);
+            // The backups repository (`~/switch-sd-backups`) holds the deltas folder and the emuMMC backup images the restore and the verify read.
+            if let Some(repository) = dir.parent() {
+                options.roots.push(repository.to_path_buf());
+            }
             options.roots.push(dir);
         }
         let policy = PathPolicy::new(options.roots.clone());
@@ -2738,6 +2874,8 @@ impl McpServer {
                         keys,
                         dry_run: args["dry_run"].as_bool().unwrap_or(false),
                         confirm: args["confirm"].as_str().unwrap_or("").to_string(),
+                        confirm_name: args["confirm_name"].as_str().unwrap_or("").to_string(),
+                        acknowledge_replace: args["acknowledge_replace"].as_bool().unwrap_or(false),
                     },
                     &self.options.main_label,
                     progress,
@@ -2752,10 +2890,15 @@ impl McpServer {
                     Some(f) => Some(self.check_path(f)?.display().to_string()),
                     None => None,
                 };
+                let keys = match args["keys"].as_str().filter(|k| !k.is_empty()) {
+                    Some(k) => Some(self.check_path(k)?.display().to_string()),
+                    None => self.options.default_keys.clone(),
+                };
                 let view = api::emummc_backups(
                     &api::EmummcBackupsRequest {
                         card: args["card"].as_str().map(str::to_string),
                         folder,
+                        keys,
                     },
                     &self.options.main_label,
                 )?;
@@ -2763,6 +2906,79 @@ impl McpServer {
                     text: view.summary.clone(),
                     data: to_data(&view)?,
                 })
+            }
+            "emummc_backup_plan" | "emummc_backup" => {
+                let card = args["card"].as_str().unwrap_or("").to_string();
+                if !card.starts_with("card:") {
+                    self.check_path(&card)?;
+                }
+                let folder = match args["folder"].as_str().filter(|f| !f.is_empty()) {
+                    Some(f) => Some(self.check_path(f)?.display().to_string()),
+                    None => None,
+                };
+                let keys = match args["keys"].as_str().filter(|k| !k.is_empty()) {
+                    Some(k) => Some(self.check_path(k)?.display().to_string()),
+                    None => self.options.default_keys.clone(),
+                };
+                let reason = args["reason"].as_str().map(str::to_string);
+                if name == "emummc_backup_plan" {
+                    let view = api::emummc_backup_plan(
+                        &api::EmummcBackupPlanRequest {
+                            card,
+                            folder,
+                            keys,
+                            reason,
+                        },
+                        &self.options.main_label,
+                    )?;
+                    Ok(ToolOutput {
+                        text: view.plan_line.clone(),
+                        data: to_data(&view)?,
+                    })
+                } else {
+                    self.require_write()?;
+                    let view = api::emummc_backup(
+                        &api::EmummcBackupRequest {
+                            card,
+                            folder,
+                            keys,
+                            reason,
+                            confirm: args["confirm"].as_str().unwrap_or("").to_string(),
+                        },
+                        &self.options.main_label,
+                        progress,
+                    )?;
+                    Ok(ToolOutput {
+                        text: view.summary.clone(),
+                        data: to_data(&view)?,
+                    })
+                }
+            }
+            "emummc_backup_verify" | "emummc_backup_record" => {
+                self.require_write()?;
+                let request = api::EmummcBackupImageRequest {
+                    image: self
+                        .check_path(args["image"].as_str().unwrap_or(""))?
+                        .display()
+                        .to_string(),
+                    keys: match args["keys"].as_str().filter(|k| !k.is_empty()) {
+                        Some(k) => Some(self.check_path(k)?.display().to_string()),
+                        None => self.options.default_keys.clone(),
+                    },
+                };
+                if name == "emummc_backup_verify" {
+                    let view = api::emummc_backup_verify(&request, progress)?;
+                    Ok(ToolOutput {
+                        text: view.summary.clone(),
+                        data: to_data(&view)?,
+                    })
+                } else {
+                    let view = api::emummc_backup_record(&request, progress)?;
+                    Ok(ToolOutput {
+                        text: view.summary.clone(),
+                        data: to_data(&view)?,
+                    })
+                }
             }
             "firmware_latest" => {
                 let request = api::FirmwareLatestRequest {
@@ -3973,6 +4189,9 @@ mod tests {
             "firmware_place",
             "emummc_firmware",
             "emummc_restore",
+            "emummc_backup",
+            "emummc_backup_verify",
+            "emummc_backup_record",
         ] {
             assert!(
                 !names.contains(&write),
@@ -4278,7 +4497,9 @@ mod tests {
         "care_leave_alone",
     ];
 
-    const WRITES_APP_FILES_ONLY: [&str; 8] = [
+    const WRITES_APP_FILES_ONLY: [&str; 10] = [
+        "emummc_backup_verify",
+        "emummc_backup_record",
         "names_db_settings",
         "setup_keys_folder",
         "library_set_config",
@@ -4504,6 +4725,10 @@ mod tests {
         ("emummc_firmware", "cmd_emummc_firmware"),
         ("emummc_restore", "cmd_emummc_restore"),
         ("emummc_backups", "cmd_emummc_backups"),
+        ("emummc_backup_plan", "cmd_emummc_backup_plan"),
+        ("emummc_backup", "cmd_emummc_backup"),
+        ("emummc_backup_verify", "cmd_emummc_backup_verify"),
+        ("emummc_backup_record", "cmd_emummc_backup_record"),
         ("icon_get", "cmd_icon_get"),
         ("catalog_list", "cmd_catalog_list"),
         ("helper_status", "cmd_games_helper_status"),

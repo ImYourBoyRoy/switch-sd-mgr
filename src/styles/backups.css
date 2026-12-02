@@ -1,0 +1,178 @@
+/* ./src/styles/backups.css */
+/*
+ * The Backups screen: the repository's rows (two pills and two buttons on one line), the folder line, the calm result line after a check, the facts of a
+ * backup's review, the guard box of a restore, the notice in the review of an emuMMC change and the stronger confirmation's tick. Tokens only, hairlines,
+ * no motion of its own.
+ */
+.backups-folder {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.backups-empty,
+.saved-empty {
+  margin: 0;
+  padding: var(--space-4);
+  border: 1px dashed var(--border);
+  border-radius: var(--radius-lg);
+}
+
+.backup-pills {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  justify-content: flex-end;
+}
+
+.backup-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  justify-content: flex-end;
+}
+
+.backups-result {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0;
+  padding: var(--space-3) var(--space-4);
+  border-left: 3px solid var(--good);
+  background: var(--good-tint);
+  border-radius: 0 var(--radius-lg) var(--radius-lg) 0;
+}
+
+.backups-result[data-outcome="mismatch"] {
+  border-left-color: var(--danger);
+  background: var(--danger-tint);
+}
+
+.backups-result[data-outcome="unrecorded"] {
+  border-left-color: var(--warn);
+  background: var(--warn-tint);
+}
+
+/* What a backup is, said before it is made: label and words in two columns. */
+.backup-facts {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  margin: 0;
+}
+
+.backup-facts > div {
+  display: grid;
+  grid-template-columns: 10rem minmax(0, 1fr);
+  gap: var(--space-3);
+  padding-bottom: var(--space-3);
+  border-bottom: 1px solid var(--border);
+}
+
+.backup-facts dt {
+  color: var(--muted);
+  font-size: var(--text-caption);
+  font-weight: var(--weight-medium);
+}
+
+.backup-facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 40rem) {
+  .backup-facts > div {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-1);
+  }
+}
+
+/* Who a restore's backup came from: quiet for the same card and console, a warning to read first for anything else. */
+.restore-guard[data-tone="good"] {
+  border-left-color: var(--good);
+  background: var(--good-tint);
+}
+
+.restore-guard h3 {
+  margin: 0;
+  font-size: var(--text-body);
+  font-weight: var(--weight-strong);
+}
+
+.restore-guard p {
+  margin: 0;
+}
+
+.restore-guard-sentence {
+  font-weight: var(--weight-medium);
+}
+
+.restore-kept {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.restore-kept p {
+  margin: 0;
+}
+
+/* "No backup of this emuMMC yet" / "Backed up on 1 Dec 2026": a calm line inside a review, never a block. */
+.backup-notice {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--sunken);
+}
+
+.backup-notice[data-state="none"] {
+  border-color: var(--warn);
+  background: var(--warn-tint);
+}
+
+.backup-notice[data-state="verified"] {
+  background: var(--good-tint);
+}
+
+.backup-notice svg {
+  color: var(--muted);
+}
+
+.backup-notice[data-state="verified"] svg {
+  color: var(--good);
+}
+
+.backup-notice[data-state="none"] svg {
+  color: var(--warn);
+}
+
+.backup-notice-copy h3 {
+  margin: 0;
+  font-size: var(--text-body);
+  font-weight: var(--weight-strong);
+}
+
+.backup-notice-copy p {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--text-caption);
+}
+
+.kit-dialog .kit-dialog-tick {
+  flex-direction: row;
+  align-items: flex-start;
+  gap: var(--space-2);
+  font-size: var(--text-body);
+  color: var(--text);
+}
+
+.kit-dialog-tick input {
+  margin-top: 3px;
+}

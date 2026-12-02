@@ -1186,6 +1186,28 @@ describe("make this card current: plan, build, apply, undo", () => {
     expect(restores[1].args).toEqual({ request: { card: "card:SWITCHTEST", image: "/home/me/switch-sd-backups/a.img", dry_run: false, confirm: "5b7bcd91aa7099cd" } });
   });
 
+  it("makes, checks and records backups through their own commands, and confirms a restore from another console with the card's name and the tick", async () => {
+    handlers.cmd_emummc_backup_plan = () => ({ plan_hash: "c0ffee1234abcd56" });
+    handlers.cmd_emummc_backup = () => ({ outcome: "backed_up" });
+    handlers.cmd_emummc_backup_verify = () => ({ outcome: "match" });
+    handlers.cmd_emummc_backup_record = () => ({ outcome: "recorded" });
+    handlers.cmd_emummc_restore = () => ({ outcome: "applied" });
+    const api = createRealApi();
+    await api.emummcBackupPlan("card:SWITCHTEST");
+    await api.emummcBackupPlan("card:SWITCHTEST", "before firmware update");
+    await api.emummcBackup("card:SWITCHTEST", "c0ffee1234abcd56", "manual");
+    await api.emummcBackupVerify("/home/me/switch-sd-backups/a.img");
+    await api.emummcBackupRecord("/home/me/switch-sd-backups/a.img");
+    await api.emummcRestoreApply("card:SWITCHTEST", "/home/me/switch-sd-backups/a.img", "5b7bcd91aa7099cd", { name: "SWITCHTEST", acknowledge: true });
+    const plans = calls.filter((c) => c.command === "cmd_emummc_backup_plan");
+    expect(plans[0].args).toEqual({ request: { card: "card:SWITCHTEST" } });
+    expect(plans[1].args).toEqual({ request: { card: "card:SWITCHTEST", reason: "before firmware update" } });
+    expect(callOf("cmd_emummc_backup")?.args).toEqual({ request: { card: "card:SWITCHTEST", reason: "manual", confirm: "c0ffee1234abcd56" } });
+    expect(callOf("cmd_emummc_backup_verify")?.args).toEqual({ request: { image: "/home/me/switch-sd-backups/a.img" } });
+    expect(callOf("cmd_emummc_backup_record")?.args).toEqual({ request: { image: "/home/me/switch-sd-backups/a.img" } });
+    expect(callOf("cmd_emummc_restore")?.args).toEqual({ request: { card: "card:SWITCHTEST", image: "/home/me/switch-sd-backups/a.img", dry_run: false, confirm: "5b7bcd91aa7099cd", confirm_name: "SWITCHTEST", acknowledge_replace: true } });
+  });
+
   it("names the emuMMC undo files by what they were, and knows a combined update that stopped after the files went on", async () => {
     expect(undoEntryOf({ path: "/u/undo-1", exists: true, info: { description: "undo of: system software 23.5.0 into the emuMMC of card:SWITCHTEST", created: 1, bytes: 5, label: "SWITCHTEST", purpose: "emummc_system_software", version: "23.5.0" } }, "ready")?.description).toBe("System software 23.5.0 in the emuMMC");
     expect(undoEntryOf({ path: "/u/undo-2", exists: true, info: { description: "x", created: 1, bytes: 5, purpose: "emummc_restore" } }, "ready")?.description).toBe("The emuMMC put back from a backup");

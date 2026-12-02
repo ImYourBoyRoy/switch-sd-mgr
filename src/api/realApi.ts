@@ -36,7 +36,11 @@
  *   helperStatus, cancel -> cmd_games_helper_status, cmd_games_cancel
  *   emummcBackups        -> cmd_emummc_backups { card } (the images to choose from; nothing is read from them)
  *   emummcRestorePlan    -> cmd_emummc_restore { card, image, dry_run: true } (read-only, minutes; bytes compared on the progress event)
- *   emummcRestoreApply   -> cmd_emummc_restore { card, image, confirm = plan_hash } (undo file first, read back; its undo is `undo` on the undo file)
+ *   emummcRestoreApply   -> cmd_emummc_restore { card, image, confirm = plan_hash, confirm_name, acknowledge_replace } (safety copy first, read back; its undo is `undo` on the undo file)
+ *   emummcBackupPlan     -> cmd_emummc_backup_plan { card } (read-only: kind, size, folder, free space, time)
+ *   emummcBackup         -> cmd_emummc_backup { card, reason, confirm = plan_hash } (reads the card, writes on this computer only; stages backup_copy, backup_verify)
+ *   emummcBackupVerify   -> cmd_emummc_backup_verify { image } (reads it again; writes only the record)
+ *   emummcBackupRecord   -> cmd_emummc_backup_record { image } (the record of a backup that has none)
  * Progress arrives on the event `games://progress`.
  *
  * Not provided by Rust: per-game play statistics other than the health space map; adding to the queue from this app.
@@ -51,7 +55,7 @@ import { mapClonePlan, toRustCloneRequest } from "./cloneMap";
 import type { RustClonePlan } from "./cloneMap";
 import type { BootApplyView, BootMenuStatus, BootPlan, BootUndoView } from "./bootTypes";
 import type { CareApplyView, CareCardsView, CareLeaveAloneView, CarePlan, CareRuns, CareStatusView, CareUndoView, CareVerifyView, IconView } from "./careTypes";
-import type { EmummcBackups, EmummcRestore } from "./restoreTypes";
+import type { EmummcBackup, EmummcBackupPlan, EmummcBackupRecord, EmummcBackupVerify, EmummcBackups, EmummcRestore } from "./backupTypes";
 import type { AddSelection, GamesApi, ProgressListener } from "./gamesApi";
 import { UiErrorException } from "./gamesApi";
 import { extraLine } from "./partLabel";
@@ -1148,10 +1152,22 @@ export function createRealApi(): GamesApi & { setKeysPath: (path: string) => voi
       return withProgress(onProgress, () => call<EmummcRestore>("cmd_emummc_restore", { request: { card, image, dry_run: true } }));
     },
 
-    emummcRestoreApply(card, image, planHash, onProgress) {
-      // The plan hash is the person's confirmation. The engine makes the plan again, builds the change, writes it through the card writer (undo file
-      // first), reads every written area back and compares it with the image; its stages arrive as compare, build, write and verify.
-      return withProgress(onProgress, () => call<EmummcRestore>("cmd_emummc_restore", { request: { card, image, dry_run: false, confirm: planHash } }));
+    emummcBackupPlan: (card, reason) => call<EmummcBackupPlan>("cmd_emummc_backup_plan", { request: { card, ...(reason ? { reason } : {}) } }),
+
+    emummcBackup(card, planHash, reason, onProgress) {
+      // Reads the card, writes only on this computer: copied and hashed in one pass, renamed, recorded, then read back. Stages: backup_copy, backup_verify.
+      return withProgress(onProgress, () => call<EmummcBackup>("cmd_emummc_backup", { request: { card, reason, confirm: planHash } }));
+    },
+
+    emummcBackupVerify: (image, onProgress) => withProgress(onProgress, () => call<EmummcBackupVerify>("cmd_emummc_backup_verify", { request: { image } })),
+
+    emummcBackupRecord: (image, onProgress) => withProgress(onProgress, () => call<EmummcBackupRecord>("cmd_emummc_backup_record", { request: { image } })),
+
+    emummcRestoreApply(card, image, planHash, confirmation, onProgress) {
+      // The plan hash is the person's confirmation (and, for a backup that is not known to come from this card and console, the card's name typed and the
+      // tick). The engine makes the plan again, builds the change, writes it through the card writer (safety copy first), reads every written area back
+      // and compares it with the image; its stages arrive as compare, build, write and verify.
+      return withProgress(onProgress, () => call<EmummcRestore>("cmd_emummc_restore", { request: { card, image, dry_run: false, confirm: planHash, ...(confirmation ? { confirm_name: confirmation.name, acknowledge_replace: confirmation.acknowledge } : {}) } }));
     },
 
     careVerify: (card, runId) => call<CareVerifyView>("cmd_care_verify", { request: { card, run: runId ?? null } }),

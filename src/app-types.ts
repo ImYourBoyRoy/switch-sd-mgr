@@ -4,7 +4,7 @@
 export type ThemeMode = "dark" | "light";
 export type LogType = "info" | "warn" | "error" | "success";
 /** The screens the sidebar can show: the card home, the two things to keep current, the games, the care of the card, then Settings and Help. */
-export type ActiveTab = "mysd" | "homebrew" | "boot" | "system" | "games" | "makeroom" | "cardhealth" | "backups" | "restore" | "clone" | "queue" | "settings" | "help";
+export type ActiveTab = "mysd" | "homebrew" | "boot" | "system" | "games" | "makeroom" | "cardhealth" | "backups" | "clone" | "queue" | "settings" | "help";
 
 export interface LogEntry {
   message: string;

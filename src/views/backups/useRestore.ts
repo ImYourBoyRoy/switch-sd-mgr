@@ -1,44 +1,14 @@
-// ./src/views/restore/useRestore.ts
+// ./src/views/backups/useRestore.ts
 /**
- * The state of "Put my emuMMC back from a backup": the list of backup images the engine found (never a typed path), and the one restore at a time:
- * compare the card with the chosen backup (read-only, minutes), show what would change, and only after the person confirms write it, read it back, show
- * the result with an Undo, or put the restore back. The engine decides every refusal (the main card, a wrong size, a bad checksum, a card that changed
- * since the plan); this only remembers where the flow is.
+ * The state of one restore from the Backups screen: compare the card with the chosen backup (read-only, minutes), show what would change and who the
+ * backup came from, and only after the person confirms (the card's name typed and, for a backup not known to come from this card and console, the tick)
+ * write it, read it back, show the result, or put the restore back from its safety copy. The engine decides every refusal (the main card, no emuMMC
+ * to put it on, a wrong size or kind, a bad checksum, a card that changed since the plan); this only remembers where the flow is.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toUiError, useGamesApi } from "../../api/gamesApi";
-import type { EmummcBackupImage, EmummcBackups, EmummcRestore } from "../../api/restoreTypes";
+import type { EmummcBackupImage, EmummcRestore, RestoreConfirmation } from "../../api/backupTypes";
 import type { JobProgress, UiError } from "../../api/types";
-
-export interface BackupsState {
-  loading: boolean;
-  data: EmummcBackups | null;
-  error: UiError | null;
-  reload: () => void;
-}
-
-/** The backup images for one card (`card:LABEL`, so the engine can say which fit); read again on request and when the card changes. */
-export function useBackups(cardRef: string | null): BackupsState {
-  const api = useGamesApi();
-  const [state, setState] = useState<{ loading: boolean; data: EmummcBackups | null; error: UiError | null }>({ loading: cardRef !== null, data: null, error: null });
-  const ticket = useRef(0);
-  const load = useCallback(() => {
-    if (!cardRef) return;
-    const mine = (ticket.current += 1);
-    setState((s) => ({ ...s, loading: true, error: null }));
-    api.emummcBackups(cardRef).then(
-      (data) => mine === ticket.current && setState({ loading: false, data, error: null }),
-      (raw) => mine === ticket.current && setState((s) => ({ ...s, loading: false, error: toUiError(raw) })),
-    );
-  }, [api, cardRef]);
-  useEffect(() => {
-    load();
-    return () => {
-      ticket.current += 1;
-    };
-  }, [load]);
-  return { ...state, reload: load };
-}
 
 export type RestoreState =
   | { phase: "idle" }
@@ -55,9 +25,9 @@ export interface RestoreControls {
   progress: JobProgress | null;
   /** Compare the card with this backup (read-only). */
   start: (image: EmummcBackupImage) => void;
-  /** The person confirmed what the review showed. */
-  confirm: () => void;
-  /** Put the restore back (the undo file the restore saved first). */
+  /** The person confirmed what the review showed (with the card's name typed and the tick when the guard asked for them). */
+  confirm: (confirmation?: RestoreConfirmation) => void;
+  /** Put the restore back (the safety copy the restore saved first). */
   undo: () => void;
   retry: () => void;
   /** Stop the comparison or the preparation (never the writing: the engine cannot be interrupted there). */
@@ -94,12 +64,12 @@ export function useRestore(cardRef: string | null, cardId: string | null, onChan
   );
 
   const run = useCallback(
-    (image: EmummcBackupImage, plan: EmummcRestore) => {
+    (image: EmummcBackupImage, plan: EmummcRestore, confirmation?: RestoreConfirmation) => {
       if (!cardRef) return;
       const mine = (ticket.current += 1);
       setProgress(null);
       setState({ phase: "working", image, plan });
-      api.emummcRestoreApply(cardRef, image.path, plan.plan_hash, onProgress(mine)).then(
+      api.emummcRestoreApply(cardRef, image.path, plan.plan_hash, confirmation, onProgress(mine)).then(
         (applied) => {
           if (!alive.current || mine !== ticket.current) return;
           setState({ phase: "done", image, plan, applied });
@@ -116,9 +86,12 @@ export function useRestore(cardRef: string | null, cardId: string | null, onChan
     [api, cardRef, onChanged, onProgress],
   );
 
-  const confirm = useCallback(() => {
-    if (state.phase === "review" && state.plan.outcome === "planned" && state.plan.plan_hash) run(state.image, state.plan);
-  }, [run, state]);
+  const confirm = useCallback(
+    (confirmation?: RestoreConfirmation) => {
+      if (state.phase === "review" && state.plan.outcome === "planned" && state.plan.plan_hash) run(state.image, state.plan, confirmation);
+    },
+    [run, state],
+  );
 
   const undoWith = useCallback(
     (image: EmummcBackupImage, applied: EmummcRestore) => {

@@ -1317,3 +1317,34 @@ What was checked: every file of `bootloader/` and both payload copies of SWITCH2
 
 **The public list** (`https://raw.githubusercontent.com/blawar/titledb/master/US.en.json`, MIT; measured 2026-12-02): an object keyed by the eShop `nsuId`, each entry `{ id, name, publisher, iconUrl, bannerUrl, description, releaseDate, size, ... }`; 37 473 entries, 29 774 with a 16-digit `id`, 19 601 with an `iconUrl`. 90 699 593 bytes of text, 26 131 589 bytes on the wire with `Accept-Encoding: gzip` (the host compresses; `ETag: W/"..."` is sent and a conditional request is answered 304 in about 0.8 s). One title id can have several entries (the game, bundles with an expansion pass, a Nintendo Switch 2 edition): the app keeps the plain one (one with a publisher, not a bundle or an edition, the shortest name) and borrows a missing picture or publisher from the others. Names keep their trademark signs (`Pokémon™ Violet`). `iconUrl` is `https://img-eshop.cdn.nintendo.net/i/<64 hex>.jpg`; the app keeps only the hash and builds that address itself, so no other host can ever be reached through the list. The cache (`title-names.json`, version 2) holds `names`, `publishers` and `pictures` (id -> hash) plus `fetched_at` (last confirmed), `updated_at` (when it changed), `etag` and `last_modified`: about 4 MB for the 29 572 names read on 2026-12-02 (the first download, in a debug build: 15 s and 195 MB at most in memory; later looks 0.8 s). Neighbouring files in the repository (`GB.en.json`, `US.es.json`, the other regions) are the same schema in other regions and languages and about as large; `versions.json` is 1.7 MB but holds update numbers, not names; there is no smaller names-only file, so `US.en.json` is the one.
 
+## emuMMC backups: the image, its record and its checksum (2026-12-02, `core/emmcbackup.rs`; proven on generated images, not on a card yet)
+
+**One image, one format for both kinds of emuMMC.** A backup is ONE raw file in the repository folder (`~/switch-sd-backups`), `emummc-<card label>-<yyyymmdd-hhmmss>.img`, in the layout `core/emmcrestore.rs` already reads: 16 MiB the console never reads, then BOOT0 (4 MiB), BOOT1 (4 MiB) and the GPP at 24 MiB. For an emuMMC on its own partition (type 0xE0) the image is the partition itself, byte for byte (SWITCHTEST: 31 305 236 480 bytes). For an emuMMC kept as files (Hekate's `emuMMC/<name>/eMMC`) the image is 16 MiB of zeros followed by the joined files in order (BOOT0, BOOT1, `00`, `01`, ...), so it is 16 MiB longer than the files and the restore reads it 16 MiB in (`ShiftedReader`); this was chosen over a folder of part files because it is one file, one hash, one size check, and the existing compare, delta, writer and read-back run unchanged. Byte exact: the copy is hashed while it is written (one pass over the source) and read back from the repository's disk afterwards.
+
+**Next to it:** `<image>.sha256` (`<hash>  <file name>`, read by `sha256sum -c` and by the restore's own check) and `<image>.manifest.json` (the record). While a copy is being made it is `<image>.part`; the rename makes it a backup, and a stop or a failure deletes it. A backup that does not read back the same is deleted.
+
+**The record** (format 1; written under a temporary name and renamed, so it is whole or absent; never a key):
+
+| Field | Meaning |
+| --- | --- |
+| `format` | 1. A record of a newer format is shown as "record can't be read" and counts as no record |
+| `id` | the file's stem |
+| `created`, `app_version` | RFC 3339 UTC, the app that made it |
+| `reason` | `manual`, `before firmware update` or `before restore` |
+| `source.label` | the label of the card's data partition |
+| `source.mbr_signature` | the 4-byte disk signature in the card's partition table (bytes 0x1b8 to 0x1bc, lowercase hex in disk order: SWITCHTEST reads `ee37f785`, which `lsblk` shows byte-swapped as `85f737ee`); for an image file copy, the 4 bytes at 0x1b8 of its first sector stand in |
+| `source.fat_serial` | the volume serial of the data partition (`8A7B-667C`; FAT32 at 0x43, FAT16 at 0x27, exFAT at 0x64 of its first sector; verified against `lsblk` on SWITCHTEST) |
+| `source.size_bytes` | the whole card |
+| `source.partition_start`, `partition_bytes` | the emuMMC partition (partition-based only) |
+| `console.fingerprint` | the console code (64 bits of a SHA-256 over device-unique key material, `B855-E5CA-D04A-26CD`); null when the keys hold none or only zeros |
+| `console.keys_source` | `card_file`, `workspace`, `environment` or `home_folder` |
+| `emummc.kind`, `emummc.bytes` | `partition` or `files`; the emuMMC's own size (the image of files is 16 MiB longer) |
+| `firmware_version` | the system software, when the keys could read it |
+| `image.file`, `image.bytes`, `image.sha256` | the image |
+| `verified_at` | when a read-back last matched `image.sha256` (null: not checked yet) |
+| `check_failed_at` | when a check last found the image is not what was recorded (cleared by a match) |
+
+A backup made without a record gets one with `emummc_backup_record`: it keeps the checksum and the system software and leaves `source`, `console` and `emummc` empty, so every restore guard treats it as `unknown`.
+
+**What a record is used for.** A restore compares it with the target card (`docs/DESIGN_SD_CARE.md` section 38): `match`, `different_card`, `different_console`, `unknown`, and the refusals `missing`, `size_differs`, `type_differs`. The card's identity is read from its first sectors (read-only); the console code from the keys the card is read with.
+

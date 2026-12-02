@@ -13,11 +13,11 @@
 use super::deltaapply::{ApplyReport, ApplyStatus};
 use super::{
     bootmenu, cardapply, cardgames, cardhealth, cardrecord, cards, care, careapps, carecontent,
-    carecurrent, carefirmware, careonline, carestage, carewrite, catalog, emmcfw, emmcrestore,
-    finishjournal, fwinstall, gamelibrary, guard, healthfiles, installer as inst, installplan,
-    keyfile, library, moveplan, mover, namesdb, nand, nandstore, nspfile, nspwrite, overlay as ov,
-    sdinstall as sdi, sdstorage as sdx, setup, sysnand, titleinfo, titlenames, titles,
-    uninstallplan as up, userdata,
+    carecurrent, carefirmware, careonline, carestage, carewrite, catalog, emmcbackup, emmcfw,
+    emmcrestore, finishjournal, fwinstall, gamelibrary, guard, healthfiles, installer as inst,
+    installplan, keyfile, library, moveplan, mover, namesdb, nand, nandstore, nspfile, nspwrite,
+    overlay as ov, sdinstall as sdi, sdstorage as sdx, setup, sysnand, titleinfo, titlenames,
+    titles, uninstallplan as up, userdata,
 };
 use crate::platform::{self, GateError};
 use anyhow::{Context, anyhow};
@@ -8566,6 +8566,9 @@ pub fn emummc_firmware_with(
     Ok(view)
 }
 
+mod backups;
+pub use backups::*;
+
 // ---------------------------------------------------------------------------------------------
 // Put a card's emuMMC back from a backup image, through the delta writer (`core::emmcrestore`)
 
@@ -8585,6 +8588,12 @@ pub struct EmummcRestoreRequest {
     /// The `plan_hash` of the plan that was shown (needed to write).
     #[serde(default)]
     pub confirm: String,
+    /// The card's name, typed. Needed to write when the backup is not known to come from this card and this console (`guard.strong_confirmation`).
+    #[serde(default)]
+    pub confirm_name: String,
+    /// "I know this replaces the emuMMC on this card." Needed to write when `guard.strong_confirmation` is true.
+    #[serde(default)]
+    pub acknowledge_replace: bool,
 }
 
 /// The result of `emummc_restore`.
@@ -8626,9 +8635,15 @@ pub struct EmummcRestoreView {
     /// The command that applies the undo file.
     pub undo_command: Option<String>,
     pub verified: Option<emmcrestore::Verified>,
+    /// Whether this backup came from this card and this console, and what a write needs because of it.
+    pub guard: backups::RestoreGuard,
+    /// What the app does first to be able to put the card back (said before anything is written).
+    pub safety_copy: String,
     pub summary: String,
     pub next: String,
 }
+
+const SAFETY_COPY_NOTE: &str = "Before the first byte is written, the app saves the old bytes of every place it will change to a safety copy on this computer, so the card can be put back exactly as it was.";
 
 const RESTORE_WARNING: &str = "This puts the card's emuMMC back to exactly what the image holds: anything done in the emuMMC since the backup was made (saves, installed games, system software updates) is replaced by the backup's. Only the areas that differ are written, and before the first byte the original bytes of every one of them are saved to an undo file, so the restore can be undone exactly. The console's own system storage is never touched.";
 
@@ -8647,6 +8662,12 @@ struct RestoreSide {
     /// 16 MiB for a file-based emuMMC, whose files hold BOOT0, BOOT1 and the GPP but not the partition's reserved start.
     image_skip: u64,
     sd_root: Option<PathBuf>,
+    /// How the emuMMC is kept (`None`: the card has none the app can use; only a side made with `allow_missing` can be like that).
+    kind: Option<emmcbackup::EmummcKind>,
+    /// The disk whose first sectors say which card it is (the card's whole disk, or the image file copy); `None` when there is nothing to read.
+    disk: Option<PathBuf>,
+    /// The size of the whole card (or of the image file copy).
+    card_bytes: Option<u64>,
 }
 
 fn io_refusal(what: &str, error: &std::io::Error) -> ApiError {
@@ -8687,13 +8708,26 @@ fn throttled_bytes_progress<'a>(
 
 /// Finds the partition a restore writes: the one emuMMC partition of the named card, or the whole image file copy.
 fn restore_side(card: &str, main_label: &str, image: &Path) -> ApiResult<RestoreSide> {
+    emummc_side(card, main_label, Some(image), true, true)
+}
+
+/// Finds the emuMMC of the named card (or of an image file copy): the one place both the restore (`for_write`, which refuses the main card and a copy
+/// that is the backup itself) and the backup (read-only, so the main card may be backed up) look. `allow_missing` returns a side with no kind and an
+/// empty window for a card that has no emuMMC partition, so the caller can say so in its own words instead of failing here.
+fn emummc_side(
+    card: &str,
+    main_label: &str,
+    image: Option<&Path>,
+    for_write: bool,
+    allow_missing: bool,
+) -> ApiResult<RestoreSide> {
     if card.trim().is_empty() {
         return Err(ApiError::invalid(
             "card is empty: use card:LABEL or the path of an emuMMC image file copy",
         ));
     }
     if let Some(label) = cards::card_ref(card) {
-        if guard::refuses_label(label, main_label) {
+        if for_write && guard::refuses_label(label, main_label) {
             return Err(ApiError::refused(format!(
                 "{label} is the main card, and this app does not change it while it is being tested."
             ))
@@ -8718,7 +8752,7 @@ fn restore_side(card: &str, main_label: &str, image: &Path) -> ApiResult<Restore
                 .hint("plug the card in with a USB card reader, then try again (see `cards`)")
                 .safe("Nothing was read or changed.")
             })?;
-        if guard::refuses_write(found.role == "main_card") {
+        if for_write && guard::refuses_write(found.role == "main_card") {
             return Err(ApiError::refused(format!(
                 "{label} is on the main card's disk, and this app does not change the main card while it is being tested."
             ))
@@ -8741,6 +8775,9 @@ fn restore_side(card: &str, main_label: &str, image: &Path) -> ApiResult<Restore
                     gpp_in_partition: location.base_offset,
                     image_skip: nandstore::IMAGE_RESERVED_BYTES,
                     sd_root: Some(PathBuf::from(location.mount)),
+                    kind: Some(emmcbackup::EmummcKind::Files),
+                    disk: Some(PathBuf::from(&location.disk)),
+                    card_bytes: Some(found.size_bytes),
                 });
             }
             Err(failure @ cards::LocateFailure::Unusable(..)) => {
@@ -8753,7 +8790,35 @@ fn restore_side(card: &str, main_label: &str, image: &Path) -> ApiResult<Restore
         platform::rawio::open_reader(&device)
             .and_then(|mut r| r.read_at(0, &mut sector0))
             .map_err(|e| io_refusal("The card's partition table", &e))?;
-        let window = emmcrestore::window_from_mbr(&sector0).map_err(emmc_refusal)?;
+        let window = match emmcrestore::window_from_mbr(&sector0) {
+            Ok(window) => window,
+            Err(refusal) if allow_missing && refusal.code == "no_emummc" => {
+                return Ok(RestoreSide {
+                    device: device.clone(),
+                    window: (0, 0),
+                    label: Some(label.to_string()),
+                    card_ref: format!("card:{label}"),
+                    is_card: true,
+                    gpp_in_partition: IMAGE_FILE_BASE_OFFSET,
+                    image_skip: 0,
+                    sd_root: cards::locate_nand(&list, label)
+                        .ok()
+                        .map(|l| PathBuf::from(l.mount))
+                        .or_else(|| {
+                            found
+                                .partitions
+                                .iter()
+                                .flat_map(|p| p.mounted_at.first())
+                                .next()
+                                .map(PathBuf::from)
+                        }),
+                    kind: None,
+                    disk: Some(device),
+                    card_bytes: Some(found.size_bytes),
+                });
+            }
+            Err(refusal) => return Err(emmc_refusal(refusal)),
+        };
         // Where the GPP is: from the card's own emummc.ini when it can be read, else the layout Hekate makes.
         let located = locate_card(label, main_label).ok();
         let gpp_in_partition = located
@@ -8770,6 +8835,9 @@ fn restore_side(card: &str, main_label: &str, image: &Path) -> ApiResult<Restore
             gpp_in_partition,
             image_skip: 0,
             sd_root: located.and_then(|(_, _, mount)| mount),
+            kind: Some(emmcbackup::EmummcKind::Partition),
+            disk: Some(PathBuf::from(&found.device)),
+            card_bytes: Some(found.size_bytes),
         });
     }
     let path = PathBuf::from(card);
@@ -8799,6 +8867,9 @@ fn restore_side(card: &str, main_label: &str, image: &Path) -> ApiResult<Restore
             gpp_in_partition: nandstore::GPP_OFFSET,
             image_skip: nandstore::IMAGE_RESERVED_BYTES,
             sd_root: None,
+            kind: Some(emmcbackup::EmummcKind::Files),
+            disk: None,
+            card_bytes: Some(layout.len()),
         });
     }
     let meta = std::fs::metadata(&path).map_err(|_| {
@@ -8817,8 +8888,11 @@ fn restore_side(card: &str, main_label: &str, image: &Path) -> ApiResult<Restore
         .hint("use card:LABEL, or the path of a copy of an emuMMC image file")
         .safe("Nothing was read or changed."));
     }
-    let same = match (path.canonicalize(), image.canonicalize()) {
-        (Ok(a), Ok(b)) => a == b,
+    let same = match (
+        path.canonicalize(),
+        image.and_then(|i| i.canonicalize().ok()),
+    ) {
+        (Ok(a), Some(b)) => a == b,
         _ => false,
     };
     if same {
@@ -8837,6 +8911,9 @@ fn restore_side(card: &str, main_label: &str, image: &Path) -> ApiResult<Restore
         gpp_in_partition: IMAGE_FILE_BASE_OFFSET,
         image_skip: 0,
         sd_root: None,
+        kind: Some(emmcbackup::EmummcKind::Partition),
+        disk: Some(path.clone()),
+        card_bytes: Some(meta.len()),
     })
 }
 
@@ -8896,6 +8973,7 @@ struct RestorePlan {
     versions_note: String,
     plan_hash: String,
     plan_line: String,
+    guard: backups::RestoreGuard,
 }
 
 /// Something that opens a disk or an image for positioned reads (a reader thread opens its own).
@@ -8947,6 +9025,19 @@ fn restore_plan(
         );
     }
     let side = restore_side(&request.card, main_label, &image)?;
+    // The guards: the backup's record is read next to the image, the card is described the same way, and a layout that does not fit (no emuMMC to
+    // put it on, another size, another kind) refuses before anything is compared. Who the backup came from decides what a write will need.
+    let record = emmcbackup::read_record(&image);
+    let manifest = match &record {
+        emmcbackup::Record::Present(m) => Some(m.as_ref()),
+        _ => None,
+    };
+    let target = backups::target_facts(&side, request.keys.as_deref());
+    let layout = emmcbackup::classify_layout(manifest, &target);
+    if let Some(refusal) = emmcbackup::layout_refusal(layout, manifest, &target, &side.card_ref) {
+        return Err(emmc_refusal(refusal));
+    }
+    let guard_view = backups::restore_guard(&record, &target, &side);
     let window_bytes = side.window.1 - side.window.0;
     if side.window.0 % ov::PAGE != 0 {
         return Err(ApiError::refused(
@@ -9077,6 +9168,7 @@ fn restore_plan(
         versions_note,
         plan_hash: hash,
         plan_line,
+        guard: guard_view,
     })
 }
 
@@ -9141,6 +9233,8 @@ pub fn emummc_restore_with(
         undo_confirm: None,
         undo_command: None,
         verified: None,
+        guard: plan.guard.clone(),
+        safety_copy: SAFETY_COPY_NOTE.to_string(),
         summary: plan.plan_line.clone(),
         next: "Nothing was written. Run it again with confirm set to the plan_hash to do it."
             .to_string(),
@@ -9164,6 +9258,31 @@ pub fn emummc_restore_with(
             plan.plan_hash
         ))
         .safe("Nothing was written."));
+    }
+    // A backup that is not known to come from this card and this console needs more than the plan's hash: the card's name typed, and the tick.
+    if plan.guard.strong_confirmation {
+        if !request.acknowledge_replace {
+            return Err(ApiError::new(
+                ErrorCode::ConfirmationRequired,
+                format!("{} {}", plan.guard.sentence, plan.guard.reason),
+            )
+            .hint("run it again with acknowledge_replace set (the tick \"I know this replaces the emuMMC on this card\") and confirm_name set to the card's name")
+            .safe("Nothing was written."));
+        }
+        if request.confirm_name.trim() != plan.guard.confirm_name {
+            return Err(ApiError::new(
+                ErrorCode::ConfirmationRequired,
+                format!(
+                    "The name typed does not match the card: it must be {}. {}",
+                    plan.guard.confirm_name, plan.guard.sentence
+                ),
+            )
+            .hint(format!(
+                "run it again with confirm_name \"{}\"",
+                plan.guard.confirm_name
+            ))
+            .safe("Nothing was written."));
+        }
     }
     // Build the delta: the image's bytes of every area that differs (this computer only).
     let delta_dir = default_delta_dir();
@@ -9323,132 +9442,6 @@ pub fn emummc_restore_with(
     };
     view.verified = Some(verified);
     Ok(view)
-}
-
-// ---------------------------------------------------------------------------------------------
-// The backup images of an emuMMC the restore can choose from (read-only: names, sizes, dates; nothing is read from the images)
-
-/// What `emummc_backups` is asked.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-pub struct EmummcBackupsRequest {
-    /// `card:LABEL`: say which images are the size of that card's emuMMC partition (`fits`). Left out: `fits` is null everywhere.
-    #[serde(default)]
-    pub card: Option<String>,
-    /// The folder to list instead of the backups folder under the home folder (`~/switch-sd-backups`).
-    #[serde(default)]
-    pub folder: Option<String>,
-}
-
-/// One backup image found.
-#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
-pub struct EmummcBackupImage {
-    /// The image's path (what `emummc_restore` takes as `image`; the app never asks a person to type one).
-    pub path: String,
-    pub file_name: String,
-    pub bytes: u64,
-    /// When the file was last written, RFC 3339 (UTC); null when the system does not say.
-    pub modified: Option<String>,
-    /// `file`: a `.sha256` file sits next to the image (the restore checks the image against it); `absent`: there is none, so nothing proves the copy is intact.
-    pub checksum: &'static str,
-    /// The image has exactly the size of the card's emuMMC partition; null when no card was named or its partition size is not known (an emuMMC kept as files).
-    pub fits: Option<bool>,
-}
-
-/// The result of `emummc_backups`.
-#[derive(Debug, Clone, Serialize)]
-pub struct EmummcBackupsView {
-    /// The folder that was looked in.
-    pub folder: String,
-    pub images: Vec<EmummcBackupImage>,
-    /// The size of the named card's emuMMC partition (null: no card named, none found, or kept as files).
-    pub card_partition_bytes: Option<u64>,
-    pub summary: String,
-}
-
-/// The images (`*.img`, directly in `folder`) newest first, each with whether a `.sha256` sits next to it and whether it has the card's size.
-fn list_backup_images(folder: &Path, partition_bytes: Option<u64>) -> Vec<EmummcBackupImage> {
-    let Ok(entries) = std::fs::read_dir(folder) else {
-        return Vec::new();
-    };
-    let mut found: Vec<(std::time::SystemTime, EmummcBackupImage)> = entries
-        .flatten()
-        .filter_map(|entry| {
-            let path = entry.path();
-            let name = entry.file_name().to_string_lossy().to_string();
-            if !name.to_ascii_lowercase().ends_with(".img") {
-                return None;
-            }
-            let meta = std::fs::metadata(&path).ok().filter(|m| m.is_file())?;
-            let modified = meta.modified().ok();
-            Some((
-                modified.unwrap_or(std::time::UNIX_EPOCH),
-                EmummcBackupImage {
-                    path: path.display().to_string(),
-                    file_name: name,
-                    bytes: meta.len(),
-                    modified: modified
-                        .map(|t| chrono::DateTime::<chrono::Utc>::from(t).to_rfc3339()),
-                    checksum: if emmcrestore::sibling_checksum_path(&path).is_file() {
-                        "file"
-                    } else {
-                        "absent"
-                    },
-                    fits: partition_bytes.map(|bytes| bytes == meta.len()),
-                },
-            ))
-        })
-        .collect();
-    found.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.file_name.cmp(&b.1.file_name)));
-    found.into_iter().map(|(_, image)| image).collect()
-}
-
-/// The size in bytes of the card's emuMMC partition, from the card list (no raw read); null when there is none.
-fn card_partition_bytes(card: &str, main_label: &str) -> Option<u64> {
-    let (found, _) = care_find(main_label, card).ok()?;
-    found
-        .partitions
-        .iter()
-        .find(|p| p.emummc_partition)
-        .map(|p| p.size_bytes)
-        .filter(|bytes| *bytes > 0)
-}
-
-/// Lists the backup images a restore can choose from (read-only): the `.img` files in the backups folder, newest first, with their size, date,
-/// whether a `.sha256` file sits next to them, and (when a card is named) whether each has exactly the size of that card's emuMMC partition.
-/// Nothing is read from the images: the restore plan checks them byte for byte.
-pub fn emummc_backups(
-    request: &EmummcBackupsRequest,
-    main_label: &str,
-) -> ApiResult<EmummcBackupsView> {
-    let folder = request
-        .folder
-        .as_deref()
-        .filter(|f| !f.trim().is_empty())
-        .map(PathBuf::from)
-        .or_else(|| default_delta_dir().parent().map(Path::to_path_buf))
-        .ok_or_else(|| {
-            ApiError::invalid("there is no home folder to look for backup images in: pass a folder")
-        })?;
-    let partition_bytes = request
-        .card
-        .as_deref()
-        .filter(|c| !c.trim().is_empty())
-        .and_then(|card| card_partition_bytes(card, main_label));
-    let images = list_backup_images(&folder, partition_bytes);
-    let summary = match images.len() {
-        0 => format!(
-            "No backup images (.img) were found in {}.",
-            folder.display()
-        ),
-        1 => format!("1 backup image was found in {}.", folder.display()),
-        n => format!("{n} backup images were found in {}.", folder.display()),
-    };
-    Ok(EmummcBackupsView {
-        folder: folder.display().to_string(),
-        images,
-        card_partition_bytes: partition_bytes,
-        summary,
-    })
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -13179,41 +13172,6 @@ mod tests {
             (Some("emummc_restore"), None)
         );
         assert_eq!(delta_purpose("install ASTRONEER"), (None, None));
-    }
-
-    #[test]
-    fn the_backup_images_are_listed_newest_first_with_their_checksum_file_and_whether_they_fit() {
-        let base = temp_folder("emm-backups");
-        std::fs::write(base.join("old.img"), vec![0u8; 100]).unwrap();
-        std::fs::write(base.join("old.img.sha256"), b"abc").unwrap();
-        std::thread::sleep(std::time::Duration::from_millis(20));
-        std::fs::write(base.join("new.IMG"), vec![0u8; 200]).unwrap();
-        std::fs::write(base.join("notes.txt"), b"x").unwrap();
-        std::fs::create_dir_all(base.join("folder.img")).unwrap();
-        let listed = list_backup_images(&base, Some(200));
-        let names: Vec<&str> = listed.iter().map(|i| i.file_name.as_str()).collect();
-        assert_eq!(names, vec!["new.IMG", "old.img"]);
-        assert_eq!((listed[0].checksum, listed[0].fits), ("absent", Some(true)));
-        assert_eq!((listed[1].checksum, listed[1].fits), ("file", Some(false)));
-        assert_eq!(listed[1].bytes, 100);
-        assert!(listed[0].path.ends_with("new.IMG") && listed[0].modified.is_some());
-        // No card named: the fit is not guessed.
-        assert!(
-            list_backup_images(&base, None)
-                .iter()
-                .all(|i| i.fits.is_none())
-        );
-        // A folder that does not exist lists nothing and is no error.
-        let view = emummc_backups(
-            &EmummcBackupsRequest {
-                card: None,
-                folder: Some(base.join("missing").display().to_string()),
-            },
-            MAIN_CARD_LABEL,
-        )
-        .unwrap();
-        assert!(view.images.is_empty() && view.summary.starts_with("No backup images"));
-        let _ = std::fs::remove_dir_all(base);
     }
 
     /// A card whose games live in the console's own storage: every operation that changes a game is refused with the same three plain parts, and

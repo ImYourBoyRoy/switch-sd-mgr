@@ -1,11 +1,10 @@
 // ./src/views/games/GamesShell.tsx
 /** Wires the card screens into the app: the navigation model (what the sidebar holds, in order) and the routed views. */
 import { useState } from "react";
-import { ArchiveRestore, Boxes, Copy, Cpu, Power, Gamepad2, HeartPulse, History, Hourglass, MemoryStick, PackageMinus } from "lucide-react";
+import { Boxes, Copy, Cpu, Power, Gamepad2, HeartPulse, History, Hourglass, MemoryStick, PackageMinus } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import type { StringKey } from "../../i18n";
 import type { ActiveTab } from "../../app-types";
-import { BackupsView } from "./BackupsView";
 import { CardHealthView } from "./CardHealthView";
 import { CloneView } from "./CloneView";
 import { useGames } from "./GamesContext";
@@ -17,10 +16,10 @@ import { MakeRoomView } from "./MakeRoomView";
 import { MySdView } from "../care/MySdView";
 import { Onboarding } from "./Onboarding";
 import { QueueView } from "./QueueView";
-import { RestoreView } from "../restore/RestoreView";
+import { BackupsView } from "../backups/BackupsView";
 import { SystemSoftwareView } from "../system/SystemSoftwareView";
 
-export const GAME_TABS = ["mysd", "homebrew", "boot", "system", "games", "makeroom", "cardhealth", "backups", "restore", "clone", "queue"] as const;
+export const GAME_TABS = ["mysd", "homebrew", "boot", "system", "games", "makeroom", "cardhealth", "backups", "clone", "queue"] as const;
 export type GameTab = (typeof GAME_TABS)[number];
 
 export function isGameTab(tab: ActiveTab): tab is GameTab {
@@ -52,7 +51,6 @@ export const CARE_NAV: { label: StringKey; items: NavEntry[] } = {
     { id: "makeroom", label: "nav.room", icon: PackageMinus },
     { id: "cardhealth", label: "nav.health", icon: HeartPulse },
     { id: "backups", label: "nav.backups", icon: History },
-    { id: "restore", label: "nav.restore", icon: ArchiveRestore },
     { id: "clone", label: "nav.clone", icon: Copy, preview: true },
   ],
 };
@@ -82,7 +80,6 @@ export function GamesRoutes({ tab, setTab }: { tab: GameTab; setTab: (tab: Activ
       {tab === "makeroom" ? <MakeRoomView key={key} /> : null}
       {tab === "cardhealth" ? <CardHealthView key={key} /> : null}
       {tab === "backups" ? <BackupsView key={key} openGames={() => openGames("card")} /> : null}
-      {tab === "restore" ? <RestoreView key={key} /> : null}
       {tab === "queue" ? <QueueView key={key} /> : null}
       {/* Clone picks its own cards, so it keeps its choices when the card at the top changes. */}
       {tab === "clone" ? <CloneView /> : null}

@@ -1314,7 +1314,16 @@ fn emummc_restore_puts_an_image_copy_back_from_a_backup_checks_it_and_the_undo_f
         assert_eq!(std::fs::read(&copy).unwrap(), copy_bytes);
     }
 
-    // 3. With the plan_hash it is written, read back and compared with the image; the undo file is named.
+    // 3. A backup with no record of where it came from is `unknown`: the plan_hash alone is not enough, it needs the card's name and the tick.
+    assert_eq!(plan["guard"]["identity"], "unknown", "{plan}");
+    assert_eq!(plan["guard"]["strong_confirmation"], true);
+    assert_eq!(plan["guard"]["confirm_name"], "copy.img");
+    assert!(
+        plan["safety_copy"]
+            .as_str()
+            .unwrap()
+            .contains("old bytes of every place")
+    );
     let out = care(
         &dir,
         &[
@@ -1325,6 +1334,41 @@ fn emummc_restore_puts_an_image_copy_back_from_a_backup_checks_it_and_the_undo_f
             &b,
             "--confirm",
             &plan_hash,
+        ],
+    );
+    assert_eq!(out.status.code(), Some(1));
+    assert!(the_three_parts_of_a_games_error(&out).contains("no record of where it came from"),);
+    assert_eq!(std::fs::read(&copy).unwrap(), copy_bytes);
+    let out = care(
+        &dir,
+        &[
+            "emummc-restore",
+            "--card",
+            &c,
+            "--image",
+            &b,
+            "--confirm",
+            &plan_hash,
+            "--confirm-name",
+            "copy.img",
+        ],
+    );
+    assert_eq!(out.status.code(), Some(1), "the tick is needed as well");
+    assert_eq!(std::fs::read(&copy).unwrap(), copy_bytes);
+    // With the plan_hash, the name and the tick it is written, read back and compared with the image; the undo file is named.
+    let out = care(
+        &dir,
+        &[
+            "emummc-restore",
+            "--card",
+            &c,
+            "--image",
+            &b,
+            "--confirm",
+            &plan_hash,
+            "--confirm-name",
+            "copy.img",
+            "--acknowledge-replace",
         ],
     );
     assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
@@ -1405,8 +1449,12 @@ fn emummc_backups_lists_the_images_in_the_backups_folder_read_only_and_names_the
     assert_eq!(view["images"][0]["checksum"], "absent");
     assert_eq!(view["images"][1]["checksum"], "file");
     assert_eq!(view["images"][1]["bytes"], 4096);
-    // Without a card named (or one that is not there) the fit is not guessed.
+    // Without a card named (or one that is not there) the fit is not guessed, and an image with no record says so.
     assert!(view["images"][0]["fits"].is_null());
+    assert_eq!(view["images"][0]["record"], "absent");
+    assert_eq!(view["images"][0]["verified"], "not_checked");
+    assert!(view["images"][0]["manifest"].is_null());
+    assert!(view["for_card"].is_null());
     assert!(text(&out.stderr).contains("2 backup images"));
     // Read-only: nothing was created or changed.
     assert_eq!(before, files_below(&dir));
@@ -1547,5 +1595,352 @@ fn emummc_restore_refuses_in_three_parts_and_writes_nothing() {
     // Wrong arguments exit 2.
     let out = care(&dir, &["emummc-restore", "--card", &c]);
     assert_eq!(out.status.code(), Some(2));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// A keys file that belongs to one "console" (only a device key: enough for a console code, nothing a console could boot from).
+fn fake_keys(dir: &std::path::Path, name: &str, byte: &str) -> String {
+    let path = dir.join(name);
+    std::fs::write(&path, format!("device_key = {}\n", byte.repeat(16))).unwrap();
+    path_arg(&path)
+}
+
+/// The record of a backup, as the engine writes it, for a backup made by hand in a test (`console` is a code from `emummc-backup-plan`).
+fn write_record(image: &std::path::Path, bytes: &[u8], console: Option<&str>, signature: &str) {
+    let name = image.file_name().unwrap().to_string_lossy().to_string();
+    let record = serde_json::json!({
+        "format": 1,
+        "id": name.trim_end_matches(".img"),
+        "created": "2026-12-02T10:15:00Z",
+        "app_version": "0.0.0",
+        "reason": "manual",
+        "source": { "label": "SWITCH2", "mbr_signature": signature, "fat_serial": null, "size_bytes": bytes.len(), "partition_start": null, "partition_bytes": null },
+        "console": { "fingerprint": console, "keys_source": "card_file" },
+        "emummc": { "kind": "partition", "bytes": bytes.len() },
+        "firmware_version": "23.5.0",
+        "image": { "file": name, "bytes": bytes.len(), "sha256": sha256_hex(bytes) },
+        "verified_at": null
+    });
+    let mut path = image.as_os_str().to_os_string();
+    path.push(".manifest.json");
+    std::fs::write(path, serde_json::to_string_pretty(&record).unwrap()).unwrap();
+}
+
+#[test]
+fn emummc_backup_plans_read_only_then_makes_a_checked_copy_with_a_record_and_verify_and_record_work()
+ {
+    const PAGE: usize = 4096;
+    let dir = scratch("backup");
+    let data = noise(21, 96 * PAGE);
+    let card = dir.join("card.img");
+    std::fs::write(&card, &data).unwrap();
+    let c = path_arg(&card);
+    let keys = fake_keys(&dir, "a.keys", "ab");
+    let repo = dir.join("switch-sd-backups");
+
+    // 1. The plan: read-only, JSON on standard output; the folder is not even made, and no key is in the answer.
+    let before = files_below(&dir);
+    let out = care(&dir, &["emummc-backup-plan", "--card", &c, "--keys", &keys]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let plan: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(plan["kind"], "partition");
+    assert_eq!(plan["image_bytes"], data.len());
+    assert_eq!(plan["reserve_bytes"], 15u64 << 30);
+    assert_eq!(plan["reason"], "manual");
+    assert_eq!(plan["plan_hash"].as_str().unwrap().len(), 16);
+    let code = plan["console"]["fingerprint"].as_str().unwrap().to_string();
+    assert_eq!(code.len(), 19, "{code}");
+    assert!(
+        !text(&out.stdout).to_lowercase().contains(&"ab".repeat(8)),
+        "never a key"
+    );
+    assert_eq!(before, files_below(&dir), "a plan writes nothing");
+
+    // 2. No confirmation: nothing is made, the three plain parts name the plan hash.
+    let out = care(
+        &dir,
+        &[
+            "emummc-backup",
+            "--card",
+            &c,
+            "--keys",
+            &keys,
+            "--confirm",
+            "0000000000000000",
+        ],
+    );
+    assert_eq!(out.status.code(), Some(1));
+    let stderr = the_three_parts_of_a_games_error(&out);
+    assert!(
+        stderr.contains(plan["plan_hash"].as_str().unwrap()),
+        "{stderr}"
+    );
+    // (The folder may exist: the write tools make the deltas folder next to it.) No backup file of any kind was made.
+    let made_anything = |repo: &std::path::Path| {
+        files_below(repo).into_iter().any(|f| {
+            f.ends_with(".img")
+                || f.ends_with(".part")
+                || f.ends_with(".sha256")
+                || f.ends_with(".manifest.json")
+        })
+    };
+    assert!(!made_anything(&repo));
+
+    // 3. The run: copied, hashed, recorded and read back; or, on a computer that does not have 15 GiB to spare, refused before anything is made.
+    let hash = plan["plan_hash"].as_str().unwrap().to_string();
+    let out = care(
+        &dir,
+        &[
+            "emummc-backup",
+            "--card",
+            &c,
+            "--keys",
+            &keys,
+            "--confirm",
+            &hash,
+        ],
+    );
+    if plan["enough_space"] == true {
+        assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+        let made: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(
+            (made["outcome"].as_str(), made["verified"].as_bool()),
+            (Some("backed_up"), Some(true))
+        );
+        let image = std::path::PathBuf::from(made["image"].as_str().unwrap());
+        assert!(image.starts_with(&repo));
+        assert_eq!(std::fs::read(&image).unwrap(), data, "a byte-exact copy");
+        assert_eq!(made["manifest"]["image"]["sha256"], sha256_hex(&data));
+        assert_eq!(made["manifest"]["console"]["fingerprint"], code);
+        assert_eq!(made["manifest"]["emummc"]["kind"], "partition");
+        assert!(made["manifest"]["verified_at"].is_string());
+        let leftovers: Vec<String> = files_below(&repo)
+            .into_iter()
+            .filter(|f| f.ends_with(".part"))
+            .collect();
+        assert!(leftovers.is_empty(), "{leftovers:?}");
+        // The list: record, checked, and (with the card named) a backup of this very emuMMC.
+        let out = care(&dir, &["emummc-backups", "--card", &c, "--keys", &keys]);
+        assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+        let list: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(list["images"][0]["guard"], "match", "{list}");
+        assert_eq!(list["images"][0]["verified"], "verified");
+        assert_eq!(list["for_card"]["state"], "verified");
+        // Verify again: it matches. A flipped byte: it does not, and the repository shows it as damaged.
+        let verify = |dir: &std::path::Path, image: &std::path::Path| {
+            care(dir, &["emummc-backup-verify", "--image", &path_arg(image)])
+        };
+        let ok = verify(&dir, &image);
+        assert_eq!(ok.status.code(), Some(0), "{}", text(&ok.stderr));
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&ok.stdout).unwrap()["outcome"],
+            "match"
+        );
+        let mut damaged = data.clone();
+        damaged[PAGE] ^= 1;
+        std::fs::write(&image, &damaged).unwrap();
+        let bad = verify(&dir, &image);
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&bad.stdout).unwrap()["outcome"],
+            "mismatch"
+        );
+        let out = care(&dir, &["emummc-backups", "--card", &c, "--keys", &keys]);
+        let list: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(list["images"][0]["verified"], "damaged");
+        assert_eq!(list["for_card"]["state"], "none");
+    } else {
+        assert_eq!(out.status.code(), Some(1));
+        assert!(the_three_parts_of_a_games_error(&out).contains("not enough free space"));
+        assert!(!made_anything(&repo));
+    }
+
+    // 4. A backup made without a record gets one: it keeps the checksum and claims no card and no console.
+    let bare_dir = dir.join("bare");
+    std::fs::create_dir_all(&bare_dir).unwrap();
+    let bare = bare_dir.join("emummc-sdc2-BEFORE-firmware.img");
+    std::fs::write(&bare, &data).unwrap();
+    let out = care(&dir, &["emummc-backup-record", "--image", &path_arg(&bare)]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let record: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(record["manifest"]["image"]["sha256"], sha256_hex(&data));
+    assert!(record["manifest"]["console"]["fingerprint"].is_null());
+    assert!(record["manifest"]["source"]["label"].is_null());
+    let again = care(&dir, &["emummc-backup-record", "--image", &path_arg(&bare)]);
+    assert_eq!(again.status.code(), Some(1), "a record is never replaced");
+    the_three_parts_of_a_games_error(&again);
+    // Wrong arguments exit 2; a missing image is a plain not-found.
+    assert_eq!(
+        care(&dir, &["emummc-backup", "--card", &c]).status.code(),
+        Some(2)
+    );
+    let missing = care(
+        &dir,
+        &[
+            "emummc-backup-verify",
+            "--image",
+            &path_arg(&dir.join("none.img")),
+        ],
+    );
+    assert_eq!(missing.status.code(), Some(1));
+    the_three_parts_of_a_games_error(&missing);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn emummc_restore_names_who_the_backup_came_from_and_asks_for_more_unless_it_is_this_card_and_console()
+ {
+    const PAGE: usize = 4096;
+    let dir = scratch("restore-guard");
+    let backup_bytes = noise(33, 64 * PAGE);
+    let mut card_bytes = backup_bytes.clone();
+    card_bytes[30 * PAGE..31 * PAGE].copy_from_slice(&noise(4, PAGE));
+    let (repo, copy) = (dir.join("switch-sd-backups"), dir.join("target.img"));
+    std::fs::create_dir_all(&repo).unwrap();
+    let backup = repo.join("emummc-SWITCH2-20261202-101500.img");
+    std::fs::write(&backup, &backup_bytes).unwrap();
+    std::fs::write(&copy, &card_bytes).unwrap();
+    let (b, c) = (path_arg(&backup), path_arg(&copy));
+    let (k1, k2) = (
+        fake_keys(&dir, "one.keys", "ab"),
+        fake_keys(&dir, "two.keys", "cd"),
+    );
+    let nokeys = path_arg(&dir.join("none.keys"));
+    // The console codes of the two key files, from the plan (the same code the record would hold).
+    let code_of = |keys: &str| -> String {
+        let out = care(&dir, &["emummc-backup-plan", "--card", &c, "--keys", keys]);
+        let plan: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        plan["console"]["fingerprint"].as_str().unwrap().to_string()
+    };
+    let (code1, code2) = (code_of(&k1), code_of(&k2));
+    assert_ne!(code1, code2);
+    // The card's disk signature is the first sector's own bytes for an image copy, so a copy of the same image is "the same card".
+    let signature: String = backup_bytes[0x1b8..0x1bc]
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    write_record(&backup, &backup_bytes, Some(&code1), &signature);
+    let plan_with = |keys: &str| -> serde_json::Value {
+        let out = care(
+            &dir,
+            &[
+                "emummc-restore",
+                "--card",
+                &c,
+                "--image",
+                &b,
+                "--keys",
+                keys,
+                "--plan-only",
+            ],
+        );
+        assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+        serde_json::from_slice(&out.stdout).unwrap()
+    };
+    // match: the same console and the same card: no stronger confirmation.
+    let matched = plan_with(&k1);
+    assert_eq!(matched["guard"]["identity"], "match", "{matched}");
+    assert_eq!(matched["guard"]["strong_confirmation"], false);
+    assert_eq!(matched["guard"]["layout"], "ok");
+    // different_console: the sentence names both consoles and both cards.
+    let other = plan_with(&k2);
+    assert_eq!(other["guard"]["identity"], "different_console");
+    assert_eq!(other["guard"]["strong_confirmation"], true);
+    let sentence = other["guard"]["sentence"].as_str().unwrap();
+    for part in [
+        code1.as_str(),
+        code2.as_str(),
+        "SWITCH2",
+        "target.img",
+        "replace the emuMMC",
+    ] {
+        assert!(sentence.contains(part), "{part} is not in: {sentence}");
+    }
+    // unknown: the card has no console code (no usable keys).
+    assert_eq!(plan_with(&nokeys)["guard"]["identity"], "unknown");
+    // A write on a different console needs the name and the tick: neither, one, or the wrong name changes nothing.
+    let hash = other["plan_hash"].as_str().unwrap().to_string();
+    let write = |extra: &[&str]| {
+        let mut args = vec![
+            "emummc-restore",
+            "--card",
+            c.as_str(),
+            "--image",
+            b.as_str(),
+            "--keys",
+            k2.as_str(),
+            "--confirm",
+            hash.as_str(),
+        ];
+        args.extend_from_slice(extra);
+        care(&dir, &args)
+    };
+    for extra in [
+        vec![],
+        vec!["--acknowledge-replace"],
+        vec!["--confirm-name", "target.img"],
+        vec!["--confirm-name", "other.img", "--acknowledge-replace"],
+    ] {
+        let out = write(&extra);
+        assert_eq!(out.status.code(), Some(1), "{extra:?}");
+        let stderr = the_three_parts_of_a_games_error(&out);
+        assert!(
+            stderr.contains(&code1) || stderr.contains("must be target.img"),
+            "{stderr}"
+        );
+        assert_eq!(
+            std::fs::read(&copy).unwrap(),
+            card_bytes,
+            "{extra:?}: nothing was written"
+        );
+    }
+    let done = write(&["--confirm-name", "target.img", "--acknowledge-replace"]);
+    assert_eq!(done.status.code(), Some(0), "{}", text(&done.stderr));
+    let applied: serde_json::Value = serde_json::from_slice(&done.stdout).unwrap();
+    assert_eq!(applied["outcome"], "applied");
+    assert_eq!(applied["guard"]["identity"], "different_console");
+    assert!(applied["undo_file"].is_string(), "the safety copy is kept");
+    assert_eq!(std::fs::read(&copy).unwrap(), backup_bytes);
+    // A layout that does not fit is refused in three parts before anything is compared: another size, another kind.
+    std::fs::write(&copy, &card_bytes).unwrap();
+    let mut wrong = backup_bytes.clone();
+    wrong.truncate(32 * PAGE);
+    write_record(&backup, &wrong, Some(&code1), &signature);
+    let out = care(
+        &dir,
+        &[
+            "emummc-restore",
+            "--card",
+            &c,
+            "--image",
+            &b,
+            "--keys",
+            &k1,
+            "--plan-only",
+        ],
+    );
+    assert_eq!(out.status.code(), Some(1));
+    assert!(the_three_parts_of_a_games_error(&out).contains("does not fit exactly"));
+    write_record(&backup, &backup_bytes, Some(&code1), &signature);
+    let record_path = format!("{b}.manifest.json");
+    let as_files = std::fs::read_to_string(&record_path)
+        .unwrap()
+        .replace("\"partition\"", "\"files\"");
+    std::fs::write(&record_path, as_files).unwrap();
+    let out = care(
+        &dir,
+        &[
+            "emummc-restore",
+            "--card",
+            &c,
+            "--image",
+            &b,
+            "--keys",
+            &k1,
+            "--plan-only",
+        ],
+    );
+    assert_eq!(out.status.code(), Some(1));
+    assert!(the_three_parts_of_a_games_error(&out).contains("kept as files"));
+    assert_eq!(std::fs::read(&copy).unwrap(), card_bytes);
     let _ = std::fs::remove_dir_all(dir);
 }

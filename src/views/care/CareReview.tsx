@@ -7,6 +7,7 @@
  */
 import { CheckCircle2, Eye, ShieldCheck } from "lucide-react";
 import { t } from "../../i18n";
+import { BackupFirstNotice } from "../backups/BackupFirstNotice";
 import { formatBytes } from "../../api/format";
 import type { CarePlan, CarePlanNote } from "../../api/careTypes";
 import type { SpaceCheck } from "../../api/types";
@@ -71,6 +72,7 @@ export function FirmwareNext({ plan, afterwards = false }: { plan: CarePlan; aft
         <h3>{t("care.review.emummc.title")}</h3>
         <p>{afterwards ? t("care.done.emummc.next") : t("care.review.emummc.intro")}</p>
         {afterwards ? null : <p className="job-note">{t("care.review.firmware.checks")}</p>}
+        {afterwards ? null : <BackupFirstNotice cardRef={plan.card} />}
       </div>
     );
   }

@@ -13,6 +13,7 @@ describe("the window title", () => {
     expect(pageTitle("boot")).toBe("Boot menu - Switch SD Manager");
     expect(pageTitle("system")).toBe("System software - Switch SD Manager");
     expect(pageTitle("mysd")).toBe("My SD - Switch SD Manager");
+    expect(pageTitle("backups")).toBe("Backups - Switch SD Manager");
   });
 
   it("has a screen name for every screen, and every name is a real string", () => {
@@ -20,7 +21,7 @@ describe("the window title", () => {
       expect(t(key), tab).not.toBe(key);
       expect(pageTitle(tab as ActiveTab)).toContain(t("app.name"));
     }
-    expect(Object.keys(TAB_LABELS)).toHaveLength(13);
+    expect(Object.keys(TAB_LABELS)).toHaveLength(12);
   });
 
   it("follows the screen", () => {

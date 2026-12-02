@@ -51,7 +51,7 @@ import type {
 } from "./types";
 import type { BootApplyView, BootChange, BootMenuStatus, BootPlan, BootUndoView } from "./bootTypes";
 import type { CareApplyView, CareCardsView, CareLeaveAloneRequest, CareLeaveAloneView, CarePlan, CarePlanRequest, CareRuns, CareStatusRequest, CareStatusView, CareUndoView, CareVerifyView, IconRequest, IconView } from "./careTypes";
-import type { EmummcBackups, EmummcRestore } from "./restoreTypes";
+import type { BackupReason, EmummcBackup, EmummcBackupPlan, EmummcBackupRecord, EmummcBackupVerify, EmummcBackups, EmummcRestore, RestoreConfirmation } from "./backupTypes";
 import { createMockApi } from "./mockApi";
 import { createRealApi } from "./realApi";
 
@@ -205,18 +205,34 @@ export interface GamesApi {
   /** Re-reads the card and compares it with a run (read-only). */
   careVerify(card: string, runId?: string): Promise<CareVerifyView>;
 
-  /** The backup images of an emuMMC the restore can choose from (read-only; the app lists them, a person never types a path). `card` marks the ones that fit. */
+  /**
+   * The backups repository for a card (read-only; the app lists them, a person never types a path): every backup with its record, whether it was
+   * read back and matched, and which are of THIS card's emuMMC (`guard`), plus whether the repository holds a checked backup of it (`for_card`).
+   */
   emummcBackups(card: string): Promise<EmummcBackups>;
+  /** What a backup of the card's emuMMC would be (read-only): kind, size, where it goes, free space with the 15 GiB reserve, how long it may take. */
+  emummcBackupPlan(card: string, reason?: BackupReason): Promise<EmummcBackupPlan>;
+  /**
+   * Makes the backup (the card is only read; the file is written on this computer): copied, hashed, renamed, recorded and read back. `planHash` is the
+   * plan's hash. Streams the bytes copied and then the bytes checked. `cancel()` stops it and deletes what was made.
+   */
+  emummcBackup(card: string, planHash: string, reason: BackupReason, onProgress?: ProgressListener): Promise<EmummcBackup>;
+  /** Reads a backup again and compares it with its record; writes only the record's check date. */
+  emummcBackupVerify(image: string, onProgress?: ProgressListener): Promise<EmummcBackupVerify>;
+  /** Makes the record of a backup that has none (hashes it, reads its system software when the keys allow). */
+  emummcBackupRecord(image: string, onProgress?: ProgressListener): Promise<EmummcBackupRecord>;
   /**
    * "Put my emuMMC back from a backup", step one (read-only, minutes): compares the card's emuMMC partition with the image in full and says how many
-   * areas differ, how much would be written and what the image's checksum file said. Streams the bytes compared. `cancel()` stops it safely.
+   * areas differ, how much would be written, what the image's checksum file said and who the backup came from (`guard`). Streams the bytes compared.
+   * `cancel()` stops it safely. A card with no emuMMC, another size or another kind is refused in three parts.
    */
   emummcRestorePlan(card: string, image: string, onProgress?: ProgressListener): Promise<EmummcRestore>;
   /**
-   * Step two: the plan is made again (the card must be what was shown), only the differing areas are written through the card writer with an undo
-   * file saved first, then read back and compared with the image. `planHash` is the plan's hash. It cannot be stopped once the writing starts.
+   * Step two: the plan is made again (the card must be what was shown), only the differing areas are written through the card writer with a safety
+   * copy saved first, then read back and compared with the image. `planHash` is the plan's hash; `confirmation` (the card's name typed and the tick) is
+   * needed when the plan's `guard.strong_confirmation` is true. It cannot be stopped once the writing starts.
    */
-  emummcRestoreApply(card: string, image: string, planHash: string, onProgress?: ProgressListener): Promise<EmummcRestore>;
+  emummcRestoreApply(card: string, image: string, planHash: string, confirmation?: RestoreConfirmation, onProgress?: ProgressListener): Promise<EmummcRestore>;
 
   /** The card's boot menu (Hekate's entries) in plain words, read-only. A card with no Hekate is a calm `state`, not an error. */
   bootMenuStatus(card: string): Promise<BootMenuStatus>;
@@ -272,8 +288,11 @@ export function createDefaultApi(): GamesApi {
   const care = /[?&]care=current\b/.test(search) ? "current" : /[?&]care=mixed\b/.test(search) ? "mixed" : "updates";
   const online = /[?&]online=limited\b/.test(search) ? "limited" : /[?&]online=offline\b/.test(search) ? "offline" : "ok";
   // `&keys=missing` (the console key file is not found), `&stops=system` (the system software step stops after the files went on) and `&backups=none|nofit` show the calm and the refused states of plug in and go.
-  const backups = /[?&]backups=none\b/.test(search) ? "none" : /[?&]backups=nofit\b/.test(search) ? "nofit" : undefined;
-  return shouldUseMock() ? createMockApi({ paced: true, libraryEmpty: /[?&]library=empty\b/.test(search), libraryScanned: /[?&]library=scanned\b/.test(search) ? true : undefined, careScenario: care, careOnline: online, careKeys: /[?&]keys=missing\b/.test(search) ? false : undefined, switch2Card: /[?&]card=switch2\b/.test(search), careSystemStops: /[?&]stops=system\b/.test(search) ? true : undefined, backups }) : createRealApi();
+  const backups = /[?&]backups=none\b/.test(search) ? "none" : /[?&]backups=nofit\b/.test(search) ? "nofit" : /[?&]backups=verified\b/.test(search) ? "verified" : /[?&]backups=unchecked\b/.test(search) ? "unchecked" : undefined;
+  // The Backups screen: `&emummc=none` (the card has no emuMMC partition: a restore is refused) and `&backupfree=low` (the computer is short of room for a backup).
+  const noEmummc = /[?&]emummc=none\b/.test(search);
+  const backupFreeBytes = /[?&]backupfree=low\b/.test(search) ? 40_000_000_000 : undefined;
+  return shouldUseMock() ? createMockApi({ paced: true, libraryEmpty: /[?&]library=empty\b/.test(search), libraryScanned: /[?&]library=scanned\b/.test(search) ? true : undefined, careScenario: care, careOnline: online, careKeys: /[?&]keys=missing\b/.test(search) ? false : undefined, switch2Card: /[?&]card=switch2\b/.test(search), careSystemStops: /[?&]stops=system\b/.test(search) ? true : undefined, backups, careEmummc: noEmummc ? false : undefined, backupFreeBytes }) : createRealApi();
 }
 
 export function GamesApiProvider({ api, children }: { api?: GamesApi; children: ReactNode }) {

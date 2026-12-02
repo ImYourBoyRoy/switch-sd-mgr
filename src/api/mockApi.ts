@@ -15,7 +15,8 @@ import { createBootMock } from "./mockBoot";
 import { careBeats, mockCareCards, mockCareStatus, mockIcon, mockOnline } from "./mockCare";
 import type { CareOnline, CareScenario } from "./mockCare";
 import { mockCareApplied, mockCarePlan, mockCareUndone, mockCareWorkBeats } from "./mockCareChange";
-import { MOCK_RESTORE_HASH, mockApplyBeats, mockBackups, mockCompareBeats, mockRestoreApplied, mockRestorePlan } from "./mockRestore";
+import { MOCK_RESTORE_HASH, createMockRepository, mockApplyBeats, mockBackupBeats, mockCheckBeats, mockCompareBeats, mockLayoutRefusal, mockRestoreApplied, mockRestorePlan } from "./mockBackups";
+import type { MockBackupsKind } from "./mockBackups";
 import type { CareLeaveAloneView, CarePlan } from "./careTypes";
 import { buildMockCard, buildMockLibrary, detailMock, mockFolders, queryMock, selectMock } from "./mockLibrary";
 import { isLibraryKey, selectionKey } from "./libraryKeys";
@@ -64,8 +65,10 @@ export interface MockOptions {
   careSystemStops?: boolean;
   /** Whether the console key file is found (default yes): without it the offline emuMMC route is refused in three parts before anything is downloaded. */
   careKeys?: boolean;
-  /** The backup images the restore screen finds: several (default), none, or only ones of the wrong size. */
-  backups?: "several" | "none" | "nofit";
+  /** The backups the Backups screen finds: several (default: one checked, one never checked, one from another console, one with no record), none, only ones of the wrong size, one checked, or one never checked. */
+  backups?: MockBackupsKind;
+  /** Free space where backups are kept (to test the space rule); default is plenty. */
+  backupFreeBytes?: number;
   helperInstalled?: boolean;
   /** Free space of the test card in bytes (to test the space check); default is the demo card's. */
   freeBytes?: number;
@@ -112,6 +115,7 @@ export function createMockApi(options: MockOptions = {}): GamesApi {
   let stopSystem = options.careSystemStops === true;
   const helperInstalled = options.helperInstalled ?? true;
   const cards = buildCards();
+  const backupRepo = createMockRepository({ kind: options.backups ?? "several", noEmummc: options.careEmummc === false, freeBytes: options.backupFreeBytes });
   if (options.paced || options.extraCards) cards.splice(1, 0, { id: "card-blank", label: "NEWCARD", role: "test_card", sizeBytes: 128 * GB, freeBytes: 127 * GB, health: "ok", writable: true });
   if (options.freeBytes !== undefined) {
     const test = cards.find((c) => c.id === "card-test");
@@ -367,31 +371,78 @@ export function createMockApi(options: MockOptions = {}): GamesApi {
       await sleep(options.paced ? 300 : delay / 2);
       const label = cardRef.replace(/^card:/, "");
       if (!cards.some((c) => c.label === label)) throw new UiErrorException({ kind: "card_removed", subject: label });
-      return mockBackups(options.backups ?? "several");
+      return backupRepo.list(label);
+    },
+    async emummcBackupPlan(cardRef, reason = "manual") {
+      await sleep(options.paced ? 300 : delay / 2);
+      const label = cardRef.replace(/^card:/, "");
+      if (!cards.some((c) => c.label === label)) throw new UiErrorException({ kind: "card_removed", subject: label });
+      if (backupRepo.noEmummc) throw new UiErrorException({ kind: "no_emummc", subject: label, detail: `card:${label} has no emuMMC to back up, neither on its own partition nor as files.`, hint: "choose a card that has an emuMMC, or make one with Hekate on the console", stillSafe: "Nothing was read or written, and no card was changed." });
+      return backupRepo.plan(label, reason);
+    },
+    async emummcBackup(cardRef, planHash, reason, onProgress) {
+      const label = cardRef.replace(/^card:/, "");
+      if (!cards.some((c) => c.label === label)) throw new UiErrorException({ kind: "card_removed", subject: label });
+      if (planHash !== backupRepo.plan(label, reason).plan_hash) throw new UiErrorException({ kind: "card_changed", detail: "The plan is not the one that was shown." });
+      const narration = narrate(onProgress);
+      cancelled = false;
+      for (const beat of mockBackupBeats()) {
+        narration.emit(beat);
+        await sleep(options.paced ? 500 : 0);
+        if (cancelled) throw new UiErrorException({ kind: "cancelled", detail: "It was stopped, and the unfinished copy was deleted.", stillSafe: "Nothing was written to any card, and nothing on the console's own storage was touched." });
+      }
+      return backupRepo.add(label, reason);
+    },
+    async emummcBackupVerify(image, onProgress) {
+      const narration = narrate(onProgress);
+      cancelled = false;
+      for (const beat of mockCheckBeats("backup_verify")) {
+        narration.emit(beat);
+        await sleep(options.paced ? 400 : 0);
+        if (cancelled) throw new UiErrorException({ kind: "cancelled", detail: "It was stopped." });
+      }
+      return backupRepo.verify(image);
+    },
+    async emummcBackupRecord(image, onProgress) {
+      const narration = narrate(onProgress);
+      cancelled = false;
+      for (const beat of mockCheckBeats("backup_record")) {
+        narration.emit(beat);
+        await sleep(options.paced ? 400 : 0);
+        if (cancelled) throw new UiErrorException({ kind: "cancelled", detail: "It was stopped." });
+      }
+      return backupRepo.record(image);
     },
     async emummcRestorePlan(cardRef, image, onProgress) {
       const label = cardRef.replace(/^card:/, "");
       const found = cards.find((c) => c.label === label);
       if (!found) throw new UiErrorException({ kind: "card_removed", subject: label });
       if (!found.writable) throw new UiErrorException({ kind: "protected", subject: label, detail: `${label} is the main card, and this app does not change it while it is being tested.` });
+      const listed = backupRepo.find(image);
+      const listing = backupRepo.list(label).images.find((i) => i.path === image);
+      // The engine refuses a layout that does not fit before it compares anything.
+      if (listing?.layout && listing.layout !== "ok") throw new UiErrorException({ kind: "refused", subject: label, ...mockLayoutRefusal(listing.layout, cardRef) });
       const narration = narrate(onProgress);
       cancelled = false;
-      for (const beat of mockCompareBeats(false)) {
+      for (const beat of mockCompareBeats()) {
         narration.emit(beat);
         await sleep(options.paced ? 700 : 0);
         if (cancelled) throw new UiErrorException({ kind: "cancelled", detail: "cancelled by the caller" });
       }
-      const listed = mockBackups(options.backups ?? "several").images.find((i) => i.path === image);
-      return mockRestorePlan(cardRef, image, listed?.checksum ?? "absent");
+      return mockRestorePlan(cardRef, listing ?? listed, image);
     },
-    async emummcRestoreApply(cardRef, image, planHash, onProgress) {
+    async emummcRestoreApply(cardRef, image, planHash, confirmation, onProgress) {
       const label = cardRef.replace(/^card:/, "");
       const found = cards.find((c) => c.label === label);
       if (!found) throw new UiErrorException({ kind: "card_removed", subject: label });
       if (!found.writable) throw new UiErrorException({ kind: "protected", subject: label });
       if (planHash !== MOCK_RESTORE_HASH) throw new UiErrorException({ kind: "card_changed", detail: "The plan is not the one that was shown." });
-      const listed = mockBackups(options.backups ?? "several").images.find((i) => i.path === image);
-      const plan = mockRestorePlan(cardRef, image, listed?.checksum ?? "absent");
+      const listing = backupRepo.list(label).images.find((i) => i.path === image);
+      const plan = mockRestorePlan(cardRef, listing, image);
+      // The engine asks for the stronger confirmation again at write time: the name typed and the tick.
+      if (plan.guard.strong_confirmation && (!confirmation?.acknowledge || confirmation.name.trim() !== plan.guard.confirm_name)) {
+        throw new UiErrorException({ kind: "card_changed", detail: `${plan.guard.sentence} ${plan.guard.reason}`, hint: "run it again with the card's name typed and the tick", stillSafe: "Nothing was written." });
+      }
       const narration = narrate(onProgress);
       cancelled = false;
       for (const beat of mockApplyBeats(plan)) {
@@ -400,7 +451,7 @@ export function createMockApi(options: MockOptions = {}): GamesApi {
         if (cancelled && (beat.stage === "compare" || beat.stage === "build")) throw new UiErrorException({ kind: "cancelled", detail: "cancelled by the caller" });
       }
       const applied = mockRestoreApplied(plan);
-      // The undo file is listed in Backups and undo for this card, named by what it was.
+      // The safety copy is listed under Saved copies for this card, named by what it was.
       const entry: UndoEntry = { id: applied.undo_file ?? "undo", createdAt: Math.floor(Date.now() / 1000), description: t("undo.entry.emummc.restore"), sizeBytes: plan.bytes_to_write, canUndo: true, status: "ready" };
       undoByCard.set(found.id, [entry, ...(undoByCard.get(found.id) ?? [])]);
       return applied;
@@ -771,7 +822,7 @@ export function createMockApi(options: MockOptions = {}): GamesApi {
       // A finished removal or move has no undo (going back from a move is moving the game back).
       if (entry.plan.kind === "remove") return { summary: t("run.done"), removed: [...new Set(entry.plan.items.map((i) => i.gameName))], copies: exportDirs.get(planId)?.length ? exportDirs.get(planId) : undefined };
       if (entry.plan.kind === "move") return { summary: entry.plan.items[0] && repaired.has(gamesOf(cardId).find((g) => g.name === entry.plan.items[0].gameName)?.id ?? "") ? t("repair.done", { name: entry.plan.items[0].gameName }) : t("run.done") };
-      const undo: UndoEntry = { id: nextId("undo"), createdAt: MOCK_NOW, description: entry.plan.items.map((i) => i.gameName).join(", "), sizeBytes: entry.plan.bytesAdded + entry.plan.bytesFreed, canUndo: true, status: "ready" };
+      const undo: UndoEntry = { id: nextId("undo"), createdAt: MOCK_NOW, description: t("undo.entry.add", { games: entry.plan.items.map((i) => i.gameName).join(", ") }), sizeBytes: entry.plan.bytesAdded + entry.plan.bytesFreed, canUndo: true, status: "ready" };
       if (entry.revert) reverts.set(undo.id, entry.revert);
       undoByCard.set(cardId, [undo, ...(undoByCard.get(cardId) ?? [])]);
       return { undoId: undo.id, summary: t("run.done") };

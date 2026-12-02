@@ -14,7 +14,6 @@ export const TAB_LABELS: Record<ActiveTab, StringKey> = {
   games: "nav.games",
   makeroom: "nav.room",
   cardhealth: "nav.health",
-  restore: "nav.restore",
   backups: "nav.backups",
   clone: "nav.clone",
   queue: "nav.queue",

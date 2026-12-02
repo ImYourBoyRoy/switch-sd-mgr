@@ -9,6 +9,7 @@ import { listen } from "@tauri-apps/api/event";
 import { CircleQuestionMark, Menu, Settings, X } from "lucide-react";
 import { invoke } from "@tauri-apps/api/core";
 import { CARE_NAV, GamesRoutes, isGameTab, MAIN_NAV, WORK_NAV } from "./views/games/GamesShell";
+import { AppActionsProvider } from "./hooks/useAppActions";
 import type { NavEntry } from "./views/games/GamesShell";
 import { CardSwitcher } from "./views/games/CardSwitcher";
 import { useGames } from "./views/games/GamesContext";
@@ -213,7 +214,11 @@ function App() {
         <main className="main-content">
           <div className="content-frame">
             <div id="main-view" tabIndex={-1} />
-            {isGameTab(activeTab) ? <GamesRoutes tab={activeTab} setTab={setActiveTab} /> : null}
+            {isGameTab(activeTab) ? (
+              <AppActionsProvider value={{ openBackups: () => goTo("backups"), openFolder: (path) => void openPathInManager(path) }}>
+                <GamesRoutes tab={activeTab} setTab={setActiveTab} />
+              </AppActionsProvider>
+            ) : null}
 
             {activeTab === "settings" && (
               <SettingsView

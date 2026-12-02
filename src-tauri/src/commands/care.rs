@@ -13,7 +13,9 @@ use crate::core::api::{
     BootMenuStatusRequest, BootMenuStatusView, BootMenuUndoView, CareApplyView, CareBuildView,
     CareConfirmRequest, CareLeaveAloneRequest, CareLeaveAloneView, CarePlanRequest,
     CareRunsRequest, CareRunsView, CareStatusRequest, CareUndoView, CareVerifyRequest,
-    CareVerifyView, CatalogListRequest, CatalogListView, EmummcBackupsRequest, EmummcBackupsView,
+    CareVerifyView, CatalogListRequest, CatalogListView, EmummcBackupImageRequest,
+    EmummcBackupPlanRequest, EmummcBackupPlanView, EmummcBackupRecordView, EmummcBackupRequest,
+    EmummcBackupVerifyView, EmummcBackupView, EmummcBackupsRequest, EmummcBackupsView,
     EmummcFirmwareRequest, EmummcFirmwareView, EmummcRestoreRequest, EmummcRestoreView, ErrorCode,
     FirmwareFetchRequest, FirmwareFetchView, FirmwareLatestRequest, FirmwarePlaceRequest,
     FirmwarePlaceView, FnProgress, IconRequest, IconView, ProgressEvent,
@@ -145,6 +147,62 @@ pub async fn cmd_emummc_restore(
 #[tauri::command]
 pub async fn cmd_emummc_backups(request: EmummcBackupsRequest) -> ApiResult<EmummcBackupsView> {
     blocking(move || api::emummc_backups(&request, api::MAIN_CARD_LABEL)).await
+}
+
+/// What a backup of the card's emuMMC would be (read-only): which emuMMC, the image's size, where it would go, whether it fits with 15 GiB left
+/// free, how long it may take, and the plan hash `cmd_emummc_backup` needs. The card is only read.
+#[tauri::command]
+pub async fn cmd_emummc_backup_plan(
+    request: EmummcBackupPlanRequest,
+) -> ApiResult<EmummcBackupPlanView> {
+    blocking(move || api::emummc_backup_plan(&request, api::MAIN_CARD_LABEL)).await
+}
+
+/// Backs up the card's emuMMC to the backups folder on this computer (never writes a card): copied read-only, hashed in the same pass, written with
+/// its checksum and record, then read back and compared. `request.confirm` is the plan's hash. Stoppable (`games://progress`, `operation`:
+/// `emummc_backup`, stages `backup_copy` and `backup_verify` with bytes); a stop deletes what was made.
+#[tauri::command]
+pub async fn cmd_emummc_backup(
+    app: tauri::AppHandle,
+    request: EmummcBackupRequest,
+) -> ApiResult<EmummcBackupView> {
+    blocking(move || {
+        let progress = FnProgress(move |event: &ProgressEvent| {
+            let _ = app.emit(PROGRESS_EVENT, event);
+        });
+        api::emummc_backup(&request, api::MAIN_CARD_LABEL, &progress)
+    })
+    .await
+}
+
+/// Reads a backup image again and compares it with its record; writes only the record's check date. `games://progress`: `emummc_backup_verify`.
+#[tauri::command]
+pub async fn cmd_emummc_backup_verify(
+    app: tauri::AppHandle,
+    request: EmummcBackupImageRequest,
+) -> ApiResult<EmummcBackupVerifyView> {
+    blocking(move || {
+        let progress = FnProgress(move |event: &ProgressEvent| {
+            let _ = app.emit(PROGRESS_EVENT, event);
+        });
+        api::emummc_backup_verify(&request, &progress)
+    })
+    .await
+}
+
+/// Makes the record of a backup image that has none (hashes it, reads its system software when the keys allow). `games://progress`: `emummc_backup_record`.
+#[tauri::command]
+pub async fn cmd_emummc_backup_record(
+    app: tauri::AppHandle,
+    request: EmummcBackupImageRequest,
+) -> ApiResult<EmummcBackupRecordView> {
+    blocking(move || {
+        let progress = FnProgress(move |event: &ProgressEvent| {
+            let _ = app.emit(PROGRESS_EVENT, event);
+        });
+        api::emummc_backup_record(&request, &progress)
+    })
+    .await
 }
 
 /// One app icon as a data URL: `request.kind` `nro` (the picture inside an app file on `request.card`, at `request.path`) or `catalog`

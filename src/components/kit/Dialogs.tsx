@@ -54,19 +54,22 @@ export interface ConfirmDialogProps {
   typeLabel?: string;
   /** The confirm button is a danger button (never primary, never the default focus) without typing anything. */
   danger?: boolean;
+  /** An extra tick that must be set before the confirm button works ("I know this replaces the emuMMC on this card"). */
+  tickLabel?: string;
   /** More to read before deciding, for example the list of games. */
   children?: ReactNode;
   onConfirm: () => void;
   onCancel: () => void;
 }
 
-export function ConfirmDialog({ title, body, confirmLabel, cancelLabel, requireText, typeLabel, danger, children, onConfirm, onCancel }: ConfirmDialogProps) {
+export function ConfirmDialog({ title, body, confirmLabel, cancelLabel, requireText, typeLabel, danger, tickLabel, children, onConfirm, onCancel }: ConfirmDialogProps) {
   const ref = useRef<HTMLDivElement>(null);
   const safeRef = useRef<HTMLButtonElement>(null);
   const [typed, setTyped] = useState("");
   const titleId = useId();
   useFocusTrap(ref, onCancel, safeRef);
-  const ready = requireText === undefined || typed.trim().toLowerCase() === requireText.trim().toLowerCase();
+  const [ticked, setTicked] = useState(false);
+  const ready = (requireText === undefined || typed.trim().toLowerCase() === requireText.trim().toLowerCase()) && (tickLabel === undefined || ticked);
   return (
     <div className="kit-dialog-overlay">
       <div className="kit-dialog" role="alertdialog" aria-modal="true" aria-labelledby={titleId} ref={ref}>
@@ -79,11 +82,17 @@ export function ConfirmDialog({ title, body, confirmLabel, cancelLabel, requireT
             <input value={typed} onChange={(e) => setTyped(e.target.value)} placeholder={requireText} autoComplete="off" spellCheck={false} />
           </label>
         ) : null}
+        {tickLabel !== undefined ? (
+          <label className="kit-dialog-tick">
+            <input type="checkbox" checked={ticked} onChange={(e) => setTicked(e.target.checked)} />
+            {tickLabel}
+          </label>
+        ) : null}
         <div className="kit-dialog-actions">
           <button type="button" className="btn-primary" ref={safeRef} onClick={onCancel}>
             {cancelLabel ?? t("remove.keep")}
           </button>
-          <button type="button" className={requireText !== undefined || danger ? "btn-danger" : "btn-secondary"} disabled={!ready} onClick={onConfirm}>
+          <button type="button" className={requireText !== undefined || tickLabel !== undefined || danger ? "btn-danger" : "btn-secondary"} disabled={!ready} onClick={onConfirm}>
             {confirmLabel}
           </button>
         </div>

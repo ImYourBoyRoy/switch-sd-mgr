@@ -17,7 +17,6 @@ import { AddGamesView } from "./AddGamesView";
 import { UpdateGamesView } from "./UpdateGamesView";
 import { MakeRoomView } from "./MakeRoomView";
 import { CardHealthView } from "./CardHealthView";
-import { BackupsView } from "./BackupsView";
 import { QueueView } from "./QueueView";
 
 function Providers({ api, children }: { api: GamesApi; children: ReactNode }) {
@@ -664,29 +663,6 @@ describe("Update, room, health and backups", () => {
     await waitFor(() => expect(screen.queryByRole("button", { name: t("repair.button") })).toBeNull());
   });
 
-  it("starts empty, then shows an undo entry after a change and puts it back", async () => {
-    const api = mock();
-    render(
-      <Providers api={api}>
-        <BackupsView openGames={() => undefined} />
-      </Providers>,
-    );
-    expect(await screen.findByText(t("backups.empty.title"))).toBeTruthy();
-    cleanup();
-    const found = (await api.scanLibrary("card-test")).find((f) => f.state === "new");
-    const plan = await api.planAdd("card-test", { foundIds: [found?.id ?? ""], storage: "card" });
-    await api.runPlan("card-test", plan.id);
-    render(
-      <Providers api={api}>
-        <BackupsView openGames={() => undefined} />
-      </Providers>,
-    );
-    fireEvent.click(await screen.findByRole("button", { name: t("backups.undo") }));
-    const confirm = await screen.findByRole("alertdialog");
-    fireEvent.click(within(confirm).getByRole("button", { name: t("backups.undo") }));
-    expect(await screen.findByText(t("backups.undone"))).toBeTruthy();
-  });
-
 describe("Space check before installing", () => {
   it("shows needed against free in the pick step, says what to deselect, blocks Add until it fits and deselects with one click", async () => {
     render(
@@ -732,27 +708,6 @@ describe("Space check before installing", () => {
     expect(await screen.findByText(t("update.none.title"))).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: t("update.putBack") }));
     await screen.findByText(/You need .* more\./);
-  });
-});
-
-describe("Backups: a finished move or removal has no undo", () => {
-  it("says 'To go back, move the game back' and opens My Games", async () => {
-    const base = mock();
-    const found = (await base.scanLibrary("card-test")).find((f) => f.state === "new");
-    const plan = await base.planAdd("card-test", { foundIds: [found?.id ?? ""], storage: "card" });
-    await base.runPlan("card-test", plan.id);
-    const api: GamesApi = { ...base, undo: async () => Promise.reject(new UiErrorException({ kind: "move_back", detail: "refused" })) };
-    let opened = false;
-    render(
-      <Providers api={api}>
-        <BackupsView openGames={() => (opened = true)} />
-      </Providers>,
-    );
-    fireEvent.click(await screen.findByRole("button", { name: t("backups.undo") }));
-    fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: t("backups.undo") }));
-    expect(await screen.findByText(t("error.move_back.next"))).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: t("error.move_back.action") }));
-    expect(opened).toBe(true);
   });
 });
 });
