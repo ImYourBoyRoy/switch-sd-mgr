@@ -238,6 +238,12 @@
     grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: var(--space-5);
   }
+
+  /* The side panel is narrow whatever the window's width: its three parts stack. */
+  .view .drawer .error-blocks {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-3);
+  }
 }
 
 .error-actions {

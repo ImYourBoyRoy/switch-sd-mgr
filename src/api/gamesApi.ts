@@ -47,6 +47,7 @@ import type {
 } from "./types";
 import type { BootApplyView, BootChange, BootMenuStatus, BootPlan, BootUndoView } from "./bootTypes";
 import type { CareApplyView, CareCardsView, CarePlan, CarePlanRequest, CareRuns, CareStatusRequest, CareStatusView, CareUndoView, CareVerifyView, IconRequest, IconView } from "./careTypes";
+import type { EmummcBackups, EmummcRestore } from "./restoreTypes";
 import { createMockApi } from "./mockApi";
 import { createRealApi } from "./realApi";
 
@@ -182,6 +183,19 @@ export interface GamesApi {
   /** Re-reads the card and compares it with a run (read-only). */
   careVerify(card: string, runId?: string): Promise<CareVerifyView>;
 
+  /** The backup images of an emuMMC the restore can choose from (read-only; the app lists them, a person never types a path). `card` marks the ones that fit. */
+  emummcBackups(card: string): Promise<EmummcBackups>;
+  /**
+   * "Put my emuMMC back from a backup", step one (read-only, minutes): compares the card's emuMMC partition with the image in full and says how many
+   * areas differ, how much would be written and what the image's checksum file said. Streams the bytes compared. `cancel()` stops it safely.
+   */
+  emummcRestorePlan(card: string, image: string, onProgress?: ProgressListener): Promise<EmummcRestore>;
+  /**
+   * Step two: the plan is made again (the card must be what was shown), only the differing areas are written through the card writer with an undo
+   * file saved first, then read back and compared with the image. `planHash` is the plan's hash. It cannot be stopped once the writing starts.
+   */
+  emummcRestoreApply(card: string, image: string, planHash: string, onProgress?: ProgressListener): Promise<EmummcRestore>;
+
   /** The card's boot menu (Hekate's entries) in plain words, read-only. A card with no Hekate is a calm `state`, not an error. */
   bootMenuStatus(card: string): Promise<BootMenuStatus>;
   /** Plans ONE change to the boot menu (read-only): the sentence, what changes and what stays, warnings, refusals and the `plan_hash`. */
@@ -234,7 +248,9 @@ export function createDefaultApi(): GamesApi {
   // `?mock=1&library=empty` starts the preview with no game folders at all (the centred "Add a folder" state); `&library=scanned` starts with the library already looked through.
   const care = /[?&]care=current\b/.test(search) ? "current" : "updates";
   const online = /[?&]online=limited\b/.test(search) ? "limited" : /[?&]online=offline\b/.test(search) ? "offline" : "ok";
-  return shouldUseMock() ? createMockApi({ paced: true, libraryEmpty: /[?&]library=empty\b/.test(search), libraryScanned: /[?&]library=scanned\b/.test(search) ? true : undefined, careScenario: care, careOnline: online }) : createRealApi();
+  // `&keys=missing` (the console key file is not found), `&stops=system` (the system software step stops after the files went on) and `&backups=none|nofit` show the calm and the refused states of plug in and go.
+  const backups = /[?&]backups=none\b/.test(search) ? "none" : /[?&]backups=nofit\b/.test(search) ? "nofit" : undefined;
+  return shouldUseMock() ? createMockApi({ paced: true, libraryEmpty: /[?&]library=empty\b/.test(search), libraryScanned: /[?&]library=scanned\b/.test(search) ? true : undefined, careScenario: care, careOnline: online, careKeys: /[?&]keys=missing\b/.test(search) ? false : undefined, careSystemStops: /[?&]stops=system\b/.test(search) ? true : undefined, backups }) : createRealApi();
 }
 
 export function GamesApiProvider({ api, children }: { api?: GamesApi; children: ReactNode }) {

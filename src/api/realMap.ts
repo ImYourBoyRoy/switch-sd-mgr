@@ -725,7 +725,7 @@ export interface RustUndoFile {
   path?: string | null;
   exists: boolean;
   delta_id?: string | null;
-  info?: { description: string; created: number; label?: string | null; bytes: number } | null;
+  info?: { description: string; created: number; label?: string | null; bytes: number; purpose?: "emummc_system_software" | "emummc_restore" | null; version?: string | null } | null;
 }
 
 export function undoEntryOf(file: RustUndoFile, status: UndoEntry["status"]): UndoEntry | null {
@@ -733,7 +733,8 @@ export function undoEntryOf(file: RustUndoFile, status: UndoEntry["status"]): Un
   return {
     id: file.path,
     createdAt: file.info?.created ?? 0,
-    description: t("undo.entry.other"),
+    // The emuMMC changes this app makes are named by what they were (the engine says which); anything else keeps the plain generic line.
+    description: file.info?.purpose === "emummc_system_software" ? t("undo.entry.emummc.system", { version: file.info.version ?? "" }) : file.info?.purpose === "emummc_restore" ? t("undo.entry.emummc.restore") : t("undo.entry.other"),
     sizeBytes: file.info?.bytes ?? 0,
     canUndo: status === "ready",
     status,

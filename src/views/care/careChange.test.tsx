@@ -63,7 +63,8 @@ const CONFIRM = /^(Update \d+ things?|Add \d+ things?|Apply \d+ changes?|Make th
 describe("the plan (say before)", () => {
   it("says what it will do in one sentence, names the themes in advance, lists the steps in order and writes nothing until it is confirmed", async () => {
     choose("card-test");
-    const api = mock();
+    // A card with no emuMMC: the system software is not part of this plan (the combined plan for a card with one is in combinedUpdate.test.tsx).
+    const api = mock({ careEmummc: false });
     const asked: CarePlanRequest[] = [];
     const original = api.carePlan.bind(api);
     api.carePlan = (request, onProgress) => {
@@ -232,7 +233,7 @@ describe("the change (working, then show after)", () => {
 
   it("the panel cannot be closed with Escape while files go onto the card", async () => {
     choose("card-test");
-    const api = mock();
+    const api = mock({ careEmummc: false });
     let release: () => void = () => undefined;
     const original = api.careMakeCurrent.bind(api);
     api.careMakeCurrent = (card, hash, onProgress) => new Promise((resolve, reject) => (release = () => original(card, hash, onProgress).then(resolve, reject)));

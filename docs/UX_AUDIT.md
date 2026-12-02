@@ -577,3 +577,21 @@ Owner brief: nothing may look a generation behind the three phase A screens. Scr
 | Item rows at 375 px | name and sentence cut to one line beside the button | stacked, wrapping, the action under the text | |
 
 The loader scenes were left as they were: the gallery (`?mock=1&gallery=1`) shows them already in the phase A palette. Not verified: the real Tauri window, hover and focus states on a touch device, a screen reader.
+
+## Plug in and go (2026-12-02; front end against the mock engine, working tree, not committed)
+
+Screens: My SD and System software with the combined update (review, work, result, a partly finished update, the missing key file), and the new **Put my emuMMC back** (list, comparison, review, typed confirmation, work, result, empty). Screenshots, light and dark at 1280 and 375, are in `scratch/ui-review/plug-and-go/` (git-ignored); the mock states are `?mock=1`, `&stops=system`, `&keys=missing`, `&backups=none|nofit`. The bar was `src/views/boot` and `src/views/care`.
+
+| Finding | Where | Status |
+| --- | --- | --- |
+| The review listed the emuMMC step BEFORE the apps although it is applied after them | plan order | fixed in the engine and the mock: the emuMMC step is last |
+| The three-part error in the side panel was three columns of one word per line at a wide window (the layout looked at the window, not the panel) | every error shown in a drawer, found on the partly finished update | fixed (`dialogs.css`): the three parts stack inside the side panel |
+| The result row for the system software was cut off with "..." | the result list | fixed: the lines of the result wrap |
+| Three sentences in the stage strip said "keep the card plugged in" | the stage strip | fixed: one line, the others say what is different about the step |
+| The restore's "Wrong size for this card" pill ran into the disabled button | a narrow row | fixed: the pill says "Wrong size" |
+| A missing key file was only said at the bottom of the review | the review | fixed: one line under the sentence, the three parts below |
+| The System software screen opens with "Read it" and one more click before Update on a card with an emuMMC | System software | **owner decision** (below); "Update all" on My SD does not need it |
+| The 375 px review for a combined update is long (every step is a card) and the stage list wraps | review, work | open, not blocking |
+| Not checked: the native window, hover and focus on a touch device, a screen reader, the contrast of the new danger button on the review in both themes (the pair is the one the kit already tests) | | open |
+
+**Owner decision: should System software read the emuMMC's version by itself?** Reading is read-only and takes a few seconds over USB; it needs the key file. On a card with an emuMMC and a key file found, opening System software could read it at once (the same as pressing Read it). It is a one-line change in `useCare` and a trade between one click and a slower first look. Left as it was.

@@ -23,3 +23,4 @@ export * from "./Dialogs";
 export * from "./Feedback";
 export * from "./Search";
 export * from "./SpaceCheck";
+export * from "./StageStrip";

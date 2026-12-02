@@ -457,7 +457,7 @@ pub fn all_tools() -> Vec<Tool> {
         Tool {
             name: "care_apply",
             title: "Make the card current (writes the card's files)",
-            description: "WRITES THE CARD'S FILES (never the main card): applies the files prepared by care_build through a journal on the card. Intent first (the run is saved on this computer and named in a journal on the card), every file that will be replaced or removed is copied to the backups on this computer and hash-checked, then each file is written under a temporary name, flushed, checked and renamed into place; Home Menu themes are switched off first by moving their folder (nothing is deleted); the card's own record `switch/switch-sd-mgr/installed.json` is updated last. Refuses when the card is not exactly as the plan saw it (naming the files) or has no room, stops at the first error and puts the card back at once, and a run stopped by a crash is finished by running this again with the same plan. Returns the run id (`undo_id`) and re-reads the card. `confirm` is the plan's `plan_hash`.",
+            description: "WRITES THE CARD'S FILES (never the main card): applies the files prepared by care_build through a journal on the card. Intent first (the run is saved on this computer and named in a journal on the card), every file that will be replaced or removed is copied to the backups on this computer and hash-checked, then each file is written under a temporary name, flushed, checked and renamed into place; Home Menu themes are switched off first by moving their folder (nothing is deleted); the card's own record `switch/switch-sd-mgr/installed.json` is updated last. Refuses when the card is not exactly as the plan saw it (naming the files) or has no room, stops at the first error and puts the card back at once, and a run stopped by a crash is finished by running this again with the same plan. Returns the run id (`undo_id`) and re-reads the card. When the plan has the offline emuMMC step (`care_plan`, a card with an emuMMC) it is applied AFTER the card's files, by the one card writer from the delta `care_build` prepared (identity, old bytes, undo file first, read-back); if that step stops, the files stay updated and undoable, the error begins \"The card's files were updated\" and says what is still safe, and planning again offers the system software alone. `confirm` is the plan's `plan_hash`.",
             schema: schema(
                 &[
                     (
@@ -477,7 +477,7 @@ pub fn all_tools() -> Vec<Tool> {
         Tool {
             name: "care_undo",
             title: "Put a care run back exactly (writes the card's files)",
-            description: "WRITES THE CARD'S FILES (never the main card): puts a run back exactly: every replaced or removed file from its saved copy (the saved bytes are checked), every file the update added removed again, every Home Menu theme switched back on. Refuses, naming the files, when the card changed since the update (a file that is neither the old nor the new bytes). Works for a finished run and for one stopped before it finished; run it again if it was stopped half way. `confirm` is the run id (`undo_id`).",
+            description: "WRITES THE CARD'S FILES (never the main card): puts a run back exactly: every replaced or removed file from its saved copy (the saved bytes are checked), every file the update added removed again, every Home Menu theme switched back on. Refuses, naming the files, when the card changed since the update (a file that is neither the old nor the new bytes). Works for a finished run and for one stopped before it finished; run it again if it was stopped half way. A run that also put system software into the card's emuMMC (the offline route of `care_plan`, recorded as `system_software` in `care_runs`) is put back in the right ORDER: the emuMMC FIRST (its saved original bytes applied through the one card writer; an emuMMC the console has used since is refused and then NOTHING is changed, the files stay as the update left them, because old files with the new system software is the one state an undo must never create), then the card's files; `system_software_put_back` says it was done. `confirm` is the run id (`undo_id`).",
             schema: schema(
                 &[
                     ("card", s("`card:LABEL` of the card.")),
@@ -779,6 +779,30 @@ pub fn all_tools() -> Vec<Tool> {
                 false,
             ),
             write: true,
+        },
+        Tool {
+            name: "emummc_backups",
+            title: "List the backup images of an emuMMC",
+            description: "Read-only. Lists the backup images a restore (`emummc_restore`) can choose from: the `.img` files in the backups folder (`~/switch-sd-backups`, or `folder`), newest first, each with its path, size, date, whether a `.sha256` file sits next to it (`checksum`: `file` or `absent`; the restore checks the image against it) and, when `card` is given, whether it has exactly the size of that card's emuMMC partition (`fits`; null when the size is not known, for example an emuMMC kept as files). Nothing is read from the images and nothing is written: the restore's plan compares the card and the image byte for byte. A person never has to type an image path: the app lists these.",
+            schema: schema(
+                &[
+                    (
+                        "card",
+                        s(
+                            "`card:LABEL` of the card the restore is for (optional): marks the images that have the size of its emuMMC partition.",
+                        ),
+                    ),
+                    (
+                        "folder",
+                        s(
+                            "A folder to list instead of the backups folder (optional, inside an allowed folder).",
+                        ),
+                    ),
+                ],
+                &[],
+                false,
+            ),
+            write: false,
         },
         Tool {
             name: "firmware_latest",
@@ -2605,6 +2629,23 @@ impl McpServer {
                     data: to_data(&view)?,
                 })
             }
+            "emummc_backups" => {
+                let folder = match args["folder"].as_str().filter(|f| !f.is_empty()) {
+                    Some(f) => Some(self.check_path(f)?.display().to_string()),
+                    None => None,
+                };
+                let view = api::emummc_backups(
+                    &api::EmummcBackupsRequest {
+                        card: args["card"].as_str().map(str::to_string),
+                        folder,
+                    },
+                    &self.options.main_label,
+                )?;
+                Ok(ToolOutput {
+                    text: view.summary.clone(),
+                    data: to_data(&view)?,
+                })
+            }
             "firmware_latest" => {
                 let request = api::FirmwareLatestRequest {
                     refresh: args["refresh"].as_bool().unwrap_or(false),
@@ -4265,6 +4306,7 @@ mod tests {
         ("firmware_place", "cmd_firmware_place"),
         ("emummc_firmware", "cmd_emummc_firmware"),
         ("emummc_restore", "cmd_emummc_restore"),
+        ("emummc_backups", "cmd_emummc_backups"),
         ("icon_get", "cmd_icon_get"),
         ("catalog_list", "cmd_catalog_list"),
         ("helper_status", "cmd_games_helper_status"),

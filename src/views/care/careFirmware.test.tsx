@@ -216,7 +216,7 @@ describe("the stage strip", () => {
     expect(careStageOf("download")).toBe("download");
     expect(careStageOf("step-0")).toBe("download");
     for (const stage of ["prove", "unpack", "check", "prepare"]) expect(careStageOf(stage)).toBe("check");
-    for (const stage of ["save", "write", "finish", "restore", "verify", "step-1", "step-2"]) expect(careStageOf(stage)).toBe("place");
+    for (const stage of ["apply_check", "save", "write", "finish", "restore", "verify", "step-1", "step-2"]) expect(careStageOf(stage)).toBe("place");
     expect(careStageOf("online")).toBeNull();
   });
 

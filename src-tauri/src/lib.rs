@@ -2482,6 +2482,8 @@ pub fn run() {
     if let Err(error) = crate::core::userdata::seed_data_dir(&data_root) {
         eprintln!("Could not prepare the data folder: {error}");
     }
+    // The engine finds the key file in the app's own workspace (`<workspace>/keys/prod.keys`), whatever folder the app was started from.
+    crate::core::keyfile::set_workspace_hint(workspace_root.clone());
     let config_mgr = ConfigManager::new(
         workspace_root,
         Some(data_root),
@@ -2564,6 +2566,7 @@ pub fn run() {
             commands::care::cmd_firmware_place,
             commands::care::cmd_emummc_firmware,
             commands::care::cmd_emummc_restore,
+            commands::care::cmd_emummc_backups,
             commands::care::cmd_icon_get,
             commands::care::cmd_catalog_list,
             commands::setup::cmd_setup_keys_folder,

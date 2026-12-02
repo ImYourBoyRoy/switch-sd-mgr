@@ -85,7 +85,13 @@ export function useCareChange(cardRef: string | null, onChanged: () => void): Ca
           setState(plan ? { phase: "done", label, plan, applied } : { phase: "undone", label, result: { run: applied.run, card: applied.card, state: "rolled_back", files_restored: 0, files_removed: 0, themes_switched_on: 0, summary: applied.summary } });
           onChanged();
         },
-        (raw) => alive.current && mine === ticket.current && setState({ phase: "error", label, error: toUiError(raw), where: "work", plan, applied: null }),
+        (raw) => {
+          if (!alive.current || mine !== ticket.current) return;
+          const error = toUiError(raw);
+          setState({ phase: "error", label, error, where: "work", plan, applied: null });
+          // A partly finished update (the card's files went on, the system software did not) changed the card: the page reads it again.
+          if (error.kind === "partly_updated") onChanged();
+        },
       );
     },
     [api, cardRef, onChanged, onProgress],
@@ -124,6 +130,9 @@ export function useCareChange(cardRef: string | null, onChanged: () => void): Ca
   const retry = useCallback(() => {
     if (state.phase !== "error") return;
     if (state.where === "plan" && last.current) start(last.current.label, last.current.items, last.current.empty);
+    // The card's files were already updated and only the system software did not go in: running the same plan again would find the files changed,
+    // so it is planned again from what the card holds now (the files are current, so the plan is the system software alone), shown, and confirmed once more.
+    else if (state.where === "work" && state.error.kind === "partly_updated") start(state.label, ["system_software"]);
     else if (state.where === "work" && state.plan) run(state.label, state.plan, state.plan.plan_hash);
     else if (state.where === "undo" && state.applied) undo(state.applied.undo_id, state.label, state.applied);
     else setState({ phase: "idle" });

@@ -391,6 +391,8 @@ export interface CareUndoView {
   files_restored: number;
   files_removed: number;
   themes_switched_on: number;
+  /** The run had also updated the card's emuMMC, and that was put back FIRST (the emuMMC is on its older system software again). */
+  system_software_put_back?: boolean;
   summary: string;
 }
 
@@ -404,6 +406,9 @@ export interface CareRunSummary {
   files_changed: number;
   themes_switched_off: number;
   can_undo: boolean;
+  /** The run also put system software into the card's emuMMC: `writing` (the writer started, no result yet), `applied`, `not_changed` (the step stopped before anything was written) or `undone`. Null for a run of files only. */
+  system_software?: "writing" | "applied" | "not_changed" | "undone" | null;
+  system_software_target?: string | null;
 }
 
 export interface CareRuns {

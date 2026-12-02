@@ -1281,6 +1281,46 @@ fn emummc_restore_puts_an_image_copy_back_from_a_backup_checks_it_and_the_undo_f
 }
 
 #[test]
+fn emummc_backups_lists_the_images_in_the_backups_folder_read_only_and_names_the_checksum_files() {
+    let dir = scratch("backups");
+    let folder = dir.join("switch-sd-backups");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("older.img"), vec![1u8; 4096]).unwrap();
+    std::fs::write(folder.join("older.img.sha256"), b"x  older.img\n").unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(30));
+    std::fs::write(folder.join("newer.img"), vec![2u8; 8192]).unwrap();
+    std::fs::write(folder.join("notes.txt"), b"not a backup").unwrap();
+    let before = files_below(&dir);
+    // No path is typed: the backups folder under the home folder is the default, and the newest image comes first.
+    let out = care(&dir, &["emummc-backups"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let view: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let names: Vec<&str> = view["images"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["file_name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, vec!["newer.img", "older.img"], "{view}");
+    assert_eq!(view["images"][0]["checksum"], "absent");
+    assert_eq!(view["images"][1]["checksum"], "file");
+    assert_eq!(view["images"][1]["bytes"], 4096);
+    // Without a card named (or one that is not there) the fit is not guessed.
+    assert!(view["images"][0]["fits"].is_null());
+    assert!(text(&out.stderr).contains("2 backup images"));
+    // Read-only: nothing was created or changed.
+    assert_eq!(before, files_below(&dir));
+    // An empty or missing folder is not an error.
+    let empty = scratch("backups-empty");
+    let out = care(&empty, &["emummc-backups"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let none: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert!(none["images"].as_array().unwrap().is_empty());
+    let _ = std::fs::remove_dir_all(dir);
+    let _ = std::fs::remove_dir_all(empty);
+}
+
+#[test]
 fn emummc_restore_refuses_in_three_parts_and_writes_nothing() {
     const PAGE: usize = 4096;
     let dir = scratch("restore-refuse");

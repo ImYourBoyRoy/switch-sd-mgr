@@ -40,6 +40,23 @@ pub struct KeyStatus {
     pub complete_for_games: bool,
 }
 
+static WORKSPACE_HINT: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
+
+/// The app's own workspace folder, remembered for the whole process (the desktop app sets it once at start). The engine commands look for
+/// `<workspace>/keys/prod.keys` there instead of in the folder the program happened to be started from, so the plan, the build, the apply and
+/// the restore find the same key file that Settings reports. The command line never sets it and keeps using its working folder.
+pub fn set_workspace_hint(workspace: PathBuf) {
+    *WORKSPACE_HINT.lock().unwrap_or_else(|e| e.into_inner()) = Some(workspace);
+}
+
+/// The workspace folder the app set, if any.
+pub fn workspace_hint() -> Option<PathBuf> {
+    WORKSPACE_HINT
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()
+}
+
 /// The places a keys file is looked for, in order.
 pub fn candidates(workspace: &Path, sd_root: Option<&Path>) -> Vec<(PathBuf, KeySource)> {
     candidates_with(workspace, sd_root, &[])

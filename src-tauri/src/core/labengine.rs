@@ -408,6 +408,7 @@ impl LabEngine for FakeEngine {
                 now: FAKE_NOW,
                 dirs: &dirs,
                 packages_path: None,
+                keys_found: true,
             },
             &options,
         )

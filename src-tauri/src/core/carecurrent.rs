@@ -473,6 +473,9 @@ pub struct PlanContext<'a> {
     pub dirs: &'a CareDirs,
     /// The remembered file lists of packages (None: only for this plan).
     pub packages_path: Option<&'a Path>,
+    /// The console keys file was found (its path is never kept here). The offline emuMMC route needs it: a plan that would download 340 MB and
+    /// then fail on a missing key file is refused up front, in three parts.
+    pub keys_found: bool,
 }
 
 /// The most a package may weigh for the plan to fetch it just to compare its files (a bigger one is compared only when it is already here).
@@ -900,6 +903,18 @@ fn system_item(
         ));
     }
     if firmware_route(&status.card, options.system_route.as_deref()) == Route::Emummc {
+        // The offline install needs the person's own console keys (to read the emuMMC's encrypted storage). Found before anything is
+        // downloaded, so a missing file is said now, in words, and not after 340 MB.
+        if !ctx.keys_found {
+            return Err(left(
+                "keys_missing",
+                format!(
+                    "To put system software {version} into this card's emuMMC offline, the app needs your console's key file (prod.keys), and it could not find it."
+                ),
+                "Nothing was changed, and nothing was downloaded. The key file is never shown, copied or sent anywhere.",
+                "Put your prod.keys in the keys folder next to the app (or in the switch folder on the card, or in ~/.switch). The app finds it by itself; then plan again. To get the files only, choose the firmware folder route instead.",
+            ));
+        }
         // The card has an emuMMC: the system software is installed into it offline (the download is proven in the build; the emuMMC itself is read
         // and the change prepared by `api::care_build`). Nothing goes in the card's firmware folder, so its contents do not matter here.
         return Ok(StageItem {
@@ -1217,10 +1232,29 @@ pub fn make_plan(
         && firmware_route(&status.card, options.system_route.as_deref()) == Route::Emummc
         && status.firmware.verdict.code == "update_ready";
     let asked_system = asked_by_name || asked_by_route;
+    // Inside "make this card current" on a card with an emuMMC, without the key file the system software cannot even be read, so it is neither checked
+    // nor updated: said, so the person knows why only the files were updated.
+    if chosen.is_none()
+        && !ctx.keys_found
+        && firmware_route(&status.card, options.system_route.as_deref()) == Route::Emummc
+    {
+        left_out.push(note(
+            "keys_missing",
+            Some(carefirmware::ITEM_ID),
+            Some(carefirmware::ITEM_NAME),
+            "This card has an emuMMC, but the app needs your console's key file (prod.keys) to read its system software, and it could not find it, so the system software was not checked or updated.",
+            "Nothing was changed, and the rest of this update goes ahead. The key file is never shown, copied or sent anywhere.",
+            "Put your prod.keys in the keys folder next to the app (or in the switch folder on the card, or in ~/.switch). The app finds it by itself; then plan again.",
+        ));
+    }
     let mut system_stage: Option<StageItem> = None;
+    let mut key_refusal: Option<PlanNote> = None;
     if asked_system && !skip(carefirmware::ITEM_ID, &mut kept) {
         match system_item(ctx, status, options) {
             Ok(item) => system_stage = Some(item),
+            // Asked for by name, a missing key file is a refusal (the button was pressed for exactly this); inside "make this card current" it
+            // is only left out, and the homebrew still goes ahead.
+            Err(n) if n.code == "keys_missing" && asked_by_name => key_refusal = Some(*n),
             Err(n) => left_out.push(*n),
         }
     }
@@ -1461,7 +1495,7 @@ pub fn make_plan(
         .switch_off_themes
         .unwrap_or(atmosphere_changes || system_in_plan);
     let mut theme_steps: Vec<ThemeStep> = Vec::new();
-    let mut refusals: Vec<PlanNote> = Vec::new();
+    let mut refusals: Vec<PlanNote> = key_refusal.into_iter().collect();
     let themes_wanted =
         (want_themes && !items.is_empty()) || options.switch_off_themes == Some(true);
     let contents = if themes_wanted {
@@ -1745,10 +1779,13 @@ pub fn make_plan(
         });
     }
     // Order: themes go first (before anything that changes the version), then the rest in order.
-    steps.sort_by_key(|s| match s.kind {
-        "cleanup" => 0,
-        "startup" => 1,
-        "system" => 2,
+    // The system software that goes into the card's emuMMC is applied LAST (after every file of the card, so a card whose Atmosphere must be
+    // updated first never gets the new system software without it), and the list says so; the one placed in the firmware folder is a file like the others.
+    steps.sort_by_key(|s| match (s.kind, s.action) {
+        ("cleanup", _) => 0,
+        ("startup", _) => 1,
+        ("system", "emummc_update") => 4,
+        ("system", _) => 2,
         _ => 3,
     });
     for (index, step) in steps.iter_mut().enumerate() {
@@ -2204,6 +2241,7 @@ mod tests {
                 now: "2026-11-28T10:00:00Z",
                 dirs: &dirs,
                 packages_path: None,
+                keys_found: true,
             },
             options,
         )
@@ -2484,6 +2522,7 @@ mod tests {
                 now: "2026-11-28T10:00:00Z",
                 dirs: &dirs,
                 packages_path: None,
+                keys_found: true,
             },
             &PlanOptions {
                 items: Some(ids.iter().map(|s| s.to_string()).collect()),
@@ -3068,6 +3107,7 @@ mod tests {
                 now: "2026-11-30T10:00:00Z",
                 dirs: &dirs,
                 packages_path: None,
+                keys_found: true,
             },
             options,
         )
@@ -3470,6 +3510,149 @@ mod tests {
             fs::read(root.join("firmware/sub/keep.bin")).unwrap(),
             b"mine"
         );
+        let _ = fs::remove_dir_all(base);
+    }
+    // ---- the offline emuMMC route: the key file is checked before anything is downloaded ----
+
+    /// A card with an emuMMC partition (so the route is discovered as `emummc`), planned with or without the key file found.
+    fn emummc_card(root: &Path) -> Card {
+        let mut card = card_of(root, "SWITCHTEST", false);
+        card.partitions.push(CardPartition {
+            device: "/dev/sdz2".into(),
+            label: None,
+            fstype: None,
+            size_bytes: 31_000_000_000,
+            mounted_at: Vec::new(),
+            emummc_partition: true,
+            total_bytes: None,
+            free_bytes: None,
+        });
+        card
+    }
+
+    fn emummc_plan(
+        root: &Path,
+        card: &Card,
+        offer: &FirmwareOffer,
+        keys_found: bool,
+    ) -> Result<(CarePlan, SavedPlan), PlanRefusal> {
+        emummc_plan_of(
+            root,
+            card,
+            offer,
+            keys_found,
+            &FakeSources::default(),
+            &only_firmware(),
+        )
+    }
+
+    fn emummc_plan_of(
+        root: &Path,
+        card: &Card,
+        offer: &FirmwareOffer,
+        keys_found: bool,
+        sources: &FakeSources,
+        options: &PlanOptions,
+    ) -> Result<(CarePlan, SavedPlan), PlanRefusal> {
+        let latest = latest((1, 12, 2), (6, 5, 5));
+        let status = status_of(card, &latest);
+        let dirs = dirs_in(root.parent().unwrap());
+        make_plan(
+            &PlanContext {
+                status: &status,
+                firmware: Some(offer),
+                starters: &[],
+                source_defs: &[],
+                catalogue: None,
+                sources,
+                online: latest.online.clone(),
+                root,
+                now: "2026-12-01T10:00:00Z",
+                dirs: &dirs,
+                packages_path: None,
+                keys_found,
+            },
+            options,
+        )
+    }
+
+    #[test]
+    fn the_emummc_route_without_the_key_file_is_refused_in_three_parts_before_any_download() {
+        let base = temp("emm-keys");
+        let root = fake_card(&base);
+        let card = emummc_card(&root);
+        let zip = labfake::firmware_zip(&labfake::firmware_files(30, 1));
+        let offer = fw_offer(&zip, Some(sha256_hex(&zip)));
+        let (plan, _) = emummc_plan(&root, &card, &offer, false).unwrap();
+        // Asked for by name (the System software button): a refusal, nothing to confirm, nothing staged.
+        assert!(!plan.executable && plan.firmware.is_none() && plan.downloads.is_empty());
+        let note = plan
+            .refusals
+            .iter()
+            .find(|n| n.code == "keys_missing")
+            .expect("the plan says the key file is missing");
+        assert!(note.what_happened.contains("prod.keys"));
+        assert!(note.still_safe.contains("nothing was downloaded"));
+        assert!(
+            note.what_to_do.contains("finds it by itself"),
+            "{}",
+            note.what_to_do
+        );
+        // Never a key, a path or a hash in the words.
+        assert!(!note.what_to_do.contains(&root.display().to_string()));
+        // With the key file found the same request plans the offline install, to the emuMMC, with no firmware folder involved.
+        let (found, saved) = emummc_plan(&root, &card, &offer, true).unwrap();
+        assert!(found.refusals.iter().all(|n| n.code != "keys_missing"));
+        let firmware = found.firmware.as_ref().expect("the emuMMC step is planned");
+        assert_eq!(
+            (firmware.route, firmware.folder.as_str()),
+            ("emummc", "emuMMC")
+        );
+        let step = found
+            .steps
+            .iter()
+            .find(|s| s.id == "system_software")
+            .unwrap();
+        assert_eq!((step.kind, step.action), ("system", "emummc_update"));
+        assert!(
+            found
+                .warnings
+                .iter()
+                .any(|n| n.code == "emummc_update_order"),
+            "the plan says what happens if the system software step stops"
+        );
+        assert_eq!(
+            saved.items.last().map(|i| i.route.as_str()),
+            Some(carefirmware::ROUTE_EMUMMC)
+        );
+        let _ = fs::remove_dir_all(base);
+    }
+    #[test]
+    fn the_system_software_for_the_emummc_is_the_last_step_after_every_file_of_the_card() {
+        let base = temp("emm-order");
+        let root = fake_card(&base);
+        let card = emummc_card(&root);
+        let zip = labfake::firmware_zip(&labfake::firmware_files(30, 1));
+        let offer = fw_offer(&zip, Some(sha256_hex(&zip)));
+        let sources = sources_with_releases(&ams_zip(), &hekate_zip());
+        let options = PlanOptions {
+            items: Some(vec![
+                carefirmware::ITEM_ID.to_string(),
+                "atmosphere".to_string(),
+                "hekate".to_string(),
+            ]),
+            ..Default::default()
+        };
+        let (plan, saved) = emummc_plan_of(&root, &card, &offer, true, &sources, &options).unwrap();
+        let ids: Vec<&str> = plan.steps.iter().map(|s| s.id.as_str()).collect();
+        assert_eq!(ids.last(), Some(&"system_software"), "{ids:?}");
+        let system = plan.steps.last().unwrap();
+        assert_eq!((system.kind, system.action), ("system", "emummc_update"));
+        assert!(plan.steps.iter().any(|s| s.id == "atmosphere"), "{ids:?}");
+        assert!(plan.refusals.is_empty(), "{:#?}", plan.refusals);
+        assert!(plan.executable);
+        // What is saved for the build keeps the files and the system software as separate items, so the apply can put the files on first.
+        assert!(saved.items.iter().any(|i| i.kind == "startup"));
         let _ = fs::remove_dir_all(base);
     }
 }

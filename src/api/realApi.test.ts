@@ -33,6 +33,7 @@ vi.mock("@tauri-apps/api/event", () => ({
 }));
 
 import { createRealApi } from "./realApi";
+import { undoEntryOf } from "./realMap";
 
 const reject = (code: string, message: string, hint: string | null = null) => ({ __reject: { code, message, hint } });
 const names = () => calls.map((c) => c.command);
@@ -1125,6 +1126,28 @@ describe("make this card current: plan, build, apply, undo", () => {
     await api.careRuns("card:SWITCHTEST");
     expect(callOf("cmd_care_undo")?.args).toEqual({ request: { card: "card:SWITCHTEST", confirm: "r1" } });
     expect(callOf("cmd_care_runs")?.args).toEqual({ request: { card: "card:SWITCHTEST" } });
+  });
+
+  it("lists the emuMMC backups, plans the restore as a dry run and confirms it with the plan hash only (the image is the engine's own path, never typed)", async () => {
+    handlers.cmd_emummc_backups = () => ({ folder: "/home/me/switch-sd-backups", images: [], card_partition_bytes: null, summary: "" });
+    handlers.cmd_emummc_restore = () => ({ outcome: "planned", plan_hash: "5b7bcd91aa7099cd" });
+    const api = createRealApi();
+    await api.emummcBackups("card:SWITCHTEST");
+    await api.emummcRestorePlan("card:SWITCHTEST", "/home/me/switch-sd-backups/a.img");
+    await api.emummcRestoreApply("card:SWITCHTEST", "/home/me/switch-sd-backups/a.img", "5b7bcd91aa7099cd");
+    expect(callOf("cmd_emummc_backups")?.args).toEqual({ request: { card: "card:SWITCHTEST" } });
+    const restores = calls.filter((c) => c.command === "cmd_emummc_restore");
+    expect(restores[0].args).toEqual({ request: { card: "card:SWITCHTEST", image: "/home/me/switch-sd-backups/a.img", dry_run: true } });
+    expect(restores[1].args).toEqual({ request: { card: "card:SWITCHTEST", image: "/home/me/switch-sd-backups/a.img", dry_run: false, confirm: "5b7bcd91aa7099cd" } });
+  });
+
+  it("names the emuMMC undo files by what they were, and knows a combined update that stopped after the files went on", async () => {
+    expect(undoEntryOf({ path: "/u/undo-1", exists: true, info: { description: "undo of: system software 23.5.0 into the emuMMC of card:SWITCHTEST", created: 1, bytes: 5, label: "SWITCHTEST", purpose: "emummc_system_software", version: "23.5.0" } }, "ready")?.description).toBe("System software 23.5.0 in the emuMMC");
+    expect(undoEntryOf({ path: "/u/undo-2", exists: true, info: { description: "x", created: 1, bytes: 5, purpose: "emummc_restore" } }, "ready")?.description).toBe("The emuMMC put back from a backup");
+    expect(undoEntryOf({ path: "/u/undo-3", exists: true, info: { description: "install", created: 1, bytes: 5, purpose: null } }, "ready")?.description).toBe("An earlier change to this card");
+    const stopped = mapRustError({ code: "refused", message: "The card's files were updated (run r1), but the system software could not be put into the emuMMC: the card was used since the plan.", hint: "Plan again.", still_safe: "The emuMMC is exactly as it was." });
+    expect(stopped.kind).toBe("partly_updated");
+    expect(stopped.stillSafe).toBe("The emuMMC is exactly as it was.");
   });
 
   it("asks the boot menu commands with the flat request the engine takes, and applies and undoes by hash and run id", async () => {

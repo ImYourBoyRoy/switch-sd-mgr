@@ -606,6 +606,46 @@ impl RunRecord {
     }
 }
 
+/// What a run did to the card's emuMMC (the system software, offline), saved beside the run's own record (`<backups>/<run>/emummc.json`).
+/// The card's files and the emuMMC are two different writers, so this record is what lets ONE undo put both back, in the right order
+/// (the emuMMC first: an older system software with the new start-up files still starts, the reverse may not).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct EmummcRunRecord {
+    /// `writing` (saved before the card writer starts: a stop here leaves the undo file, if the writer got that far), `applied` (written and
+    /// read back), `not_changed` (the step failed before the writer wrote anything) or `undone` (put back).
+    pub state: String,
+    /// The system software version the run put into the emuMMC.
+    pub target: String,
+    /// The delta file that was applied.
+    pub delta: String,
+    /// The saved original bytes of every area the delta changed; applying it puts the emuMMC back exactly.
+    #[serde(default)]
+    pub undo_file: Option<String>,
+    /// The undo file's id (the `confirm` of the apply that puts it back).
+    #[serde(default)]
+    pub undo_confirm: Option<String>,
+}
+
+impl EmummcRunRecord {
+    fn path(dirs: &CareDirs, run: &str) -> PathBuf {
+        dirs.run_dir(run).join("emummc.json")
+    }
+
+    /// The emuMMC record of a run, when the run had an emuMMC step (read-only).
+    pub fn load(dirs: &CareDirs, run: &str) -> Option<Self> {
+        if run.is_empty() || run.contains(['/', '\\']) || run.contains("..") {
+            return None;
+        }
+        serde_json::from_str(&fs::read_to_string(Self::path(dirs, run)).ok()?).ok()
+    }
+
+    pub fn save(&self, dirs: &CareDirs, run: &str) -> Result<(), String> {
+        let text = serde_json::to_string_pretty(self).map_err(|e| e.to_string())?;
+        utils::atomic_write(&Self::path(dirs, run), text.as_bytes())
+            .map_err(|e| format!("the emuMMC record of the run could not be saved: {e}"))
+    }
+}
+
 /// A short line about a saved run, newest first in `list_runs`.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct RunSummary {
@@ -619,6 +659,10 @@ pub struct RunSummary {
     pub themes_switched_off: usize,
     /// The run can be undone (it was applied or left half done, and not undone yet).
     pub can_undo: bool,
+    /// The run also updated the card's emuMMC: its state (`writing`, `applied`, `not_changed`, `undone`), or null for a run of files only.
+    pub system_software: Option<String>,
+    /// The system software version that run put into the emuMMC (null for a run of files only).
+    pub system_software_target: Option<String>,
     pub steps: Vec<serde_json::Value>,
 }
 
@@ -631,28 +675,33 @@ pub fn list_runs(dirs: &CareDirs, label: &str) -> Vec<RunSummary> {
         .filter_map(Result::ok)
         .filter_map(|e| RunRecord::load(dirs, &e.file_name().to_string_lossy()).ok())
         .filter(|r| r.card.label.eq_ignore_ascii_case(label.trim()))
-        .map(|r| RunSummary {
-            can_undo: matches!(
-                r.state.as_str(),
-                "applied" | "applying" | "rollback_failed" | "undoing"
-            ),
-            files_changed: r
-                .ops
-                .iter()
-                .filter(|o| !matches!(o.op, Op::Quarantine { .. }))
-                .count(),
-            themes_switched_off: r
-                .ops
-                .iter()
-                .filter(|o| matches!(o.op, Op::Quarantine { .. }))
-                .count(),
-            run: r.run,
-            plan_hash: r.plan_hash,
-            card: r.card.label,
-            state: r.state,
-            started_at: r.started_at,
-            finished_at: r.finished_at,
-            steps: r.steps,
+        .map(|r| {
+            let emummc = EmummcRunRecord::load(dirs, &r.run);
+            RunSummary {
+                system_software: emummc.as_ref().map(|e| e.state.clone()),
+                system_software_target: emummc.map(|e| e.target),
+                can_undo: matches!(
+                    r.state.as_str(),
+                    "applied" | "applying" | "rollback_failed" | "undoing"
+                ),
+                files_changed: r
+                    .ops
+                    .iter()
+                    .filter(|o| !matches!(o.op, Op::Quarantine { .. }))
+                    .count(),
+                themes_switched_off: r
+                    .ops
+                    .iter()
+                    .filter(|o| matches!(o.op, Op::Quarantine { .. }))
+                    .count(),
+                run: r.run,
+                plan_hash: r.plan_hash,
+                card: r.card.label,
+                state: r.state,
+                started_at: r.started_at,
+                finished_at: r.finished_at,
+                steps: r.steps,
+            }
         })
         .collect();
     runs.sort_by(|a, b| b.started_at.cmp(&a.started_at).then(b.run.cmp(&a.run)));

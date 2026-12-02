@@ -117,6 +117,13 @@
   font-weight: var(--weight-strong);
 }
 
+/* The result's lines are sentences about what was checked: they wrap instead of being cut off. */
+.care-after .care-sub {
+  overflow: visible;
+  text-overflow: clip;
+  white-space: normal;
+}
+
 .care-runs,
 .care-runs-undo {
   display: flex;

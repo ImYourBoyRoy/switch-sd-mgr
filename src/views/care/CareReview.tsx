@@ -122,6 +122,11 @@ export function CareReview({ plan, confirmLabel, onConfirm, onBack, onApproveEmp
       <h2 className="plan-headline" id="care-review-headline">
         {reviewSentence(plan)}
       </h2>
+      {plan.left_out.some((n) => n.code === "keys_missing") || plan.refusals.some((n) => n.code === "keys_missing") ? (
+        <p className="care-review-themes" data-tone="warn">
+          {t("care.review.keysLeft")}
+        </p>
+      ) : null}
       {themes > 0 ? (
         <p className="care-review-themes" data-tone="warn">
           {t(plan.sentence.themes_because === "system_software" ? "care.review.themes.system" : "care.review.themes", { count: themes })}

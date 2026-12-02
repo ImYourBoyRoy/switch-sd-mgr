@@ -15,6 +15,7 @@ import { createBootMock } from "./mockBoot";
 import { careBeats, mockCareCards, mockCareStatus, mockIcon, mockOnline } from "./mockCare";
 import type { CareOnline, CareScenario } from "./mockCare";
 import { mockCareApplied, mockCarePlan, mockCareUndone, mockCareWorkBeats } from "./mockCareChange";
+import { MOCK_RESTORE_HASH, mockApplyBeats, mockBackups, mockCompareBeats, mockRestoreApplied, mockRestorePlan } from "./mockRestore";
 import type { CarePlan } from "./careTypes";
 import { buildMockCard, buildMockLibrary, detailMock, mockFolders, queryMock, selectMock } from "./mockLibrary";
 import { isLibraryKey, selectionKey } from "./libraryKeys";
@@ -57,6 +58,12 @@ export interface MockOptions {
   delayMs?: number;
   /** Fail the next run with this error kind (to test the error screens). */
   failNextRun?: "card_removed" | "no_space" | "helper_missing" | "damaged";
+  /** The first combined update with the emuMMC route puts the card's files on and then stops before the system software goes in (the "partly updated" error). */
+  careSystemStops?: boolean;
+  /** Whether the console key file is found (default yes): without it the offline emuMMC route is refused in three parts before anything is downloaded. */
+  careKeys?: boolean;
+  /** The backup images the restore screen finds: several (default), none, or only ones of the wrong size. */
+  backups?: "several" | "none" | "nofit";
   helperInstalled?: boolean;
   /** Free space of the test card in bytes (to test the space check); default is the demo card's. */
   freeBytes?: number;
@@ -94,6 +101,7 @@ const LIBRARY_ONLY: Array<[string, string, number]> = [
 export function createMockApi(options: MockOptions = {}): GamesApi {
   const delay = options.delayMs ?? 120;
   let failNext = options.failNextRun;
+  let stopSystem = options.careSystemStops === true;
   const helperInstalled = options.helperInstalled ?? true;
   const cards = buildCards();
   if (options.paced || options.extraCards) cards.splice(1, 0, { id: "card-blank", label: "NEWCARD", role: "test_card", sizeBytes: 128 * GB, freeBytes: 127 * GB, health: "ok", writable: true });
@@ -242,7 +250,9 @@ export function createMockApi(options: MockOptions = {}): GamesApi {
       narration.emit({ stage: "plan", message: t("care.plan.finding") });
       await sleep(options.paced ? 500 : delay);
       const now = new Date().toISOString();
-      const plan = mockCarePlan(mockCareStatus(found, careApplied.has(label) ? "current" : (options.careScenario ?? "updates"), false, now, firmwarePlaced.get(label) ?? null, options.careEmummc !== false), request, now, firmwarePlaced.get(label) ?? null, options.firmwareFolderFiles ?? 0);
+      // The engine reads the emuMMC's system software itself when the card has an emuMMC and the keys are found (it decides whether the system software is behind).
+      const deep = options.careEmummc !== false && options.careKeys !== false;
+      const plan = mockCarePlan(mockCareStatus(found, careApplied.has(label) ? "current" : (options.careScenario ?? "updates"), deep, now, firmwarePlaced.get(label) ?? null, options.careEmummc !== false), request, now, firmwarePlaced.get(label) ?? null, options.firmwareFolderFiles ?? 0, options.careKeys !== false);
       carePlans.set(plan.plan_hash, plan);
       return plan;
     },
@@ -255,7 +265,7 @@ export function createMockApi(options: MockOptions = {}): GamesApi {
       if (!plan) throw new UiErrorException({ kind: "card_changed", detail: "There is no saved plan with that hash." });
       const narration = narrate(onProgress);
       const beats = mockCareWorkBeats(plan, { get: t("care.work.get"), write: t("care.work.write"), checked: t("care.work.checked") });
-      const names = [t("care.work.get"), t("care.work.write"), t("care.work.checked")];
+      const names = beats.length === 4 ? [t("care.work.get"), t("care.work.write"), t("care.work.system"), t("care.work.checked")] : [t("care.work.get"), t("care.work.write"), t("care.work.checked")];
       for (let step = 0; step < beats.length; step += 1) {
         narration.emit({ stage: `step-${step}`, message: names[step], done: step, total: beats.length });
         for (const beat of beats[step]) {
@@ -266,6 +276,11 @@ export function createMockApi(options: MockOptions = {}): GamesApi {
           const kind = failNext;
           failNext = undefined;
           throw new UiErrorException({ kind, subject: found.label, detail: "the mock engine was told to fail here" });
+        }
+        if (stopSystem && step === 1 && plan.firmware?.route === "emummc") {
+          // The card's files went on; the system software step stopped before the writer began, so the emuMMC is exactly as it was.
+          stopSystem = false;
+          throw new UiErrorException({ kind: "partly_updated", subject: found.label, detail: "The card's files were updated (run 20261201-180001), but the system software could not be put into the emuMMC: the card no longer matches the delta (it was used or changed since the delta was built).", stillSafe: "The emuMMC is exactly as it was (the writer checks the old bytes of every area and saves them before it writes).", hint: "The card still starts on its old system software with the new files. Plan again to try the system software once more, or put the files back with Undo." });
         }
       }
       const run = `20261128-1800${carePlans.size}-${planHash.slice(0, 8)}`;
@@ -286,7 +301,49 @@ export function createMockApi(options: MockOptions = {}): GamesApi {
       const label = cardRef.replace(/^card:/, "");
       const done = careApplied.get(label);
       const bootRuns = boot.undoable(cardRef).map((r) => ({ run: r.run, plan_hash: r.hash, card: label, state: "applied", started_at: new Date().toISOString(), finished_at: new Date().toISOString(), files_changed: 1, themes_switched_off: 0, can_undo: true }));
-      return { card: cardRef, runs: [...bootRuns.reverse(), ...(done ? [{ run: done.run, plan_hash: done.plan.plan_hash, card: label, state: "applied", started_at: new Date().toISOString(), finished_at: new Date().toISOString(), files_changed: 40, themes_switched_off: done.plan.themes.length, can_undo: true }] : [])], unfinished: [] };
+      return { card: cardRef, runs: [...bootRuns.reverse(), ...(done ? [{ run: done.run, plan_hash: done.plan.plan_hash, card: label, state: "applied", started_at: new Date().toISOString(), finished_at: new Date().toISOString(), files_changed: 40, themes_switched_off: done.plan.themes.length, can_undo: true, system_software: done.plan.firmware?.route === "emummc" ? ("applied" as const) : null, system_software_target: done.plan.firmware?.route === "emummc" ? done.plan.firmware.version : null }] : [])], unfinished: [] };
+    },
+    async emummcBackups(cardRef) {
+      await sleep(options.paced ? 300 : delay / 2);
+      const label = cardRef.replace(/^card:/, "");
+      if (!cards.some((c) => c.label === label)) throw new UiErrorException({ kind: "card_removed", subject: label });
+      return mockBackups(options.backups ?? "several");
+    },
+    async emummcRestorePlan(cardRef, image, onProgress) {
+      const label = cardRef.replace(/^card:/, "");
+      const found = cards.find((c) => c.label === label);
+      if (!found) throw new UiErrorException({ kind: "card_removed", subject: label });
+      if (!found.writable) throw new UiErrorException({ kind: "protected", subject: label, detail: `${label} is the main card, and this app does not change it while it is being tested.` });
+      const narration = narrate(onProgress);
+      cancelled = false;
+      for (const beat of mockCompareBeats(false)) {
+        narration.emit(beat);
+        await sleep(options.paced ? 700 : 0);
+        if (cancelled) throw new UiErrorException({ kind: "cancelled", detail: "cancelled by the caller" });
+      }
+      const listed = mockBackups(options.backups ?? "several").images.find((i) => i.path === image);
+      return mockRestorePlan(cardRef, image, listed?.checksum ?? "absent");
+    },
+    async emummcRestoreApply(cardRef, image, planHash, onProgress) {
+      const label = cardRef.replace(/^card:/, "");
+      const found = cards.find((c) => c.label === label);
+      if (!found) throw new UiErrorException({ kind: "card_removed", subject: label });
+      if (!found.writable) throw new UiErrorException({ kind: "protected", subject: label });
+      if (planHash !== MOCK_RESTORE_HASH) throw new UiErrorException({ kind: "card_changed", detail: "The plan is not the one that was shown." });
+      const listed = mockBackups(options.backups ?? "several").images.find((i) => i.path === image);
+      const plan = mockRestorePlan(cardRef, image, listed?.checksum ?? "absent");
+      const narration = narrate(onProgress);
+      cancelled = false;
+      for (const beat of mockApplyBeats(plan)) {
+        narration.emit(beat);
+        await sleep(options.paced ? 500 : 0);
+        if (cancelled && (beat.stage === "compare" || beat.stage === "build")) throw new UiErrorException({ kind: "cancelled", detail: "cancelled by the caller" });
+      }
+      const applied = mockRestoreApplied(plan);
+      // The undo file is listed in Backups and undo for this card, named by what it was.
+      const entry: UndoEntry = { id: applied.undo_file ?? "undo", createdAt: Math.floor(Date.now() / 1000), description: t("undo.entry.emummc.restore"), sizeBytes: plan.bytes_to_write, canUndo: true, status: "ready" };
+      undoByCard.set(found.id, [entry, ...(undoByCard.get(found.id) ?? [])]);
+      return applied;
     },
     async bootMenuStatus(cardRef) {
       await sleep(options.paced ? 300 : delay / 2);

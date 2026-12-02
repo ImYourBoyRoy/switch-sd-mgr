@@ -347,6 +347,7 @@ pub const TABLE: &[Entry] = &[
             "switch-sd-mgr games firmware-place --card card:SWITCHTEST --force",
             "switch-sd-mgr games emummc-firmware --card card:SWITCHTEST --plan-only",
             "switch-sd-mgr games emummc-firmware --card card:SWITCHTEST --confirm 23.5.0",
+            "switch-sd-mgr games emummc-backups --card card:SWITCHTEST",
             "switch-sd-mgr games emummc-restore --card card:SWITCHTEST --image ~/switch-sd-backups/emummc-backup.img --plan-only",
             "switch-sd-mgr games emummc-restore --card card:SWITCHTEST --image ~/switch-sd-backups/emummc-backup.img --confirm <plan_hash>",
             "switch-sd-mgr games emummc-restore --card emuMMC-copy/eMMC/00 --image ~/switch-sd-backups/emummc-backup.img --plan-only",

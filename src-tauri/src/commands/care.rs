@@ -13,9 +13,10 @@ use crate::core::api::{
     BootMenuStatusRequest, BootMenuStatusView, BootMenuUndoView, CareApplyView, CareBuildView,
     CareConfirmRequest, CarePlanRequest, CareRunsRequest, CareRunsView, CareStatusRequest,
     CareUndoView, CareVerifyRequest, CareVerifyView, CatalogListRequest, CatalogListView,
-    EmummcFirmwareRequest, EmummcFirmwareView, EmummcRestoreRequest, EmummcRestoreView, ErrorCode,
-    FirmwareFetchRequest, FirmwareFetchView, FirmwareLatestRequest, FirmwarePlaceRequest,
-    FirmwarePlaceView, FnProgress, IconRequest, IconView, ProgressEvent,
+    EmummcBackupsRequest, EmummcBackupsView, EmummcFirmwareRequest, EmummcFirmwareView,
+    EmummcRestoreRequest, EmummcRestoreView, ErrorCode, FirmwareFetchRequest, FirmwareFetchView,
+    FirmwareLatestRequest, FirmwarePlaceRequest, FirmwarePlaceView, FnProgress, IconRequest,
+    IconView, ProgressEvent,
 };
 use crate::core::care::{CareCardsView, CareStatusView, FirmwareLatestView};
 use crate::core::carecurrent::CarePlan;
@@ -149,6 +150,14 @@ pub async fn cmd_emummc_restore(
         api::emummc_restore(&request, api::MAIN_CARD_LABEL, &progress)
     })
     .await
+}
+
+/// Lists the backup images (`.img`) of an emuMMC that `cmd_emummc_restore` can choose from, newest first, with their size, date, whether a
+/// `.sha256` file sits next to them and (with `request.card`) whether each has the size of that card's emuMMC partition. Read-only: nothing is
+/// read from the images, so a person never has to type a path.
+#[tauri::command]
+pub async fn cmd_emummc_backups(request: EmummcBackupsRequest) -> ApiResult<EmummcBackupsView> {
+    blocking(move || api::emummc_backups(&request, api::MAIN_CARD_LABEL)).await
 }
 
 /// One app icon as a data URL: `request.kind` `nro` (the picture inside an app file on `request.card`, at `request.path`) or `catalog`

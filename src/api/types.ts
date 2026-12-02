@@ -644,6 +644,7 @@ export type ErrorKind =
   | "keys_missing"
   | "no_emummc"
   | "emummc_unusable"
+  | "partly_updated"
   | "refused"
   | "io"
   | "path_not_allowed"

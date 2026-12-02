@@ -454,10 +454,22 @@ fn every_care_write_entry_point_takes_the_main_card_guard() {
     );
     // 3. The API's writing entry points take the gate; the gate is opened in one place only.
     let api = std::fs::read_to_string(root.join("core/api.rs")).expect("core/api.rs");
+    // `care_apply_with` and `care_undo_with` hand over to `care_apply_steps` and `care_undo_steps` (the same bodies with the emuMMC half
+    // behind a seam the tests replace); the gate is asked in the steps, and the public functions must really call them.
+    for (name, steps) in [
+        ("pub fn care_apply_with(", "care_apply_steps("),
+        ("pub fn care_undo_with(", "care_undo_steps("),
+    ] {
+        let block = function_block(&api, name).unwrap_or_else(|| panic!("{name} must exist"));
+        assert!(
+            block.contains(steps),
+            "{name} must run the writer through `{steps}`, which asks the guard"
+        );
+    }
     for name in [
         "pub fn care_build_with(",
-        "pub fn care_apply_with(",
-        "pub fn care_undo_with(",
+        "fn care_apply_steps(",
+        "fn care_undo_steps(",
     ] {
         let block = function_block(&api, name).unwrap_or_else(|| panic!("{name} must exist"));
         assert!(

@@ -32,6 +32,9 @@
  *   checkSpace           -> cmd_games_install_plan { space, deselect_to_fit }
  *   listQueue/runQueue   -> cmd_queue_list / cmd_queue_run { apply, confirmed } / cmd_queue_clear
  *   helperStatus, cancel -> cmd_games_helper_status, cmd_games_cancel
+ *   emummcBackups        -> cmd_emummc_backups { card } (the images to choose from; nothing is read from them)
+ *   emummcRestorePlan    -> cmd_emummc_restore { card, image, dry_run: true } (read-only, minutes; bytes compared on the progress event)
+ *   emummcRestoreApply   -> cmd_emummc_restore { card, image, confirm = plan_hash } (undo file first, read back; its undo is `undo` on the undo file)
  * Progress arrives on the event `games://progress`.
  *
  * Not provided by Rust: per-game play statistics other than the health space map; adding to the queue from this app.
@@ -46,6 +49,7 @@ import { mapClonePlan, toRustCloneRequest } from "./cloneMap";
 import type { RustClonePlan } from "./cloneMap";
 import type { BootApplyView, BootMenuStatus, BootPlan, BootUndoView } from "./bootTypes";
 import type { CareApplyView, CareCardsView, CarePlan, CareRuns, CareStatusView, CareUndoView, CareVerifyView, IconView } from "./careTypes";
+import type { EmummcBackups, EmummcRestore } from "./restoreTypes";
 import type { AddSelection, GamesApi, ProgressListener } from "./gamesApi";
 import { UiErrorException } from "./gamesApi";
 import { extraLine } from "./partLabel";
@@ -1082,6 +1086,19 @@ export function createRealApi(): GamesApi & { setKeysPath: (path: string) => voi
     },
 
     careRuns: (card) => call<CareRuns>("cmd_care_runs", { request: { card } }),
+
+    emummcBackups: (card) => call<EmummcBackups>("cmd_emummc_backups", { request: { card } }),
+
+    emummcRestorePlan(card, image, onProgress) {
+      // Read-only: a dry run. The engine compares the card's emuMMC partition with the image (minutes) and streams the bytes compared (done/total).
+      return withProgress(onProgress, () => call<EmummcRestore>("cmd_emummc_restore", { request: { card, image, dry_run: true } }));
+    },
+
+    emummcRestoreApply(card, image, planHash, onProgress) {
+      // The plan hash is the person's confirmation. The engine makes the plan again, builds the change, writes it through the card writer (undo file
+      // first), reads every written area back and compares it with the image; its stages arrive as compare, build, write and verify.
+      return withProgress(onProgress, () => call<EmummcRestore>("cmd_emummc_restore", { request: { card, image, dry_run: false, confirm: planHash } }));
+    },
 
     careVerify: (card, runId) => call<CareVerifyView>("cmd_care_verify", { request: { card, run: runId ?? null } }),
 

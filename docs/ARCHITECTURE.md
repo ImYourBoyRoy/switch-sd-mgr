@@ -363,6 +363,9 @@ external tool is required to use any feature; shell scripts exist only for build
 | `src/api/gameStream.ts` | Folds the engine's staged games read (the console's list, each name, the remembered names) into rows a screen can draw before the final list exists; stand-in names, never "Unnamed". |
 | `src/api/mockCare.ts` | Made-up card-care answers for the mock engine: four cards, the status of each in the engine's JSON shape, scripted progress and small drawn icons. |
 | `src/api/mockBoot.ts` | Made-up boot menus for the mock engine: four entries on the demo card, and a small copy of the engine's rules (an emuMMC entry needs an emuMMC, the original firmware is never the default, the last entry stays, a waiting time of 0 is refused, the default follows its entry) with plan, apply and undo. |
+| `src/api/mockRestore.ts` | Made-up answers for "Put my emuMMC back" on the mock engine: three backup images (one that fits with its checksum file, one without, one of another card's size), the comparison's bytes, the confirmed restore with its read-back and undo file. |
+| `src/api/restoreTypes.ts` | The TypeScript shapes of the emuMMC restore JSON (`emummc_backups`, `emummc_restore`): the backup images, the plan and the result with the checksum, the areas and bytes, the versions and the undo file. |
+| `src/api/format.test.ts` | Tests for the clock and the "about N minutes left" guess of the long jobs (no guess before the numbers can be trusted, whole minutes rounded up). |
 | `src/api/mockCareChange.ts` | Made-up answers for making a card current on the mock engine: a plan in the engine's JSON, the staged progress and the result. |
 
 ### `src/components`
@@ -406,6 +409,7 @@ external tool is required to use any feature; shell scripts exist only for build
 | `src/components/kit/loaderModel.ts` | The state behind the loading scenes (pure functions and small hooks): progress snapshots, card segments, game tiles, update tiles, stages, counter and spoken sentences, throttling, reduced-motion and hidden-window switches. |
 | `src/components/kit/LoadingPanel.tsx` | What a screen shows while it reads for the selected card: a scene fed by the engine's progress for its topic, then placeholder rows. |
 | `src/components/kit/Search.tsx` | SearchBox, FilterMenu, SortSelect and ViewToggle: the one quiet toolbar above any list of games. |
+| `src/components/kit/StageStrip.tsx` | The shared strip for a change with long steps (the system software, an emuMMC restore): the stages in words, the engine's bytes on one bar, how long it has run, about how long is left when the counts allow, and whether this step can be stopped or why it cannot. |
 | `src/components/kit/Toast.test.tsx` | Toasts wait while read (pointer or focus), scale with their text and keep an error until dismissed; a locked drawer has no close button. |
 | `src/components/kit/Skeletons.tsx` | The inline ring and the skeleton rows, built from the real rows' own grid and classes (My Games, Add games, folders, plain) with a soft sheen. |
 | `src/components/kit/SpaceBar.tsx` | Segmented space map: one segment per game (series colours from the tokens), "other" and free space, with a plain legend. |
@@ -418,6 +422,7 @@ external tool is required to use any feature; shell scripts exist only for build
 | File | What it does |
 | --- | --- |
 | `src/hooks/useSources.ts` | The two ways the first-run setup begins a sources list (the starter set and a file the person has); each resolves with a count and throws the engine's error for the dialog to show. |
+| `src/hooks/useStageSeconds.ts` | How long a long job has run and how long its current stage has run (ticks once a second, not while the window is hidden). |
 | `src/hooks/useUiSettings.ts` | Hook: UI settings, including whether the first-run setup was finished. |
 | `src/hooks/useWorkspace.ts` | Hook: the app's own folders, read and changed from Settings and the setup. |
 
@@ -499,7 +504,9 @@ external tool is required to use any feature; shell scripts exist only for build
 | `src/views/care/CareGames.tsx` | The Games tile of My SD: what the library holds and, on request, how the card compares (with the "extra content" glossary tooltip). |
 | `src/views/care/CareHeader.tsx` | The head of a card screen (My SD, Homebrew, System software): name, the card line, Look again (filled only when the screen has nothing else to press), the freshness line, and the sentence for a card that is not a Switch card. |
 | `src/views/care/careFirmware.test.tsx` | Getting the system software ready from My SD against the mock engine: the one button, the plan that says nothing on the console changes until Daybreak, the stage strip, the result, the ready row, no button on a look-only card. |
-| `src/views/care/CareStageStrip.tsx` | The progress of a change with a big download: names the stage (Downloading, Checking, Placing), draws the engine's real bytes or files on one bar, lists the three stages. |
+| `src/views/care/CareStageStrip.tsx` | The progress of a change with a big download: names the care stages (Downloading, Checking, Placing and, for the emuMMC route, Updating the emuMMC) from the engine's stage names, draws the engine's real bytes or files on the shared strip, and says which steps can be stopped. |
+| `src/views/care/useReachedStage.ts` | The furthest stage a long job has reached; the strip never goes back. |
+| `src/views/care/combinedUpdate.test.tsx` | "Plug in and go" from My SD on a card with an emuMMC against the mock engine: one review and one confirm for the files and the system software (emuMMC step last), the stage strip and what can be stopped, the result and the Undo that puts both back, a partly finished update planned again, and the missing key file. |
 | `src/views/care/CareChange.tsx` | The panel of one change: the plan, the staged work (locked: no close button), the result with one Undo and the way to take the card out, the three-part error. |
 | `src/views/care/CareTiles.tsx` | The tiles of My SD (start-up files, system software, homebrew), the card checks strip, the look-only banner and the read-only starter set. |
 | `src/views/care/CareIcon.tsx` | An app's picture: its own file's icon, then the store's picture after a Look again, then a plain letter; visible rows only, six at a time. |
@@ -535,6 +542,16 @@ external tool is required to use any feature; shell scripts exist only for build
 | `src/views/boot/bootModel.test.ts` | Tests for the model: heroes for each state, pills, findings, confirm labels never "Do it". |
 | `src/views/boot/boot.test.tsx` | The Boot menu screen against the mock engine: entries and pills, refusals in three parts, the plan before any write, work, result and Undo, reorder, no stock default, no Hekate, look-only main card. |
 | `src/views/boot/useBootMenu.ts` | The card's boot menu (read again after every change), whether this app may change the card, and the one change at a time: plan, review, work, result, undo, error. |
+
+### `src/views/restore`
+
+| File | Role |
+| --- | --- |
+| `src/views/restore/RestoreChange.tsx` | The panel of one restore: the comparison (bytes, clock, Stop), "Before you confirm" (places that differ, bytes, what is replaced, the checksum, the time, Undo), the typed card name, the four-stage work where the writing says it cannot be stopped, "After: done and checked" with Undo, and the three-part error. |
+| `src/views/restore/RestoreView.tsx` | Put my emuMMC back: the backups the engine found (newest first, fits or not, checksum file or not) with one obvious button, calm states for no backup, none that fits, no emuMMC and the look-only main card. |
+| `src/views/restore/restore.test.tsx` | The restore screen against the mock engine: the list, the calm states, compare then confirm then write then Undo, a stopped comparison, a card that already matches, a refusal in three parts, the undo list, the stage model. |
+| `src/views/restore/restoreModel.ts` | The pure side of the restore screen: the heroes, the default backup, names and pills, the review sentence, the engine's stages as four, and when the person may stop. |
+| `src/views/restore/useRestore.ts` | The backups for the card and the one restore at a time: compare, review, work, result, undo, error; a stopped write reads the card again. |
 
 ### `src/views/system`
 

@@ -51,10 +51,19 @@ export function CareRunsBar({ cardRef, version, onUndo, onFinish }: { cardRef: s
   const latest = runs.runs.find((r) => r.can_undo && r.state === "applied");
   if (!latest || dismissed === latest.run) return null;
   const seconds = latest.finished_at ? Math.max(0, (Date.now() - Date.parse(latest.finished_at)) / 1000) : null;
+  // A run that also updated the card's emuMMC says so, and its Undo puts the emuMMC back first and then the files.
+  const system = latest.system_software ?? null;
+  const when = seconds === null ? "" : ageText(seconds);
   return (
-    <div className="care-runs-undo">
-      <UndoBar message={t("care.runs.undo", { when: seconds === null ? "" : ageText(seconds) })} onUndo={() => onUndo(latest.run)} onDismiss={() => setDismissed(latest.run)} />
-      <p className="job-note">{t("care.runs.undo.kept")}</p>
+    <div className="care-runs-undo" data-system={system ?? undefined}>
+      <UndoBar message={system === "applied" || system === "writing" ? t("care.runs.undo.system", { when, version: latest.system_software_target ?? "" }) : t("care.runs.undo", { when })} onUndo={() => onUndo(latest.run)} onDismiss={() => setDismissed(latest.run)} />
+      {system === "writing" ? (
+        <p className="job-note" role="alert">
+          {t("care.runs.system.writing")}
+        </p>
+      ) : null}
+      {system === "not_changed" ? <p className="job-note">{t("care.runs.system.notChanged")}</p> : null}
+      <p className="job-note">{t(system === "applied" ? "care.runs.undo.system.kept" : "care.runs.undo.kept")}</p>
     </div>
   );
 }
