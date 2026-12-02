@@ -15,8 +15,8 @@ use super::{
     cardapply, cardhealth, cards, care, careapps, carecontent, carecurrent, carefirmware,
     careonline, carestage, carewrite, catalog, emmcfw, emmcrestore, finishjournal, fwinstall,
     gamelibrary, guard, installer as inst, installplan, keyfile, library, moveplan, mover, nand,
-    nspfile, nspwrite, overlay as ov, sdinstall as sdi, sdstorage as sdx, setup, titleinfo,
-    titlenames, titles, uninstallplan as up, userdata,
+    nandstore, nspfile, nspwrite, overlay as ov, sdinstall as sdi, sdstorage as sdx, setup,
+    titleinfo, titlenames, titles, uninstallplan as up, userdata,
 };
 use crate::platform::{self, GateError};
 use anyhow::{Context, anyhow};
@@ -591,11 +591,35 @@ fn locate_card(label: &str, main_label: &str) -> ApiResult<(PathBuf, u64, Option
         })
         .and_then(|p| p.mounted_at.first())
         .map(PathBuf::from);
-    let found = cards::locate_emummc(&list, label, |mount| {
-        std::fs::read_to_string(Path::new(mount).join("emuMMC/emummc.ini")).ok()
-    })
-    .map_err(|e| ApiError::new(ErrorCode::NotFound, e.to_string()))?;
+    let found = cards::locate_nand(&list, label).map_err(|e| locate_error(&e))?;
     Ok((PathBuf::from(found.device), found.base_offset, mount))
+}
+
+/// A card whose emuMMC could not be located, in three parts: what happened, what is still safe, what to do.
+pub fn locate_error(failure: &cards::LocateFailure) -> ApiError {
+    use cards::LocateFailure as F;
+    match failure {
+        F::NoSuchCard(_) => ApiError::new(ErrorCode::NotFound, failure.to_string())
+            .hint("plug the card in with a USB card reader, then try again (see `cards`)")
+            .safe("Nothing was read or changed."),
+        F::NotMounted(_) => ApiError::new(ErrorCode::NotFound, failure.to_string())
+            .hint("open the card in your file manager so it is mounted, then try again")
+            .safe("Nothing was read or changed."),
+        F::NoEmummc(_) => ApiError::new(ErrorCode::NotFound, failure.to_string())
+            .hint("Homebrew and System software still work for this card; games need an emuMMC, which you make with Hekate on the console")
+            .safe("Nothing on the card was changed, and its homebrew and system software files are still there."),
+        F::Unusable(_, error) => ApiError::refused(failure.to_string())
+            .hint(match error.code {
+                "gap" | "wrong_size" | "part_size" | "part_names" | "boot_missing" | "boot_size" | "no_parts" => {
+                    "do not use this emuMMC as it is: copy it again with Hekate on the console, or put it back from a backup of it"
+                }
+                "partition_missing" | "no_ini" | "no_sector" | "folder_missing" | "both_markers" => {
+                    "check emuMMC/emummc.ini and the emuMMC folder with Hekate on the console, then try again"
+                }
+                _ => "check that the card is plugged in and readable, then try again",
+            })
+            .safe("Nothing on the card was changed; its files and homebrew are still there."),
+    }
 }
 
 /// (image, base offset, label, mount point, is_card) for a target spec.
@@ -625,9 +649,15 @@ fn resolve_device(spec: &TargetSpec, main_label: &str) -> ApiResult<ResolvedDevi
                 format!("{} does not exist", image.display()),
             ));
         }
+        // The files of a file-based emuMMC (a copy, by one of its part files or its folder) read as BOOT0, BOOT1, then the GPP at 8 MiB.
+        let default_base = if nandstore::names_a_set(&image) {
+            nandstore::GPP_OFFSET
+        } else {
+            IMAGE_FILE_BASE_OFFSET
+        };
         Ok((
             image,
-            spec.base_offset.unwrap_or(IMAGE_FILE_BASE_OFFSET),
+            spec.base_offset.unwrap_or(default_base),
             None,
             None,
             false,
@@ -686,6 +716,7 @@ impl Target {
 pub fn list_cards(main_label: &str) -> ApiResult<Vec<cards::Card>> {
     let mut list = cards::list_cards(main_label).map_err(ApiError::from)?;
     cards::fill_space(&mut list, &super::preflight::SystemProbe);
+    cards::fill_roles(&mut list);
     Ok(list)
 }
 
@@ -2930,8 +2961,9 @@ pub fn delta_verify(path: &Path, spec: &TargetSpec) -> ApiResult<DeltaVerifyView
     let t = &manifest.target;
     let identity = now.device_size == t.device_size
         && now.mbr_signature == t.mbr_signature
-        && now.first_sector_sha256 == t.first_sector_sha256;
-    let mut device = std::fs::File::open(&image)?;
+        && now.first_sector_sha256 == t.first_sector_sha256
+        && now.layout == t.layout;
+    let mut device = nand::SplitImage::from_store(super::nandstore::open_single_or_set(&image)?);
     let check = if identity {
         Some(ov::check_delta(&manifest, &mut device)?)
     } else {
@@ -3197,6 +3229,16 @@ pub fn gate_error(error: GateError, undo_file: Option<&Path>) -> ApiError {
                 "An undo file was saved before the first byte was written, so the card can be put back exactly."
                     .to_string(),
             ),
+        ),
+        G::NotMounted => (
+            ErrorCode::Refused,
+            "open the card in your file manager so it is mounted (its emuMMC is kept as files on it), then try again".to_string(),
+            Some("Nothing was written to the card.".to_string()),
+        ),
+        G::LayoutMismatch => (
+            ErrorCode::Refused,
+            "the emuMMC files on the card are not the ones this change was built for: build the change again for this card".to_string(),
+            Some("Nothing was written to the card.".to_string()),
         ),
         G::NotBlockDevice => (
             ErrorCode::Refused,
@@ -4279,14 +4321,22 @@ fn care_deep_read(card: &cards::Card, keys: Option<&str>) -> care::DeepRead {
         .and_then(|d| nand::read_firmware_from_folder(&d, &loaded).ok())
         .and_then(|report| report.version)
         .map(|v| hos(&v));
-    if !card.partitions.iter().any(|p| p.emummc_partition) {
+    // The emuMMC may be on its own partition or kept as files on the memory card: the card's own files say which.
+    let has_partition = card.partitions.iter().any(|p| p.emummc_partition);
+    let label = care::card_label(card);
+    let located = label
+        .as_deref()
+        .map(|l| cards::locate_nand(std::slice::from_ref(card), l));
+    if matches!(&located, Some(Err(cards::LocateFailure::NoEmummc(_))))
+        || (label.is_none() && !has_partition)
+    {
         return care::DeepRead {
             installed: None,
             installed_note: Some("no_emummc"),
             folder_version,
         };
     }
-    let Some(label) = care::card_label(card) else {
+    let Some(label) = label.filter(|_| matches!(located, Some(Ok(_)))) else {
         return care::DeepRead {
             installed: None,
             installed_note: Some("unreadable"),
@@ -4991,10 +5041,10 @@ fn care_deep_keys(card_ref: &str, main_label: &str) -> (bool, Option<String>) {
         return (false, None);
     };
     let looked = care::care_card(&card, &care_time());
-    let partition = looked
-        .facts
-        .as_ref()
-        .is_some_and(|f| f.emummc.kind == Some("partition"));
+    let partition = looked.facts.as_ref().is_some_and(|f| {
+        f.emummc.kind == Some("partition")
+            || (f.emummc.kind == Some("files") && f.emummc.can.contains(&"update_system"))
+    });
     if !partition {
         return (false, None);
     }
@@ -7076,6 +7126,9 @@ struct RestoreSide {
     is_card: bool,
     /// Where the GPP begins inside the partition (24 MiB for a Hekate partition and for an image).
     gpp_in_partition: u64,
+    /// How many bytes of the backup image come before the bytes the card's storage holds: 0 for a partition (the image IS the partition), and
+    /// 16 MiB for a file-based emuMMC, whose files hold BOOT0, BOOT1 and the GPP but not the partition's reserved start.
+    image_skip: u64,
     sd_root: Option<PathBuf>,
 }
 
@@ -7155,6 +7208,29 @@ fn restore_side(card: &str, main_label: &str, image: &Path) -> ApiResult<Restore
             .hint("choose a test card")
             .safe("Nothing was changed, and your main card is exactly as it was."));
         }
+        // An emuMMC kept as files is found from the card's own files and needs no read of the device.
+        match cards::locate_nand(&list, label) {
+            Ok(location) if location.kind == nandstore::NandKind::SplitFiles => {
+                let device = PathBuf::from(&location.device);
+                let size = nandstore::open_device_reader(&device)
+                    .and_then(|mut reader| reader.size())
+                    .map_err(|e| io_refusal("The card's emuMMC files", &e))?;
+                return Ok(RestoreSide {
+                    device,
+                    window: (0, size),
+                    label: Some(label.to_string()),
+                    card_ref: format!("card:{label}"),
+                    is_card: true,
+                    gpp_in_partition: location.base_offset,
+                    image_skip: nandstore::IMAGE_RESERVED_BYTES,
+                    sd_root: Some(PathBuf::from(location.mount)),
+                });
+            }
+            Err(failure @ cards::LocateFailure::Unusable(..)) => {
+                return Err(locate_error(&failure));
+            }
+            _ => {}
+        }
         let device = PathBuf::from(&found.device);
         let mut sector0 = [0u8; 512];
         platform::rawio::open_reader(&device)
@@ -7175,10 +7251,39 @@ fn restore_side(card: &str, main_label: &str, image: &Path) -> ApiResult<Restore
             card_ref: format!("card:{label}"),
             is_card: true,
             gpp_in_partition,
+            image_skip: 0,
             sd_root: located.and_then(|(_, _, mount)| mount),
         });
     }
     let path = PathBuf::from(card);
+    // A copy of a file-based emuMMC (a rehearsal or a test): its files, by one of its part files or its folder.
+    if nandstore::names_a_set(&path) {
+        if let Some(folder) = path.parent() {
+            guard::refuse_folder_on_main_card(folder).map_err(|e| {
+                ApiError::refused(e.to_string())
+                    .hint("choose a copy of the emuMMC files that is not on the main card")
+                    .safe("Nothing was read or changed.")
+            })?;
+        }
+        let layout = nandstore::split_layout_of(&path)
+            .map_err(|e| {
+                locate_error(&cards::LocateFailure::Unusable(
+                    path.display().to_string(),
+                    e,
+                ))
+            })?
+            .expect("a path that names a set has a layout");
+        return Ok(RestoreSide {
+            device: layout.first_part().to_path_buf(),
+            window: (0, layout.len()),
+            label: None,
+            card_ref: path.display().to_string(),
+            is_card: false,
+            gpp_in_partition: nandstore::GPP_OFFSET,
+            image_skip: nandstore::IMAGE_RESERVED_BYTES,
+            sd_root: None,
+        });
+    }
     let meta = std::fs::metadata(&path).map_err(|_| {
         ApiError::new(
             ErrorCode::NotFound,
@@ -7213,6 +7318,7 @@ fn restore_side(card: &str, main_label: &str, image: &Path) -> ApiResult<Restore
         card_ref: path.display().to_string(),
         is_card: false,
         gpp_in_partition: IMAGE_FILE_BASE_OFFSET,
+        image_skip: 0,
         sd_root: None,
     })
 }
@@ -7245,14 +7351,14 @@ fn restore_versions(
         );
     };
     let read = |path: &Path, base: u64| -> Option<String> {
-        let file = std::fs::File::open(path).ok()?;
+        let file = nand::SplitImage::from_store(nandstore::open_single_or_set(path).ok()?);
         let report = nand::read_firmware(file, base, &keys, "emummc-restore").ok()?;
         report
             .version
             .map(|v| emmcfw::version_text((v.major, v.minor, v.micro)))
     };
     let card_version = read(&side.device, side.window.0 + side.gpp_in_partition);
-    let image_version = read(image, side.gpp_in_partition);
+    let image_version = read(image, side.image_skip + side.gpp_in_partition);
     let note = match (&card_version, &image_version) {
         (Some(_), Some(_)) => String::new(),
         _ => "One of the system software versions could not be read, so it is not shown (the restore does not need it).".to_string(),
@@ -7282,12 +7388,16 @@ type RestoreOpener =
 /// Opens the card's disk (or the image file copy) and the backup image for positioned reads.
 fn restore_openers(side: &RestoreSide, image: &Path) -> (RestoreOpener, RestoreOpener) {
     let device = side.device.clone();
+    let skip = side.image_skip;
     let image = image.to_path_buf();
     (
-        Box::new(move || platform::rawio::open_reader(&device)),
+        Box::new(move || nandstore::open_device_reader(&device)),
         Box::new(move || {
-            Ok(Box::new(super::deltaapply::FileDevice::open_read(&image)?)
-                as Box<dyn super::deltaapply::DeviceReader>)
+            let file = super::deltaapply::FileDevice::open_read(&image)?;
+            Ok(match skip {
+                0 => Box::new(file) as Box<dyn super::deltaapply::DeviceReader>,
+                skip => Box::new(emmcrestore::ShiftedReader::new(Box::new(file), skip)),
+            })
         }),
     )
 }
@@ -7328,13 +7438,14 @@ fn restore_plan(
         .hint("this layout is not supported yet; restore it with Hekate on the console")
         .safe("Nothing was read or changed."));
     }
-    if image_meta.len() != window_bytes {
+    let expected_image = window_bytes + side.image_skip;
+    if image_meta.len() != expected_image {
         return Err(ApiError::refused(format!(
-            "The image is {} bytes ({}), but the emuMMC partition of {} is {window_bytes} bytes ({}): it is not a copy of this partition, so it is not put on the card.",
+            "The image is {} bytes ({}), but the emuMMC of {} needs an image of {expected_image} bytes ({}): it is not a copy of this partition, so it is not put on the card.",
             image_meta.len(),
             gib_text(image_meta.len()),
             side.card_ref,
-            gib_text(window_bytes)
+            gib_text(expected_image)
         ))
         .hint("use the backup image of this card's own emuMMC partition (the raw copy, exactly its size)")
         .safe("Nothing was written to your card."));

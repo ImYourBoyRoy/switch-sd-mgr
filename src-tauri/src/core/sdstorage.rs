@@ -513,25 +513,28 @@ impl Seek for ChunkedFile {
     }
 }
 
-/// The `Nintendo` folder of an emuMMC on a mounted card, from `emuMMC/emummc.ini`
-/// (`nintendo_path`, else `<path>/Nintendo`). A card without an emuMMC uses `<root>/Nintendo`.
+/// The `Nintendo` folder of an emuMMC on a mounted card, from `emuMMC/emummc.ini` (`nintendo_path`, else `<path>/Nintendo`). The emuMMC is bound to
+/// the folder its own ini names: when that folder is not there yet (an emuMMC whose games are all on its own storage never made one) the path is
+/// still the answer, so nothing is ever read from or written to the card's root `Nintendo` folder, which belongs to the console's own storage and
+/// holds content for another system. Only a card without an emuMMC ini uses `<root>/Nintendo`.
 pub fn nintendo_dir(sd_root: &Path) -> Result<PathBuf> {
     let ini = sd_root.join("emuMMC/emummc.ini");
     if ini.is_file() {
-        let ini = super::ini_parser::SwitchIni::parse(ini)
+        let text = std::fs::read_to_string(&ini)
             .map_err(|e| anyhow!("Unable to read emuMMC/emummc.ini: {e}"))?;
-        let folder = ini
-            .get_value("emummc", "nintendo_path")
-            .map(|e| e.value.clone())
+        let ini = super::nandstore::parse_ini(&text);
+        let declared = ini
+            .nintendo_path
+            .as_deref()
+            .and_then(|p| super::nandstore::card_relative(sd_root, p))
             .or_else(|| {
-                ini.get_value("emummc", "path")
-                    .map(|e| format!("{}/Nintendo", e.value.trim_end_matches(['/', '\\'])))
+                ini.path
+                    .as_deref()
+                    .and_then(|p| super::nandstore::card_relative(sd_root, p))
+                    .map(|folder| folder.join("Nintendo"))
             });
-        if let Some(folder) = folder {
-            let dir = sd_root.join(folder.replace('\\', "/").trim_start_matches('/'));
-            if dir.is_dir() {
-                return Ok(dir);
-            }
+        if let Some(dir) = declared {
+            return Ok(dir);
         }
     }
     let plain = sd_root.join("Nintendo");

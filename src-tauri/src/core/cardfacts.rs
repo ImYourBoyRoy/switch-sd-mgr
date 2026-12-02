@@ -408,28 +408,46 @@ pub struct EmummcFacts {
     pub kind: Option<&'static str>,
     /// `enabled` in `emuMMC/emummc.ini` (None when there is no readable file or no such key).
     pub enabled: Option<bool>,
+    /// For an emuMMC kept as files whose parts add up: how many parts, how long each is and how much storage they hold.
+    pub files: Option<EmummcFiles>,
+    /// Why an emuMMC that is there cannot be used, as a layout code (`gap`, `wrong_size`, `boot_missing`, `boot_size`, `no_parts`,
+    /// `partition_missing`, `no_ini`, `folder_missing`, ...). None when it can be used or there is none.
+    pub problem: Option<&'static str>,
+    /// The Nintendo folder the emuMMC is paired with (its `nintendo_path`) exists on the card (None when there is no usable emuMMC).
+    pub nintendo_present: Option<bool>,
+    /// What can be done with it: `list_games`, `install_games`, `update_system` and `restore_image`. Empty when it cannot be used.
+    pub can: Vec<&'static str>,
+}
+
+/// The part files of an emuMMC kept as files.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct EmummcFiles {
+    pub parts: usize,
+    /// The length of every part but the last (the length of part 00).
+    pub segment_bytes: u64,
+    /// The storage the parts add up to (BOOT0 and BOOT1 are not counted).
+    pub storage_bytes: u64,
 }
 
 fn emummc_enabled(root: &Path) -> Option<bool> {
     let text = std::fs::read_to_string(root.join("emuMMC/emummc.ini")).ok()?;
-    let mut in_section = false;
-    for line in text.lines().map(str::trim) {
-        if let Some(name) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
-            in_section = name.eq_ignore_ascii_case("emummc");
-        } else if in_section
-            && let Some((key, value)) = line.split_once('=')
-            && key.trim().eq_ignore_ascii_case("enabled")
-        {
-            return Some(value.trim() == "1");
-        }
-    }
-    None
+    super::nandstore::parse_ini(&text).enabled
 }
 
-/// Reads the emuMMC facts: the partition comes from the disk listing, the rest from the card's files.
+/// What a usable emuMMC of either kind lets the app do.
+const EMUMMC_CAN: [&str; 4] = [
+    "list_games",
+    "install_games",
+    "update_system",
+    "restore_image",
+];
+
+/// Reads the emuMMC facts: the partition comes from the disk listing, the rest from the card's files (`emuMMC/emummc.ini` and the markers and
+/// part files of the folder it names).
 pub fn read_emummc(root: Option<&Path>, has_partition: bool) -> EmummcFacts {
+    use super::nandstore::{Discovery, NandKind, discover};
     let enabled = root.and_then(emummc_enabled);
-    let files = root.is_some_and(|r| {
+    let files_folder = root.is_some_and(|r| {
         std::fs::read_dir(r.join("emuMMC")).is_ok_and(|entries| {
             entries
                 .filter_map(Result::ok)
@@ -437,18 +455,39 @@ pub fn read_emummc(root: Option<&Path>, has_partition: bool) -> EmummcFacts {
         })
     });
     let config = root.is_some_and(|r| r.join("emuMMC/emummc.ini").is_file());
-    EmummcFacts {
-        kind: if has_partition {
-            Some("partition")
-        } else if files {
-            Some("files")
-        } else if config {
-            Some("config_only")
-        } else {
-            None
-        },
+    let kind = if has_partition {
+        Some("partition")
+    } else if files_folder {
+        Some("files")
+    } else if config {
+        Some("config_only")
+    } else {
+        None
+    };
+    let mut facts = EmummcFacts {
+        kind,
         enabled,
+        ..Default::default()
+    };
+    match root.map(|r| discover(r, has_partition)) {
+        Some(Discovery::Found(found)) => {
+            facts.kind = Some(if found.kind == NandKind::SplitFiles {
+                "files"
+            } else {
+                "partition"
+            });
+            facts.files = found.split.as_ref().map(|s| EmummcFiles {
+                parts: s.parts.len(),
+                segment_bytes: s.segment,
+                storage_bytes: s.gpp_bytes,
+            });
+            facts.nintendo_present = Some(found.nintendo_present);
+            facts.can = EMUMMC_CAN.to_vec();
+        }
+        Some(Discovery::Broken(error)) => facts.problem = Some(error.code),
+        _ => {}
     }
+    facts
 }
 
 /// Home Menu themes and the background modules, from `atmosphere/contents`.

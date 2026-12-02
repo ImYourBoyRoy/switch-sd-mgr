@@ -643,6 +643,7 @@ export type ErrorKind =
   | "not_found"
   | "keys_missing"
   | "no_emummc"
+  | "emummc_unusable"
   | "refused"
   | "io"
   | "path_not_allowed"

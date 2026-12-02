@@ -1498,4 +1498,56 @@ mod tests {
         assert_eq!(json["wanted"], "23.0.1");
         assert_eq!(json["limited_by"], "hekate");
     }
+
+    /// Homebrew lives on the memory card's own files: what a card says about its apps never depends on its emuMMC, whichever kind it keeps (or none), and a
+    /// card with Switch files and no emuMMC partition is a Switch card the screens may work on.
+    #[test]
+    fn homebrew_is_read_from_the_cards_files_whatever_its_emummc_is() {
+        let apps = [
+            "switch/Checkpoint/Checkpoint.nro",
+            "switch/Goldleaf/Goldleaf.nro",
+            "switch/daybreak.nro",
+        ];
+        let mut seen = Vec::new();
+        for (name, emummc_files) in [("none", false), ("files", true), ("broken", true)] {
+            let root = temp(&format!("homebrew-{name}"));
+            old_card(&root);
+            for app in apps {
+                write(&root, app, b"not a real app file");
+            }
+            if emummc_files {
+                write(
+                    &root,
+                    "emuMMC/emummc.ini",
+                    b"[emummc]\nenabled=1\nsector=0x0\npath=emuMMC/SD00\nnintendo_path=emuMMC/SD00/Nintendo\n",
+                );
+                write(&root, "emuMMC/SD00/file_based", b"");
+                // The set of the "files" card is whole; the "broken" one has no parts at all.
+                if name == "files" {
+                    write(&root, "emuMMC/SD00/eMMC/BOOT0", &vec![0u8; 4 << 20]);
+                    write(&root, "emuMMC/SD00/eMMC/BOOT1", &vec![0u8; 4 << 20]);
+                    write(&root, "emuMMC/SD00/eMMC/00", &vec![0u8; 4096]);
+                } else {
+                    write(&root, "emuMMC/SD00/eMMC/readme", b"x");
+                }
+            }
+            // The card listing sees no emuMMC partition on any of them (role `other`).
+            let mut cards = [card("other", Some("SWITCH2"), Some(&root), false)];
+            crate::core::cards::fill_roles(&mut cards);
+            assert_eq!(cards[0].role, "switch_card", "{name}");
+            let scan = scan_card_apps(&cards[0], &mut |_| {});
+            let mut found: Vec<String> = scan.files.iter().map(|f| f.path.clone()).collect();
+            found.sort();
+            seen.push(found);
+            let status = care_card(&cards[0], "now");
+            assert_eq!(status.kind, "switch_card", "{name}");
+            assert!(status.readable, "{name}");
+            let _ = std::fs::remove_dir_all(root);
+        }
+        assert_eq!(seen[0].len(), 3, "{seen:?}");
+        assert!(
+            seen.iter().all(|s| s == &seen[0]),
+            "the apps found depend on the emuMMC: {seen:?}"
+        );
+    }
 }

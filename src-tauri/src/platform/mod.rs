@@ -258,6 +258,10 @@ pub enum GateCode {
     PartialApply,
     /// The undo file already exists / could not be created safely.
     UndoPath,
+    /// The card keeps its emuMMC as files, but its memory-card partition is not mounted, so the files cannot be reached.
+    NotMounted,
+    /// The emuMMC files on the card are not the ones the delta was built for (another set, or its parts changed size).
+    LayoutMismatch,
     /// The apply needs administrator rights.
     NeedsAdministrator,
     /// A read, write or verify step failed.
@@ -289,6 +293,8 @@ impl GateCode {
             Self::CardChanged => "card_changed",
             Self::PartialApply => "partial_apply",
             Self::UndoPath => "undo_path",
+            Self::NotMounted => "not_mounted",
+            Self::LayoutMismatch => "layout_mismatch",
             Self::NeedsAdministrator => "needs_administrator",
             Self::Io => "io",
             Self::Cancelled => "cancelled",

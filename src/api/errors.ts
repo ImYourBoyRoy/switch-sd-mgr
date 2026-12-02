@@ -36,6 +36,7 @@ const has = (text: string, ...needles: string[]) => needles.some((n) => text.inc
 
 /** A refusal is a safety rule or a plan refusal: which one decides the sentence. The engine's hint comes first. */
 function refusedKind(lower: string, hint?: string): ErrorKind {
+  if (emummcUnusable(lower)) return "emummc_unusable";
   if (noEmummc(lower)) return "no_emummc";
   // The raw undo file of a finished move or removal is refused: going back is a move (a removal is final).
   if (hint === "move_plan" || has(lower, "move the game back")) return "move_back";
@@ -56,13 +57,19 @@ function ioKind(lower: string): ErrorKind {
   return "io";
 }
 
-/** The card has no emuMMC on its own partition (it keeps one as files, or has none): a fact about the card, not a card that went away. */
+/** The card has an emuMMC (on its own partition or as files) but it cannot be used: a file is missing, a part is the wrong size, a marker disagrees. The engine's words say which. */
+function emummcUnusable(lower: string): boolean {
+  return has(lower, "emummc that cannot be used", "emummc cannot be used");
+}
+
+/** The card has no emuMMC at all (neither on its own partition nor as files): a fact about the card, not a card that went away. */
 function noEmummc(lower: string): boolean {
-  return has(lower, "no emummc partition", "has no emummc", "file-based emummc", "this card has none");
+  return has(lower, "no emummc partition", "has no emummc", "this card has none");
 }
 
 function notFoundKind(lower: string): ErrorKind {
   if (has(lower, "prod.keys", "keys file", "console keys", "keys were not found", "key file")) return "keys_missing";
+  if (emummcUnusable(lower)) return "emummc_unusable";
   if (noEmummc(lower)) return "no_emummc";
   if (has(lower, "no such device", "card")) return "card_removed";
   return "not_found";

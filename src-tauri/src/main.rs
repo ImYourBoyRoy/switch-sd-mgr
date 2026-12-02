@@ -809,7 +809,7 @@ enum Commands {
     },
     /// Runs a whole hardware lab as a scenario with every step asserted (PASS or FAIL in plain words on standard error, a
     /// JSON report saved): `care-install`, `care-replace`, `care-refuse-changed`, `care-nothing-to-do`, `care-themes`,
-    /// `care-firmware`, `care-firmware-force`, `care-interrupt`, or `all`. With `--dir FOLDER` it runs on a generated lab card with the fake sources (no network,
+    /// `care-firmware`, `care-firmware-force`, `care-interrupt`, `emummc-files`, or `all`. With `--dir FOLDER` it runs on a generated lab card with the fake sources (no network,
     /// no hardware: what CI runs). With `--target card:LABEL --real --yes --item ID` it runs the same steps on a real test
     /// card with the real sources; the main card is refused and the card is put back at the end of every scenario.
     LabRun {
@@ -1266,8 +1266,9 @@ enum Commands {
         #[arg(long, default_value = "SWITCH SD")]
         main_label: String,
     },
-    /// Applies a delta file (built by `install --delta-out`) to the emuMMC partition of a card. The only
-    /// command that writes a card. Runs every gate first (USB disk, the delta's card label, never the
+    /// Applies a delta file (built by `install --delta-out`) to the emuMMC partition of a card, or to the files of an
+    /// emuMMC kept as files on the card (written through the card's normal mount: no administrator rights, the same gates,
+    /// the files must be exactly the set the delta was built for). The only command that writes a card. Runs every gate first (USB disk, the delta's card label, never the
     /// main card, exactly one unmounted emuMMC partition, size, disk signature, first sector and
     /// partition table, every range still holding the old bytes, the delta's own hashes), saves an undo
     /// file, writes, and reads everything back. The write needs administrator rights: on Linux it runs
@@ -1289,7 +1290,8 @@ enum Commands {
         /// Run every gate and report what would be written, without writing or asking for rights.
         #[arg(long)]
         dry_run: bool,
-        /// Test only: apply to this regular image FILE instead of a card (never a device).
+        /// Test only: apply to this regular image FILE, or to a COPY of a file-based emuMMC (a part file such as `eMMC/00`, or its
+        /// folder), instead of a card (never a device).
         #[arg(long)]
         test_image: Option<PathBuf>,
         /// Label that marks the main card (default: SWITCH SD).
@@ -1692,16 +1694,22 @@ fn resolve_card_images(command: &mut Commands) -> Result<(), String> {
     fn resolve(image: &mut PathBuf, base_offset: &mut u64) -> Result<(), String> {
         let text = image.to_string_lossy().to_string();
         let Some(label) = lib::core::cards::card_ref(&text) else {
+            // The files of a file-based emuMMC (a part file or its folder) read as BOOT0, BOOT1 and then the GPP at 8 MiB: that is the
+            // offset unless the caller gave another one (0 and the image default mean "not given").
+            if lib::core::nandstore::names_a_set(image)
+                && matches!(*base_offset, 0 | lib::core::api::IMAGE_FILE_BASE_OFFSET)
+            {
+                *base_offset = lib::core::nandstore::GPP_OFFSET;
+            }
             return Ok(());
         };
         let cards = lib::core::cards::list_cards("SWITCH SD").map_err(|e| e.to_string())?;
-        let found = lib::core::cards::locate_emummc(&cards, label, |mount| {
-            std::fs::read_to_string(std::path::Path::new(mount).join("emuMMC/emummc.ini")).ok()
-        })
-        .map_err(|e| e.to_string())?;
+        let found = lib::core::cards::locate_nand(&cards, label).map_err(|e| e.to_string())?;
         eprintln!(
-            "[card] {label}: {} sector {:#x}, base offset {}",
-            found.device, found.sector, found.base_offset
+            "[card] {label}: {} ({}), base offset {}",
+            found.device,
+            found.kind.layout_code(),
+            found.base_offset
         );
         let _ = CARD_LABEL.set(label.to_string());
         *image = PathBuf::from(found.device);
@@ -1802,10 +1810,12 @@ fn resolve_card_images(command: &mut Commands) -> Result<(), String> {
             image, base_offset, ..
         } => {
             let card = lib::core::cards::card_ref(&image.to_string_lossy()).is_some();
-            let mut offset = 0;
-            resolve(image, &mut offset)?;
             if card {
+                let mut offset = 0;
+                resolve(image, &mut offset)?;
                 *base_offset = offset;
+            } else {
+                resolve(image, base_offset)?;
             }
             Ok(())
         }
@@ -2718,8 +2728,10 @@ fn delta_verify(
     let t = &manifest.target;
     let identity = now.device_size == t.device_size
         && now.mbr_signature == t.mbr_signature
-        && now.first_sector_sha256 == t.first_sector_sha256;
-    let mut device = std::fs::File::open(image)?;
+        && now.first_sector_sha256 == t.first_sector_sha256
+        && now.layout == t.layout;
+    let mut device =
+        lib::core::nand::SplitImage::from_store(lib::core::nandstore::open_single_or_set(image)?);
     let check = if identity {
         Some(ov::check_delta(&manifest, &mut device)?)
     } else {
@@ -3567,55 +3579,68 @@ fn nand_report(
         let source = lib::core::nand::SplitImage::open(&image).map_err(|e| e.to_string())?;
         return lib::core::nand::read_firmware(
             source,
-            base_offset,
+            if base_offset == 0 && lib::core::nandstore::names_a_set(&image) {
+                lib::core::nandstore::GPP_OFFSET
+            } else {
+                base_offset
+            },
             &keys,
             &format!("NAND image {}", image.display()),
         )
         .map_err(|e| e.to_string());
     }
     let sd = sd.ok_or("Give --image, or --sd (and --disk for a partition-based emuMMC)")?;
-    let ini = lib::core::ini_parser::SwitchIni::parse(sd.join("emuMMC/emummc.ini"))
-        .map_err(|e| format!("Unable to read emuMMC/emummc.ini: {e}"))?;
-    let value = |key: &str| ini.get_value("emummc", key).map(|e| e.value.clone());
-    if value("enabled").as_deref() != Some("1") {
+    use lib::core::nandstore::{self as store, Discovery, NandKind};
+    // The card's own files say where its emuMMC is; the markers in the folder, not its name, say which kind.
+    let found = match store::discover(&sd, true) {
+        Discovery::Found(found) => found,
+        Discovery::Absent => {
+            return Err(format!(
+                "{} has no emuMMC (no emuMMC/emummc.ini, and no emuMMC files)",
+                sd.display()
+            ));
+        }
+        Discovery::Broken(error) => {
+            return Err(format!(
+                "The emuMMC on {} cannot be used: {error}",
+                sd.display()
+            ));
+        }
+    };
+    if found.ini.enabled != Some(true) {
         return Err("emuMMC is disabled in emummc.ini".to_string());
     }
-    let folder = value("path").ok_or("emummc.ini has no path")?;
-    let folder = sd.join(folder.replace('\\', "/"));
-    if folder.join("raw_based").is_file() {
-        let disk = disk.ok_or(
-                        "This emuMMC is partition-based: it lives on a raw partition, not in a folder. \
-                         Give --disk <whole card device, e.g. /dev/sdc> and make sure you can read it.",
-                    )?;
-        let sector = value("sector")
-            .and_then(|s| u64::from_str_radix(s.trim_start_matches("0x"), 16).ok())
-            .ok_or("emummc.ini has no valid sector")?;
-        let device = std::fs::File::open(&disk).map_err(|e| {
-            format!(
-                "Unable to read {}: {e} (raw devices need read permission)",
-                disk.display()
+    match (found.kind, found.split) {
+        (NandKind::SplitFiles, Some(layout)) => {
+            let source = lib::core::nand::SplitImage::from_store(Box::new(
+                store::SplitFiles::open(layout).map_err(|e| e.to_string())?,
+            ));
+            lib::core::nand::read_firmware(source, store::GPP_OFFSET, &keys, "file-based emuMMC")
+                .map_err(|e| e.to_string())
+        }
+        _ => {
+            let disk = disk.ok_or(
+                "This emuMMC is partition-based: it lives on a raw partition, not in a folder. \
+                 Give --disk <whole card device, e.g. /dev/sdc> and make sure you can read it.",
+            )?;
+            let sector = found.sector.ok_or("emummc.ini has no valid sector")?;
+            let device = std::fs::File::open(&disk).map_err(|e| {
+                format!(
+                    "Unable to read {}: {e} (raw devices need read permission)",
+                    disk.display()
+                )
+            })?;
+            lib::core::nand::read_firmware(
+                device,
+                lib::core::nand::emummc_gpp_offset(sector),
+                &keys,
+                &format!(
+                    "partition-based emuMMC at sector {sector:#x} on {}",
+                    disk.display()
+                ),
             )
-        })?;
-        lib::core::nand::read_firmware(
-            device,
-            lib::core::nand::emummc_gpp_offset(sector),
-            &keys,
-            &format!(
-                "partition-based emuMMC at sector {sector:#x} on {}",
-                disk.display()
-            ),
-        )
-        .map_err(|e| e.to_string())
-    } else if folder.join("eMMC").is_dir() {
-        let source = lib::core::nand::SplitImage::open(&folder.join("eMMC/00"))
-            .map_err(|e| e.to_string())?;
-        lib::core::nand::read_firmware(source, 0, &keys, "file-based emuMMC")
             .map_err(|e| e.to_string())
-    } else {
-        Err(format!(
-            "{} has neither raw_based nor eMMC data",
-            folder.display()
-        ))
+        }
     }
 }
 
@@ -5687,7 +5712,10 @@ async fn main() {
             if std::env::var("FAT_DUMP_HEX").is_ok() {
                 let r = (|| -> Result<Vec<String>, String> {
                     let keys = lib::core::nand::Keys::load(&keys).map_err(|e| e.to_string())?;
-                    let file = std::fs::File::open(&image).map_err(|e| e.to_string())?;
+                    let file = lib::core::nand::SplitImage::from_store(
+                        lib::core::nandstore::open_single_or_set(&image)
+                            .map_err(|e| e.to_string())?,
+                    );
                     let mut volume =
                         lib::core::nand::open_partition_rw(file, base_offset, &keys, &partition)
                             .map_err(|e| e.to_string())?;
@@ -5703,7 +5731,9 @@ async fn main() {
             }
             let result = (|| -> Result<Vec<lib::core::fatraw::RawEntry>, String> {
                 let keys = lib::core::nand::Keys::load(&keys).map_err(|e| e.to_string())?;
-                let file = std::fs::File::open(&image).map_err(|e| e.to_string())?;
+                let file = lib::core::nand::SplitImage::from_store(
+                    lib::core::nandstore::open_single_or_set(&image).map_err(|e| e.to_string())?,
+                );
                 let mut volume =
                     lib::core::nand::open_partition_rw(file, base_offset, &keys, &partition)
                         .map_err(|e| e.to_string())?;
@@ -5749,7 +5779,9 @@ async fn main() {
             let result = (|| -> Result<Vec<(String, u8)>, String> {
                 let keys = lib::core::nand::Keys::load(&keys).map_err(|e| e.to_string())?;
                 // Opened read-only: the encrypted view is only ever read here.
-                let file = std::fs::File::open(&image).map_err(|e| e.to_string())?;
+                let file = lib::core::nand::SplitImage::from_store(
+                    lib::core::nandstore::open_single_or_set(&image).map_err(|e| e.to_string())?,
+                );
                 let mut volume =
                     lib::core::nand::open_partition_rw(file, base_offset, &keys, &partition)
                         .map_err(|e| e.to_string())?;
@@ -7943,7 +7975,7 @@ mod cli_help_tests {
 
     /// Words that look like a command of this program but are ordinary names (never commands).
     /// Hyphenated words in help text that are not commands (the lab scenarios are named like commands but are arguments of `lab-run`).
-    const KEBAB_NOT_COMMANDS: [&str; 12] = [
+    const KEBAB_NOT_COMMANDS: [&str; 13] = [
         "sd-mgr",
         "sd-manager",
         "sd-backups",
@@ -7956,6 +7988,7 @@ mod cli_help_tests {
         "care-firmware",
         "care-firmware-force",
         "care-interrupt",
+        "emummc-files",
     ];
 
     #[test]

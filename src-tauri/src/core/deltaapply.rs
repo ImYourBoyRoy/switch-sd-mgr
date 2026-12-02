@@ -63,12 +63,12 @@ pub type WriterFactory<'a> = &'a dyn Fn() -> io::Result<Box<dyn DeviceWriter>>;
 pub type FileCreator<'a> = &'a dyn Fn(&Path) -> io::Result<File>;
 
 #[cfg(unix)]
-fn read_exact_at(file: &File, offset: u64, buf: &mut [u8]) -> io::Result<()> {
+pub(crate) fn read_exact_at(file: &File, offset: u64, buf: &mut [u8]) -> io::Result<()> {
     std::os::unix::fs::FileExt::read_exact_at(file, buf, offset)
 }
 
 #[cfg(windows)]
-fn read_exact_at(file: &File, mut offset: u64, mut buf: &mut [u8]) -> io::Result<()> {
+pub(crate) fn read_exact_at(file: &File, mut offset: u64, mut buf: &mut [u8]) -> io::Result<()> {
     while !buf.is_empty() {
         let n = std::os::windows::fs::FileExt::seek_read(file, buf, offset)?;
         if n == 0 {
@@ -81,12 +81,12 @@ fn read_exact_at(file: &File, mut offset: u64, mut buf: &mut [u8]) -> io::Result
 }
 
 #[cfg(unix)]
-fn write_all_at(file: &File, offset: u64, data: &[u8]) -> io::Result<()> {
+pub(crate) fn write_all_at(file: &File, offset: u64, data: &[u8]) -> io::Result<()> {
     std::os::unix::fs::FileExt::write_all_at(file, data, offset)
 }
 
 #[cfg(windows)]
-fn write_all_at(file: &File, mut offset: u64, mut data: &[u8]) -> io::Result<()> {
+pub(crate) fn write_all_at(file: &File, mut offset: u64, mut data: &[u8]) -> io::Result<()> {
     while !data.is_empty() {
         let n = std::os::windows::fs::FileExt::seek_write(file, data, offset)?;
         if n == 0 {
@@ -643,6 +643,10 @@ pub fn apply_delta_to_file(
     undo_out: Option<&Path>,
     dry_run: bool,
 ) -> Result<ApplyReport> {
+    // The files of a file-based emuMMC are one storage, not one image: a delta for it is applied to the whole set (never to a single part).
+    if super::nandstore::names_a_set(target) {
+        return super::filebased::apply_to_set(delta, target, undo_out, dry_run);
+    }
     let meta =
         std::fs::symlink_metadata(target).map_err(|e| io_error("inspecting the target", e))?;
     if !meta.file_type().is_file() {
@@ -763,6 +767,7 @@ mod tests {
                 mbr_signature: hex(&base[0x1b8..0x1bc]),
                 first_sector_sha256: sha(&base[..512]),
                 base_offset: 0,
+                layout: None,
             },
             window: [window.0, window.1],
             partitions: vec![],

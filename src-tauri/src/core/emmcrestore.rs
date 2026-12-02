@@ -11,7 +11,8 @@
 //!   So the restore is undone exactly by the undo file, with the same command as any other delta.
 //! * `verify` (read-only): every written range is read back from the card (a fresh reader that drops the cache) and compared with the image itself.
 //!
-//! The partition window of a card is the one emuMMC partition in its MBR (`window_from_mbr`; none means a file-based emuMMC, which is refused).
+//! The partition window of a card is the one emuMMC partition in its MBR (`window_from_mbr`); a card whose emuMMC is kept as files is found from its own files instead
+//! (`cards::locate_nand`) and its window is the joined files (BOOT0, BOOT1, the GPP), with the image read 16 MiB in (`ShiftedReader`).
 //! For an image-file copy (rehearsal, CI) the window is the whole file. The module never opens anything for writing except the delta file it makes.
 use super::deltaapply::DeviceReader;
 use super::emmcfw::Refusal;
@@ -69,6 +70,36 @@ pub fn read_refusal(what: &str, error: &io::Error) -> Refusal {
     }
 }
 
+/// A reader that starts `skip` bytes into what it wraps. A backup image of an emuMMC partition begins with 16 MiB the console never reads; the
+/// files of a file-based emuMMC begin at BOOT0, which is where the image's 16 MiB end, so the image is read through this to line up with them.
+pub struct ShiftedReader {
+    inner: Box<dyn DeviceReader>,
+    skip: u64,
+}
+
+impl ShiftedReader {
+    pub fn new(inner: Box<dyn DeviceReader>, skip: u64) -> Self {
+        Self { inner, skip }
+    }
+}
+
+impl DeviceReader for ShiftedReader {
+    fn size(&mut self) -> io::Result<u64> {
+        Ok(self.inner.size()?.saturating_sub(self.skip))
+    }
+
+    fn read_at(&mut self, offset: u64, buf: &mut [u8]) -> io::Result<()> {
+        self.inner.read_at(offset + self.skip, buf)
+    }
+
+    fn is_block_device(&self) -> bool {
+        self.inner.is_block_device()
+    }
+
+    fn drop_cache(&mut self) {
+        self.inner.drop_cache();
+    }
+}
 // ---------------------------------------------------------------------------------------------
 // The partition window of a card
 
@@ -86,9 +117,9 @@ pub fn window_from_mbr(sector0: &[u8]) -> Result<(u64, u64), Refusal> {
     match (emummc.next(), emummc.next()) {
         (Some(p), None) => Ok((p.start_bytes, p.start_bytes + p.size_bytes)),
         (None, _) => Err(refuse(
-            "file_based_emummc",
-            "This card has no emuMMC partition: if it has an emuMMC at all, it is kept as files on the memory card (a file-based emuMMC), which this app cannot restore from an image yet.",
-            "Restore a partition-based emuMMC card, or restore this one with Hekate on the console.",
+            "no_emummc",
+            "This card has no emuMMC partition, and no emuMMC kept as files was found on it either, so there is nothing to put the image onto.",
+            "Use a card that has an emuMMC (on its own partition or as files), or make one with Hekate on the console.",
         )),
         (Some(_), Some(_)) => Err(refuse(
             "several_emummc",
@@ -1084,8 +1115,11 @@ mod tests {
             (60_981_248 * 512, (60_981_248 + 61_143_040) * 512)
         );
         let none = window_from_mbr(&mbr(&[(0x0c, 8192, 1000)])).unwrap_err();
-        assert_eq!(none.code, "file_based_emummc");
-        assert!(none.what_happened.contains("file-based"));
+        assert_eq!(none.code, "no_emummc");
+        assert!(
+            none.what_happened
+                .contains("no emuMMC kept as files was found")
+        );
         assert!(!none.what_to_do.is_empty() && none.still_safe.contains("Nothing was written"));
         let two = window_from_mbr(&mbr(&[(0xe0, 100, 100), (0xe0, 300, 100)])).unwrap_err();
         assert_eq!(two.code, "several_emummc");

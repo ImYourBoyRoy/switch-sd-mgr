@@ -222,15 +222,19 @@ pub enum Route {
     Folder,
 }
 
-/// The route for a card, DISCOVERED from the card: a partition-based emuMMC (type 0xE0) that `emuMMC/emummc.ini` does not switch off takes the
-/// emuMMC route; everything else (no emuMMC, an emuMMC kept in files, a card that could not be read) takes the folder route. `forced`
+/// The route for a card, DISCOVERED from the card: an emuMMC that `emuMMC/emummc.ini` does not switch off, on its own partition (type 0xE0) or kept as
+/// files whose parts add up (`core::nandstore`), takes the emuMMC route; everything else (no emuMMC, an emuMMC that cannot be used, a card that could not be read) takes the folder route. `forced`
 /// `Some("folder")` (the person asked for the files only) always takes the folder route.
 pub fn firmware_route(card: &CareCard, forced: Option<&str>) -> Route {
     if forced == Some("folder") {
         return Route::Folder;
     }
     let emummc = card.facts.as_ref().map(|f| &f.emummc);
-    if emummc.is_some_and(|e| e.kind == Some("partition") && e.enabled != Some(false)) {
+    if emummc.is_some_and(|e| {
+        e.enabled != Some(false)
+            && (e.kind == Some("partition")
+                || (e.kind == Some("files") && e.can.contains(&"update_system")))
+    }) {
         Route::Emummc
     } else {
         Route::Folder

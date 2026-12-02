@@ -82,8 +82,15 @@ fn write_private(path: &Path, data: &[u8]) -> Result<()> {
 }
 
 /// Names (`8000000000000040` ...) of the files in the SYSTEM partition's `save` directory.
+/// The NAND of a card or image as one readable device: the joined files of a file-based emuMMC, or the file or device itself.
+fn open_nand(image: &Path) -> Result<nand::SplitImage> {
+    let store = super::nandstore::open_single_or_set(image)
+        .with_context(|| format!("Unable to read {}", image.display()))?;
+    Ok(nand::SplitImage::from_store(store))
+}
+
 fn system_save_names(image: &Path, base: u64, keys: &Keys) -> Result<Vec<String>> {
-    let file = File::open(image).with_context(|| format!("Unable to read {}", image.display()))?;
+    let file = open_nand(image)?;
     let mut volume = nand::open_partition_rw(file, base, keys, "SYSTEM")?;
     let mut names: Vec<String> = fatraw::list_attributes(&mut volume, &["save"])?
         .into_iter()
@@ -96,7 +103,7 @@ fn system_save_names(image: &Path, base: u64, keys: &Keys) -> Result<Vec<String>
 
 /// `Contents/registered/<hash dir>/<entry>` names of the USER partition, as `dir/entry` lines.
 fn user_registered(image: &Path, base: u64, keys: &Keys) -> Result<Vec<String>> {
-    let file = File::open(image).with_context(|| format!("Unable to read {}", image.display()))?;
+    let file = open_nand(image)?;
     let mut volume = nand::open_partition_rw(file, base, keys, "USER")?;
     let dirs: Vec<String> = fatraw::list_attributes(&mut volume, &["Contents", "registered"])?
         .into_iter()
@@ -184,7 +191,7 @@ pub fn capture(opts: &CaptureOptions, progress: &mut dyn FnMut(&str)) -> Result<
 
     // 1. SYSTEM saves, streamed one at a time.
     let names = system_save_names(opts.image, opts.base_offset, opts.keys)?;
-    let file = File::open(opts.image)?;
+    let file = open_nand(opts.image)?;
     nand::with_partition_files(file, opts.base_offset, opts.keys, "SYSTEM", |files| {
         for name in &names {
             let mut out =

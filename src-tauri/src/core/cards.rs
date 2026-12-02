@@ -4,9 +4,11 @@
 //! should address a card by letter from memory. This lists what is attached right now (Linux, through
 //! `lsblk`), classifies each disk (main card, test card, RCM loader, other) and shows whether it
 //! carries an emuMMC partition (MBR type 0xe0) and where it is mounted. It never opens a device.
+use super::nandstore;
 use anyhow::{Context, Result, anyhow, bail};
 use serde::Serialize;
 use serde_json::Value;
+use std::path::Path;
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct CardPartition {
@@ -326,6 +328,136 @@ pub fn locate_emummc(
     })
 }
 
+// ---------------------------------------------------------------------------------------------
+// Finding a card's emuMMC of either kind
+
+/// Where a card's emuMMC is, whichever way the card keeps it.
+#[derive(Debug, Clone)]
+pub struct NandLocation {
+    /// `RawPartition` (a type 0xE0 partition) or `SplitFiles` (files on the FAT partition).
+    pub kind: nandstore::NandKind,
+    /// The path that names the storage to the rest of the engine: the card's device for a partition, the first part file (`.../eMMC/00`) for files.
+    pub device: String,
+    /// Where the GPP starts in what `device` names: `emummc_gpp_offset(sector)` for a partition, `GPP_OFFSET` for files.
+    pub base_offset: u64,
+    /// The card's whole disk (the device of the card, whichever layout).
+    pub disk: String,
+    /// The root of the card's FAT partition.
+    pub mount: String,
+    pub found: nandstore::Found,
+}
+
+/// Why a card's emuMMC could not be located.
+#[derive(Debug, Clone)]
+pub enum LocateFailure {
+    /// No attached USB card has a partition with this label.
+    NoSuchCard(String),
+    /// The card's FAT partition is not mounted, so `emummc.ini` cannot be read.
+    NotMounted(String),
+    /// The card has no emuMMC of either kind.
+    NoEmummc(String),
+    /// The card has one, but it cannot be used (the reason is exact).
+    Unusable(String, nandstore::LayoutError),
+}
+
+impl std::fmt::Display for LocateFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NoSuchCard(label) => write!(
+                f,
+                "No attached USB card has a partition labelled \"{label}\" (see `cards`)"
+            ),
+            Self::NotMounted(label) => write!(
+                f,
+                "The card labelled \"{label}\" is not mounted, so emummc.ini cannot be read; mount it first"
+            ),
+            Self::NoEmummc(label) => write!(
+                f,
+                "The card labelled \"{label}\" has no emuMMC (no emuMMC partition and no emuMMC files)"
+            ),
+            Self::Unusable(label, error) => write!(
+                f,
+                "The card labelled \"{label}\" has an emuMMC that cannot be used: {error}"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for LocateFailure {}
+
+fn partition_labelled<'a>(card: &'a Card, label: &str) -> Option<&'a CardPartition> {
+    card.partitions.iter().find(|p| {
+        p.label
+            .as_deref()
+            .is_some_and(|l| l.trim().eq_ignore_ascii_case(label.trim()))
+    })
+}
+
+/// Finds the card whose FAT partition carries `label` and locates its emuMMC, partition-based or file-based, from `emuMMC/emummc.ini` and the
+/// markers in the folder it names. Reads the card's mounted files (never the device).
+pub fn locate_nand(cards: &[Card], label: &str) -> Result<NandLocation, LocateFailure> {
+    let card = cards
+        .iter()
+        .find(|c| partition_labelled(c, label).is_some())
+        .ok_or_else(|| LocateFailure::NoSuchCard(label.to_string()))?;
+    let data = partition_labelled(card, label).expect("the card was chosen by this label");
+    let mount = data
+        .mounted_at
+        .first()
+        .ok_or_else(|| LocateFailure::NotMounted(label.to_string()))?;
+    let has_partition = card.partitions.iter().any(|p| p.emummc_partition);
+    match nandstore::discover(Path::new(mount), has_partition) {
+        nandstore::Discovery::Absent => Err(LocateFailure::NoEmummc(label.to_string())),
+        nandstore::Discovery::Broken(error) => {
+            Err(LocateFailure::Unusable(label.to_string(), error))
+        }
+        nandstore::Discovery::Found(found) => {
+            let (device, base_offset) = match (&found.kind, &found.split, found.sector) {
+                (nandstore::NandKind::SplitFiles, Some(split), _) => (
+                    split.first_part().display().to_string(),
+                    nandstore::GPP_OFFSET,
+                ),
+                (_, _, Some(sector)) => {
+                    (card.device.clone(), super::nand::emummc_gpp_offset(sector))
+                }
+                _ => return Err(LocateFailure::NoEmummc(label.to_string())),
+            };
+            Ok(NandLocation {
+                kind: found.kind,
+                device,
+                base_offset,
+                disk: card.device.clone(),
+                mount: mount.clone(),
+                found: *found,
+            })
+        }
+    }
+}
+
+/// A card that carries Switch files but no emuMMC partition (a file-based emuMMC, or only the start-up files) is still a Switch card: this raises
+/// the role of such a card from `other` to `switch_card`, from what is on its mounted FAT partition. Cards with another role are left alone.
+pub fn fill_roles(cards: &mut [Card]) {
+    for card in cards.iter_mut().filter(|c| c.role == "other") {
+        let has_partition = card.partitions.iter().any(|p| p.emummc_partition);
+        let looks_like_switch = card
+            .partitions
+            .iter()
+            .filter(|p| !p.emummc_partition)
+            .filter_map(|p| p.mounted_at.first())
+            .any(|mount| {
+                let root = Path::new(mount);
+                !matches!(
+                    nandstore::discover(root, has_partition),
+                    nandstore::Discovery::Absent
+                ) || root.join("atmosphere").is_dir()
+                    || root.join("bootloader").is_dir()
+            });
+        if looks_like_switch {
+            card.role = "switch_card";
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -405,6 +537,152 @@ mod tests {
         assert!(locate_emummc(&cards, "B25C-47E5", ini).is_err());
     }
 
+    /// A card with one FAT partition mounted at `mount` (and a type 0xE0 partition when `partition` is set).
+    fn fake_card(label: &str, mount: &Path, partition: bool, role: &'static str) -> Card {
+        let mut partitions = vec![CardPartition {
+            device: "/dev/fake1".into(),
+            label: Some(label.into()),
+            fstype: Some("vfat".into()),
+            size_bytes: 1 << 30,
+            mounted_at: vec![mount.display().to_string()],
+            emummc_partition: false,
+            total_bytes: None,
+            free_bytes: None,
+        }];
+        if partition {
+            partitions.push(CardPartition {
+                device: "/dev/fake2".into(),
+                label: None,
+                fstype: None,
+                size_bytes: 1 << 30,
+                mounted_at: vec![],
+                emummc_partition: true,
+                total_bytes: None,
+                free_bytes: None,
+            });
+        }
+        Card {
+            device: "/dev/fake".into(),
+            size_bytes: 2 << 30,
+            model: None,
+            role,
+            partitions,
+            total_bytes: None,
+            free_bytes: None,
+        }
+    }
+
+    fn temp_card(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("ssm-cards-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("emuMMC/SD00/eMMC")).unwrap();
+        dir
+    }
+
+    fn write_files_emummc(dir: &Path, parts: &[usize]) {
+        std::fs::write(
+            dir.join("emuMMC/emummc.ini"),
+            "[emummc]\nenabled=1\nsector=0x0\npath=emuMMC/SD00\nnintendo_path=emuMMC/SD00/Nintendo\n",
+        )
+        .unwrap();
+        std::fs::write(dir.join("emuMMC/SD00/file_based"), b"").unwrap();
+        let emmc = dir.join("emuMMC/SD00/eMMC");
+        std::fs::write(emmc.join("BOOT0"), vec![0u8; 4 << 20]).unwrap();
+        std::fs::write(emmc.join("BOOT1"), vec![0u8; 4 << 20]).unwrap();
+        for (i, len) in parts.iter().enumerate() {
+            std::fs::write(emmc.join(format!("{i:02}")), vec![0u8; *len]).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_card_with_files_is_located_by_its_first_part_and_the_fixed_gpp_offset() {
+        let dir = temp_card("files");
+        write_files_emummc(&dir, &[4096 * 4, 4096 * 2]);
+        let cards = [fake_card("SWITCH2", &dir, false, "other")];
+        let found = locate_nand(&cards, "switch2").unwrap();
+        assert_eq!(found.kind, nandstore::NandKind::SplitFiles);
+        assert!(found.device.ends_with("eMMC/00"), "{}", found.device);
+        assert_eq!(found.base_offset, nandstore::GPP_OFFSET);
+        assert_eq!(found.base_offset, super::super::nand::emummc_gpp_offset(0));
+        assert_eq!(found.disk, "/dev/fake");
+    }
+
+    #[test]
+    fn a_card_with_a_partition_is_still_located_by_its_device_and_sector() {
+        let dir = temp_card("raw");
+        std::fs::write(
+            dir.join("emuMMC/emummc.ini"),
+            "[emummc]\nenabled=1\nsector=0x3a30000\npath=emuMMC/RAW1\n",
+        )
+        .unwrap();
+        std::fs::create_dir_all(dir.join("emuMMC/RAW1")).unwrap();
+        std::fs::write(dir.join("emuMMC/RAW1/raw_based"), b"RAW1").unwrap();
+        let cards = [fake_card("SWITCHTEST", &dir, true, "test_card")];
+        let found = locate_nand(&cards, "SWITCHTEST").unwrap();
+        assert_eq!(found.kind, nandstore::NandKind::RawPartition);
+        assert_eq!(found.device, "/dev/fake");
+        assert_eq!(found.base_offset, (0x3a30000 + 0x4000) * 512);
+    }
+
+    #[test]
+    fn a_missing_a_broken_and_an_absent_emummc_are_told_apart_in_plain_words() {
+        let none = temp_card("none");
+        std::fs::remove_dir_all(none.join("emuMMC")).unwrap();
+        let cards = [fake_card("SWITCH2", &none, false, "other")];
+        assert!(matches!(
+            locate_nand(&cards, "SWITCH2"),
+            Err(LocateFailure::NoEmummc(_))
+        ));
+        let text = locate_nand(&cards, "SWITCH2").unwrap_err().to_string();
+        assert!(text.contains("has no emuMMC"), "{text}");
+        assert!(matches!(
+            locate_nand(&cards, "NOPE"),
+            Err(LocateFailure::NoSuchCard(_))
+        ));
+        // Files with a gap: the card has an emuMMC, but it cannot be used, and the reason is exact.
+        let broken = temp_card("broken");
+        write_files_emummc(&broken, &[4096 * 4]);
+        std::fs::rename(
+            broken.join("emuMMC/SD00/eMMC/00"),
+            broken.join("emuMMC/SD00/eMMC/02"),
+        )
+        .unwrap();
+        let cards = [fake_card("SWITCH2", &broken, false, "other")];
+        let error = locate_nand(&cards, "SWITCH2").unwrap_err();
+        assert!(matches!(&error, LocateFailure::Unusable(_, e) if e.code == "gap"));
+        assert!(
+            error
+                .to_string()
+                .contains("has an emuMMC that cannot be used")
+        );
+        // Not mounted.
+        let mut unmounted = fake_card("SWITCH2", &none, false, "other");
+        unmounted.partitions[0].mounted_at.clear();
+        assert!(matches!(
+            locate_nand(&[unmounted], "SWITCH2"),
+            Err(LocateFailure::NotMounted(_))
+        ));
+    }
+
+    #[test]
+    fn a_card_with_switch_files_but_no_partition_becomes_a_switch_card() {
+        let files = temp_card("role-files");
+        write_files_emummc(&files, &[4096 * 4]);
+        let startup = temp_card("role-startup");
+        std::fs::remove_dir_all(startup.join("emuMMC")).unwrap();
+        std::fs::create_dir_all(startup.join("atmosphere")).unwrap();
+        let plain = temp_card("role-plain");
+        std::fs::remove_dir_all(plain.join("emuMMC")).unwrap();
+        let mut cards = [
+            fake_card("A", &files, false, "other"),
+            fake_card("B", &startup, false, "other"),
+            fake_card("C", &plain, false, "other"),
+            fake_card("D", &files, false, "test_card"),
+        ];
+        fill_roles(&mut cards);
+        let roles: Vec<&str> = cards.iter().map(|c| c.role).collect();
+        assert_eq!(roles, ["switch_card", "switch_card", "other", "test_card"]);
+    }
     #[test]
     fn free_space_is_filled_for_mounted_partitions_and_summed_per_card() {
         use crate::core::preflight::{VolumeInfo, VolumeProbe};

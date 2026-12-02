@@ -32,6 +32,11 @@ pub const NCA_CHUNK: u64 = 0xFFFF_0000;
 /// Refuses anything but a writable regular image file that is not a protected base image.
 pub fn check_image_target(path: &Path) -> Result<()> {
     let text = path.to_string_lossy();
+    if super::nandstore::names_a_set(path) {
+        bail!(
+            "{text} is part of an emuMMC kept as files on a card (or a backup set): it is never written as a plain image file. Build a change file (a delta) and apply it, which checks the card and keeps an undo file"
+        );
+    }
     if text.starts_with("card:") || text.starts_with("/dev/") {
         bail!(
             "{text} is not an image file: the installer writes image copies only, never cards or devices"
@@ -139,6 +144,10 @@ impl<'a> Image<'a> {
     fn open_rw(&self) -> Result<Device<'a>> {
         match self.overlay {
             Some(overlay) => Ok(Device::Overlay(overlay.handle())),
+            None if super::nandstore::names_a_set(self.path) => bail!(
+                "{} is part of an emuMMC kept as files: it is never written directly",
+                self.path.display()
+            ),
             None => OpenOptions::new()
                 .read(true)
                 .write(true)
@@ -157,7 +166,10 @@ impl<'a> Image<'a> {
     pub(crate) fn open_ro(&self) -> Result<Device<'a>> {
         match self.overlay {
             Some(overlay) => Ok(Device::Overlay(overlay.handle_read_only())),
-            None => Ok(Device::File(File::open(self.path)?)),
+            None => match super::nandstore::open_special(self.path, false)? {
+                Some(store) => Ok(Device::Split(nand::SplitImage::from_store(store))),
+                None => Ok(Device::File(File::open(self.path)?)),
+            },
         }
     }
 

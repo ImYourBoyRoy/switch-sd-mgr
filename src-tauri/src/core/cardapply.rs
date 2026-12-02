@@ -152,6 +152,15 @@ pub fn apply_privileged(
     mut progress: Option<&mut dyn FnMut(&ApplyProgress)>,
     cancel: Option<&AtomicBool>,
 ) -> Result<ApplyReport> {
+    // A file-based emuMMC is written by `core::filebased` as the person, never by this elevated step.
+    if let Ok((manifest, _)) = load_delta(&req.delta)
+        && super::filebased::is_file_based(&manifest)
+    {
+        return Err(GateError::new(
+            GateCode::LayoutMismatch,
+            "this change is for an emuMMC kept as files on the card: it is written without administrator rights by the normal apply, not by the elevated step",
+        ));
+    }
     let (_manifest, target, _) = preflight(req, deps)?;
     (deps.recheck)(&target)?;
     let reader = |_: ()| (deps.open_reader)(&target);
@@ -372,6 +381,19 @@ pub fn delta_apply(
     confirm: &mut dyn FnMut(&CardWritePlan) -> bool,
     forced_method: Option<&str>,
 ) -> Result<ApplyReport> {
+    // An emuMMC kept as files on the card's memory-card partition is patched through the card's normal mount: no administrator rights, no helper.
+    if let Ok((manifest, _)) = load_delta(&req.delta)
+        && super::filebased::is_file_based(&manifest)
+    {
+        let deps = super::filebased::FileDeps {
+            disks: &platform::enumerate_disks,
+        };
+        let (_manifest, _target, plan) = super::filebased::preflight(req, &deps)?;
+        if !req.dry_run && !confirm(&plan) {
+            return Err(GateError::new(GateCode::Cancelled, "cancelled by the user"));
+        }
+        return super::filebased::apply(req, &deps, None, None);
+    }
     let deps = real_deps();
     let (_manifest, _target, plan) = preflight(req, &deps)?;
     // Dry runs and already-privileged runs need no prompt: try in place first.
@@ -499,6 +521,7 @@ mod tests {
                 mbr_signature: hex(&base[0x1b8..0x1bc]),
                 first_sector_sha256: sha(&base[..512]),
                 base_offset: EMUMMC_START,
+                layout: None,
             },
             window: [EMUMMC_START, EMUMMC_START + EMUMMC_LEN],
             partitions: vec![],

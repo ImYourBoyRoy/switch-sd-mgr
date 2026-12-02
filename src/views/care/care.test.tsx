@@ -323,6 +323,25 @@ describe("the model", () => {
     expect(read.canLookCloser).toBe(false);
   });
 
+  it("says where the card keeps its emuMMC in plain words and takes the offline route for files that add up, not for files that do not", () => {
+    const withEmummc = (emummc: { kind: string; enabled: boolean | null; problem?: string | null; can?: string[] }) => {
+      const base = status("updates", true);
+      return { ...base, card: { ...base.card, facts: { ...base.card.facts!, emummc } } };
+    };
+    const partition = systemFacts(withEmummc({ kind: "partition", enabled: true, can: ["list_games", "update_system"] }));
+    expect([partition.route, partition.layout, partition.emummcProblem]).toEqual(["emummc", "partition", false]);
+    expect(partition.summary).toContain(t("care.system.onCard"));
+    const files = systemFacts(withEmummc({ kind: "files", enabled: true, can: ["list_games", "install_games", "update_system", "restore_image"] }));
+    expect([files.route, files.layout, files.emummcProblem]).toEqual(["emummc", "files", false]);
+    expect(files.summary).toContain(t("care.system.onCard.files"));
+    // Files with a part missing cannot be used: the folder route, and the screen says why.
+    const broken = systemFacts(withEmummc({ kind: "files", enabled: true, problem: "gap", can: [] }));
+    expect([broken.route, broken.layout, broken.emummcProblem]).toEqual(["folder", "files", true]);
+    // An emuMMC the ini switched off, or none at all, is not updated offline.
+    expect(systemFacts(withEmummc({ kind: "files", enabled: false, can: ["update_system"] })).route).toBe("folder");
+    expect(systemFacts(withEmummc({ kind: "config_only", enabled: true })).layout).toBeNull();
+  });
+
   it("writes ages and the online line in plain words", () => {
     expect(ageText(10)).toBe(t("care.age.now"));
     expect(ageText(3 * 60)).toBe(t("care.age.minutes", { count: 3 }));

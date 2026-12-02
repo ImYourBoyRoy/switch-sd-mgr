@@ -349,6 +349,7 @@ pub const TABLE: &[Entry] = &[
             "switch-sd-mgr games emummc-firmware --card card:SWITCHTEST --confirm 23.5.0",
             "switch-sd-mgr games emummc-restore --card card:SWITCHTEST --image ~/switch-sd-backups/emummc-backup.img --plan-only",
             "switch-sd-mgr games emummc-restore --card card:SWITCHTEST --image ~/switch-sd-backups/emummc-backup.img --confirm <plan_hash>",
+            "switch-sd-mgr games emummc-restore --card emuMMC-copy/eMMC/00 --image ~/switch-sd-backups/emummc-backup.img --plan-only",
             "switch-sd-mgr games care-plan --card card:SWITCHTEST --only system_software --refresh",
             "switch-sd-mgr games care-build --card card:SWITCHTEST --confirm <plan_hash>",
             "switch-sd-mgr games care-apply --card card:SWITCHTEST --confirm <plan_hash>",
@@ -474,6 +475,7 @@ pub const TABLE: &[Entry] = &[
         &[
             "switch-sd-mgr delta-apply game.delta --dry-run",
             "switch-sd-mgr delta-apply game.delta",
+            "switch-sd-mgr delta-apply restore.delta --test-image emuMMC-copy/eMMC/00 --yes",
         ],
     ),
     e(

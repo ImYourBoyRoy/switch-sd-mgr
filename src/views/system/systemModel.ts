@@ -33,7 +33,7 @@ export function systemSteps(status: CardStatus, facts: SystemFacts): Step[] {
       id: "card",
       label: t("system.fact.card"),
       value: onCard ?? t("system.step.unread"),
-      sub: have ? t(facts.route === "emummc" ? "system.fact.card.emummc" : "system.fact.card.read") : undefined,
+      sub: have ? t(facts.route === "emummc" ? (facts.layout === "files" ? "system.fact.card.emummc.files" : "system.fact.card.emummc") : "system.fact.card.read") : undefined,
       state: onCard ? "current" : "unknown",
     },
     {

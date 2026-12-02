@@ -566,7 +566,7 @@ Found while reading the code and writing this file. Each needs a decision or wor
     (A and B) still lists it, so the new card would show it in the home menu without its data. Proposal: the build step unregisters
     the skipped games in the copy with the uninstall machinery (a delta on the new card); the alternative is to require removing
     them on the source first. Decision needed.
-14. **The part size of a file-based emuMMC is assumed.** The plan writes the NAND in parts of 0xFFFF0000 bytes (the largest multiple
+14. **The part size of a file-based emuMMC is assumed for a card the clone would make** (a real card was read on 2026-12-01: Hekate cuts at 0xFE000000, `docs/FORMATS.md`; the engine now takes the size from part `00` and never assumes it when it READS or writes one). The plan writes the NAND in parts of 0xFFFF0000 bytes (the largest multiple
     of 64 KiB below the FAT32 limit) unless the source is itself file-based, in which case it counts the source's parts. The size
     Hekate itself writes, the exact marker file and whether `emummc.ini` needs `sector=0x0` for a file-based emuMMC on a card that
     was cloned are to be confirmed against Hekate or in a lab; only the number of parts is affected, not the total.

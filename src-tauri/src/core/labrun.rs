@@ -15,11 +15,15 @@
 //! * `care-themes`: Home Menu themes are switched off by a move (nothing deleted) and switched back on by the undo (generated card only).
 //! * `care-interrupt`: the apply is stopped at every boundary; it then resumes to the same card as an uninterrupted run, or rolls back to the
 //!   exact baseline (generated card only: a crash is simulated in code).
+//! * `emummc-files`: a generated file-based emuMMC (BOOT0, BOOT1 and numbered parts on the card's FAT, a valid encrypted NAND inside; `core::labemummc`): discovery,
+//!   the readers through the files, a gap and a wrong-size part refused, a delta built on the files and applied by the file writer, read back, undone byte for
+//!   byte, and a restore from a backup image onto a copy (generated files only: it makes its own, in the folder given).
 //!
 //! Every scenario ends by putting the lab's changes back (the lab journal on this computer) and checking the card's manifest equals the baseline,
 //! also after a failed step. Nothing here opens a card for writing: the engine does, through the one gate (`labengine`, `api::lab_apply`).
 use super::carefirmware;
 use super::carewrite::{self, Boundary, Hooks, RECORD_REL};
+use super::labemummc;
 use super::labengine::{EngineError, FakeEngine, LabEngine, RealEngine};
 use super::labfake::{self, CardAge};
 use super::labfiles::{self, Manifest};
@@ -1185,6 +1189,15 @@ pub const SCENARIOS: &[Scenario] = &[
         heavy: false,
         run: None,
     },
+    Scenario {
+        name: "emummc-files",
+        about: "An emuMMC kept as files on the card (BOOT0, BOOT1 and numbered parts, a generated valid NAND inside): found from emummc.ini and the marker, read exactly like one image, a gap or a wrong-size part refused, a delta applied by the file writer and undone byte for byte, a restore from a backup image onto a copy. Generated files only.",
+        real_ok: false,
+        age: CardAge::Current,
+        fixed_item: None,
+        heavy: false,
+        run: None,
+    },
 ];
 
 pub fn find(name: &str) -> Option<&'static Scenario> {
@@ -1316,6 +1329,78 @@ fn execute(
     }
 }
 
+/// The steps of `emummc-files`, on files it generates in `dir` (everything the lab made is removed at the end of a passing run).
+fn emummc_files_steps(dir: &Path, rec: &mut Rec<'_>) -> Result<(), Stop> {
+    let mut lab = rec.run(
+        "Generate a small valid NAND and cut it into BOOT0, BOOT1 and part files on a card",
+        labemummc::Lab::generate(dir),
+    )?;
+    rec.run(
+        "Find the emuMMC from emummc.ini and the file_based marker",
+        lab.discover().map(|d| ((), d)),
+    )?;
+    rec.run(
+        "Read the NAND through the files exactly as from one image",
+        lab.read_like_one_image().map(|d| ((), d)),
+    )?;
+    rec.run(
+        "Refuse a gap, a wrong-size part and a missing boot region",
+        lab.refuse_broken_sets().map(|d| ((), d)),
+    )?;
+    rec.run(
+        "Build a delta on an overlay over the files (the card is only read)",
+        lab.build_delta().map(|d| ((), d)),
+    )?;
+    rec.run(
+        "The card gates refuse before a byte is written; a dry run writes nothing",
+        lab.refuse_before_writing().map(|d| ((), d)),
+    )?;
+    rec.run(
+        "Apply the delta through the file writer",
+        lab.apply().map(|d| ((), d)),
+    )?;
+    rec.run(
+        "Read it back: the delta, the encrypted file systems and the boot region",
+        lab.read_back().map(|d| ((), d)),
+    )?;
+    rec.run(
+        "Undo it: every byte of every file is back",
+        lab.undo().map(|d| ((), d)),
+    )?;
+    rec.run(
+        "Restore from a backup image onto a copy of the files, then undo that",
+        lab.restore_onto_a_copy().map(|d| ((), d)),
+    )?;
+    rec.run(
+        "Refuse to write a part file as a plain image",
+        lab.refuse_plain_image_writes().map(|d| ((), d)),
+    )?;
+    rec.run(
+        "Remove what the lab generated",
+        lab.remove().map(|d| ((), d)),
+    )?;
+    Ok(())
+}
+
+fn emummc_files_report(dir: &Path, sink: &mut dyn FnMut(&StepReport)) -> Report {
+    let started_at = chrono::Utc::now().to_rfc3339();
+    let mut rec = Rec::new(sink);
+    let passed = emummc_files_steps(dir, &mut rec).is_ok();
+    let scenario = find("emummc-files").expect("the scenario is listed");
+    Report {
+        scenario: scenario.name.to_string(),
+        about: scenario.about.to_string(),
+        mode: "fake".to_string(),
+        target: format!("generated emuMMC files in {}", dir.display()),
+        item: String::new(),
+        passed,
+        steps: rec.steps,
+        started_at,
+        finished_at: chrono::Utc::now().to_rfc3339(),
+        tool: tool(),
+    }
+}
+
 fn interrupt_report(sink: &mut dyn FnMut(&StepReport)) -> Report {
     let started_at = chrono::Utc::now().to_rfc3339();
     let mut rec = Rec::new(sink);
@@ -1344,7 +1429,10 @@ pub fn run_fake(
 ) -> Result<Report, String> {
     let scenario = find(name).ok_or_else(|| unknown(name))?;
     if scenario.run.is_none() {
-        return Ok(interrupt_report(sink));
+        return Ok(match scenario.name {
+            "emummc-files" => emummc_files_report(dir, sink),
+            _ => interrupt_report(sink),
+        });
     }
     let empty = match std::fs::read_dir(dir) {
         Ok(mut entries) => entries.next().is_none(),
@@ -1513,6 +1601,24 @@ mod tests {
                 .steps
                 .iter()
                 .any(|s| s.detail.contains("stop points"))
+        );
+    }
+
+    #[test]
+    fn emummc_files_passes_on_generated_files() {
+        let report = run("emummc-files");
+        assert_eq!(report.steps.len(), 12);
+        assert!(
+            report
+                .steps
+                .iter()
+                .any(|s| s.name.starts_with("Undo it: every byte"))
+        );
+        assert!(
+            report
+                .steps
+                .iter()
+                .any(|s| s.name.starts_with("Restore from a backup image"))
         );
     }
 

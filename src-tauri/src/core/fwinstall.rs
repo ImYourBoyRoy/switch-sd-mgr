@@ -260,7 +260,10 @@ pub fn analyze_image(
     keys: &Keys,
     titles: impl Into<BootTitles>,
 ) -> Result<Analysis> {
-    let file = File::open(image).with_context(|| format!("Unable to open {}", image.display()))?;
+    let file = super::nand::SplitImage::from_store(
+        super::nandstore::open_single_or_set(image)
+            .with_context(|| format!("Unable to open {}", image.display()))?,
+    );
     analyze_device(file, base, fw_dir, keys, titles)
 }
 
@@ -417,6 +420,17 @@ pub struct ApplyReport {
     pub package1_copies_written: usize,
 }
 
+/// The files of a file-based emuMMC are one storage on a card, never a rehearsal image: they are written only through a delta.
+fn refuse_set(work: &Path) -> Result<()> {
+    if super::nandstore::names_a_set(work) {
+        bail!(
+            "{} is part of an emuMMC kept as files on a card: it is never written as an image copy (use emummc-firmware, which writes it through a delta with an undo file)",
+            work.display()
+        );
+    }
+    Ok(())
+}
+
 fn copy_into<W: Write>(source: &Path, target: &mut W) -> Result<()> {
     let mut file = File::open(source)?;
     let mut buffer = vec![0u8; 1 << 20];
@@ -439,6 +453,7 @@ pub fn apply(
     timestamp: u32,
 ) -> Result<ApplyReport> {
     let metadata = std::fs::symlink_metadata(work)?;
+    refuse_set(work)?;
     if !metadata.file_type().is_file() {
         bail!(
             "{} is not a regular file; the rehearsal only writes to image copies",
@@ -591,6 +606,7 @@ fn write_package1<W: Write + Seek>(file: &mut W, base: u64, analysis: &Analysis)
 /// was installed before this step existed up to date). Same safety rules as `apply`.
 pub fn apply_boot_images_only(work: &Path, base: u64, analysis: &Analysis) -> Result<usize> {
     let metadata = std::fs::symlink_metadata(work)?;
+    refuse_set(work)?;
     if !metadata.file_type().is_file() {
         bail!(
             "{} is not a regular file; the rehearsal only writes to image copies",

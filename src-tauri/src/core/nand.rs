@@ -6,6 +6,7 @@
 //! record. Keys are only used in memory and are never printed or logged. Works on a raw
 //! GPP image (for example Hekate's rawnand.bin parts) or on a partition-based emuMMC read
 //! from the card's block device.
+use super::nandstore::{self, NandStore};
 use aes::Aes128;
 use aes::cipher::{BlockCipherDecrypt, KeyIvInit, StreamCipher};
 use anyhow::{Context, Result, anyhow, bail};
@@ -71,17 +72,21 @@ fn big_endian_tweak(sector: u128) -> aes::cipher::Array<u8, aes::cipher::consts:
     crate::core::utils::be_tweak(sector)
 }
 
-/// A read-only view over one or more files that behave as a single image.
+/// A read-only `Read + Seek` view of a `NandStore`: one or more files that behave as a single image, a file-based emuMMC (BOOT0, BOOT1 and the
+/// numbered parts joined), a partition backup set or a card's device. Every reader of this module reads through it.
 pub struct SplitImage {
-    parts: Vec<(File, u64)>,
-    total: u64,
+    store: Box<dyn NandStore>,
     pos: u64,
 }
 
 impl SplitImage {
-    /// Opens `first` and every following numbered sibling (`rawnand.bin.00`, `.01`, ...).
-    /// A path without a numeric suffix is opened as a single file.
+    /// Opens what `first` names. A part file of a file-based emuMMC (`.../eMMC/00` with BOOT0 beside it), the emuMMC folder and a partition
+    /// backup folder open as the whole logical device (BOOT0, BOOT1, then the GPP: read it at `GPP_OFFSET`). Anything else is `first` and every
+    /// following numbered sibling (`rawnand.bin.00`, `.01`, ...); a path without a numeric suffix is opened as a single file.
     pub fn open(first: &Path) -> Result<Self> {
+        if let Some(store) = nandstore::open_special(first, false)? {
+            return Ok(Self::from_store(store));
+        }
         let mut paths = vec![first.to_path_buf()];
         if let Some(name) = first.file_name().and_then(|n| n.to_str())
             && let Some((stem, suffix)) = name.rsplit_once('.')
@@ -101,56 +106,49 @@ impl SplitImage {
     }
 
     pub fn from_paths(paths: &[PathBuf]) -> Result<Self> {
-        let mut parts = Vec::new();
-        let mut total = 0;
-        for path in paths {
-            let mut file =
-                File::open(path).with_context(|| format!("Unable to open {}", path.display()))?;
-            // A raw block device reports a length of 0 in its metadata; seeking to the end
-            // gives its real size.
-            let len = match file.metadata()?.len() {
-                0 => file.seek(SeekFrom::End(0))?,
-                length => length,
-            };
-            total += len;
-            parts.push((file, len));
-        }
-        if parts.is_empty() {
-            bail!("No image files given");
-        }
-        Ok(Self {
-            parts,
-            total,
-            pos: 0,
-        })
+        // A raw block device reports a length of 0 in its metadata; seeking to the end gives its real size.
+        let store = nandstore::ConcatFiles::open(paths)
+            .map_err(|e| anyhow!("Unable to open the image: {e}"))?;
+        Ok(Self::from_store(Box::new(store)))
+    }
+
+    pub fn from_store(store: Box<dyn NandStore>) -> Self {
+        Self { store, pos: 0 }
     }
 
     pub fn len(&self) -> u64 {
-        self.total
+        self.store.len()
     }
 
     pub fn is_empty(&self) -> bool {
-        self.total == 0
+        self.store.len() == 0
     }
 }
 
 impl Read for SplitImage {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        if self.pos >= self.total || buf.is_empty() {
+        let total = self.store.len();
+        if self.pos >= total || buf.is_empty() {
             return Ok(0);
         }
-        let mut offset = self.pos;
-        for (file, len) in &mut self.parts {
-            if offset < *len {
-                let want = buf.len().min((*len - offset) as usize);
-                file.seek(SeekFrom::Start(offset))?;
-                let read = file.read(&mut buf[..want])?;
-                self.pos += read as u64;
-                return Ok(read);
-            }
-            offset -= *len;
-        }
-        Ok(0)
+        let n = buf.len().min((total - self.pos) as usize);
+        self.store.read_at(self.pos, &mut buf[..n])?;
+        self.pos += n as u64;
+        Ok(n)
+    }
+}
+
+/// The FAT driver needs `Write`; this view is deliberately read-only.
+impl Write for SplitImage {
+    fn write(&mut self, _buf: &[u8]) -> io::Result<usize> {
+        Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "NAND access is read-only",
+        ))
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
     }
 }
 
@@ -158,7 +156,7 @@ impl Seek for SplitImage {
     fn seek(&mut self, from: SeekFrom) -> io::Result<u64> {
         let target = match from {
             SeekFrom::Start(n) => n as i128,
-            SeekFrom::End(n) => self.total as i128 + n as i128,
+            SeekFrom::End(n) => self.store.len() as i128 + n as i128,
             SeekFrom::Current(n) => self.pos as i128 + n as i128,
         };
         if target < 0 {

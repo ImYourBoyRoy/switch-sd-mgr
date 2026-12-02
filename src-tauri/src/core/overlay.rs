@@ -72,7 +72,7 @@ impl OverlayDevice {
     /// Opens `base` read-only (a block device or an image file) and creates the spill file
     /// (owner-only, must not exist). Writes are limited to `window`, default the whole base.
     pub fn open(base: &Path, spill: &Path, window: Option<(u64, u64)>) -> Result<Self> {
-        let mut file = crate::platform::rawio::open_reader(base)
+        let mut file = super::nandstore::open_device_reader(base)
             .with_context(|| format!("Unable to open {} for reading", base.display()))?;
         let size = file.size()?;
         if size == 0 {
@@ -324,6 +324,8 @@ impl Seek for OverlayHandle<'_> {
 pub enum Device<'a> {
     File(File),
     Overlay(OverlayHandle<'a>),
+    /// The joined files of a file-based emuMMC (or a backup set), read only: a direct write to a part file is never allowed.
+    Split(nand::SplitImage),
 }
 
 impl Read for Device<'_> {
@@ -331,6 +333,7 @@ impl Read for Device<'_> {
         match self {
             Device::File(f) => f.read(buf),
             Device::Overlay(o) => o.read(buf),
+            Device::Split(s) => s.read(buf),
         }
     }
 }
@@ -340,6 +343,7 @@ impl Write for Device<'_> {
         match self {
             Device::File(f) => f.write(buf),
             Device::Overlay(o) => o.write(buf),
+            Device::Split(_) => Err(io_err("a file-based emuMMC is never written directly")),
         }
     }
 
@@ -347,6 +351,7 @@ impl Write for Device<'_> {
         match self {
             Device::File(f) => f.flush(),
             Device::Overlay(o) => o.flush(),
+            Device::Split(_) => Ok(()),
         }
     }
 }
@@ -356,6 +361,7 @@ impl Seek for Device<'_> {
         match self {
             Device::File(f) => f.seek(from),
             Device::Overlay(o) => o.seek(from),
+            Device::Split(s) => s.seek(from),
         }
     }
 }
@@ -375,6 +381,20 @@ pub struct DeltaTarget {
     pub first_sector_sha256: String,
     /// Byte offset of the emuMMC's GPP on the device.
     pub base_offset: u64,
+    /// Set when the emuMMC is kept as files on the card: the part files the delta was built for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layout: Option<DeltaLayout>,
+}
+
+/// The shape of a file-based emuMMC a delta is bound to: it is only applied to a set with exactly these files.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct DeltaLayout {
+    /// `split_files`.
+    pub kind: String,
+    /// Length of part 00: every part but the last has this length.
+    pub segment: u64,
+    /// The length of every file in order: BOOT0, BOOT1, 00, 01, ...
+    pub file_sizes: Vec<u64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -427,43 +447,43 @@ pub struct DeltaSummary {
     pub pages_unchanged: usize,
 }
 
-/// Identity of a device or image: size, disk signature and first-sector hash.
+/// Identity of a device or image: size, disk signature and first-sector hash. For a file-based emuMMC the "device" is its logical storage
+/// (BOOT0, BOOT1, then the parts joined) and the delta also records the part files it was built for.
 pub fn describe_target(
     path: &Path,
     label: Option<String>,
     base_offset: u64,
 ) -> Result<DeltaTarget> {
-    let mut file = File::open(path)?;
-    let size = file.seek(SeekFrom::End(0))?;
+    let layout = super::nandstore::split_layout_of(path)?;
+    let mut device = super::nandstore::open_device_reader(path)?;
+    let size = device.size()?;
     let mut first = [0u8; 512];
-    file.seek(SeekFrom::Start(0))?;
-    file.read_exact(&mut first)?;
-    let block = std::fs::metadata(path)
-        .map(|m| {
-            #[cfg(unix)]
-            {
-                std::os::unix::fs::FileTypeExt::is_block_device(&m.file_type())
-            }
-            #[cfg(not(unix))]
-            {
-                let _ = m;
-                false
-            }
-        })
-        .unwrap_or(false);
+    device.read_at(0, &mut first)?;
+    let source = if layout.is_some() {
+        "split_files"
+    } else if device.is_block_device() {
+        "block_device"
+    } else {
+        "image_file"
+    };
     Ok(DeltaTarget {
         label,
-        source: if block { "block_device" } else { "image_file" }.to_string(),
+        source: source.to_string(),
         device_size: size,
         mbr_signature: hex(&first[0x1b8..0x1bc]),
         first_sector_sha256: hex(&Sha256::digest(first)),
         base_offset,
+        layout: layout.map(|l| DeltaLayout {
+            kind: "split_files".to_string(),
+            segment: l.segment,
+            file_sizes: l.sizes(),
+        }),
     })
 }
 
 /// The partitions of the GPP at `base` (absolute byte ranges), read from the unencrypted GPT.
 pub fn gpp_partitions(path: &Path, base: u64) -> Result<Vec<DeltaPartition>> {
-    let mut file = File::open(path)?;
+    let mut file = nand::SplitImage::from_store(super::nandstore::open_single_or_set(path)?);
     Ok(nand::read_partitions(&mut file, base)?
         .into_iter()
         .map(|p| DeltaPartition {

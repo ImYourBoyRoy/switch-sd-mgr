@@ -99,6 +99,10 @@ describe("error mapping", () => {
     expect(mapRustError({ code: "not_found", message: 'The card labelled "SWITCH2" has no emuMMC partition' }).kind).toBe("no_emummc");
     expect(mapRustError({ code: "refused", message: "a card with an emuMMC partition is needed: this card has none (or more than one)" }).kind).toBe("no_emummc");
     expect(mapRustError({ code: "refused", message: "This card has no emuMMC partition: it is kept as a file-based emuMMC" }).kind).toBe("no_emummc");
+    // The words the engine says now: no emuMMC of either kind, and an emuMMC that is there but cannot be used (each its own three-part message).
+    expect(mapRustError({ code: "not_found", message: 'The card labelled "SWITCH2" has no emuMMC (no emuMMC partition and no emuMMC files)' }).kind).toBe("no_emummc");
+    expect(mapRustError({ code: "refused", message: 'The card labelled "SWITCH2" has an emuMMC that cannot be used: Part 02 of the emuMMC is missing (the next file is 03), so the parts do not join into one storage.' }).kind).toBe("emummc_unusable");
+    expect(mapRustError({ code: "not_found", message: 'The card labelled "SWITCH2" has an emuMMC that cannot be used: x' }).kind).toBe("emummc_unusable");
     // A card that is really gone is still the unplugged message, and a mounted emuMMC partition is a different refusal.
     expect(mapRustError({ code: "not_found", message: 'No attached USB card has a partition labelled "SWITCH2" (see cards)' }).kind).toBe("card_removed");
     expect(mapRustError({ code: "refused", message: "the emuMMC partition /dev/sdb2 is mounted: unmount or eject it first" }).kind).toBe("refused");

@@ -22,11 +22,25 @@ export interface CareHekateFacts {
   read_from: string;
 }
 
+/** The card's emuMMC as its own files say: `partition` (its own partition), `files` (stored as files on the card), `config_only` or none, and what can be done with it. */
+export interface CareEmummcFacts {
+  kind: string | null;
+  enabled: boolean | null;
+  /** For an emuMMC stored as files that adds up: how many parts, how long each is and how much storage they hold. */
+  files?: { parts: number; segment_bytes: number; storage_bytes: number } | null;
+  /** Why an emuMMC that is there cannot be used (a layout code such as `gap` or `wrong_size`); null when it can. */
+  problem?: string | null;
+  /** The Nintendo folder the emuMMC is paired with exists. */
+  nintendo_present?: boolean | null;
+  /** `list_games`, `install_games`, `update_system`, `restore_image`; empty when it cannot be used. */
+  can?: string[];
+}
+
 export interface CareCardFacts {
   atmosphere: CareAtmosphereFacts;
   hekate: CareHekateFacts;
   hbmenu: boolean;
-  emummc: { kind: string; enabled: boolean | null } | null;
+  emummc: CareEmummcFacts | null;
   firmware_folder: { present: boolean; nca_files: number; bytes: number };
 }
 

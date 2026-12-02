@@ -854,6 +854,7 @@ fn every_lab_scenario_passes_on_generated_cards_from_the_command_line() {
         "care-firmware",
         "care-firmware-force",
         "care-interrupt",
+        "emummc-files",
     ] {
         assert!(
             names.contains(&scenario),
@@ -861,7 +862,7 @@ fn every_lab_scenario_passes_on_generated_cards_from_the_command_line() {
         );
     }
     // A report is never overwritten, and the run printed one RESULT line per scenario.
-    assert_eq!(stderr.matches("RESULT: PASS").count(), 8, "{stderr}");
+    assert_eq!(stderr.matches("RESULT: PASS").count(), 9, "{stderr}");
     let again = lab(
         &dir,
         &[

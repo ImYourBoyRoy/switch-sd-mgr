@@ -346,6 +346,7 @@ mod tests {
                 mbr_signature: "x".into(),
                 first_sector_sha256: "y".into(),
                 base_offset: 0,
+                layout: None,
             },
             window: [0, 100],
             partitions: Vec::new(),

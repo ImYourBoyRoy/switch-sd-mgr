@@ -23,7 +23,7 @@ function WhatHappens({ facts }: { facts: SystemFacts }) {
   return (
     <>
       <p>{t(emummc ? "system.route.emummc" : "system.route.folder")}.</p>
-      <p>{t(emummc ? "system.route.emummc.sub" : "system.route.folder.sub")}</p>
+      <p>{t(emummc ? (facts.layout === "files" ? "system.route.emummc.files.sub" : "system.route.emummc.sub") : facts.emummcProblem ? "system.route.folder.broken.sub" : "system.route.folder.sub")}</p>
       {emummc ? (
         <p>{t("care.review.emummc.intro")}</p>
       ) : (
