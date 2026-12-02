@@ -29,6 +29,13 @@
 
 .kit-art[data-size="lg"] {
   width: var(--art-lg);
+  border-radius: var(--radius-xl);
+  box-shadow: var(--shadow-lift);
+}
+
+/* A real picture (not the monogram) sits on a fine ring, so a light picture does not melt into a light page. */
+.kit-art:not([data-mono]) img {
+  box-shadow: inset 0 0 0 1px var(--border);
 }
 
 .kit-art[data-size="fill"] {
@@ -98,7 +105,7 @@
 
 .game-row {
   position: relative;
-  height: var(--row-h);
+  height: var(--game-row-h);
   border-bottom: 1px solid var(--border);
 }
 

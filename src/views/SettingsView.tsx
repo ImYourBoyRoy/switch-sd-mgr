@@ -1,15 +1,16 @@
 // ./src/views/SettingsView.tsx
-/** Settings: appearance, the app's own updates, the names of extra content, and the folders where the app keeps its own files. */
+/** Settings: appearance, the app's own updates, a pointer to the Game names list (it has its own panel on My SD), the key file in use, and the folders where the app keeps its own files. */
 import { useEffect, useState } from "react";
-import { Copy, FolderOpen, HardDrive, LifeBuoy, Palette, RefreshCw, Tags } from "lucide-react";
+import { Copy, FolderOpen, HardDrive, KeyRound, LifeBuoy, Palette, RefreshCw, Tags } from "lucide-react";
 import { t } from "../i18n";
-import type { StringKey } from "../i18n";
 import { PageHeader, PathValue } from "../components/ui";
 import { toUiError, useGamesApi } from "../api/gamesApi";
-import type { AppUpdateInfo, AppUpdateResult, NamesStatus, UiError } from "../api/types";
+import type { AppUpdateInfo, AppUpdateResult, KeyFile, UiError } from "../api/types";
 import { Button, Disclosure, ErrorPanel, InlineLoader, SettingRow, SettingsCard, StatusPill, ThemePicker } from "../components/kit";
 import type { ThemeChoice } from "../theme";
 import type { PathConfig, UiSettings } from "../app-types";
+import { useGames } from "./games/GamesContext";
+import { daysWords } from "./games/NamesDbPanel";
 
 interface SettingsViewProps {
   themeChoice: ThemeChoice;
@@ -23,6 +24,8 @@ interface SettingsViewProps {
   openPathInManager: (value: string) => void;
   /** The start-up check found a newer version (quiet notice); null when nothing was found. */
   availableUpdate?: AppUpdateInfo | null;
+  /** Opens My SD, where the Game names list has its panel. */
+  openMySd?: () => void;
 }
 
 const OLD_POLICY_KEY = "ssm.updatePolicy";
@@ -182,56 +185,53 @@ function UpdatesSection({ uiSettings, saveUiSettings, notice }: Pick<SettingsVie
   );
 }
 
-/**
- * "Look up game and extra names online": off by default. The card keeps no names for extra content, so with this on the engine reads one
- * public list of titles and keeps a copy on this computer (see docs/FORMATS.md, "Names of extras"). Nothing about the card or the person is sent.
- */
-function NamesSection({ uiSettings, saveUiSettings }: Pick<SettingsViewProps, "uiSettings" | "saveUiSettings">) {
-  const api = useGamesApi();
-  const on = uiSettings.online_names === true;
-  const [status, setStatus] = useState<NamesStatus | null>(null);
-  const [looking, setLooking] = useState(false);
-  useEffect(() => {
-    let live = true;
-    api.namesStatus().then((s) => live && setStatus(s), () => undefined);
-    return () => {
-      live = false;
-    };
-  }, [api, on]);
-  const lookAgain = async () => {
-    setLooking(true);
-    try {
-      setStatus(await api.refreshNames(true));
-    } catch {
-      /* the hint below says what is on this computer */
-    } finally {
-      setLooking(false);
-    }
-  };
-  const toggle = (value: boolean) => {
-    void saveUiSettings({ online_names: value })
-      .then(() => (value ? api.refreshNames() : undefined))
-      .then((s) => s && setStatus(s))
-      .catch(() => undefined);
-  };
-  const line = !on || !status ? t("settings.names.state.off") : status.state === "cached" || status.state === "fresh" || status.state === "checked" ? (status.state !== "cached" ? t("settings.names.state.checked", { count: status.titlesKnown }) : (status.ageDays ?? 0) >= 1 ? t("settings.names.state.cached", { count: status.titlesKnown, days: status.ageDays ?? 0 }) : t("settings.names.state.cached_today", { count: status.titlesKnown })) : t(`settings.names.state.${status.state}` as StringKey);
+/** The Game names list is a feature of its own now (a panel on My SD); Settings only says so and shows how it stands. */
+function NamesSection({ openMySd }: { openMySd?: () => void }) {
+  const { namesDb } = useGames();
+  const line = namesDb && namesDb.state === "ready" ? t("settings.names.state", { count: namesDb.entries.toLocaleString(), when: daysWords(namesDb.ageDays) }) : null;
   return (
     <SettingsCard id="settings-names" icon={Tags} title={t("settings.names.title")}>
-      <SettingRow label={t("settings.names.label")} hint={t("settings.names.hint")}>
-        <input type="checkbox" aria-label={t("settings.names.label")} checked={on} onChange={(e) => toggle(e.target.checked)} />
+      <SettingRow label={t("settings.names.title")} hint={t("settings.names.pointer")}>
+        {openMySd ? <Button onClick={openMySd}>{t("settings.names.open")}</Button> : null}
       </SettingRow>
-      <SettingRow hint={<span aria-live="polite">{line}</span>}>
-        {on ? (
-          <Button onClick={() => void lookAgain()} disabled={looking}>
-            {looking ? t("settings.names.looking") : t("settings.names.again")}
-          </Button>
-        ) : null}
-      </SettingRow>
+      {line ? (
+        <SettingRow hint={<span aria-live="polite">{line}</span>}>{null}</SettingRow>
+      ) : null}
     </SettingsCard>
   );
 }
 
-export function SettingsView({ themeChoice, setThemeChoice, setShowWalkthrough, uiSettings, saveUiSettings, pathConfig, choosePath, copyToClipboard, openPathInManager, availableUpdate = null }: SettingsViewProps) {
+/** The key file the app uses by default: where it came from and which console it belongs to (a short code, never a key). Each console has its own. */
+function KeyFileSection() {
+  const api = useGamesApi();
+  const { card } = useGames();
+  const [file, setFile] = useState<KeyFile | null>(null);
+  useEffect(() => {
+    let live = true;
+    api.keyFile(card?.id).then(
+      (found) => live && setFile(found),
+      () => live && setFile({ found: false, source: null, consoleFingerprint: null }),
+    );
+    return () => {
+      live = false;
+    };
+  }, [api, card?.id]);
+  const source = file?.source === "card_file" ? "settings.keys.card" : file?.source === "workspace" ? "settings.keys.workspace" : file?.source === "environment" ? "settings.keys.environment" : file?.source === "home_folder" ? "settings.keys.home_folder" : null;
+  return (
+    <SettingsCard id="settings-keys" icon={KeyRound} title={t("settings.keys.title")} help={t("settings.keys.hint")}>
+      {file === null ? null : file.found && source ? (
+        <>
+          <SettingRow hint={<span className="num">{file.consoleFingerprint ? t(source, { code: file.consoleFingerprint }) : t("settings.keys.nocode")}</span>}>{null}</SettingRow>
+          {file.newestGeneration ? <SettingRow hint={t("settings.keys.generation", { generation: file.newestGeneration.toUpperCase() })}>{null}</SettingRow> : null}
+        </>
+      ) : (
+        <SettingRow label={t("settings.keys.none.what")} hint={`${t("settings.keys.none.safe")} ${t("settings.keys.none.next")}`}>{null}</SettingRow>
+      )}
+    </SettingsCard>
+  );
+}
+
+export function SettingsView({ themeChoice, setThemeChoice, setShowWalkthrough, uiSettings, saveUiSettings, pathConfig, choosePath, copyToClipboard, openPathInManager, availableUpdate = null, openMySd }: SettingsViewProps) {
   const pathCards = pathConfig ? ([["data_root", "settings.path.data", "settings.path.data.help"]] as const) : [];
 
   return (
@@ -251,7 +251,9 @@ export function SettingsView({ themeChoice, setThemeChoice, setShowWalkthrough, 
 
       <UpdatesSection uiSettings={uiSettings} saveUiSettings={saveUiSettings} notice={availableUpdate} />
 
-      <NamesSection uiSettings={uiSettings} saveUiSettings={saveUiSettings} />
+      <NamesSection openMySd={openMySd} />
+
+      <KeyFileSection />
 
       <SettingsCard id="settings-folders" icon={HardDrive} title={t("settings.folders.title")}>
         {pathCards.map(([key, label, helper]) => (

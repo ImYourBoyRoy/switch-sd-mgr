@@ -71,6 +71,9 @@ export function GamesWorkspace({ view, setView, preselected, setPreselected }: {
     if (view !== "add") setPreselected([]);
   }, [view, setPreselected]);
   const updates = card ? (updateCounts[card.id] ?? 0) : 0;
+  // A card whose games live in the console's own storage but that also has an emuMMC shows the emuMMC's games in a section under the list: the page then
+  // scrolls as a whole and the list keeps a height of its own, instead of filling the window.
+  const withEmummc = view === "card" && cardGames?.home === "sysnand" && cardGames.emummcUsable;
   const subtitle = view === "folders" ? t("games.workspace.folders") : card ? t("games.workspace.card", { name: card.label }) : t("games.subtitle");
   // Keyed by card so each tab starts fresh when the person picks another card.
   const key = card?.id ?? "none";
@@ -101,7 +104,7 @@ export function GamesWorkspace({ view, setView, preselected, setPreselected }: {
       );
   }
   return (
-    <div className="games-workspace" data-fill={view === "card" || view === "folders" ? "true" : undefined}>
+    <div className="games-workspace" data-fill={(view === "card" && !withEmummc) || view === "folders" ? "true" : undefined} data-extra={withEmummc ? "true" : undefined}>
       <header className="games-head">
         <h1>{t("games.workspace.title")}</h1>
         <p className="subtitle">{subtitle}</p>

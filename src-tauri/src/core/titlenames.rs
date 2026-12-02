@@ -3,7 +3,8 @@
 //! Operational Notes: the card stores no names for extra content (DLC): its control data belongs to the base game only, and
 //! store names are store data. So a name has exactly three possible origins, tried in this order, and the JSON says which one
 //! it was (`name_source`): `online` (an optional public title list, `blawar/titledb`'s `US.en.json`, fetched only when asked
-//! to, cached on this computer, conditional requests), `library` (the file name of a package in a scanned library folder that
+//! to, cached on this computer, conditional requests; the app calls it the Game names list and `core::namesdb` owns when it is fetched),
+//! `library` (the file name of a package in a scanned library folder that
 //! holds exactly that one extra, a hint for people and never used to decide anything else) and, when neither knows, no name at
 //! all: `name` is null and `label` is a plain stand-in such as `Extra 3 (…b003)`. Nothing is guessed and nothing is ever
 //! called "Extra pack". The online list is one whole public file: no request names a title, a card or a person.
@@ -23,9 +24,20 @@ pub const ONLINE_LIST_URL: &str =
     "https://raw.githubusercontent.com/blawar/titledb/master/US.en.json";
 /// The most text the list may hold after decompression (the real file is about 90 MB).
 pub const ONLINE_LIST_MAX_BYTES: u64 = 192 * 1024 * 1024;
-/// A cached list younger than this is used without asking again, unless the caller forces a look.
-pub const MAX_AGE_SECONDS: i64 = 3 * 24 * 3600;
-const CACHE_VERSION: u32 = 1;
+/// A cached list confirmed more recently than this is used without asking again, unless the caller forces a look (one day: an up to date list
+/// then costs one tiny conditional request a day).
+pub const MAX_AGE_SECONDS: i64 = 24 * 3600;
+/// The cache layout: 2 adds the publishers, the picture hashes and the date the list last changed. Version 1 files still read (names only) and
+/// are replaced by the next look, which then ignores their validators.
+const CACHE_VERSION: u32 = 2;
+/// A new list with fewer titles than this, or fewer than half of the old one, is not a list: it is never kept. (The real list holds about 29 000
+/// titles with a name; the tests use tiny lists.)
+#[cfg(not(test))]
+const MIN_TITLES: usize = 1000;
+#[cfg(test)]
+const MIN_TITLES: usize = 1;
+/// Where a title's picture is kept by the public list (a 64-digit hash and `.jpg`).
+pub const PICTURE_HOST_PREFIX: &str = "https://img-eshop.cdn.nintendo.net/i/";
 
 pub const SOURCE_CARD: &str = "card";
 pub const SOURCE_ONLINE: &str = "online";
@@ -114,11 +126,17 @@ pub struct KnownGame {
 pub fn resolve_known_game(title_id: &str, names: &Names, icon_dir: &Path) -> Option<KnownGame> {
     let id = title_id.to_ascii_lowercase();
     let (name, source) = names.name_of(&id)?;
-    let icon = ["jpg", "png"]
+    let icon = known_picture(&id, icon_dir);
+    Some(KnownGame { name, source, icon })
+}
+
+/// The picture of a game kept from the Game names database (`<icon_dir>/known/<title id>.jpg`, or `.png`), if one is. Local only.
+pub fn known_picture(title_id: &str, icon_dir: &Path) -> Option<PathBuf> {
+    let id = title_id.to_ascii_lowercase();
+    ["jpg", "png"]
         .iter()
         .map(|ext| icon_dir.join("known").join(format!("{id}.{ext}")))
-        .find(|p| p.is_file());
-    Some(KnownGame { name, source, icon })
+        .find(|p| p.is_file())
 }
 
 /// No names known: every extra gets its stand-in.
@@ -428,6 +446,9 @@ pub struct OnlineCache {
     /// When the list was last confirmed current (RFC 3339).
     #[serde(default)]
     pub fetched_at: String,
+    /// When the list last CHANGED (the day this computer got the copy it holds, RFC 3339); empty in a version 1 file.
+    #[serde(default)]
+    pub updated_at: String,
     #[serde(default)]
     pub etag: Option<String>,
     #[serde(default)]
@@ -435,6 +456,13 @@ pub struct OnlineCache {
     /// Title id (16 lower-case hex digits) -> name.
     #[serde(default)]
     pub names: BTreeMap<String, String>,
+    /// Title id -> publisher (only the titles that have one).
+    #[serde(default)]
+    pub publishers: BTreeMap<String, String>,
+    /// Title id -> the 64-digit hash of its picture on the public image host (only the titles that have one). A hash, never a URL: the only
+    /// address the app ever builds from it is `PICTURE_HOST_PREFIX` + hash + `.jpg`.
+    #[serde(default)]
+    pub pictures: BTreeMap<String, String>,
 }
 
 impl OnlineCache {
@@ -442,7 +470,7 @@ impl OnlineCache {
     pub fn load(path: &Path) -> Option<Self> {
         let text = std::fs::read_to_string(path).ok()?;
         let cache: Self = serde_json::from_str(&text).ok()?;
-        (cache.version == CACHE_VERSION && !cache.names.is_empty()).then_some(cache)
+        ((1..=CACHE_VERSION).contains(&cache.version) && !cache.names.is_empty()).then_some(cache)
     }
 
     pub fn save(&self, path: &Path) -> Result<(), String> {
@@ -463,15 +491,58 @@ struct ListEntry {
     id: Option<serde_json::Value>,
     #[serde(default)]
     name: Option<serde_json::Value>,
+    #[serde(default)]
+    publisher: Option<serde_json::Value>,
+    #[serde(default, rename = "iconUrl")]
+    icon_url: Option<serde_json::Value>,
 }
 
-/// Reads the public list's text (`{ "<nsuId>": { "id": "0100…", "name": "…", ... }, ... }`) into id -> name. Entries without a
-/// 16-digit id or without a name are skipped; a text that is not that object is an error (so a page of an error never replaces
-/// a good list).
-pub fn parse_online_list(text: &str) -> Result<BTreeMap<String, String>, String> {
+/// What the public list gives for each title the app can use: the name, the publisher and the hash of the picture.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Database {
+    pub names: BTreeMap<String, String>,
+    pub publishers: BTreeMap<String, String>,
+    pub pictures: BTreeMap<String, String>,
+}
+
+/// The picture hash in an address of the public image host (`PICTURE_HOST_PREFIX` + 64 hex digits + `.jpg`); any other address gives none.
+fn picture_hash(url: &str) -> Option<String> {
+    let hash = url
+        .strip_prefix(PICTURE_HOST_PREFIX)?
+        .strip_suffix(".jpg")?;
+    (hash.len() == 64 && hash.chars().all(|c| c.is_ascii_hexdigit()))
+        .then(|| hash.to_ascii_lowercase())
+}
+
+/// The public list has several entries for one title id (the game, its bundles, its editions): the plain one is wanted. Ranks an entry: one with a
+/// publisher, not a bundle or an edition, and the shortest name wins.
+fn entry_rank(name: &str, has_publisher: bool) -> (bool, bool, std::cmp::Reverse<usize>) {
+    let lower = name.to_ascii_lowercase();
+    let extra = lower.contains("bundle")
+        || lower.contains("edition")
+        || lower.contains("+ ")
+        || lower.contains(" - ")
+        || lower.contains(" – ");
+    (
+        has_publisher,
+        !extra,
+        std::cmp::Reverse(name.chars().count()),
+    )
+}
+
+/// Reads the public list's text (`{ "<nsuId>": { "id": "0100…", "name": "…", "publisher": …, "iconUrl": …, ... }, ... }`) into what the app uses.
+/// Entries without a 16-digit id or without a name are skipped; a text that is not that object is an error (so a page of an error never
+/// replaces a good list).
+pub fn parse_database(text: &str) -> Result<Database, String> {
     let entries: BTreeMap<String, ListEntry> = serde_json::from_str(text)
         .map_err(|e| format!("the list is not the expected JSON: {e}"))?;
-    let mut names = BTreeMap::new();
+    type Best = (
+        (bool, bool, std::cmp::Reverse<usize>),
+        String,
+        Option<String>,
+        Option<String>,
+    );
+    let mut best: BTreeMap<String, Best> = BTreeMap::new();
     for entry in entries.into_values() {
         let (Some(serde_json::Value::String(id)), Some(serde_json::Value::String(name))) =
             (entry.id, entry.name)
@@ -480,14 +551,63 @@ pub fn parse_online_list(text: &str) -> Result<BTreeMap<String, String>, String>
         };
         let id = id.trim().to_ascii_lowercase();
         let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
-        if id.len() == 16 && id.chars().all(|c| c.is_ascii_hexdigit()) && !name.is_empty() {
-            names.entry(id).or_insert(name);
+        if id.len() != 16 || !id.chars().all(|c| c.is_ascii_hexdigit()) || name.is_empty() {
+            continue;
+        }
+        let publisher = match entry.publisher {
+            Some(serde_json::Value::String(p)) => {
+                Some(p.split_whitespace().collect::<Vec<_>>().join(" ")).filter(|p| !p.is_empty())
+            }
+            _ => None,
+        };
+        let picture = match entry.icon_url {
+            Some(serde_json::Value::String(url)) => picture_hash(url.trim()),
+            _ => None,
+        };
+        let rank = entry_rank(&name, publisher.is_some());
+        match best.get_mut(&id) {
+            Some(current) if current.0 >= rank => {
+                // A worse entry may still know the picture or the publisher the better one lacks.
+                if current.2.is_none() {
+                    current.2 = publisher;
+                }
+                if current.3.is_none() {
+                    current.3 = picture;
+                }
+            }
+            Some(current) => {
+                let (old_publisher, old_picture) = (current.2.take(), current.3.take());
+                *current = (
+                    rank,
+                    name,
+                    publisher.or(old_publisher),
+                    picture.or(old_picture),
+                );
+            }
+            None => {
+                best.insert(id, (rank, name, publisher, picture));
+            }
         }
     }
-    if names.is_empty() {
+    if best.is_empty() {
         return Err("the list holds no titles".to_string());
     }
-    Ok(names)
+    let mut database = Database::default();
+    for (id, (_, name, publisher, picture)) in best {
+        database.names.insert(id.clone(), name);
+        if let Some(publisher) = publisher {
+            database.publishers.insert(id.clone(), publisher);
+        }
+        if let Some(picture) = picture {
+            database.pictures.insert(id, picture);
+        }
+    }
+    Ok(database)
+}
+
+/// The names alone of [`parse_database`].
+pub fn parse_online_list(text: &str) -> Result<BTreeMap<String, String>, String> {
+    parse_database(text).map(|database| database.names)
 }
 
 type OnlineCacheSlot = Mutex<
@@ -523,7 +643,7 @@ pub fn cached_online_names(path: &Path) -> Option<Arc<BTreeMap<String, String>>>
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct OnlineState {
     /// `off` (not asked to use it), `not_checked` (no list on this computer and none asked for), `cached` (the list on this
-    /// computer was used, not asked for again), `fresh` (asked, but the list is younger than three days), `checked` (asked
+    /// computer was used, not asked for again), `fresh` (asked, but the list was confirmed less than a day ago), `checked` (asked
     /// and the source answered now) or `offline` (asked and nobody answered: the list on this computer, if any, is used).
     pub state: &'static str,
     pub source: &'static str,
@@ -549,15 +669,15 @@ fn state_message(state: &str, age: Option<i64>, known: usize, note: Option<&str>
         }
     });
     match state {
-        "off" => "Looking names up online is off.".to_string(),
-        "not_checked" => "No online name list on this computer yet.".to_string(),
+        "off" => "The Game names list is not being used.".to_string(),
+        "not_checked" => "The Game names list has not been downloaded yet.".to_string(),
         "cached" | "fresh" => format!(
-            "Using the online name list from this computer ({known} titles, checked {}).",
+            "Using the Game names list from this computer ({known} titles, checked {}).",
             age_text.unwrap_or_default()
         ),
-        "checked" => format!("The online name list is up to date ({known} titles)."),
+        "checked" => format!("The Game names list is up to date ({known} titles)."),
         _ => format!(
-            "Could not reach the online name list{}{}.",
+            "Could not reach the Game names list{}{}.",
             note.map(|n| format!(" ({n})")).unwrap_or_default(),
             if known > 0 {
                 format!("; using the copy from this computer ({known} titles)")
@@ -609,9 +729,10 @@ pub fn online_state_cached(path: &Path, now: DateTime<Utc>, use_it: bool) -> Onl
     }
 }
 
-/// Looks again at the online list: a cached list younger than three days is left alone unless `force`; otherwise one
-/// conditional request (a 304 only renews the date). A fresh answer that is not understood is not kept, so a damaged answer
-/// never replaces a good list. Offline, the list on this computer stays in use and the result says so.
+/// Looks again at the Game names list: a cached list confirmed less than a day ago is left alone unless `force`; otherwise one
+/// conditional request (a 304 only renews the date). A fresh answer that is not understood, or that is much smaller than the list already held,
+/// is not kept, so a damaged answer never replaces a good list; the old copy stays in place until the new one has parsed and passed the checks
+/// (the file is then replaced in one step). Offline, the list on this computer stays in use and the result says so.
 pub fn refresh_online(
     path: &Path,
     source: &dyn OnlineSource,
@@ -655,10 +776,12 @@ pub fn refresh_online(
             message: state_message(state, age, titles, note.as_deref()),
         }
     };
+    // A copy from before the publishers and pictures were kept has no use for its validators: the whole list is wanted once.
+    let validators = cache.as_ref().filter(|c| c.version >= CACHE_VERSION);
     let result = source.fetch(
         ONLINE_LIST_URL,
-        cache.as_ref().and_then(|c| c.etag.as_deref()),
-        cache.as_ref().and_then(|c| c.last_modified.as_deref()),
+        validators.and_then(|c| c.etag.as_deref()),
+        validators.and_then(|c| c.last_modified.as_deref()),
     );
     match result {
         Ok(Fetched::NotModified) => match cache {
@@ -681,17 +804,38 @@ pub fn refresh_online(
             text,
             etag,
             last_modified,
-        }) => match parse_online_list(&text) {
-            Ok(names) => {
+        }) => match parse_database(&text) {
+            Ok(database) => {
+                let held = cache.as_ref().map_or(0, |c| c.names.len());
+                if database.names.len() < MIN_TITLES || database.names.len() * 2 < held {
+                    return finish(
+                        "offline",
+                        cache.as_ref(),
+                        1,
+                        false,
+                        Some(format!(
+                            "the new list holds only {} titles ({held} before), so it was not kept",
+                            database.names.len()
+                        )),
+                    );
+                }
+                let changed = Some(&database.names) != cache.as_ref().map(|c| &c.names)
+                    || Some(&database.pictures) != cache.as_ref().map(|c| &c.pictures);
+                let updated_at = match (&cache, changed) {
+                    (Some(old), false) if !old.updated_at.is_empty() => old.updated_at.clone(),
+                    _ => now.to_rfc3339(),
+                };
                 let fresh = OnlineCache {
                     version: CACHE_VERSION,
                     source: ONLINE_LIST_URL.to_string(),
                     fetched_at: now.to_rfc3339(),
+                    updated_at,
                     etag,
                     last_modified,
-                    names,
+                    names: database.names,
+                    publishers: database.publishers,
+                    pictures: database.pictures,
                 };
-                let changed = Some(&fresh.names) != cache.as_ref().map(|c| &c.names);
                 match fresh.save(path) {
                     Ok(()) => finish("checked", Some(&fresh), 1, changed, None),
                     Err(error) => finish("offline", cache.as_ref(), 1, false, Some(error)),
@@ -1167,6 +1311,81 @@ mod tests {
         assert!(parse_online_list("[]").is_err());
     }
 
+    #[test]
+    fn the_plain_entry_of_a_title_wins_and_only_the_image_hosts_pictures_are_kept() {
+        let hash = "572379cee509d9dcd8ca11f8d41217d34889ea83c44aa320e22b7dd87093cedc";
+        let list = format!(
+            r#"{{
+              "10": {{"id": "01008F6008C5E000", "name": "Pokémon™ Violet + AOC bundle (for GP distribution)", "publisher": null, "iconUrl": "{PICTURE_HOST_PREFIX}{hash}.jpg"}},
+              "11": {{"id": "01008F6008C5E000", "name": "Pokémon™ Violet", "publisher": "Nintendo", "iconUrl": null}},
+              "12": {{"id": "0100F2C0115B6000", "name": "Tears of the Kingdom – Nintendo Switch™ 2 Edition", "publisher": "Nintendo"}},
+              "13": {{"id": "0100F2C0115B6000", "name": "Tears of the Kingdom", "publisher": "Nintendo"}},
+              "14": {{"id": "0100000000001000", "name": "Elsewhere", "iconUrl": "https://elsewhere.example/{hash}.jpg"}},
+              "15": {{"id": "0100000000002000", "name": "Bad hash", "iconUrl": "{PICTURE_HOST_PREFIX}notahash.jpg"}}
+            }}"#
+        );
+        let db = parse_database(&list).unwrap();
+        assert_eq!(db.names["01008f6008c5e000"], "Pokémon™ Violet");
+        assert_eq!(db.names["0100f2c0115b6000"], "Tears of the Kingdom");
+        assert_eq!(db.publishers["01008f6008c5e000"], "Nintendo");
+        // The worse entry still lends the picture the better one lacks; a picture on any other host, or with a bad hash, is never kept.
+        assert_eq!(db.pictures["01008f6008c5e000"], hash);
+        assert!(!db.pictures.contains_key("0100000000001000"));
+        assert!(!db.pictures.contains_key("0100000000002000"));
+        assert_eq!(db.names.len(), 4);
+    }
+
+    #[test]
+    fn a_version_one_cache_still_names_games_but_its_validators_are_not_used_so_the_whole_list_comes_once()
+     {
+        let path = scratch("v1");
+        let old = serde_json::json!({"version": 1, "source": ONLINE_LIST_URL, "fetched_at": "2026-11-20T12:00:00Z", "etag": "\"old\"", "last_modified": "Mon", "names": {"0100000000001000": "Old Name"}});
+        std::fs::write(&path, old.to_string()).unwrap();
+        assert_eq!(
+            cached_online_names(&path).unwrap()["0100000000001000"],
+            "Old Name"
+        );
+        let source = FakeSource::new(vec![body(LIST)]);
+        let state = refresh_online(&path, &source, now(), false);
+        assert_eq!((state.state, state.changed), ("checked", true));
+        assert_eq!(
+            source.asked.borrow()[0],
+            (None, None),
+            "no validators were sent for a version 1 copy"
+        );
+        let fresh = OnlineCache::load(&path).unwrap();
+        assert_eq!(fresh.version, CACHE_VERSION);
+        assert!(!fresh.updated_at.is_empty());
+    }
+
+    #[test]
+    fn a_much_smaller_list_is_not_kept_and_the_date_it_changed_moves_only_when_it_did() {
+        let path = scratch("sanity");
+        let big = (0..8)
+            .map(|i| format!(r#""{i}": {{"id": "01000000000{i:01x}0000", "name": "Game {i}"}}"#))
+            .collect::<Vec<_>>()
+            .join(",");
+        let source = FakeSource::new(vec![
+            body(&format!("{{{big}}}")),
+            body(r#"{"1": {"id": "0100000000000000", "name": "Only one"}}"#),
+            body(&format!("{{{big}}}")),
+        ]);
+        refresh_online(&path, &source, now(), false);
+        let first = OnlineCache::load(&path).unwrap();
+        let small = refresh_online(&path, &source, now() + chrono::Duration::days(2), true);
+        assert_eq!((small.state, small.titles_known), ("offline", 8));
+        assert!(small.message.contains("not kept"));
+        // The same list again a week later: confirmed again, but it did not change.
+        let same = refresh_online(&path, &source, now() + chrono::Duration::days(7), true);
+        assert_eq!((same.state, same.changed), ("checked", false));
+        let after = OnlineCache::load(&path).unwrap();
+        assert_eq!(
+            after.updated_at, first.updated_at,
+            "unchanged list: the day it changed stays"
+        );
+        assert_ne!(after.fetched_at, first.fetched_at);
+    }
+
     struct FakeSource {
         answers: RefCell<Vec<Result<Fetched, String>>>,
         asked: RefCell<Vec<(Option<String>, Option<String>)>>,
@@ -1221,7 +1440,7 @@ mod tests {
     }
 
     #[test]
-    fn a_refresh_caches_the_list_then_waits_three_days_then_asks_with_validators() {
+    fn a_refresh_caches_the_list_then_waits_a_day_then_asks_with_validators() {
         let path = scratch("refresh");
         let source = FakeSource::new(vec![body(LIST), Ok(Fetched::NotModified)]);
         let first = refresh_online(&path, &source, now(), false);
@@ -1238,11 +1457,11 @@ mod tests {
             cached_online_names(&path).unwrap()["01005d100807b001"],
             "Expansion Pass"
         );
-        // A day later nobody is asked.
-        let soon = refresh_online(&path, &source, now() + chrono::Duration::days(1), false);
+        // Hours later nobody is asked.
+        let soon = refresh_online(&path, &source, now() + chrono::Duration::hours(6), false);
         assert_eq!((soon.state, soon.requests), ("fresh", 0));
         assert_eq!(source.asked.borrow().len(), 1);
-        // Four days later it asks again with the validators and a 304 only renews the date.
+        // Four days later (any time after a day) it asks again with the validators and a 304 only renews the date.
         let later = refresh_online(&path, &source, now() + chrono::Duration::days(4), false);
         assert_eq!(
             (later.state, later.requests, later.changed),

@@ -131,9 +131,21 @@ impl Downloader {
     }
 
     async fn get_with_retry(&self, url: &str) -> Result<reqwest::Response> {
+        // A GitHub token (GITHUB_TOKEN) is part of the main client's headers and must never reach another host: a host that is not GitHub's (the
+        // catalogue, the public image host of the Game names list) gets a client that carries nothing but the user agent.
+        let other_host = url::Url::parse(url)
+            .ok()
+            .and_then(|u| u.host_str().map(str::to_lowercase))
+            .is_none_or(|host| !is_github_host(&host));
+        let anonymous = if other_host {
+            Some(self.anonymous_client()?)
+        } else {
+            None
+        };
+        let client = anonymous.as_ref().unwrap_or(&self.client);
         let mut last_error = None;
         for attempt in 0..self.retry_attempts {
-            match self.client.get(url).send().await {
+            match client.get(url).send().await {
                 Ok(response)
                     if !response.status().is_server_error()
                         && response.status() != reqwest::StatusCode::TOO_MANY_REQUESTS =>
@@ -1097,6 +1109,8 @@ fn is_allowed_network_host(host: &str) -> bool {
         // The Homebrew App Store's public package list and its mirror (read-only catalogue, docs/DESIGN_SD_CARE.md 9.1).
         "switch.cdn.fortheusers.org",
         "switchbru.com",
+        // The picture host of the Game names list (the eShop's public image host): only used when the person turned on "Also fetch pictures".
+        "img-eshop.cdn.nintendo.net",
     ];
     approved
         .iter()
@@ -1195,6 +1209,28 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn the_picture_host_of_the_game_names_list_is_approved_only_over_https_and_never_gets_a_github_token()
+     {
+        let hash = "572379cee509d9dcd8ca11f8d41217d34889ea83c44aa320e22b7dd87093cedc";
+        assert!(
+            validate_download_url(&format!("https://img-eshop.cdn.nintendo.net/i/{hash}.jpg"))
+                .is_ok()
+        );
+        assert!(
+            validate_download_url(&format!("http://img-eshop.cdn.nintendo.net/i/{hash}.jpg"))
+                .is_err()
+        );
+        assert!(
+            validate_download_url(&format!(
+                "https://evil-img-eshop.cdn.nintendo.net.example/i/{hash}.jpg"
+            ))
+            .is_err()
+        );
+        assert!(validate_download_url(&format!("https://cdn.nintendo.net/i/{hash}.jpg")).is_err());
+        assert!(!super::is_github_host("img-eshop.cdn.nintendo.net"));
     }
 
     #[test]

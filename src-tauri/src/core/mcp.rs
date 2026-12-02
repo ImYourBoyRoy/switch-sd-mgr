@@ -14,6 +14,7 @@ use super::api::{
     self, ApiError, ApiResult, BuildOutput, ErrorCode, ExportOptions, InstallOptions, NoProgress,
     PathPolicy, Progress, ProgressEvent, TargetSpec, UninstallOptions,
 };
+use super::namesdb;
 use serde_json::{Value, json};
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
@@ -875,7 +876,7 @@ pub fn all_tools() -> Vec<Tool> {
                     (
                         "online_names",
                         b(
-                            "Also name extras from the online title list already cached on this computer (never asks the network; use title_names with refresh to fetch it). Default false.",
+                            "Ignored: the Game names list is always used when this computer has it (names_db_status; names_db_update fetches it). Kept so older callers keep working.",
                         ),
                     ),
                 ],
@@ -887,7 +888,7 @@ pub fn all_tools() -> Vec<Tool> {
         Tool {
             name: "title_names",
             title: "Names of extras and other titles",
-            description: "Read-only. Names for title ids (extras especially: the card stores no names for extra content, only the base game's control data does). Two sources, in this order: `online` (the optional public title list, blawar/titledb's US.en.json, a raw file of a public repository on an approved host, cached on this computer for three days, one conditional request; it is one whole public file, so nothing about a card, a title or a person is sent) and `library` (the file name of a package in a scanned library folder that holds exactly that one extra). Each name says where it came from (`name_source`); ids nothing knows are listed in `missing` and are shown as a plain stand-in such as `Extra 3 (…b003)`, never guessed. The network is used only with `refresh`; offline the copy on this computer is used and `online.state` says so. `installed_titles` carries the same names in `parts`.",
+            description: "Read-only. Names for title ids (extras especially: the card stores no names for extra content, only the base game's control data does). Two sources, in this order: `online` (the optional public title list, blawar/titledb's US.en.json, a raw file of a public repository on an approved host, cached on this computer and looked at again after a day (names_db_update does it), one conditional request; it is one whole public file, so nothing about a card, a title or a person is sent) and `library` (the file name of a package in a scanned library folder that holds exactly that one extra). Each name says where it came from (`name_source`); ids nothing knows are listed in `missing` and are shown as a plain stand-in such as `Extra 3 (…b003)`, never guessed. The network is used only with `refresh`; offline the copy on this computer is used and `online.state` says so. `installed_titles` carries the same names in `parts`.",
             schema: schema(
                 &[
                     (
@@ -897,7 +898,7 @@ pub fn all_tools() -> Vec<Tool> {
                     (
                         "refresh",
                         b(
-                            "Look at the online list again (one conditional request; a list younger than three days is left alone). Without it the network is not used.",
+                            "Look at the online list again (one conditional request; a list confirmed less than a day ago is left alone). Without it the network is not used.",
                         ),
                     ),
                     (
@@ -908,6 +909,76 @@ pub fn all_tools() -> Vec<Tool> {
                 &[],
                 false,
             ),
+            write: false,
+        },
+        Tool {
+            name: "names_db_status",
+            title: "The Game names database: what it is and how it stands",
+            description: "Read-only; asks nobody. The Game names database is a public list of game names and pictures (the `blawar/titledb` list, its `US.en.json`); the app downloads it as one file and nothing about the person or the card is sent. This says what it is (`description`), how many titles it holds (`entries`, with `pictures_listed`), when this computer got the copy it holds (`updated_at`) and last confirmed it (`checked_at`), the download size (`download_size_hint_bytes`, about 26 MB on the wire), the two switches (`keep_up_to_date`, default on: the app looks once a day when it starts; `fetch_pictures`, default off: fetching a picture tells the image host which game is looked at), whether an automatic look is due now (`auto_check_due`) and when the last look was and whether it worked. A game's name always comes from the card first; this list only names games the card could not name, and shows a fetched picture only for a game the card has none for.",
+            schema: schema(&[], &[], false),
+            write: false,
+        },
+        Tool {
+            name: "names_db_update",
+            title: "Get or update the Game names list",
+            description: "Read-only for cards: it changes nothing on any card, only the copy of the list in the app's own cache on this computer. Looks at the public Game names list (see names_db_status) with ONE request: a conditional GET using the copy's validators, so a list that has not changed costs a few hundred bytes and is never downloaded twice; a new list (about 26 MB on the wire, about 90 MB of text) is parsed and checked (it must be the expected JSON, hold at least 1 000 titles and not be less than half the size of the old list) BEFORE it replaces the old copy in one atomic step, so a damaged answer never replaces a good list. Offline, the copy on this computer keeps working and `result` says `offline` with the reason. `result` is `downloaded` (the first list), `updated`, `up_to_date`, `offline`, or, with `auto`, `not_asked` (the switch is off) or `not_due` (too soon). `auto` is what the app does when it starts: it asks nobody unless `keep_up_to_date` is on and the last look is more than a day old (an hour after a failed look); the command line and agents have no automatic look, so call this. The result carries the new status.",
+            schema: schema(
+                &[(
+                    "auto",
+                    b(
+                        "Do what the app does at start: look only when the switch is on and a look is due (default false: look now).",
+                    ),
+                )],
+                &[],
+                false,
+            ),
+            write: false,
+        },
+        Tool {
+            name: "names_db_settings",
+            title: "Game names switches",
+            description: "WRITES THE APP'S OWN SETTINGS FILE ON THIS COMPUTER (names-db.json in its config folder); never a card. Reads or changes the two Game names switches: `keep_up_to_date` (look at the list once a day when the app starts; default on) and `fetch_pictures` (also fetch a picture for a game the card cannot show a picture for; default off, because fetching an image tells the image host which game is being looked at). Only the switches given are changed. Returns the status afterwards (names_db_status).",
+            schema: schema(
+                &[
+                    (
+                        "keep_up_to_date",
+                        e(
+                            &["on", "off"],
+                            "on: keep the list up to date automatically (the app looks once a day when it starts); off: never look by itself.",
+                        ),
+                    ),
+                    (
+                        "fetch_pictures",
+                        e(
+                            &["on", "off"],
+                            "on: also fetch pictures for games the card cannot show (tells the image host which game you are looking at); off: never.",
+                        ),
+                    ),
+                ],
+                &[],
+                false,
+            ),
+            write: true,
+        },
+        Tool {
+            name: "names_db_pictures",
+            title: "Fetch pictures for games the card cannot show",
+            description: "Read-only for cards: it changes nothing on any card, only the pictures kept in the app's own icon cache. Fetches the pictures the Game names database lists for these games, one request each to the image host the list names (`img-eshop.cdn.nintendo.net`, over HTTPS; the only part of the address taken from the list is a 64-digit hash), keeps each as `known/<title id>.jpg` in the icon cache and never asks twice. REFUSED in three plain parts unless the `fetch_pictures` switch is on (names_db_settings), because fetching a picture tells the image host which game is being looked at. At most 60 per call; it stops after three failures in a row. Only ask for games the card has no picture for: a picture the card holds is always the one shown. Returns how many were asked for, already here, fetched, not listed and failed.",
+            schema: schema(
+                &[(
+                    "title_ids",
+                    json!({"type": "array", "items": {"type": "string"}, "description": "Title ids (16 hex digits) of games the card has no picture for."}),
+                )],
+                &["title_ids"],
+                false,
+            ),
+            write: false,
+        },
+        Tool {
+            name: "emummc_games",
+            title: "Games in the card's emuMMC storage",
+            description: "Read-only. On a card whose own games live in the console's own storage (SysNAND: `games.home` is `sysnand`) and that also has an emuMMC, lists the games the emuMMC keeps in ITS OWN storage, in the same shape as installed_titles (`inventory`, `meta` with names, publishers and pictures, `parts`) plus `recorded_on_card` (games its list records as stored on the memory card, which have no files in the emuMMC and are not listed) and `note` (the console does not use these games unless it was started from the emuMMC entry). Nothing is changed: on a SysNAND card the app never changes games. `applicable` is false for any other card, whose games ARE the emuMMC's and are listed by installed_titles. Names and pictures are read from each game's own Control content with the card's own keys, and kept on this computer so the next look is instant.",
+            schema: schema(&[], &[], true),
             write: false,
         },
         Tool {
@@ -1267,7 +1338,7 @@ pub fn all_tools() -> Vec<Tool> {
                     (
                         "online_names",
                         b(
-                            "Name games the Control content could not name from the optional online list already on this computer (no network).",
+                            "Ignored: the Game names list is always used when this computer has it. Kept so older callers keep working.",
                         ),
                     ),
                     (
@@ -1305,7 +1376,7 @@ pub fn all_tools() -> Vec<Tool> {
                     (
                         "online_names",
                         b(
-                            "Name extras from the optional online list already on this computer (no network).",
+                            "Ignored: the Game names list is always used when this computer has it. Kept so older callers keep working.",
                         ),
                     ),
                 ],
@@ -1341,7 +1412,7 @@ pub fn all_tools() -> Vec<Tool> {
                     (
                         "online_names",
                         b(
-                            "Name games from the optional online list already on this computer (no network).",
+                            "Ignored: the Game names list is always used when this computer has it. Kept so older callers keep working.",
                         ),
                     ),
                 ],
@@ -2724,6 +2795,72 @@ impl McpServer {
                     data: to_data(&status)?,
                 })
             }
+            "names_db_status" => {
+                let view = api::names_db_status()?;
+                Ok(ToolOutput {
+                    text: view.message.clone(),
+                    data: to_data(&view)?,
+                })
+            }
+            "names_db_update" => {
+                let request = namesdb::UpdateRequest {
+                    auto: args["auto"].as_bool().unwrap_or(false),
+                };
+                let view = api::names_db_update(&request)?;
+                let text = format!("{}: {}", view.result.replace('_', " "), view.status.message);
+                Ok(ToolOutput {
+                    text,
+                    data: to_data(&view)?,
+                })
+            }
+            "names_db_settings" => {
+                let change = namesdb::SettingsChange {
+                    keep_up_to_date: args["keep_up_to_date"].as_str().map(|v| v == "on"),
+                    fetch_pictures: args["fetch_pictures"].as_str().map(|v| v == "on"),
+                };
+                let view = api::names_db_settings(&change)?;
+                Ok(ToolOutput {
+                    text: view.message.clone(),
+                    data: to_data(&view)?,
+                })
+            }
+            "names_db_pictures" => {
+                let request = api::NamesDbPicturesRequest {
+                    title_ids: args["title_ids"]
+                        .as_array()
+                        .map(|ids| {
+                            ids.iter()
+                                .filter_map(|id| id.as_str().map(str::to_string))
+                                .collect()
+                        })
+                        .unwrap_or_default(),
+                };
+                let view = api::names_db_pictures(&request)?;
+                let text = format!(
+                    "{} asked for, {} fetched, {} already here, {} not listed, {} failed",
+                    view.requested, view.fetched, view.already_here, view.not_listed, view.failed
+                );
+                Ok(ToolOutput {
+                    text,
+                    data: to_data(&view)?,
+                })
+            }
+            "emummc_games" => {
+                let view = api::emummc_games(&self.target(args)?, progress)?;
+                let text = if view.applicable {
+                    format!(
+                        "{} game(s) in the emuMMC's own storage; {} more are recorded as stored on the memory card",
+                        view.inventory.apps.len(),
+                        view.recorded_on_card
+                    )
+                } else {
+                    "This card has no separate emuMMC games to show.".to_string()
+                };
+                Ok(ToolOutput {
+                    text,
+                    data: to_data(&view)?,
+                })
+            }
             "title_names" => {
                 let request = api::TitleNamesRequest {
                     title_ids: args["title_ids"]
@@ -3791,6 +3928,10 @@ mod tests {
             "library_select",
             "installed_titles",
             "title_names",
+            "names_db_status",
+            "names_db_update",
+            "names_db_pictures",
+            "emummc_games",
             "install_plan",
             "uninstall_plan",
             "move_plan",
@@ -4137,7 +4278,8 @@ mod tests {
         "care_leave_alone",
     ];
 
-    const WRITES_APP_FILES_ONLY: [&str; 7] = [
+    const WRITES_APP_FILES_ONLY: [&str; 8] = [
+        "names_db_settings",
         "setup_keys_folder",
         "library_set_config",
         "queue_add_install",
@@ -4370,6 +4512,11 @@ mod tests {
         ("setup_keys_folder", "cmd_setup_keys_folder"),
         ("installed_titles", "cmd_games_installed"),
         ("title_names", "cmd_games_title_names"),
+        ("names_db_status", "cmd_names_db_status"),
+        ("names_db_update", "cmd_names_db_update"),
+        ("names_db_settings", "cmd_names_db_settings"),
+        ("names_db_pictures", "cmd_names_db_pictures"),
+        ("emummc_games", "cmd_games_emummc_games"),
         ("title_detail", "cmd_games_title_detail"),
         ("package_inspect", "cmd_games_package_inspect"),
         ("sd_ls", "cmd_games_sd_ls"),

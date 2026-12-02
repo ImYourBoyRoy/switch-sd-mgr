@@ -50,7 +50,7 @@ export function mockCareCard(card: CardInfo, now: string, current = false, emumm
               ? { home: "sysnand", can_list: true, can_change: false, can_install: true, emummc_usable: true, emummc_nintendo_present: false, sysnand_files: 394, sysnand_bytes: 177_623_769_088, why: { what_happened: "These games live in your console's own storage.", still_safe: "This app can show them but cannot change them, and nothing on the card was touched.", what_to_do: "Use the console's Manage Software to remove or update them. You can still add games to the emuMMC on this card." } }
               : { home: "emummc", can_list: true, can_change: true, can_install: true, emummc_usable: emummc, emummc_nintendo_present: true, sysnand_files: 0, sysnand_bytes: 0, why: null },
           keys_source: card.id === "card-switch2" ? "card_file" : "workspace",
-          console_fingerprint: card.id === "card-switch2" ? "4D2B-A07E" : "7F3A-9C21",
+          console_fingerprint: card.id === "card-switch2" ? "4D2B-A07E-91C3-5BF2" : "7F3A-9C21-04D8-B3E6",
         }
       : null,
     looked_at: now,

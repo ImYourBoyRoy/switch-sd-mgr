@@ -19,7 +19,9 @@ import type {
   HealthFinding,
   HealthReport,
   Leftover,
-  NamesStatus,
+  NamesDb,
+  NamesDbResult,
+  NamesDbUpdate,
   NameSource,
   OverallHealth,
   Plan,
@@ -111,6 +113,11 @@ export interface RustMeta {
   /** `known`, or `not_known` when the card has the game's files but nothing could read its name (`name_reason` says why in plain words). */
   name_state?: string | null;
   name_reason?: string | null;
+  /** `card` (the game's own control data) or `database` (a picture from the Game names database, only when the card had none). */
+  icon_source?: string | null;
+  /** Games read from the card's own files: `present`, `needs_newer_key` or `not_on_card`; with `base_reason` in plain words (what to do included). */
+  base_state?: string | null;
+  base_reason?: string | null;
 }
 /** One part (the base game, the update or one extra) as the engine describes it (`core::titlenames::PartRow`). */
 export interface RustPartRow {
@@ -151,7 +158,7 @@ export interface RustInstalled {
   parts?: Record<string, RustAppParts>;
   name_sources?: RustNameSources;
   /** What reading the games straight from the card's files found (only when they live in the console's own storage). */
-  sysnand?: { readable?: boolean; base_not_readable?: string[] } | null;
+  sysnand?: { readable?: boolean; base_not_readable?: string[]; base_not_on_card?: string[] } | null;
 }
 
 /** Update numbers are stored as `release << 16`; people see the release number. */
@@ -162,12 +169,13 @@ const storageOf = (value: string): StorageKind => (value.includes("sd") ? "card"
 /** "0100…A000": enough to tell archived games apart when the console's cache has no name for one. */
 export const shortId = (id: string): string => `${id.slice(0, 4)}…${id.slice(-4).toUpperCase()}`;
 
-function problemsOf(app: RustApp, baseUnreadable = false): Problem[] {
+function problemsOf(app: RustApp, baseUnreadable = false, baseNotOnCard = false): Problem[] {
   const out: Problem[] = [];
   // An archived game has nothing to be wrong: the console remembers it and its files are gone on purpose.
   if (app.archived) return out;
   // A game read from the card's own files whose main part needs a newer key file: said as that, never as "extra without its game".
   if (baseUnreadable) return [{ code: "base_unreadable" }];
+  if (baseNotOnCard) return [{ code: "base_not_on_card" }];
   const base = app.records.some((r) => r.kind === "application");
   // A record the content database does not list and that has no content is an archived part (the console
   // would download it again), not a problem. One that has content but is not listed still is.
@@ -176,20 +184,61 @@ function problemsOf(app: RustApp, baseUnreadable = false): Problem[] {
   return out;
 }
 
-/** The engine's online-list state (from `installed_titles.name_sources` or `title_names.online`) as the screens use it. */
-export function mapNamesStatus(online: RustNameSources["online"] | undefined | null, enabled: boolean): NamesStatus {
-  const known = ["off", "not_checked", "cached", "fresh", "checked", "offline"];
-  const state = online && known.includes(online.state) ? (online.state as NamesStatus["state"]) : enabled ? "not_checked" : "off";
+/** The engine's `emummc_games`: the games the card's emuMMC keeps in its own storage, in the shape of `installed_titles`. */
+export interface RustEmummcGames {
+  applicable?: boolean;
+  readable?: boolean;
+  firmware?: string | null;
+  inventory: { apps: RustApp[] };
+  meta?: Record<string, RustMeta>;
+  parts?: Record<string, RustAppParts>;
+  recorded_on_card?: number;
+  why?: { what_happened: string; still_safe: string; what_to_do: string } | null;
+}
+
+/** The engine's `names_db_status` (the Game names database on this computer) as the screens use it. */
+export interface RustNamesDb {
+  state?: string;
+  entries?: number;
+  pictures_listed?: number;
+  pictures_cached?: number;
+  updated_at?: string | null;
+  checked_at?: string | null;
+  age_seconds?: number | null;
+  download_size_hint_bytes?: number;
+  keep_up_to_date?: boolean;
+  fetch_pictures?: boolean;
+  auto_check_due?: boolean;
+  last_attempt_ok?: boolean | null;
+}
+
+export function mapNamesDb(raw: RustNamesDb | null | undefined): NamesDb {
   return {
-    enabled,
-    state: enabled ? state : "off",
-    ...(online?.age_seconds != null ? { ageDays: Math.floor(online.age_seconds / 86_400) } : {}),
-    titlesKnown: online?.titles_known ?? 0,
-    changed: online?.changed === true,
+    state: raw?.state === "ready" ? "ready" : "not_downloaded",
+    entries: raw?.entries ?? 0,
+    picturesListed: raw?.pictures_listed ?? 0,
+    picturesCached: raw?.pictures_cached ?? 0,
+    ...(raw?.updated_at ? { updatedAt: raw.updated_at } : {}),
+    ...(raw?.checked_at ? { checkedAt: raw.checked_at } : {}),
+    ...(raw?.age_seconds != null ? { ageDays: Math.floor(raw.age_seconds / 86_400) } : {}),
+    downloadMegabytes: Math.round((raw?.download_size_hint_bytes ?? 26_000_000) / 1_000_000),
+    keepUpToDate: raw?.keep_up_to_date ?? true,
+    fetchPictures: raw?.fetch_pictures ?? false,
+    autoCheckDue: raw?.auto_check_due ?? false,
+    ...(raw?.last_attempt_ok != null ? { lastAttemptOk: raw.last_attempt_ok } : {}),
   };
 }
 
+const DB_RESULTS = new Set<string>(["downloaded", "updated", "up_to_date", "offline", "not_asked", "not_due"]);
+
+/** The engine's `names_db_update` result. */
+export function mapNamesDbUpdate(raw: { result?: string; titles_changed_by?: number; note?: string | null; status?: RustNamesDb } | null | undefined): NamesDbUpdate {
+  const result = raw?.result && DB_RESULTS.has(raw.result) ? (raw.result as NamesDbResult) : "offline";
+  return { result, changed: result === "downloaded" || result === "updated", ...(raw?.note ? { note: raw.note } : {}), status: mapNamesDb(raw?.status) };
+}
+
 const NAME_SOURCES = new Set<string>(["card", "online", "library"]);
+const ICON_SOURCES = new Set<string>(["card", "database"]);
 
 /** One engine part row as the screens use it. The numbers, names and states are the engine's: nothing is worked out here. */
 export function mapPart(row: RustPartRow, appArchived: boolean): GamePart {
@@ -210,7 +259,7 @@ export function mapPart(row: RustPartRow, appArchived: boolean): GamePart {
   };
 }
 
-export function mapApp(app: RustApp, meta: RustMeta | undefined | null, iconUrl?: string, rows?: RustAppParts | null, baseUnreadable = false): Game {
+export function mapApp(app: RustApp, meta: RustMeta | undefined | null, iconUrl?: string, rows?: RustAppParts | null, baseUnreadable = false, baseNotOnCard = false): Game {
   const fromEngine = rows ? [rows.base, rows.update, ...(rows.extras ?? []), ...(rows.other ?? [])].filter((r): r is RustPartRow => Boolean(r)) : null;
   const parts: GamePart[] = fromEngine
     ? fromEngine.map((r) => mapPart(r, app.archived === true))
@@ -237,8 +286,11 @@ export function mapApp(app: RustApp, meta: RustMeta | undefined | null, iconUrl?
     storage: storages.size > 1 ? "both" : (storages.values().next().value ?? "console"),
     parts,
     extraMissing: 0,
-    problems: problemsOf(app, baseUnreadable),
+    problems: problemsOf(app, baseUnreadable, baseNotOnCard),
     ...(archived ? { archived: true } : {}),
+    ...(iconUrl && meta?.icon_source && ICON_SOURCES.has(meta.icon_source) ? { iconSource: meta.icon_source as Game["iconSource"] } : {}),
+    ...(meta?.name && meta.name_source ? { nameSource: meta.name_source === "online" ? ("online" as const) : meta.name_source === "library" ? ("library" as const) : ("card" as const) } : {}),
+    ...(meta?.base_reason ? { baseReason: meta.base_reason } : {}),
     ...(meta?.name_state === "not_known" && !meta.name ? { nameKnown: false, ...(meta.name_reason ? { nameReason: meta.name_reason } : {}) } : {}),
   };
 }
@@ -246,7 +298,7 @@ export function mapApp(app: RustApp, meta: RustMeta | undefined | null, iconUrl?
 export function mapInstalled(view: RustInstalled, iconUrl: (path: string) => string | undefined = (p) => p): Game[] {
   return view.inventory.apps.map((app) => {
     const meta = view.meta?.[app.application_id];
-    return mapApp(app, meta, meta?.icon_path ? iconUrl(meta.icon_path) : undefined, view.parts?.[app.application_id], view.sysnand?.base_not_readable?.includes(app.application_id) ?? false);
+    return mapApp(app, meta, meta?.icon_path ? iconUrl(meta.icon_path) : undefined, view.parts?.[app.application_id], view.sysnand?.base_not_readable?.includes(app.application_id) ?? false, view.sysnand?.base_not_on_card?.includes(app.application_id) ?? false);
   });
 }
 

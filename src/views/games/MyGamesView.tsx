@@ -1,12 +1,12 @@
 // ./src/views/games/MyGamesView.tsx
 /** My Games: pictures or a list of everything on the selected card, with search, filters, favourites and a detail panel. */
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Archive, Gamepad2, ListChecks, Plus, SearchX } from "lucide-react";
 import { t } from "../../i18n";
 import type { StringKey } from "../../i18n";
 import { formatBytes } from "../../api/format";
 import { useGamesApi } from "../../api/gamesApi";
-import type { Game, NamesStatus, RemoveItem } from "../../api/types";
+import type { Game, NamesDb, RemoveItem } from "../../api/types";
 import { Button, Disclosure, Drawer, EmptyState, ErrorPanel, FilterChips, GameArt, GameGrid, LoadingStrip, SearchBox, SkeletonRows, SortSelect, StorageChip, SummaryPanel, ViewToggle } from "../../components/kit";
 import type { LoaderSnapshot } from "../../components/kit";
 import type { GameStream } from "../../api/gameStream";
@@ -15,6 +15,8 @@ import { ActionFlow } from "./ActionFlow";
 import { EveryId, GameParts } from "./GameParts";
 import { RemoveFlow } from "./RemoveFlow";
 import { SysnandNote } from "./SysnandNote";
+import { EmummcSection } from "./EmummcGames";
+import { NamesDbLine } from "./NamesDbPanel";
 import type { ActionRequest } from "./ActionFlow";
 import { useGames, usePersistentSet } from "./GamesContext";
 import { filterCounts, filterGames, sortGames } from "./gameFilters";
@@ -67,24 +69,45 @@ function ArchivedDrawer({ game, writable, onClose, onInstallAgain, onRemove }: {
   );
 }
 
-function GameDrawer({ game, writable, names, onClose, onAction, onRemove, onInstallAgain }: { game: Game; writable: boolean; names: NamesStatus | null; onClose: () => void; onAction: (request: ActionRequest) => void; onRemove: (item: Pick<RemoveItem, "parts" | "titleIds">) => void; onInstallAgain: () => void }) {
+/** The big picture, its source in a few words, and the facts about the game that are known: maker, version, size and where it lives. */
+function DrawerHead({ game }: { game: Game }) {
+  return (
+    <div className="drawer-head">
+      <div className="drawer-art">
+        <GameArt url={game.iconUrl} name={game.name} size="lg" />
+        {game.iconUrl && game.iconSource ? <p className="icon-source">{t(game.iconSource === "database" ? "drawer.icon.database" : "drawer.icon.card")}</p> : null}
+      </div>
+      <div>
+        {game.publisher ? <p className="drawer-sub">{t("drawer.publisher", { name: game.publisher })}</p> : null}
+        {game.displayVersion ? <p className="drawer-sub">{t("games.version", { version: game.displayVersion })}</p> : null}
+        {game.sizeBytes > 0 ? <p className="drawer-sub num">{formatBytes(game.sizeBytes)}</p> : null}
+        <StorageChip storage={game.storage} />
+      </div>
+    </div>
+  );
+}
+
+function GameDrawer({ game, writable, names, onClose, onAction, onRemove, onInstallAgain }: { game: Game; writable: boolean; names: NamesDb | null; onClose: () => void; onAction: (request: ActionRequest) => void; onRemove: (item: Pick<RemoveItem, "parts" | "titleIds">) => void; onInstallAgain: () => void }) {
   const hasUpdate = game.parts.some((p) => p.kind === "update" && !p.archived);
   const archivedUpdate = game.parts.find((p) => p.kind === "update" && p.archived);
   const archivedExtras = game.parts.filter((p) => p.kind === "extra" && p.archived);
   const onCard = game.storage === "card" || game.storage === "both";
   return (
     <Drawer label={game.name} onClose={onClose}>
-      <div className="drawer-head">
-        <GameArt url={game.iconUrl} name={game.name} size="lg" />
-        <div>
-          {game.publisher ? <p className="drawer-sub">{t("drawer.publisher", { name: game.publisher })}</p> : null}
-          <p className="drawer-sub">{t("games.version", { version: game.displayVersion })}</p>
-          <StorageChip storage={game.storage} />
-        </div>
-      </div>
+      <DrawerHead game={game} />
       {game.nameKnown === false ? (
         <div className="plan-notes" role="note">
           <span>{game.nameReason ?? t("games.nameUnknown.what")}</span>
+        </div>
+      ) : null}
+      {game.nameSource === "online" || game.nameSource === "library" ? (
+        <div className="plan-notes" role="note">
+          <span>{t(game.nameSource === "online" ? "drawer.name.database" : "drawer.name.library")}</span>
+        </div>
+      ) : null}
+      {game.baseReason ? (
+        <div className="plan-notes" role="note">
+          <span>{game.baseReason}</span>
         </div>
       ) : null}
       {game.problems.length > 0 ? (
@@ -163,7 +186,7 @@ function readingSnapshot(stream: GameStream): LoaderSnapshot {
 
 export function MyGamesView({ openAdd, openUpdates }: { openAdd: () => void; openUpdates?: () => void }) {
   const api = useGamesApi();
-  const { card, cardGames } = useGames();
+  const { card, cardGames, namesDb: names, bumpNames } = useGames();
   const { games: data, final, loading, stream, error, reload } = useGamesList();
   // The strip says "Done" for a moment once a read that was streaming has finished.
   const [streamedBefore, setStreamedBefore] = useState(false);
@@ -188,31 +211,29 @@ export function MyGamesView({ openAdd, openUpdates }: { openAdd: () => void; ope
     }
   };
   const [favourites, toggleFavourite] = usePersistentSet("ssm.favourites");
-  const [names, setNames] = useState<NamesStatus | null>(null);
   const [open, setOpen] = useState<Game | null>(null);
   const [action, setAction] = useState<ActionRequest | null>(null);
   const [removing, setRemoving] = useState<RemoveItem[] | null>(null);
   const [selecting, setSelecting] = useState(false);
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
 
-  // Names of extras: the optional online list (only when the setting is on) is looked at in the background; when it brings new names the
-  // games are read again. Offline, the stand-ins stay and a quiet hint says why.
+  // Pictures for games the card could not show: only when "Also fetch pictures" is on, once per game; the games are read again when some arrive.
+  const fetchPictures = names?.fetchPictures === true;
+  const triedPictures = useRef(new Set<string>());
   useEffect(() => {
+    if (!final || !fetchPictures || !data) return;
+    const wanted = data.filter((g) => !g.archived && !g.pending && !g.iconUrl && !triedPictures.current.has(g.id)).map((g) => g.id);
+    if (wanted.length === 0) return;
+    wanted.forEach((id) => triedPictures.current.add(id));
     let live = true;
-    api.namesStatus().then((status) => live && setNames(status), () => undefined);
-    api.refreshNames().then(
-      (status) => {
-        if (!live) return;
-        setNames(status);
-        if (status.changed) reload();
-      },
+    api.namesDbPictures(wanted).then(
+      (fetched) => live && fetched > 0 && bumpNames(),
       () => undefined,
     );
     return () => {
       live = false;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [api, card?.id]);
+  }, [api, final, fetchPictures, data, bumpNames]);
 
   const games = useMemo(() => data ?? [], [data]);
   // The panel shows the freshest read of its game (names can arrive after it was opened).
@@ -271,6 +292,7 @@ export function MyGamesView({ openAdd, openUpdates }: { openAdd: () => void; ope
   return (
     <div className="view view-fill games-view">
       {cardGames && !cardGames.canChange ? <SysnandNote games={cardGames} /> : null}
+      <NamesDbLine unnamed={games.filter((g) => g.nameKnown === false).length} />
       {data && games.length > 0 ? (
         <SummaryPanel
           id="games-summary-title"
@@ -351,6 +373,7 @@ export function MyGamesView({ openAdd, openUpdates }: { openAdd: () => void; ope
           )}
         </>
       ) : null}
+      <EmummcSection onOpen={setOpen} favourites={favourites} onToggleFavourite={(g) => toggleFavourite(g.id)} />
       {openGame && !action && !removing ? (
         openGame.archived ? (
           <ArchivedDrawer game={openGame} writable={writable} onClose={() => setOpen(null)} onInstallAgain={() => { setOpen(null); openAdd(); }} onRemove={() => setRemoving([{ gameId: openGame.id, parts: "everything" }])} />

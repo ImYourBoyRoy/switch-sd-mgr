@@ -9,6 +9,7 @@ import type { GamesApi } from "../api/gamesApi";
 import { createMockApi } from "../api/mockApi";
 import { mapAppUpdate } from "../api/realApi";
 import { SettingsView } from "./SettingsView";
+import { GamesProvider } from "./games/GamesContext";
 import type { AppUpdateInfo } from "../api/types";
 import type { UiSettings } from "../app-types";
 
@@ -19,6 +20,7 @@ function show(api: GamesApi, opts: { ui?: UiSettings; save?: ReturnType<typeof v
   const save = (opts.save ?? vi.fn(async () => settings)) as ReturnType<typeof vi.fn> & ((partial: Partial<UiSettings>) => Promise<UiSettings>);
   render(
     <GamesApiProvider api={api}>
+      <GamesProvider>
       <SettingsView
         themeChoice="system"
         setThemeChoice={() => undefined}
@@ -31,6 +33,7 @@ function show(api: GamesApi, opts: { ui?: UiSettings; save?: ReturnType<typeof v
         openPathInManager={() => undefined}
         availableUpdate={opts.notice ?? null}
       />
+      </GamesProvider>
     </GamesApiProvider>,
   );
   return save;

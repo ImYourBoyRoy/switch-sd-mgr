@@ -151,6 +151,8 @@ pub fn best_entry(entries: &[LanguageEntry]) -> Option<&LanguageEntry> {
 #[derive(Debug, Clone)]
 pub struct ControlData {
     pub nacp: Nacp,
+    /// The 0x4000 bytes of `control.nacp` as read (kept so the owner-only names cache can store them).
+    pub nacp_raw: Vec<u8>,
     /// Icon JPEGs by language name.
     pub icons: BTreeMap<String, Vec<u8>>,
 }
@@ -184,6 +186,7 @@ pub fn control_from_romfs(files: &BTreeMap<String, Vec<u8>>) -> Result<ControlDa
     }
     Ok(ControlData {
         nacp: parse_nacp(nacp)?,
+        nacp_raw: nacp.clone(),
         icons,
     })
 }
@@ -354,6 +357,11 @@ impl TitleInfo {
         source: (&str, u32, &str),
         cache: Option<&IconCache>,
     ) {
+        if let Some(cache) = cache
+            && source.2 != CONSOLE_CACHE_ID
+        {
+            cache.keep_control(&self.application_id, source.1, source.2, &control);
+        }
         let best = best_entry(&control.nacp.entries).cloned();
         self.name = best.as_ref().map(|e| e.name.clone()).unwrap_or_default();
         self.publisher = best
@@ -395,14 +403,100 @@ impl TitleInfo {
 /// Owner-only cache of icon JPEGs. A file is named
 /// `<application id>-v<version>-<first 8 hex of the Control content id>.jpg`: the Control content id
 /// changes whenever an update changes the artwork, so a stale icon can never be served.
+///
+/// It can also remember what a Control said about a game (its `control.nacp`: name, publisher, display version) in an owner-only folder of the
+/// console whose keys opened it (`with_names`: `<folder>/<console code>/<application id>-v<version>-<content id>.nacp`), so the next look at the same
+/// card is instant and one console's cache is never read for another. The cache holds no key and nothing the card does not already show.
 #[derive(Debug, Clone)]
 pub struct IconCache {
     dir: PathBuf,
+    /// Where the names of the console that was read are kept (None: they are not).
+    names: Option<PathBuf>,
 }
 
 impl IconCache {
     pub fn new(dir: impl Into<PathBuf>) -> Self {
-        Self { dir: dir.into() }
+        Self {
+            dir: dir.into(),
+            names: None,
+        }
+    }
+
+    /// Also keeps (and reuses) what each Control said, under `folder/<console code of these keys>`. Without a console code (a keys file with no
+    /// device-unique key) nothing is kept.
+    pub fn with_names(mut self, folder: impl Into<PathBuf>, keys: &Keys) -> Self {
+        self.names = super::keyfile::console_fingerprint(keys).map(|code| folder.into().join(code));
+        self
+    }
+
+    fn names_path(&self, application_id: &str, version: u32, control_id: &str) -> Option<PathBuf> {
+        let short: String = control_id.chars().take(16).collect();
+        self.names
+            .as_ref()
+            .map(|dir| dir.join(format!("{application_id}-v{version}-{short}.nacp")))
+    }
+
+    /// What this console's Control for the game said last time, if it was kept and its picture is still there: the next look needs no
+    /// decryption at all.
+    pub fn load_control(
+        &self,
+        application_id: &str,
+        version: u32,
+        control_id: &str,
+    ) -> Option<ControlData> {
+        let raw = std::fs::read(self.names_path(application_id, version, control_id)?).ok()?;
+        let nacp = parse_nacp(&raw).ok()?;
+        let mut icons = BTreeMap::new();
+        // A kept name without its kept picture is read again, so the picture comes back too.
+        let jpeg = std::fs::read(self.find(application_id, version, control_id)?).ok()?;
+        if !jpeg.starts_with(&[0xff, 0xd8]) {
+            return None;
+        }
+        icons.insert("AmericanEnglish".to_string(), jpeg);
+        Some(ControlData {
+            nacp,
+            nacp_raw: raw,
+            icons,
+        })
+    }
+
+    /// Keeps what a Control said (atomically, owner-only). Failing to keep it is never a problem for the read.
+    pub fn keep_control(
+        &self,
+        application_id: &str,
+        version: u32,
+        control_id: &str,
+        control: &ControlData,
+    ) {
+        let Some(path) = self.names_path(application_id, version, control_id) else {
+            return;
+        };
+        if control.nacp_raw.len() != NACP_SIZE || path.is_file() {
+            return;
+        }
+        if let Some(dir) = path.parent() {
+            let mut builder = std::fs::DirBuilder::new();
+            builder.recursive(true);
+            #[cfg(unix)]
+            std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+            if builder.create(dir).is_err() {
+                return;
+            }
+        }
+        let temp = path.with_extension("nacp.partial");
+        let written = {
+            use std::io::Write;
+            let mut options = std::fs::OpenOptions::new();
+            options.write(true).create(true).truncate(true);
+            #[cfg(unix)]
+            std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+            options
+                .open(&temp)
+                .and_then(|mut file| file.write_all(&control.nacp_raw))
+        };
+        if written.is_err() || std::fs::rename(&temp, &path).is_err() {
+            let _ = std::fs::remove_file(&temp);
+        }
     }
 
     pub fn path_for(&self, application_id: &str, version: u32, control_id: &str) -> PathBuf {
@@ -640,11 +734,19 @@ fn infos_from_inventory(
         .map(|app| control_source(&app.records))
         .collect();
     let mut nand_ncas: BTreeMap<String, Vec<u8>> = BTreeMap::new();
+    // A Control this console said before (kept with its picture) is not read from the card again.
+    let kept = |app: &str, record: &Record, content: &titles::ContentRef| {
+        opts.cache.is_some_and(|c| {
+            c.load_control(app, record.version, &content.content_id)
+                .is_some()
+        })
+    };
     let needs_nand: Vec<&titles::ContentRef> = plan
         .iter()
-        .flatten()
-        .filter(|(r, _)| r.storage == "built-in user")
-        .map(|(_, c)| *c)
+        .zip(&wanted)
+        .filter_map(|(entry, app)| entry.as_ref().map(|e| (e, app)))
+        .filter(|((r, c), app)| r.storage == "built-in user" && !kept(&app.application_id, r, c))
+        .map(|((_, c), _)| *c)
         .collect();
     if !needs_nand.is_empty() {
         let source = nand::SplitImage::open(opts.image)?;
@@ -704,6 +806,18 @@ fn infos_from_inventory(
             report(info);
             continue;
         };
+        if let Some(control) = opts
+            .cache
+            .and_then(|c| c.load_control(&info.application_id, record.version, &content.content_id))
+        {
+            info.apply_control(
+                control,
+                (&record.title_id, record.version, &content.content_id),
+                opts.cache,
+            );
+            report(info);
+            continue;
+        }
         let nca = match record.storage.as_str() {
             "built-in user" => nand_ncas
                 .get(&content.content_id)
@@ -827,7 +941,11 @@ pub fn control_from_cache_value(value: &[u8], tag: &str) -> Result<ControlData> 
         };
         icons.insert(language.to_string(), jpeg.to_vec());
     }
-    Ok(ControlData { nacp, icons })
+    Ok(ControlData {
+        nacp,
+        nacp_raw: value[..NACP_SIZE].to_vec(),
+        icons,
+    })
 }
 
 /// For each wanted application, the `cache0` file of its newest cached version, from a listing of the
@@ -1111,6 +1229,101 @@ mod tests {
         assert_eq!(best_icon(&only_ja, None).unwrap().0, "Japanese");
         files.remove("control.nacp");
         assert!(control_from_romfs(&files).is_err());
+    }
+
+    #[test]
+    fn what_a_control_said_is_kept_per_console_and_the_next_look_needs_no_decryption() {
+        let dir = std::env::temp_dir().join(format!("switch-sd-mgr-names-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let one = Keys::parse(&format!("device_key = {}\n", "ab".repeat(16)));
+        let other = Keys::parse(&format!("device_key = {}\n", "cd".repeat(16)));
+        let none = Keys::parse("master_key_00 = 00\n");
+        let cache = IconCache::new(dir.join("icons")).with_names(dir.join("controls"), &one);
+        let (app, version, content) = (
+            "01005d100807a000",
+            65536,
+            "0123456789abcdef0123456789abcdef",
+        );
+        // A synthetic romfs of a Control: the NACP and one icon.
+        let mut files = BTreeMap::new();
+        files.insert("control.nacp".to_string(), nacp_bytes());
+        files.insert(
+            "icon_AmericanEnglish.dat".to_string(),
+            vec![0xff, 0xd8, 7, 7],
+        );
+        let control = control_from_romfs(&files).unwrap();
+        assert_eq!(
+            control.nacp_raw.len(),
+            NACP_SIZE,
+            "the raw NACP is kept for the cache"
+        );
+        assert!(
+            cache.load_control(app, version, content).is_none(),
+            "nothing kept yet"
+        );
+        // Applying a control stores its picture and keeps what it said.
+        let mut info = TitleInfo::empty(app);
+        info.apply_control(
+            control,
+            ("01005d100807a800", version, content),
+            Some(&cache),
+        );
+        assert_eq!(
+            (
+                info.name.as_str(),
+                info.publisher.as_str(),
+                info.display_version.as_str()
+            ),
+            ("Pokemon Quest", "Game Freak", "1.0.4")
+        );
+        assert_eq!(info.name_source, Some("control"));
+        let kept = cache.load_control(app, version, content).expect("kept");
+        assert_eq!(kept.nacp.display_version, "1.0.4");
+        assert_eq!(kept.icons["AmericanEnglish"], vec![0xff, 0xd8, 7, 7]);
+        // A hit gives the same name and picture as the read did.
+        let mut again = TitleInfo::empty(app);
+        again.apply_control(kept, ("01005d100807a800", version, content), Some(&cache));
+        assert_eq!(
+            (again.name.as_str(), again.icon.as_ref().map(|i| i.bytes)),
+            ("Pokemon Quest", Some(4))
+        );
+        // Another console never reads this console's names; a key file with no device-unique key keeps nothing at all.
+        let theirs = IconCache::new(dir.join("icons")).with_names(dir.join("controls"), &other);
+        assert!(theirs.load_control(app, version, content).is_none());
+        let nobody = IconCache::new(dir.join("icons")).with_names(dir.join("controls"), &none);
+        assert!(nobody.load_control(app, version, content).is_none());
+        // A new Control content (the artwork changed) is a new key: the old name is not served for it.
+        assert!(
+            cache
+                .load_control(app, version, "ffffffffffffffffffffffffffffffff")
+                .is_none()
+        );
+        // A kept name whose picture is gone is read again, so the picture comes back too.
+        std::fs::remove_file(cache.path_for(app, version, content)).unwrap();
+        assert!(cache.load_control(app, version, content).is_none());
+        // The kept files are private to the owner and sit in a folder named by the console's code.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let code = super::super::keyfile::console_fingerprint(&one).unwrap();
+            let file = dir
+                .join("controls")
+                .join(&code)
+                .join(format!("{app}-v{version}-{}.nacp", &content[..16]));
+            assert_eq!(
+                std::fs::metadata(&file).unwrap().permissions().mode() & 0o777,
+                0o600
+            );
+            assert_eq!(
+                std::fs::metadata(file.parent().unwrap())
+                    .unwrap()
+                    .permissions()
+                    .mode()
+                    & 0o777,
+                0o700
+            );
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

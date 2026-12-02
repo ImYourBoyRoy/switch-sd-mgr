@@ -227,6 +227,7 @@ function App() {
                 copyToClipboard={copyToClipboard}
                 openPathInManager={openPathInManager}
                 availableUpdate={availableUpdate}
+                openMySd={() => setActiveTab("mysd")}
               />
             )}
 

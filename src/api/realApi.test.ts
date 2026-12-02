@@ -137,7 +137,7 @@ describe("cards, games and icons", () => {
   it("lists games with names, sizes from the engine and icons from cmd_games_icon", async () => {
     const games = await createRealApi().listGames("card:SWITCHTEST");
     // The online name list is a setting that is off by default (no answer from the settings is off too).
-    expect(callOf("cmd_games_installed")?.args).toEqual({ target: { image: "card:SWITCHTEST" }, onlineNames: false });
+    expect(callOf("cmd_games_installed")?.args).toEqual({ target: { image: "card:SWITCHTEST" } });
     expect(callOf("cmd_games_icon")?.args).toEqual({ path: "/cache/icons/a.jpg" });
     expect(games[0]).toMatchObject({ id: APP, name: "Treasure Tides", sizeBytes: 1200, iconUrl: "data:image/jpeg;base64,AAAA" });
     expect(games[0].parts.map((p) => [p.kind, p.displayVersion])).toEqual([["base", undefined], ["update", "2"]]);
@@ -207,31 +207,61 @@ describe("the parts of a game and the names of its extras", () => {
     expect(extras[1].name).toBeUndefined();
   });
 
-  it("asks for the online list's names only when the setting is on, and never asks the network without it", async () => {
+  it("never sends a names switch with the games: the card's names win and the Game names list is always used by the engine", async () => {
     handlers.cmd_games_installed = () => withParts;
-    const api = createRealApi();
-    expect(await api.refreshNames()).toMatchObject({ enabled: false, state: "off" });
-    expect(names()).not.toContain("cmd_games_title_names");
-    handlers.cmd_get_ui_settings = () => ({ online_names: true });
-    handlers.cmd_games_title_names = () => ({ names: {}, missing: [], online: { state: "checked", age_seconds: 0, titles_known: 18000, changed: true }, library_titles_named: 1 });
-    await api.listGames("card:SWITCHTEST");
-    expect(callOf("cmd_games_installed")?.args).toMatchObject({ onlineNames: true });
-    const status = await api.refreshNames();
-    expect(callOf("cmd_games_title_names")?.args).toEqual({ request: { title_ids: [], refresh: true, force: false } });
-    expect(status).toEqual({ enabled: true, state: "checked", ageDays: 0, titlesKnown: 18000, changed: true });
-    // Looking at the state alone never refreshes.
-    handlers.cmd_games_title_names = (args) => {
-      expect((args.request as { refresh?: boolean }).refresh).toBeUndefined();
-      return { names: {}, missing: [], online: { state: "cached", age_seconds: 3 * 86400, titles_known: 18000 }, library_titles_named: 0 };
-    };
-    expect(await api.namesStatus()).toMatchObject({ enabled: true, state: "cached", ageDays: 3 });
+    await createRealApi().listGames("card:SWITCHTEST");
+    const args = callOf("cmd_games_installed")?.args as Record<string, unknown>;
+    expect(args).not.toHaveProperty("onlineNames");
+    expect(names()).not.toContain("cmd_get_ui_settings");
   });
 
-  it("stays quiet offline: the stand-ins stay and the state says offline", async () => {
-    handlers.cmd_get_ui_settings = () => ({ online_names: true });
-    handlers.cmd_games_title_names = () => reject("io", "could not reach raw.githubusercontent.com");
-    const status = await createRealApi().refreshNames();
-    expect(status).toMatchObject({ enabled: true, state: "offline", changed: false });
+  it("reads the Game names database as the screens use it, and looks again only when asked", async () => {
+    const raw = { state: "ready", entries: 29774, pictures_listed: 19601, pictures_cached: 2, updated_at: "2026-12-01T09:12:00Z", checked_at: "2026-12-02T08:30:00Z", age_seconds: 3 * 86400, download_size_hint_bytes: 26_000_000, keep_up_to_date: true, fetch_pictures: false, auto_check_due: false, last_attempt_ok: true };
+    handlers.cmd_names_db_status = () => raw;
+    handlers.cmd_names_db_update = () => ({ result: "updated", requests: 1, titles_changed_by: 12, note: null, status: raw });
+    const api = createRealApi();
+    expect(await api.namesDbStatus()).toEqual({ state: "ready", entries: 29774, picturesListed: 19601, picturesCached: 2, updatedAt: "2026-12-01T09:12:00Z", checkedAt: "2026-12-02T08:30:00Z", ageDays: 3, downloadMegabytes: 26, keepUpToDate: true, fetchPictures: false, autoCheckDue: false, lastAttemptOk: true });
+    expect(names()).not.toContain("cmd_names_db_update");
+    const done = await api.namesDbUpdate({ auto: true });
+    expect(callOf("cmd_names_db_update")?.args).toEqual({ request: { auto: true } });
+    expect(done).toMatchObject({ result: "updated", changed: true });
+    await api.namesDbUpdate();
+    expect(calls.filter((c) => c.command === "cmd_names_db_update").map((c) => c.args)).toEqual([{ request: { auto: true } }, { request: { auto: false } }]);
+  });
+
+  it("changes the two switches with the engine's own words and fetches pictures only for the games asked about", async () => {
+    handlers.cmd_names_db_settings = () => ({ state: "ready", entries: 1, keep_up_to_date: false, fetch_pictures: true });
+    handlers.cmd_names_db_pictures = () => ({ requested: 2, fetched: 1 });
+    const api = createRealApi();
+    expect(await api.namesDbSettings({ keepUpToDate: false, fetchPictures: true })).toMatchObject({ keepUpToDate: false, fetchPictures: true });
+    expect(callOf("cmd_names_db_settings")?.args).toEqual({ change: { keep_up_to_date: false, fetch_pictures: true } });
+    expect(await api.namesDbPictures([])).toBe(0);
+    expect(await api.namesDbPictures(["01008f6008c5e000", "0100f2c0115b6000"])).toBe(1);
+    expect(callOf("cmd_names_db_pictures")?.args).toEqual({ request: { title_ids: ["01008f6008c5e000", "0100f2c0115b6000"] } });
+  });
+
+  it("stays quiet offline: the screens keep what is on this computer and the result says offline", async () => {
+    handlers.cmd_names_db_update = () => reject("io", "could not reach raw.githubusercontent.com");
+    handlers.cmd_names_db_status = () => ({ state: "ready", entries: 100 });
+    const done = await createRealApi().namesDbUpdate();
+    expect(done).toMatchObject({ result: "offline", changed: false, status: { state: "ready", entries: 100 } });
+  });
+
+  it("lists the emuMMC's own games read only, with their pictures, and says when the section does not apply", async () => {
+    handlers.cmd_games_emummc_games = () => ({
+      applicable: true,
+      readable: true,
+      firmware: "20.5.0",
+      inventory: { apps: [{ application_id: "0100aaaaaaaaa000", records: [{ title_id: "0100aaaaaaaaa000", version: 0, kind: "application", storage: "built-in user", contents: [{ content_id: "00", size: 900, content_type: 5 }] }] }] },
+      meta: { "0100aaaaaaaaa000": { name: "Lantern Lake", publisher: "Paper Lantern", display_version: "1.2.0", icon_path: "/cache/icons/a.jpg", icon_source: "card", name_source: "control", name_state: "known" } },
+      recorded_on_card: 18,
+    });
+    handlers.cmd_games_icon = () => "data:image/jpeg;base64,AAAA";
+    const view = await createRealApi().emummcGames("card:SWITCH2");
+    expect(view).toMatchObject({ applicable: true, readable: true, firmware: "20.5.0", recordedOnCard: 18 });
+    expect(view.games).toHaveLength(1);
+    expect(view.games[0]).toMatchObject({ name: "Lantern Lake", publisher: "Paper Lantern", iconUrl: "data:image/jpeg;base64,AAAA", iconSource: "card", nameSource: "card" });
+    expect(callOf("cmd_games_emummc_games")?.args).toEqual({ target: { image: "card:SWITCH2" } });
   });
 
   it("plans removing only the chosen extras: one record each, no cascade, each named in the review, an archived one as a leftover entry", async () => {

@@ -9,7 +9,7 @@
 //!
 //! One card, one set of keys (`resolve_for_card`): a card that carries its own `switch/prod.keys` is read with THOSE keys (they are its console's);
 //! only a card without one falls back to the app's keys folder, and the answer always says which it was (`KeySource`), so one console's keys are
-//! never applied to another card silently. `console_fingerprint` is a short code made from a hash of device-unique key material, so a person can
+//! never applied to another card silently. `console_fingerprint` is a code (64 bits, four groups of four hex digits) made from a hash of device-unique key material, so a person can
 //! tell two consoles apart without a key ever being shown.
 use super::nand::Keys;
 use serde::Serialize;
@@ -57,6 +57,11 @@ pub struct KeyStatus {
     pub sd_card_sources: bool,
     /// Everything installing, moving and reading games needs is present.
     pub complete_for_games: bool,
+    /// The code of the console these keys belong to (`B855-E5CA-1234-ABCD`, 64 bits), never a key; `None` when the file holds no device-unique key.
+    pub console_fingerprint: Option<String>,
+    /// The newest key generation the file has master keys for (`master_key_12` is generation 0x12; 18). `None` when it holds none. Games and
+    /// system files made for a newer generation cannot be opened with it.
+    pub newest_key_generation: Option<u8>,
 }
 
 static WORKSPACE_HINT: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
@@ -206,6 +211,8 @@ fn not_found() -> KeyStatus {
         title_keks: 0,
         sd_card_sources: false,
         complete_for_games: false,
+        console_fingerprint: None,
+        newest_key_generation: None,
     }
 }
 
@@ -221,6 +228,9 @@ pub fn status_of(path: PathBuf, source: KeySource) -> KeyStatus {
     let text = std::fs::read_to_string(&path).ok();
     let readable = text.is_some();
     let (master, header, bis, kek, sd) = text.as_deref().map(describe).unwrap_or_default();
+    let console_fingerprint = text
+        .as_deref()
+        .and_then(|text| console_fingerprint(&Keys::parse(text)));
     KeyStatus {
         found: true,
         path: Some(path),
@@ -233,6 +243,8 @@ pub fn status_of(path: PathBuf, source: KeySource) -> KeyStatus {
         title_keks: kek,
         sd_card_sources: sd,
         complete_for_games: readable && master > 0 && header && bis && kek > 0 && sd,
+        console_fingerprint,
+        newest_key_generation: (master > 0).then(|| (master - 1).min(255) as u8),
     }
 }
 
@@ -314,8 +326,9 @@ fn usable(bytes: &[u8]) -> bool {
     !bytes.is_empty() && bytes.iter().any(|b| *b != 0)
 }
 
-/// A short, stable code for the console these keys belong to: a SHA-256 over device-unique key material (`device_key`, else the BIS keys), shown as
-/// two groups of four hex digits (for example `7F3A-9C21`). Never the key, and not reversible. `None` when the file holds neither.
+/// A short, stable code for the console these keys belong to: a SHA-256 over device-unique key material (`device_key`, else the BIS keys), the first
+/// 64 bits shown as four groups of four hex digits (for example `7F3A-9C21-04D8-B3E6`), so three consoles are never mixed up. Never the key, and not
+/// reversible. `None` when the file holds neither. (Until 2026-12-02 it was 32 bits, `7F3A-9C21`: the new code starts with the old one.)
 pub fn console_fingerprint(keys: &Keys) -> Option<String> {
     let mut material: Vec<u8> = Vec::new();
     if let Ok(device) = keys.get("device_key", 16)
@@ -339,8 +352,8 @@ pub fn console_fingerprint(keys: &Keys) -> Option<String> {
     hash.update(&material);
     let digest = hash.finalize();
     Some(format!(
-        "{:02X}{:02X}-{:02X}{:02X}",
-        digest[0], digest[1], digest[2], digest[3]
+        "{:02X}{:02X}-{:02X}{:02X}-{:02X}{:02X}-{:02X}{:02X}",
+        digest[0], digest[1], digest[2], digest[3], digest[4], digest[5], digest[6], digest[7]
     ))
 }
 
@@ -451,7 +464,8 @@ mod tests {
         let a = console_fingerprint(&one).unwrap();
         assert_eq!(a, console_fingerprint(&one).unwrap(), "stable");
         assert_ne!(a, console_fingerprint(&other).unwrap(), "one per console");
-        assert_eq!(a.len(), 9);
+        assert_eq!(a.len(), 19);
+        assert_eq!(a.matches('-').count(), 3);
         assert!(a.chars().all(|c| c.is_ascii_hexdigit() || c == '-'));
         assert!(
             !a.to_ascii_lowercase().contains("abab"),

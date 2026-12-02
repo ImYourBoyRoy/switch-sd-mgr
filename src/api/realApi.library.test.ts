@@ -103,7 +103,7 @@ describe("the list, one game and choosing", () => {
     handlers.cmd_games_library_list = () => ({ total: 1, matched: 1, rows: [row], counts: { all: 1, complete: 1 }, groups: [{ key: "A", count: 1, start: 0 }], folders: [{ label: "Server", games: 1 }], packages: 3, names_pending: 0 });
     const api = createRealApi();
     const list = await api.libraryList({ query: "alpha", filters: ["damaged"], sort: "size", group: "letter", cardId: "card:SWITCHTEST" });
-    expect(callOf("cmd_games_library_list")?.args).toEqual({ target: { image: "card:SWITCHTEST" }, request: { query: "alpha", filters: ["damaged"], folder: null, sort: "size", group: "letter", offset: 0, limit: 5000, online_names: false } });
+    expect(callOf("cmd_games_library_list")?.args).toEqual({ target: { image: "card:SWITCHTEST" }, request: { query: "alpha", filters: ["damaged"], folder: null, sort: "size", group: "letter", offset: 0, limit: 5000 } });
     expect(list.rows[0]).toMatchObject({ label: "Alpha Quest", iconPath: "/cache/icons/a.jpg", update: { release: 2 } });
     expect(await api.libraryIcon("/cache/icons/a.jpg")).toBe("data:image/jpeg;base64,AAAA");
   });
@@ -134,7 +134,7 @@ describe("the list, one game and choosing", () => {
     const item = { applicationId: GAME, titleIds: [UPDATE] };
     const selection = await api.librarySelect("card:SWITCHTEST", [item]);
     expect(selection).toMatchObject({ sizeBytes: 700, packageCount: 1 });
-    expect(callOf("cmd_games_library_select")?.args).toEqual({ target: { image: "card:SWITCHTEST" }, request: { items: [{ application_id: GAME, title_ids: [UPDATE] }], online_names: false } });
+    expect(callOf("cmd_games_library_select")?.args).toEqual({ target: { image: "card:SWITCHTEST" }, request: { items: [{ application_id: GAME, title_ids: [UPDATE] }] } });
     const check = await api.checkSpace("card:SWITCHTEST", { foundIds: [selectionKey(item)], storage: "card" });
     expect(check.storage).toBe("console");
     // The package goes to the console storage the game already lives on, not to the card the person chose for new games.

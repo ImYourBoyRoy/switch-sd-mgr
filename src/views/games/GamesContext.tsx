@@ -3,7 +3,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { toUiError, useGamesApi } from "../../api/gamesApi";
-import type { CardGames, CardInfo, JobProgress, RunResult, UiError } from "../../api/types";
+import type { CardGames, CardInfo, JobProgress, NamesDb, NamesDbResult, RunResult, UiError } from "../../api/types";
 
 interface GamesState {
   cards: CardInfo[];
@@ -19,6 +19,20 @@ interface GamesState {
   /** Bumps whenever a change was applied, so lists reload. */
   version: number;
   bump: () => void;
+  /**
+   * The Game names database on this computer (a public list of game names and pictures, kept up to date), null until it is known. The app looks at it
+   * once when it starts (only when "Keep it up to date" is on and a look is due); `updateNamesDb` is the button.
+   */
+  namesDb: NamesDb | null;
+  /** A look at the list is going on right now. */
+  namesDbBusy: boolean;
+  /** What the last look did (null: none yet this session). */
+  namesDbResult: NamesDbResult | null;
+  updateNamesDb: () => Promise<void>;
+  changeNamesDb: (change: { keepUpToDate?: boolean; fetchPictures?: boolean }) => Promise<void>;
+  /** Bumps when the list or its pictures changed, so the lists of games read their names and pictures again. */
+  namesVersion: number;
+  bumpNames: () => void;
   /** How many games have an update ready, per card, as the games plan last found it (the sidebar badge reads this; absent until a screen has looked). */
   updateCounts: Readonly<Record<string, number>>;
   reportUpdateCount: (cardId: string, count: number) => void;
@@ -77,6 +91,52 @@ export function GamesProvider({ children }: { children: ReactNode }) {
     writeStored(SELECTED_KEY, id);
   }, []);
   const bump = useCallback(() => setVersion((v) => v + 1), []);
+  // The Game names database: read at once, looked at once when the app starts (the engine decides whether one is due), never blocking a screen.
+  const [namesDb, setNamesDb] = useState<NamesDb | null>(null);
+  const [namesDbBusy, setNamesDbBusy] = useState(false);
+  const [namesDbResult, setNamesDbResult] = useState<NamesDbResult | null>(null);
+  const [namesVersion, setNamesVersion] = useState(0);
+  const bumpNames = useCallback(() => setNamesVersion((v) => v + 1), []);
+  useEffect(() => {
+    let live = true;
+    api.namesDbStatus().then(
+      (status) => live && setNamesDb(status),
+      () => undefined,
+    );
+    api.namesDbUpdate({ auto: true }).then(
+      (done) => {
+        if (!live) return;
+        setNamesDb(done.status);
+        if (done.result !== "not_asked" && done.result !== "not_due") setNamesDbResult(done.result);
+        if (done.changed) setNamesVersion((v) => v + 1);
+      },
+      () => undefined,
+    );
+    return () => {
+      live = false;
+    };
+  }, [api]);
+  const updateNamesDb = useCallback(async () => {
+    setNamesDbBusy(true);
+    try {
+      const done = await api.namesDbUpdate();
+      setNamesDb(done.status);
+      setNamesDbResult(done.result);
+      if (done.changed) setNamesVersion((v) => v + 1);
+    } finally {
+      setNamesDbBusy(false);
+    }
+  }, [api]);
+  const changeNamesDb = useCallback(
+    async (change: { keepUpToDate?: boolean; fetchPictures?: boolean }) => {
+      try {
+        setNamesDb(await api.namesDbSettings(change));
+      } catch {
+        /* the switch stays as it was */
+      }
+    },
+    [api],
+  );
   // Where the selected card's games live: asked again when another card is chosen or a change was applied.
   const [capability, setCapability] = useState<{ cardId: string; games: CardGames } | null>(null);
   const cardId = card?.id ?? null;
@@ -92,7 +152,7 @@ export function GamesProvider({ children }: { children: ReactNode }) {
     };
   }, [api, cardId, version]);
   const cardGames = capability && capability.cardId === cardId ? capability.games : null;
-  const value = useMemo(() => ({ cards, cardsLoaded, card, cardGames, selectCard, refreshCards, version, bump, updateCounts, reportUpdateCount }), [cards, cardsLoaded, card, cardGames, selectCard, refreshCards, version, bump, updateCounts, reportUpdateCount]);
+  const value = useMemo(() => ({ cards, cardsLoaded, card, cardGames, selectCard, refreshCards, version, bump, namesDb, namesDbBusy, namesDbResult, updateNamesDb, changeNamesDb, namesVersion, bumpNames, updateCounts, reportUpdateCount }), [cards, cardsLoaded, card, cardGames, selectCard, refreshCards, version, bump, namesDb, namesDbBusy, namesDbResult, updateNamesDb, changeNamesDb, namesVersion, bumpNames, updateCounts, reportUpdateCount]);
   return <GamesContext.Provider value={value}>{children}</GamesContext.Provider>;
 }
 

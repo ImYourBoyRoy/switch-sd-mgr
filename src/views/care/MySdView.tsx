@@ -18,6 +18,7 @@ import { CareChange } from "./CareChange";
 import { CareFresh, CareHeader, cardLine } from "./CareHeader";
 import { CareRunsBar } from "./CareRunsBar";
 import { GamesTile } from "./CareGames";
+import { NamesDbPanel } from "../games/NamesDbPanel";
 import { ChecksStrip, HomebrewTile, LookOnlyBanner, StarterPanel, StartUpTile, SystemTile } from "./CareTiles";
 import { moodOf, panelMood, planPreview, planSentence } from "./careModel";
 import type { CareMood } from "./careModel";
@@ -94,6 +95,7 @@ export function MySdView({ openGames, openLibrary, openHealth, openHomebrew, ope
                 <HomebrewTile status={status} ctx={ctx} openHomebrew={openHomebrew} />
                 <GamesTile cardRef={cardRef ?? ""} cardId={card?.id ?? ""} openGames={openGames} openLibrary={openLibrary} />
               </div>
+              <NamesDbPanel />
               <ChecksStrip status={status} openHealth={openHealth} />
             </>
           ) : null}

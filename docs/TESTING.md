@@ -81,6 +81,7 @@ write.
 | Command-line contract | Exit codes, the three-part error, the lab commands and the MCP server over standard input and output, on the real binary (`tests/cli_contract.rs`) | `make ci-test` | build server |
 | Parity and help | Every MCP tool has its `games` command and its app command; every help text and README row names only what exists (tests in `main.rs` and `core/mcp.rs`) | `make ci-test` | build server |
 | Helper protocol | The staleness rule of the passwordless helper (`platform/helperproto.rs`, `platform/helper.rs`): current, older, too new, missing entry point, cannot say; a rebuild alone never changes it; a fake installed script is really run and asked; the refusal is three parts (`core/cardapply.rs`, `core/api.rs`); `helper-protocol` and `helper-status` JSON (`tests/cli_contract.rs`). The real installed helper is only exercised by the owner (`helper-status` before a real-card lab) | `make ci-test` | build server |
+| Names database | `core/namesdb.rs` tests: the defaults (keep up to date on, pictures off), the automatic look (a day, an hour after a failure, the switch), one conditional request, a damaged or much smaller list never replacing a good one, pictures only with the switch on, once, from the image host's hash; `core/titlenames.rs` (the plain entry of a title wins, only the image host's pictures are kept, version 1 caches); `core/titleinfo.rs` (what a Control said kept per console, never read for another); `core/api.rs` (the card's own name and picture win, a key gap names its part and says Lockpick, the emuMMC's own storage split); the real list is fetched by hand with `games names-db-update` (about 26 MB) | `make ci-test` | build server |
 | Policy | No Python, scripts only for building, the architecture index, one main-card guard, the care and lab writers, secrets and private data (`tests/repo_policy.rs`) | `make ci-test` | build server |
 | Front end | Typecheck, lint, styles, component tests | `make ci-frontend` | build server |
 | Real-card lab | What only hardware can prove: a real FAT card, the real sources, then the owner's check on the console | `make lab-real LABEL=... ITEM=...` | laptop, with the card |
@@ -94,6 +95,10 @@ The laptop has 16 GB of memory. Rust builds and tests run on the build server, o
 tests (`npx vitest run`, light), the final single `cargo build` when a binary is needed, and the real-card lab, which needs the card.
 The server upload sends the files git lists (tracked, and new files that are not ignored), never `.git`, keys or `.env`; the policy
 tests therefore read the uploaded set when there is no `.git`.
+
+## Reading a real card without writing (SWITCH2, the owner's card)
+
+Read-only commands against `card:SWITCH2` need the local debug build of the CLI (one `cargo build` is allowed; the card is never mounted for writing and no `sudo` is run): `games installed-titles --image card:SWITCH2` (the 18 games, each with its card-read name and picture, `meta[id].name_source` `control`, `icon_source` `card`; the second look is cached per console), `games emummc-games --image card:SWITCH2` (the emuMMC's own 7 titles), `games care-cards` (`facts.console_fingerprint` is different for every console) and `games names-db-status` / `names-db-update` (the real public list). Nothing is written to the card; the only files written are the app's own cache and settings.
 
 ## The fake-card scenarios
 

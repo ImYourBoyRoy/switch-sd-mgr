@@ -19,7 +19,7 @@ import { MOCK_RESTORE_HASH, mockApplyBeats, mockBackups, mockCompareBeats, mockR
 import type { CareLeaveAloneView, CarePlan } from "./careTypes";
 import { buildMockCard, buildMockLibrary, detailMock, mockFolders, queryMock, selectMock } from "./mockLibrary";
 import { isLibraryKey, selectionKey } from "./libraryKeys";
-import { artwork, buildArchivedGames, buildCards, buildGames, buildSysnandCapability, buildSysnandCard, buildSysnandGames, buildSysnandHealth, buildGameWith99Extras, buildGameWithExtras, buildPartlyArchivedGame, buildHealth, buildSources, MOCK_NOW } from "./mockData";
+import { artwork, buildArchivedGames, buildCards, buildGames, buildSysnandCapability, buildSysnandCard, buildSysnandEmummcGames, buildSysnandGames, buildSysnandHealth, buildGameWith99Extras, buildGameWithExtras, buildPartlyArchivedGame, buildHealth, buildSources, MOCK_NOW } from "./mockData";
 import type {
   AppUpdateInfo,
   AppUpdateResult,
@@ -38,6 +38,7 @@ import type {
   LibraryScanSummary,
   LibrarySelectItem,
   LibrarySource,
+  NamesDb,
   Plan,
   PlanItem,
   QueueEntry,
@@ -80,6 +81,10 @@ export interface MockOptions {
   libraryScanned?: boolean;
   /** Start with no game folders at all (the centred "Add a folder" state). */
   libraryEmpty?: boolean;
+  /** The Game names database has not been downloaded yet (the panel offers "Get the list"). */
+  namesDbEmpty?: boolean;
+  /** Looking at the Game names list finds nobody (offline). */
+  namesOffline?: boolean;
   /** What My SD shows for the test card: things to update (default) or nothing to do. */
   careScenario?: CareScenario;
   /** How many files the demo test card's firmware folder already holds (default none): a plan for the system software then needs the person's approval to empty it. */
@@ -123,7 +128,10 @@ export function createMockApi(options: MockOptions = {}): GamesApi {
     gamesByCard.set("card-switch2", buildSysnandGames());
   }
   /** The engine's capability rule: only a card whose games live in the console's own storage cannot be changed. */
-  const capabilityOf = (id: string): CardGames => (id === "card-switch2" ? buildSysnandCapability() : { home: "emummc", canList: true, canChange: true, canInstall: true, emummcUsable: true, why: null, sysnandFiles: 0, sysnandBytes: 0, keysSource: "card_file", consoleFingerprint: "7F3A-9C21" });
+  const capabilityOf = (id: string): CardGames => (id === "card-switch2" ? buildSysnandCapability() : { home: "emummc", canList: true, canChange: true, canInstall: true, emummcUsable: true, why: null, sysnandFiles: 0, sysnandBytes: 0, keysSource: "card_file", consoleFingerprint: "7F3A-9C21-04D8-B3E6" });
+  let namesDb: NamesDb = options.namesDbEmpty
+    ? { state: "not_downloaded", entries: 0, picturesListed: 0, picturesCached: 0, downloadMegabytes: 26, keepUpToDate: true, fetchPictures: false, autoCheckDue: true }
+    : { state: "ready", entries: 29_774, picturesListed: 19_601, picturesCached: 0, updatedAt: "2026-12-01T09:12:00.000Z", checkedAt: "2026-12-02T08:30:00.000Z", ageDays: 1, downloadMegabytes: 26, keepUpToDate: true, fetchPictures: false, autoCheckDue: false, lastAttemptOk: true };
   let sources = buildSources();
   // The made-up game library: a scan reveals its games batch by batch, the same way the real engine fills its index.
   const lib = buildMockLibrary(options.libraryGames ?? (options.paced ? 520 : 24));
@@ -445,11 +453,35 @@ export function createMockApi(options: MockOptions = {}): GamesApi {
       if (!done) throw new UiErrorException({ kind: "not_found", detail: "There is no finished update of this card to check." });
       return mockCareApplied(done.plan, done.run).verify;
     },
-    async namesStatus() {
-      return { enabled: true, state: "cached" as const, ageDays: 1, titlesKnown: 18432, changed: false };
+    async namesDbStatus() {
+      await sleep(delay / 4);
+      return { ...namesDb };
     },
-    async refreshNames() {
-      return { enabled: true, state: "cached" as const, ageDays: 1, titlesKnown: 18432, changed: false };
+    async namesDbUpdate(request = {}) {
+      if (request.auto && (!namesDb.keepUpToDate || !namesDb.autoCheckDue)) return { result: request.auto && !namesDb.keepUpToDate ? ("not_asked" as const) : ("not_due" as const), changed: false, status: { ...namesDb } };
+      await sleep(options.paced ? 1400 : delay);
+      if (options.namesOffline) return { result: "offline" as const, changed: false, note: "could not reach raw.githubusercontent.com", status: { ...namesDb, lastAttemptOk: false } };
+      const first = namesDb.state === "not_downloaded";
+      const now = new Date(MOCK_NOW * 1000).toISOString();
+      namesDb = { ...namesDb, state: "ready", entries: namesDb.entries || 29_774, picturesListed: 19_601, updatedAt: first ? now : (namesDb.updatedAt ?? now), checkedAt: now, ageDays: 0, autoCheckDue: false, lastAttemptOk: true };
+      return { result: first ? ("downloaded" as const) : ("up_to_date" as const), changed: first, status: { ...namesDb } };
+    },
+    async namesDbSettings(change) {
+      await sleep(delay / 4);
+      namesDb = { ...namesDb, ...(change.keepUpToDate !== undefined ? { keepUpToDate: change.keepUpToDate } : {}), ...(change.fetchPictures !== undefined ? { fetchPictures: change.fetchPictures } : {}) };
+      return { ...namesDb };
+    },
+    async namesDbPictures(titleIds) {
+      await sleep(delay / 2);
+      return namesDb.fetchPictures ? titleIds.length : 0;
+    },
+    async emummcGames(cardId) {
+      await sleep(delay);
+      if (cardId !== "card-switch2") return { applicable: false, readable: false, games: [], recordedOnCard: 0 };
+      return { applicable: true, readable: true, firmware: "20.5.0", games: buildSysnandEmummcGames(), recordedOnCard: 18 };
+    },
+    async keyFile(cardId) {
+      return { found: true, source: "card_file" as const, consoleFingerprint: cardId === "card-switch2" ? "4D2B-A07E-91C3-5BF2" : "7F3A-9C21-04D8-B3E6", newestGeneration: "12" };
     },
     async getGame(cardId, gameId): Promise<GameDetail> {
       await sleep(delay / 2);

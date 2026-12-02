@@ -218,6 +218,47 @@ impl Part {
     }
 }
 
+/// A Meta file that needs a key the keys file does not have.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeyGap {
+    pub content_id: String,
+    /// The title the Meta file belongs to (from its header), when the header opened.
+    pub title_id: Option<u64>,
+    /// The game that title belongs to: itself for a game, the game an update or an extra is for.
+    pub application_id: Option<u64>,
+    /// 0x80 application, 0x81 patch, 0x82 add-on, from the title id's layout.
+    pub meta_type: Option<u8>,
+    /// The name of the missing key (a name, never a value), for example `key_area_key_application_13`.
+    pub needs_key: String,
+    /// The key generation in that name (0x13), when it has one.
+    pub key_generation: Option<u8>,
+}
+
+/// The game and the kind of a title id by its layout: a game ends in `000`, its update in `800`, an extra's id is in the next block up.
+pub fn kind_and_application_of_title(title_id: u64) -> (u8, u64) {
+    match title_id & 0xFFF {
+        0 => (0x80, title_id),
+        0x800 => (0x81, title_id & !0xFFF),
+        _ => (0x82, (title_id & !0xFFF).saturating_sub(0x1000)),
+    }
+}
+
+/// The key name in an error such as `Key key_area_key_application_13 is missing from the keys file`, and its generation.
+fn missing_key_of(error: &str) -> (String, Option<u8>) {
+    let name = error
+        .split_whitespace()
+        .skip_while(|w| *w != "Key")
+        .nth(1)
+        .unwrap_or("")
+        .trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+        .to_string();
+    let generation = name
+        .rsplit('_')
+        .next()
+        .and_then(|tail| u8::from_str_radix(tail, 16).ok());
+    (name, generation)
+}
+
 /// Everything read from the card's own game files.
 #[derive(Debug, Clone, Default)]
 pub struct Scan {
@@ -227,6 +268,9 @@ pub struct Scan {
     pub unreadable: Vec<String>,
     /// Meta NCAs that need a newer key than the keys file holds: the game cannot be named from this file.
     pub need_newer_keys: Vec<String>,
+    /// For each of those, what could be learned without the missing key: the title the file belongs to (its header opens with the header key
+    /// alone) and which key it needs. This is how a screen can say WHICH game needs a newer key file.
+    pub key_gaps: Vec<KeyGap>,
     pub parts: Vec<Part>,
     /// Older versions of a title that the card also holds (only the newest is shown as the title's version).
     pub superseded: Vec<(u64, u32)>,
@@ -333,6 +377,21 @@ pub fn scan(
             Err(error) => {
                 let text = format!("{error:#}");
                 if text.contains("is missing from the keys file") {
+                    let (needs_key, key_generation) = missing_key_of(&text);
+                    let title_id = open_file(&access.nintendo, &access.sd, &file, |reader| {
+                        super::nand::nca_header_info(&mut { reader }, keys)
+                    })
+                    .ok()
+                    .map(|info| info.program_id);
+                    let kind = title_id.map(kind_and_application_of_title);
+                    out.key_gaps.push(KeyGap {
+                        content_id: id.clone(),
+                        title_id,
+                        application_id: kind.map(|k| k.1),
+                        meta_type: kind.map(|k| k.0),
+                        needs_key,
+                        key_generation,
+                    });
                     out.need_newer_keys.push(id);
                 } else {
                     out.unreadable.push(id);
@@ -458,6 +517,34 @@ impl Scan {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_missing_key_is_named_with_its_generation_and_a_title_id_says_game_update_or_extra() {
+        let (name, generation) = super::missing_key_of(
+            "opening the file: Key key_area_key_application_13 is missing from the keys file",
+        );
+        assert_eq!(
+            (name.as_str(), generation),
+            ("key_area_key_application_13", Some(0x13))
+        );
+        assert_eq!(
+            super::missing_key_of("something else"),
+            (String::new(), None)
+        );
+        // A game ends in 000, its update in 800, an extra's id is in the next block up.
+        assert_eq!(
+            super::kind_and_application_of_title(0x0100_f430_08c4_4000),
+            (0x80, 0x0100_f430_08c4_4000)
+        );
+        assert_eq!(
+            super::kind_and_application_of_title(0x0100_f430_08c4_4800),
+            (0x81, 0x0100_f430_08c4_4000)
+        );
+        assert_eq!(
+            super::kind_and_application_of_title(0x0100_f430_08c4_5001),
+            (0x82, 0x0100_f430_08c4_4000)
+        );
+    }
+
     use super::*;
 
     fn temp(name: &str) -> PathBuf {

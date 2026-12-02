@@ -63,6 +63,7 @@ pub mod manifest;
 pub mod mcp;
 pub mod moveplan;
 pub mod mover;
+pub mod namesdb;
 pub mod nand;
 pub mod nandstore;
 pub mod ncmdb;

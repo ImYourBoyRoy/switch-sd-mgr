@@ -95,7 +95,7 @@ at files that are gone, so `cmd_games_undo` / `cmd_games_delta_apply` refuse tha
 
 | Command | Arguments | Result |
 | --- | --- | --- |
-| `cmd_games_installed` | `target`, `online_names?: bool` (Tauri: `onlineNames`; default false) | `{ label, firmware: "23.5.0"\|null, inventory, meta, parts, name_sources, notes[] }` (`parts` and `name_sources`: see "Parts of a game and names of extras" below). `inventory = { apps[], ticket_count, warnings[], unreferenced_content_meta[] }`; each app `{ application_id, registered_at, listed_version, required_version, records[], archived }` (`archived: true` when every record is hollow: no content and not in the content database; the console keeps the entry but the game was uninstalled, see docs/FORMATS.md "Archived games"); each record `{ title_id, version, kind: "application"\|"patch"\|"add-on"\|"other", storage: "built-in user"\|"sd card", in_content_db, contents[], ticket, archived }` (`archived`: the record is hollow, no content and not in the content database; a hollow update or add-on of an application that has content is an *archived part*: the game runs and the console would download that part again, never a problem; docs/FORMATS.md "Archived games"). `meta` maps `application_id` to `{ name, publisher, display_version, icon_path, storage: "built-in user"\|"sd card"\|"mixed", update_version, dlc_count, sizes: { base, update, dlc, other, total }, archived, name_source: "control"\|"console_cache"\|null, problem, warnings[] }` (all `null`/empty when the control data could not be read; `problem` says why). For an archived game `problem` is `null` (nothing is wrong) and `name`, `publisher`, `display_version` and `icon_path` come from the console's own cache (`name_source: "console_cache"`), or are `null` when the cache has none; the GUI then writes a plain stand-in from the id. The cache is one extra 270 MB read, made only when the card has archived games. `card_health` reports archived parts once, as the Info finding `archived_parts`. Removing the leftover entry of just one archived part is a normal partial uninstall plan (`items: [{ title_id: <the update or add-on>, cascade: false }]`) whose steps are `lab_verified: false` for a part on the memory card, so the build refuses it unless `unverified_ok` is passed; the GUI does not pass it. Reads names and icons from each game's control NCA, so it takes a while on a big card; progress is emitted. |
+| `cmd_games_installed` | `target`, `online_names?: bool` (ignored since 2026-12-02: the Game names list is always used) | `{ label, firmware: "23.5.0"\|null, inventory, meta, parts, name_sources, notes[] }` (`parts` and `name_sources`: see "Parts of a game and names of extras" below). `inventory = { apps[], ticket_count, warnings[], unreferenced_content_meta[] }`; each app `{ application_id, registered_at, listed_version, required_version, records[], archived }` (`archived: true` when every record is hollow: no content and not in the content database; the console keeps the entry but the game was uninstalled, see docs/FORMATS.md "Archived games"); each record `{ title_id, version, kind: "application"\|"patch"\|"add-on"\|"other", storage: "built-in user"\|"sd card", in_content_db, contents[], ticket, archived }` (`archived`: the record is hollow, no content and not in the content database; a hollow update or add-on of an application that has content is an *archived part*: the game runs and the console would download that part again, never a problem; docs/FORMATS.md "Archived games"). `meta` maps `application_id` to `{ name, publisher, display_version, icon_path, storage: "built-in user"\|"sd card"\|"mixed", update_version, dlc_count, sizes: { base, update, dlc, other, total }, archived, name_source: "control"\|"console_cache"\|null, problem, warnings[] }` (all `null`/empty when the control data could not be read; `problem` says why). For an archived game `problem` is `null` (nothing is wrong) and `name`, `publisher`, `display_version` and `icon_path` come from the console's own cache (`name_source: "console_cache"`), or are `null` when the cache has none; the GUI then writes a plain stand-in from the id. The cache is one extra 270 MB read, made only when the card has archived games. `card_health` reports archived parts once, as the Info finding `archived_parts`. Removing the leftover entry of just one archived part is a normal partial uninstall plan (`items: [{ title_id: <the update or add-on>, cascade: false }]`) whose steps are `lab_verified: false` for a part on the memory card, so the build refuses it unless `unverified_ok` is passed; the GUI does not pass it. Reads names and icons from each game's control NCA, so it takes a while on a big card; progress is emitted. |
 | `cmd_games_icon` | `path` (an `icon_path`) | `"data:image/jpeg;base64,…"`. Only files in the icon cache are served. |
 | `cmd_games_title_detail` | `target, title_id` | `{ app, meta, uninstall }`: one application with its records and the uninstall plan for it. |
 | `cmd_games_sd_ls` | `target, verify?: number` | `{ token_matches, nintendo, saves[], content[] }` or, with `verify`, `{ token_matches, verify }` (hashes that many content files). |
@@ -374,8 +374,8 @@ the two destination refusals (main card, same card) their own sentences and leav
 ### Parts of a game and names of extras: `installed_titles` (`parts`, `name_sources`) and `title_names`
 
 Added for the Game details panel (docs/UX.md "Game details"). The same JSON on every face: MCP `installed_titles` / `title_names`; command line
-`switch-sd-mgr games installed-titles [--online-names]` and `games title-names [--title-ids ID ...] [--refresh] [--force]`; Tauri `cmd_games_installed`
-(`onlineNames`) and `cmd_games_title_names`. Built by `core/titlenames.rs`; nothing writes a card.
+`switch-sd-mgr games installed-titles` and `games title-names [--title-ids ID ...] [--refresh] [--force]`; Tauri `cmd_games_installed`
+`cmd_games_title_names`. Built by `core/titlenames.rs`; nothing writes a card.
 
 `installed_titles.parts` maps an `application_id` to `{ base, update, extras[], extras_summary, other[] }`. **Every extra (DLC) is its own row**:
 
@@ -403,9 +403,41 @@ reduced to `title id -> name` and cached as `title-names.json` in the user cache
 `OnlineState = { state: "off"|"not_checked"|"cached"|"fresh"|"checked"|"offline", source, fetched_at, age_seconds, titles_known, requests, changed, message }`
 (`changed`: the list on this computer changed during the call). Offline, or when the answer is not understood, the list already on this computer stays in use
 and `state` is `offline`. Names from the library come from the file name of a scanned package that holds exactly one title, an add-on (a hint for people; a package with
-several titles names nothing). Order: online, then library, then a stand-in. The "Look up game and extra names online" setting (`UiSettings.online_names`,
-`UiSettingsUpdate.online_names`, default **false**, in the portable settings file) is a front-end switch: the GUI passes `onlineNames` and `refresh` only when it is on; the
-command line and MCP use the explicit `--online-names` / `refresh` arguments.
+several titles names nothing). Order: the card's own name first, then the Game names list (`online`), then the library, then a stand-in. The old "Look up game and extra names
+online" setting (`UiSettings.online_names`) is retired: the engine always uses the Game names list when this computer has it, and `online_names` on `installed_titles`,
+`library_list`, `library_game` and `library_select` is accepted and ignored.
+
+### The Game names database: `names_db_status`, `names_db_update`, `names_db_settings`, `names_db_pictures` (docs/DESIGN_SD_CARE.md section 37)
+
+A public list of game names and pictures (`blawar/titledb`, `US.en.json`, MIT; about 90 MB of text, about 26 MB on the wire, about 29 000 titles with a name), downloaded as ONE
+file, kept up to date, never sending anything about a card or a person. `core/namesdb.rs` decides when and how; `core/titlenames.rs` reads it. The card's own name or picture
+always wins; the list only fills in what the card could not give. Tauri commands `cmd_names_db_status`, `cmd_names_db_update { request }`, `cmd_names_db_settings { change }`,
+`cmd_names_db_pictures { request }`; MCP tools and `games names-db-status` / `names-db-update` / `names-db-settings` / `names-db-pictures` with the same JSON.
+
+* `names_db_status` (read-only, no network): `{ description, source, state: "not_downloaded"|"ready", entries, pictures_listed, pictures_cached, updated_at, checked_at,
+  age_seconds, download_size_hint_bytes, keep_up_to_date, fetch_pictures, auto_check_due, last_attempt_at, last_attempt_ok, message }`. `updated_at` is the day this computer
+  got the list it holds, `checked_at` the last time it was confirmed current.
+* `names_db_update` `{ auto?: bool }`: one conditional request (`ETag`; a 304 costs a few hundred bytes and never downloads the list twice). The new list is parsed (the expected
+  JSON, at least 1 000 titles, not less than half of the old list) before it atomically replaces the old copy; any failure keeps the old copy. `result`: `downloaded`, `updated`,
+  `up_to_date`, `offline` (with `note`; the copy on this computer keeps working), and with `auto` also `not_asked` (the switch is off) and `not_due`. `auto` is what the app does
+  when it starts: only when `keep_up_to_date` is on and the last look is more than a day old (an hour after a failed look). Result: `{ result, requests, titles_changed_by, note, status }`.
+* `names_db_settings` (a write tool for the app's own settings file `names-db.json`; command line values `on` / `off`): `{ keep_up_to_date?: "on"|"off", fetch_pictures?: "on"|"off" }`,
+  returns the status. `keep_up_to_date` defaults to **on**, `fetch_pictures` to **off** (fetching a picture tells the image host which game is looked at).
+* `names_db_pictures` `{ title_ids }`: refused in three plain parts unless `fetch_pictures` is on. At most 60 per call; each picture is fetched once from
+  `img-eshop.cdn.nintendo.net` (the only part of the address taken from the list is a 64-digit hash) and kept as `known/<title id>.jpg` in the icon cache. Only for games the card
+  has no picture for. Result: `{ requested, already_here, fetched, not_listed, failed, left, note }`.
+
+`AppMeta` (`installed_titles.meta[id]`) gained `icon_source` (`card`|`database`) and, on a card read from its own files, `base_state` (`present`|`needs_newer_key`|`not_on_card`) with
+`base_reason`; `name_source` is `control`, `console_cache`, `online` (the Game names list) or `library`. `sysnand` gained `base_not_readable`, `base_not_on_card`, `key_gaps`
+(`{ application_id, part: game|update|extra, needs_key, key_generation }`) and `key_gap_advice` (three plain parts naming Lockpick_RCM). What each console's Control said is kept
+per console code under `controls/<code>/` in the cache folder (keyed by game, version and Control content id), next to the pictures in `icons/`, so the next look is instant.
+
+### The emuMMC's own games: `emummc_games` (read-only)
+
+`cmd_games_emummc_games { target }`, MCP `emummc_games`, `games emummc-games --image card:LABEL`. On a card whose own games live in the console's own storage (`games.home` `sysnand`)
+and that has a usable emuMMC: `{ applicable, readable, label, firmware, inventory, meta, parts, recorded_on_card, why, note }` in the shape of `installed_titles`, listing only
+the applications with files in the emuMMC's own storage (`recorded_on_card` counts the ones its list records as stored on the memory card: no files, not listed). `note`: the console
+does not use these games unless it is started from the emuMMC entry. `applicable: false` for every other card.
 
 ### Card care (read-only): `care_cards`, `care_status`, `firmware_latest`, `icon_get`, `catalog_list`
 
@@ -816,6 +848,8 @@ tree). `games <command>` is the tool name with dashes.
 | `icon_get`, `catalog_list` | `cmd_icon_get`, `cmd_catalog_list` | no (an icon is read from a card file or downloaded once with `network`, cached; the catalogue only with `refresh`; nothing written to a card) |
 | `setup_keys_folder` | `cmd_setup_keys_folder` | an empty owner-only `keys` folder in the workspace |
 | `installed_titles`, `title_names`, `title_detail`, `package_inspect`, `sd_ls` | `cmd_games_installed`, `cmd_games_title_names`, `cmd_games_title_detail`, `cmd_games_package_inspect`, `cmd_games_sd_ls` | no (`title_names` with `refresh` reads one public file from the network) |
+| `names_db_status`, `names_db_update`, `names_db_pictures`, `emummc_games` | `cmd_names_db_status`, `cmd_names_db_update`, `cmd_names_db_pictures`, `cmd_games_emummc_games` | no card (`names_db_update` and `names_db_pictures` use the network and keep files in the app's own cache only) |
+| `names_db_settings` | `cmd_names_db_settings` | the app's own settings file only |
 | `library_config`, `library_scan`, `library_plan` | `cmd_games_library_config`, `cmd_games_library_scan`, `cmd_games_library_plan` | no (scan writes the index cache and the icon cache) |
 | `library_folders`, `library_list`, `library_game`, `library_select` | `cmd_games_library_folders`, `cmd_games_library_list`, `cmd_games_library_game`, `cmd_games_library_select` | no (read the saved index; a named card is read, never written) |
 | `library_set_config` | `cmd_games_library_set_config` | the library settings file |
@@ -921,11 +955,11 @@ One truth per card, in the card facts on every face: `care_cards` and `care_stat
            "why": { "what_happened": "These games live in your console's own storage.",
                     "still_safe": "This app can show them but cannot change them, and nothing on the card was touched.",
                     "what_to_do": "Use the console's Manage Software to remove or update them. You can still add games to the emuMMC on this card." } },
-"keys_source": "card_file", "console_fingerprint": "4D2B-A07E"
+"keys_source": "card_file", "console_fingerprint": "4D2B-A07E-91C3-5BF2"
 ```
 
 * `home`: `emummc`, `sysnand` (the console installed them into the card's own `Nintendo` folder) or `unknown`. `can_change` (move, remove a game, its update or its extras, repair a move, tidy the console storage) is true only for `emummc`; `can_install` when the emuMMC is usable; `why` (three plain parts) is present only when the games cannot be changed.
-* `keys_source` is where the keys this card is read with came from: `card_file` (its own `switch/prod.keys`: always preferred), `workspace` (the app's keys folder), `environment` or `home_folder`; `null` with no keys. `console_fingerprint` is a short stable code of the console they belong to (a hash of device-unique key material, never the key); `null` with no usable key material. Neither field ever carries a key.
+* `keys_source` is where the keys this card is read with came from: `card_file` (its own `switch/prod.keys`: always preferred), `workspace` (the app's keys folder), `environment` or `home_folder`; `null` with no keys. `console_fingerprint` is a stable code of the console they belong to (the first 64 bits of a SHA-256 over device-unique key material, four groups of four hex digits, for example `4D2B-A07E-91C3-5BF2`; never the key, and not reversible); `null` with no usable key material. `keys_status` carries the same `console_fingerprint` and `newest_key_generation` (the newest master key the file holds, `0x12` = 18). Neither field ever carries a key.
 * **Refusals.** On a card whose games the app cannot change, `uninstall_plan`, `uninstall_bulk_plan`/`_build`, `uninstall_build`, `move_plan`/`move_build`, `move_repair_plan`/`move_repair_build`, `fix_plan`/`fix_build` and `library_plan` return `refused` with the same three plain parts on every face (`message` = what happened, `still_safe`, `hint` = what to do). The screens never offer them. Image files and folders (rehearsals) are not refused.
 * **`installed_titles` / `cmd_games_installed` on such a card** reads the games from the card's own files (`core/sysnand.rs`, with the keys file's `sd_seed`, each file proved by its NAX0 header MAC): the same shape as always, every record `storage: "sd card"`, `firmware: null`, sizes the real file sizes, plus `games` (the capability) and `sysnand: { readable, files, bytes, games, updates, extras, unreadable_files, need_newer_keys, damaged_games[], base_not_readable[], unreferenced_files, problem? }` (`problem` has the three plain parts when the seed is missing or does not open the files; the files are then only counted). A game whose name cannot be read has `meta.name_state: "not_known"` and `meta.name_reason` (plain words, pointing to the Game names database) and no name; `name_state: "known"` otherwise. The hook that will fill names from the database is `titlenames::resolve_known_game` (local caches only).
 * **`card_health` / `cmd_games_card_health` on such a card** is checked from the card's own files (`core/healthfiles.rs`): passed checks, `broken_games` (a part a game's own list names is missing) and `unreadable_files` as real findings, `unchecked` for what cannot be known (the console's own list, lists that need a newer key file), no `safe_fixes`, no `suggestions`.

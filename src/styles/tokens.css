@@ -56,9 +56,10 @@
   --control-h-lg: 3rem;
   --target-min: 2.75rem;
   --row-h: 3.5rem;
-  --art-sm: 2.5rem;
+  --art-sm: 3rem; /* a game's picture in a list row */
   --art-md: 3.5rem;
-  --art-lg: 6rem;
+  --art-lg: 8rem; /* the big picture in a game's details */
+  --game-row-h: 4rem; /* a game row: room for a real picture */
   --tile-icon: 2.5rem; /* the rounded square that holds an icon */
   --tile-icon-lg: 3.5rem;
   --ring-size: 3.5rem; /* the capacity ring of the card tile */

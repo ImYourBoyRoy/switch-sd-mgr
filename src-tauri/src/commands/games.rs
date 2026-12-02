@@ -119,6 +119,54 @@ pub async fn cmd_games_title_names(
     blocking(move || api::title_names(&request)).await
 }
 
+/// The Game names database (a public list of game names and pictures): `{ description, source, state, entries, pictures_listed, pictures_cached,
+/// updated_at, checked_at, age_seconds, download_size_hint_bytes, keep_up_to_date, fetch_pictures, auto_check_due, last_attempt_at, last_attempt_ok,
+/// message }`. Asks nobody.
+#[tauri::command]
+pub async fn cmd_names_db_status() -> ApiResult<crate::core::namesdb::Status> {
+    blocking(api::names_db_status).await
+}
+
+/// Looks at the Game names database: `{ auto: true }` is the app's own look at start (only when the switch is on and a look is due), otherwise now.
+/// One conditional request; the whole list only when it changed. `{ result, requests, titles_changed_by, note, status }`.
+#[tauri::command]
+pub async fn cmd_names_db_update(
+    request: crate::core::namesdb::UpdateRequest,
+) -> ApiResult<crate::core::namesdb::UpdateOutcome> {
+    blocking(move || api::names_db_update(&request)).await
+}
+
+/// Changes the two Game names switches that are given (`keep_up_to_date`, `fetch_pictures`); returns the status afterwards.
+#[tauri::command]
+pub async fn cmd_names_db_settings(
+    change: crate::core::namesdb::SettingsChange,
+) -> ApiResult<crate::core::namesdb::Status> {
+    blocking(move || api::names_db_settings(&change)).await
+}
+
+/// Fetches the pictures the list has for games the card cannot show (only with the picture switch on).
+#[tauri::command]
+pub async fn cmd_names_db_pictures(
+    request: api::NamesDbPicturesRequest,
+) -> ApiResult<crate::core::namesdb::PicturesOutcome> {
+    blocking(move || api::names_db_pictures(&request)).await
+}
+
+/// The games the card's emuMMC keeps in its own storage, for a card whose own games live in the console's own storage (read only).
+#[tauri::command]
+pub async fn cmd_games_emummc_games(
+    state: tauri::State<'_, crate::AppState>,
+    target: TargetSpec,
+) -> ApiResult<api::EmummcGamesView> {
+    let ws = workspace_of(&state);
+    // No progress events: the screen listens to the card's own games read on that channel, and this section is read apart, after it.
+    blocking(move || {
+        let target = api::resolve_target(&keyed(&ws, target), api::MAIN_CARD_LABEL)?;
+        api::emummc_games(&target, &NoProgress)
+    })
+    .await
+}
+
 /// One application with its records and the plan for removing it.
 #[tauri::command]
 pub async fn cmd_games_title_detail(

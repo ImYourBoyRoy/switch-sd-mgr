@@ -27,7 +27,10 @@ import type {
   LibrarySelectItem,
   LibrarySelection,
   LibrarySource,
-  NamesStatus,
+  NamesDb,
+  NamesDbUpdate,
+  EmummcGames,
+  KeyFile,
   Plan,
   RunResult,
   QueueEntry,
@@ -88,16 +91,27 @@ export interface GamesApi {
   /** Where this card's games live and what the app may do with them (the engine's `facts.games`); the screens offer a change only when `canChange`. */
   cardGames(cardId: string): Promise<CardGames>;
   /**
-   * Where the names of extra content come from right now: the "Look up game and extra names online" setting and the state of the cached
-   * public list (read-only, no network). The card stores no names for extras; the engine names them from the optional list and from the
-   * library's file names, and the games' `parts` say which.
+   * The Game names database on this computer: what it holds, when it changed, and its two switches (the engine's `names_db_status`; asks nobody).
+   * The card's own names always win; the list names the games and extras the card could not.
    */
-  namesStatus(): Promise<NamesStatus>;
+  namesDbStatus(): Promise<NamesDb>;
   /**
-   * Looks again at the online title list when the setting is on (one conditional request for one public file, cached for days; nothing
-   * about the card or the person is sent). Offline it quietly keeps what is on this computer. `changed` says names on screen may differ now.
+   * Looks at the list. `auto` is the app's own look when it starts: it asks nobody unless "Keep it up to date" is on and a look is due. Without it the
+   * look is now (one conditional request: a few hundred bytes when nothing changed, the whole list once when it did). Offline it keeps what is on this
+   * computer and says so. `changed` says names on screen may differ now.
    */
-  refreshNames(force?: boolean): Promise<NamesStatus>;
+  namesDbUpdate(options?: { auto?: boolean }): Promise<NamesDbUpdate>;
+  /** Changes the switches that are given and returns the status afterwards. */
+  namesDbSettings(change: { keepUpToDate?: boolean; fetchPictures?: boolean }): Promise<NamesDb>;
+  /**
+   * Fetches the pictures the list has for these games (ones the card has no picture for); refused unless "Also fetch pictures" is on. Returns how many
+   * were fetched, so the screen reads the games again when it is more than none.
+   */
+  namesDbPictures(titleIds: string[]): Promise<number>;
+  /** The games the card's emuMMC keeps in its own storage, read only (applicable only for a card whose own games are in the console's own storage). */
+  emummcGames(cardId: string): Promise<EmummcGames>;
+  /** The key file this card is read with: where it came from and the console it belongs to (never a key). */
+  keyFile(cardId?: string): Promise<KeyFile>;
 
   librarySources(): Promise<LibrarySource[]>;
   saveLibrarySources(sources: LibrarySource[]): Promise<LibrarySource[]>;

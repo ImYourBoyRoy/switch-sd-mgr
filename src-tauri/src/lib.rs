@@ -36,10 +36,6 @@ pub struct PortableSettings {
     /// nothing is downloaded or installed without a click). On by default.
     #[serde(default = "default_true")]
     pub update_check: bool,
-    /// Look up game and extra names online (a public title list, fetched as one whole file, cached; nothing about the card
-    /// or the person is sent). Off by default; names from the card and the library work without it.
-    #[serde(default)]
-    pub online_names: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -77,8 +73,6 @@ pub struct UiSettings {
     pub backup_before_config_apply: bool,
     /// The one setting for "check for updates automatically at start" (default true).
     pub update_check: bool,
-    /// "Look up game and extra names online" (default false).
-    pub online_names: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
@@ -89,7 +83,6 @@ pub struct UiSettingsUpdate {
     pub payload_naming_template: Option<String>,
     pub backup_before_config_apply: Option<bool>,
     pub update_check: Option<bool>,
-    pub online_names: Option<bool>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -588,10 +581,6 @@ fn current_portable_settings(state: &AppState) -> PortableSettings {
             .as_ref()
             .map(|settings| settings.update_check)
             .unwrap_or_else(default_true),
-        online_names: stored
-            .as_ref()
-            .map(|settings| settings.online_names)
-            .unwrap_or(false),
     }
 }
 
@@ -2055,7 +2044,6 @@ pub fn run() {
                 walkthrough_completed: settings.walkthrough_completed,
                 backup_before_config_apply: settings.backup_before_config_apply,
                 update_check: settings.update_check,
-                online_names: settings.online_names,
             },
         );
     }
@@ -2179,6 +2167,11 @@ pub fn run() {
             commands::games::cmd_games_cancel,
             commands::games::cmd_games_installed,
             commands::games::cmd_games_title_names,
+            commands::games::cmd_names_db_status,
+            commands::games::cmd_names_db_update,
+            commands::games::cmd_names_db_settings,
+            commands::games::cmd_names_db_pictures,
+            commands::games::cmd_games_emummc_games,
             commands::games::cmd_games_title_detail,
             commands::games::cmd_games_install_plan,
             commands::games::cmd_games_install_build,
@@ -2281,19 +2274,10 @@ mod update_check_tests {
         );
     }
     #[test]
-    fn looking_names_up_online_is_off_unless_the_setting_says_yes() {
-        let full = r#"{"workspace_root":"/w","data_root":"/d","sd_root":"/s","rcm_root":"/r","custom_stuff_root":"/c"}"#;
+    fn an_old_settings_file_with_the_retired_names_switch_still_reads() {
+        // The Game names list is now a feature of its own (`core::namesdb`, `names-db.json`); the old switch in this file is ignored.
+        let full = r#"{"workspace_root":"/w","data_root":"/d","sd_root":"/s","rcm_root":"/r","custom_stuff_root":"/c","online_names":true}"#;
         let parsed: PortableSettings = serde_json::from_str(full).unwrap();
-        assert!(
-            !parsed.online_names,
-            "an old settings file never turns a network lookup on"
-        );
-        let on = full.replace('}', r#","online_names":true}"#);
-        assert!(
-            serde_json::from_str::<PortableSettings>(&on)
-                .unwrap()
-                .online_names
-        );
-        assert!(!UiSettingsUpdate::default().online_names.unwrap_or(false));
+        assert_eq!(parsed.workspace_root, PathBuf::from("/w"));
     }
 }

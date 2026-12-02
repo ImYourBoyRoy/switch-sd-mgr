@@ -178,7 +178,7 @@ const GRID_MIN_REM = 10.5;
 const GAP_PX = 16;
 const TILE_TEXT_REM = 6.25;
 const TILE_GAP_PX = 8;
-const ROW_REM = 3.5;
+const ROW_REM = 4;
 
 export interface GameGridProps {
   games: Game[];

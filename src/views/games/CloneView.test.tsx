@@ -190,7 +190,7 @@ describe("Clone to a new SD", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: t("clone.next.close") }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     // Only looking: the cards were listed, what the games' place allows was read and plans made; nothing was built, applied or undone.
-    expect([...new Set(called)].sort()).toEqual(["cardGames", "clonePlan", "listCards", "subscribeCards"].sort());
+    expect([...new Set(called)].sort()).toEqual(["cardGames", "clonePlan", "listCards", "namesDbStatus", "namesDbUpdate", "subscribeCards"].sort());
   });
 
   it("explains in plain words what the files-only layout cannot carry, and locks what it leaves out", async () => {

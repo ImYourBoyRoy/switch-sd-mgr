@@ -25,7 +25,7 @@ export interface GamesList {
 
 export function useGamesList(): GamesList {
   const api = useGamesApi();
-  const { card, version } = useGames();
+  const { card, version, namesVersion } = useGames();
   const cardId = card?.id ?? null;
   const [stream, setStream] = useState<GameStream>(EMPTY_STREAM);
   const [finalGames, setFinal] = useState<Game[] | null>(null);
@@ -61,7 +61,7 @@ export function useGamesList(): GamesList {
     return () => {
       live = false;
     };
-  }, [api, cardId, version, tick]);
+  }, [api, cardId, version, namesVersion, tick]);
 
   // The pictures of the rows read so far (each picture is asked for once).
   useEffect(() => {

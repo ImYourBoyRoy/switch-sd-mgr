@@ -1,0 +1,128 @@
+/* ./src/styles/names-db.css */
+/* The Game names database: the panel on My SD, the one-line status in Games and the emuMMC section of Games. Tokens only. */
+
+.names-db {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+  padding: var(--space-5);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  box-shadow: var(--shadow-card);
+}
+
+.names-db-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.names-db-head h3 {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--text-lead);
+  line-height: var(--leading-heading);
+}
+
+.names-db-what {
+  margin: 0;
+  max-width: var(--measure);
+}
+
+.names-db-line {
+  margin: 0;
+  color: var(--muted);
+}
+
+.names-db-action {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.names-db-result {
+  color: var(--muted);
+  font-size: var(--text-caption);
+}
+
+.names-db-switches {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--border);
+}
+
+.names-db-switches .drawer-note {
+  margin: 0 0 var(--space-2) var(--space-8);
+  max-width: var(--measure);
+}
+
+/* One quiet line in Games: the list's state and the way to update it. */
+.names-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--text-caption);
+}
+
+.names-line svg {
+  flex: none;
+}
+
+.names-line > span {
+  flex: 1;
+  min-width: 0;
+}
+
+.names-line-result {
+  margin-left: var(--space-1);
+}
+
+/* The emuMMC's own games, apart from the card's: a labelled section with one sentence. */
+.emummc-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  margin-top: var(--space-4);
+}
+
+.emummc-section > header {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.emummc-section h2 {
+  font-size: var(--text-lead);
+  line-height: var(--leading-heading);
+}
+
+.emummc-section > header p {
+  margin: 0;
+  color: var(--muted);
+  max-width: var(--measure);
+}
+
+.emummc-list {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  box-shadow: var(--shadow-card);
+}
+
+/* The picture's source, under the big picture in the details panel. */
+.icon-source {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--text-caption);
+  max-width: var(--art-lg);
+}

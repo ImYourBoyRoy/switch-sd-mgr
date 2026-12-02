@@ -59,17 +59,66 @@ export interface CardGames {
   consoleFingerprint: string | null;
 }
 
-/** How the optional online name list stands (the "Look up game and extra names online" setting and its cached list). */
-export interface NamesStatus {
-  /** The setting is on. */
-  enabled: boolean;
-  /** `off`, `not_checked`, `cached`, `fresh`, `checked` or `offline` (the engine's words). */
-  state: "off" | "not_checked" | "cached" | "fresh" | "checked" | "offline";
+/**
+ * The Game names database: a public list of game names and pictures, downloaded as one file and kept up to date (the engine's `names_db_status`).
+ * A name the card itself holds always wins over it; it only names games the card could not name.
+ */
+export interface NamesDb {
+  /** `not_downloaded` (nothing on this computer yet) or `ready`. */
+  state: "not_downloaded" | "ready";
+  /** How many titles with a name the list holds. */
+  entries: number;
+  /** How many of them have a picture listed, and how many of those are kept on this computer. */
+  picturesListed: number;
+  picturesCached: number;
+  /** When this computer got the list it holds, and when it was last confirmed current (ISO). */
+  updatedAt?: string;
+  checkedAt?: string;
   /** Whole days since the list was last confirmed current. */
   ageDays?: number;
-  titlesKnown: number;
-  /** The list on this computer changed during this call: names on screen may differ now. */
+  /** About how many megabytes a download is. */
+  downloadMegabytes: number;
+  /** "Keep it up to date": the app looks once a day when it starts. On by default. */
+  keepUpToDate: boolean;
+  /** "Also fetch pictures for games the card cannot show". Off by default: fetching a picture tells the image host which game is looked at. */
+  fetchPictures: boolean;
+  /** An automatic look is due now. */
+  autoCheckDue: boolean;
+  /** The last look worked (false: it did not; undefined: none yet). */
+  lastAttemptOk?: boolean;
+}
+
+/** What a look at the list did. */
+export type NamesDbResult = "downloaded" | "updated" | "up_to_date" | "offline" | "not_asked" | "not_due";
+
+export interface NamesDbUpdate {
+  result: NamesDbResult;
+  /** The list changed: names and pictures on screen may differ now. */
   changed: boolean;
+  /** Why nobody answered, when `result` is `offline`. */
+  note?: string;
+  status: NamesDb;
+}
+
+/** The games the card's emuMMC keeps in its own storage (read only; a SysNAND card's own games are listed apart). */
+export interface EmummcGames {
+  /** The section applies to this card (its own games are in the console's own storage and it has an emuMMC). */
+  applicable: boolean;
+  readable: boolean;
+  firmware?: string;
+  games: Game[];
+  /** Games its list records as stored on the memory card (no files in the emuMMC), not listed. */
+  recordedOnCard: number;
+  why?: PlainThree;
+}
+
+/** The key file a card is read with, as Settings shows it: where it came from and which console it belongs to (never the key). */
+export interface KeyFile {
+  found: boolean;
+  source: KeysSource | null;
+  consoleFingerprint: string | null;
+  /** The newest key generation the file has keys for (hex digits, for example `12`). */
+  newestGeneration?: string;
 }
 
 export interface GamePart {
@@ -100,6 +149,7 @@ export type ProblemCode =
   | "leftover_records"
   | "extra_without_game"
   | "base_unreadable"
+  | "base_not_on_card"
   | "not_listed"
   | "no_space";
 
@@ -141,6 +191,12 @@ export interface Game {
   /** False when the card has the game's files but nothing could read its name: the row says "Name not known yet" and the details say why (`nameReason`). */
   nameKnown?: boolean;
   nameReason?: string;
+  /** Where the picture came from: the game's own control data on the card, or the Game names database (only when the card has none and the person allowed it). */
+  iconSource?: "card" | "database";
+  /** Where the name came from (the card's own control data wins; the database names only what the card could not). */
+  nameSource?: NameSource;
+  /** Why the game's main part is not shown in full, in plain words with what to do (a newer key file is needed, or the card holds only its update and extras). */
+  baseReason?: string;
 }
 
 export interface GameDetail extends Game {

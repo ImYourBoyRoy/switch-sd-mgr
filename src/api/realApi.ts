@@ -7,11 +7,13 @@
  *
  * Mapping (UI call -> Rust):
  *   listCards            -> cmd_games_cards (polled every 5 s for plug/unplug)
- *   listGames            -> cmd_games_installed { target, onlineNames } + cmd_games_icon { path } for each picture (`onlineNames` is the
- *                           "Look up game and extra names online" setting from cmd_get_ui_settings; the parts of each game, with
- *                           their names and where the names came from, are the engine's `parts`)
- *   namesStatus/refreshNames -> cmd_games_title_names { request: { title_ids: [], refresh } } (the network only with refresh and
- *                           only when the setting is on)
+ *   listGames            -> cmd_games_installed { target } + cmd_games_icon { path } for each picture (the parts of each game, with
+ *                           their names and where the names came from, are the engine's `parts`; the Game names database is always used
+ *                           when this computer has it, and the card's own names win)
+ *   namesDbStatus/Update/Settings/Pictures -> cmd_names_db_status / cmd_names_db_update { request: { auto } } / cmd_names_db_settings
+ *                           { change } / cmd_names_db_pictures { request: { title_ids } } (the network only with update and pictures)
+ *   emummcGames          -> cmd_games_emummc_games { target } (a SysNAND card's emuMMC games, read only)
+ *   keyFile              -> cmd_keys_status (where the key file came from and the console code; never a key)
  *   getGame              -> cmd_games_title_detail { target, titleId }
  *   librarySources/save  -> cmd_games_library_config / cmd_games_library_set_config
  *   scanLibrary          -> cmd_keys_status, cmd_games_library_scan { keys, request }, cmd_games_library_plan
@@ -61,7 +63,8 @@ import {
   mapApp,
   mapCard,
   mapCardGames,
-  mapNamesStatus,
+  mapNamesDb,
+  mapNamesDbUpdate,
   mapFirmwarePlan,
   mapBulkUninstall,
   mapFixPlan,
@@ -76,7 +79,7 @@ import {
   targetOf,
   undoEntryOf,
 } from "./realMap";
-import type { RustRepairView, RustApp, RustBulkUninstallView, RustCard, RustFirmwarePlan, RustFixPlanView, RustHealth, RustInstallPlanView, RustInstalled, RustMeta, RustMovePlanView, RustNameSources, RustQueueView, RustUndoFile } from "./realMap";
+import type { RustRepairView, RustApp, RustBulkUninstallView, RustCard, RustFirmwarePlan, RustFixPlanView, RustHealth, RustInstallPlanView, RustInstalled, RustMeta, RustMovePlanView, RustNamesDb, RustEmummcGames, RustQueueView, RustUndoFile } from "./realMap";
 import type {
   AppUpdateInfo,
   AppUpdateResult,
@@ -100,7 +103,10 @@ import type {
   LibrarySelectItem,
   LibrarySelection,
   LibrarySource,
-  NamesStatus,
+  NamesDb,
+  NamesDbUpdate,
+  EmummcGames,
+  KeyFile,
   Plan,
   PlanRefusal,
   QueueEntry,
@@ -388,16 +394,6 @@ export function createRealApi(): GamesApi & { setKeysPath: (path: string) => voi
     return games.map((g) => ({ ...g, update: o?.get(g.id) ?? g.update, extraMissing: e?.get(g.id) ?? g.extraMissing }));
   }
 
-  /** The "Look up game and extra names online" setting (off by default); a missing answer is off. */
-  async function onlineNamesEnabled(): Promise<boolean> {
-    try {
-      return (await call<{ online_names?: boolean }>("cmd_get_ui_settings")).online_names === true;
-    } catch {
-      return false;
-    }
-  }
-  let lastNames: NamesStatus = { enabled: false, state: "off", titlesKnown: 0, changed: false };
-
   /** Screens listening to the staged read of a card's games (the read itself is shared, so every listener hears it). */
   const gamesListeners = new Map<string, Set<ProgressListener>>();
   const GAMES_STAGES = new Set(["read", "metadata", "remembered"]);
@@ -434,9 +430,7 @@ export function createRealApi(): GamesApi & { setKeysPath: (path: string) => voi
 
   async function readGames(cardId: string): Promise<Game[]> {
     {
-      const onlineNames = await onlineNamesEnabled();
-      const view = await call<RustInstalled>("cmd_games_installed", { target: targetOf(cardId), onlineNames });
-      lastNames = mapNamesStatus(view.name_sources?.online, onlineNames);
+      const view = await call<RustInstalled>("cmd_games_installed", { target: targetOf(cardId) });
       const icons = await loadIcons(Object.values(view.meta ?? {}).flatMap((m) => (m.icon_path ? [m.icon_path] : [])));
       const played = new Map<string, number>();
       try {
@@ -682,30 +676,62 @@ export function createRealApi(): GamesApi & { setKeysPath: (path: string) => voi
       return facts;
     },
 
-    async namesStatus(): Promise<NamesStatus> {
-      const enabled = await onlineNamesEnabled();
-      if (!enabled) return { enabled: false, state: "off", titlesKnown: 0, changed: false };
+    async namesDbStatus(): Promise<NamesDb> {
+      return mapNamesDb(await call<RustNamesDb>("cmd_names_db_status"));
+    },
+
+    async namesDbUpdate(options = {}): Promise<NamesDbUpdate> {
       try {
-        const view = await call<{ online: RustNameSources["online"] }>("cmd_games_title_names", { request: { title_ids: [] } });
-        return mapNamesStatus(view.online, true);
+        return mapNamesDbUpdate(await call("cmd_names_db_update", { request: { auto: options.auto === true } }));
       } catch {
-        return lastNames;
+        // Offline or refused: the list on this computer, if any, keeps working; the screen says so quietly.
+        let status: NamesDb;
+        try {
+          status = mapNamesDb(await call<RustNamesDb>("cmd_names_db_status"));
+        } catch {
+          status = mapNamesDb(null);
+        }
+        return { result: "offline", changed: false, status };
       }
     },
 
-    async refreshNames(force = false): Promise<NamesStatus> {
-      // The network is used only when the person turned the lookup on, and then for one public file, cached for days.
-      if (!(await onlineNamesEnabled())) return { enabled: false, state: "off", titlesKnown: 0, changed: false };
+    async namesDbSettings(change): Promise<NamesDb> {
+      const body: { keep_up_to_date?: boolean; fetch_pictures?: boolean } = {};
+      if (change.keepUpToDate !== undefined) body.keep_up_to_date = change.keepUpToDate;
+      if (change.fetchPictures !== undefined) body.fetch_pictures = change.fetchPictures;
+      return mapNamesDb(await call<RustNamesDb>("cmd_names_db_settings", { change: body }));
+    },
+
+    async namesDbPictures(titleIds): Promise<number> {
+      if (titleIds.length === 0) return 0;
       try {
-        const view = await call<{ online: RustNameSources["online"] }>("cmd_games_title_names", { request: { title_ids: [], refresh: true, force } });
-        const status = mapNamesStatus(view.online, true);
-        lastNames = status;
-        return status;
+        const done = await call<{ fetched?: number }>("cmd_names_db_pictures", { request: { title_ids: titleIds } });
+        return done.fetched ?? 0;
       } catch {
-        // Offline or refused: the screens keep stand-ins and say so quietly.
-        lastNames = { ...lastNames, enabled: true, state: "offline", changed: false };
-        return lastNames;
+        // The switch is off, or nobody answered: the monogram stays, honestly.
+        return 0;
       }
+    },
+
+    async emummcGames(cardId): Promise<EmummcGames> {
+      const view = await call<RustEmummcGames>("cmd_games_emummc_games", { target: targetOf(cardId) });
+      const icons = await loadIcons(Object.values(view.meta ?? {}).flatMap((m) => (m.icon_path ? [m.icon_path] : [])));
+      const games = mapInstalled({ inventory: view.inventory, meta: view.meta, parts: view.parts }, (p) => icons.get(p));
+      return {
+        applicable: view.applicable === true,
+        readable: view.readable === true,
+        ...(view.firmware ? { firmware: view.firmware } : {}),
+        games,
+        recordedOnCard: view.recorded_on_card ?? 0,
+        ...(view.why ? { why: { whatHappened: view.why.what_happened, stillSafe: view.why.still_safe, whatToDo: view.why.what_to_do } } : {}),
+      };
+    },
+
+    async keyFile(cardId): Promise<KeyFile> {
+      const status = await call<{ found?: boolean; source?: string | null; console_fingerprint?: string | null; newest_key_generation?: number | null }>("cmd_keys_status");
+      const source = status.source === "sd_card" ? "card_file" : status.source === "home_folder" || status.source === "environment" || status.source === "workspace" ? status.source : null;
+      void cardId;
+      return { found: status.found === true, source, consoleFingerprint: status.console_fingerprint ?? null, ...(status.newest_key_generation != null ? { newestGeneration: status.newest_key_generation.toString(16) } : {}) };
     },
 
     async getGame(cardId, gameId): Promise<GameDetail> {
@@ -771,7 +797,7 @@ export function createRealApi(): GamesApi & { setKeysPath: (path: string) => voi
     },
 
     async libraryList(query: LibraryQuery): Promise<LibraryList> {
-      const request = { query: query.query, filters: query.filters, folder: query.folder ?? null, sort: query.sort, group: query.group, offset: 0, limit: 5000, online_names: await onlineNamesEnabled() };
+      const request = { query: query.query, filters: query.filters, folder: query.folder ?? null, sort: query.sort, group: query.group, offset: 0, limit: 5000 };
       try {
         return mapList(await call<RustList>("cmd_games_library_list", { target: query.cardId ? targetOf(query.cardId) : null, request }));
       } catch (raw) {
@@ -782,7 +808,7 @@ export function createRealApi(): GamesApi & { setKeysPath: (path: string) => voi
     },
 
     async libraryGame(applicationId, cardId): Promise<LibraryGameDetail> {
-      const args = { target: cardId ? targetOf(cardId) : null, applicationId, onlineNames: await onlineNamesEnabled() };
+      const args = { target: cardId ? targetOf(cardId) : null, applicationId };
       try {
         return mapDetail(await call<RustDetail>("cmd_games_library_game", args));
       } catch (raw) {
@@ -792,7 +818,7 @@ export function createRealApi(): GamesApi & { setKeysPath: (path: string) => voi
     },
 
     async librarySelect(cardId, items: LibrarySelectItem[]): Promise<LibrarySelection> {
-      const raw = await call<RustSelection>("cmd_games_library_select", { target: cardId ? targetOf(cardId) : null, request: { items: items.map((i) => ({ application_id: i.applicationId, title_ids: i.titleIds ?? [] })), online_names: await onlineNamesEnabled() } });
+      const raw = await call<RustSelection>("cmd_games_library_select", { target: cardId ? targetOf(cardId) : null, request: { items: items.map((i) => ({ application_id: i.applicationId, title_ids: i.titleIds ?? [] })) } });
       for (const item of items) {
         const key = selectionKey(item);
         const game = raw.games.find((g) => g.application_id === item.applicationId);

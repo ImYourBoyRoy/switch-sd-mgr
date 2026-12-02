@@ -50,7 +50,7 @@ describe("a card with things to update (state A)", () => {
     expect(await screen.findByRole("heading", { name: t("care.hero.behind", { count: 3 }) })).toBeTruthy();
     expect(screen.getByRole("button", { name: t("care.hero.action", { count: 3 }) })).toBeTruthy();
     const names = screen.getAllByRole("heading", { level: 3 }).map((h) => h.textContent);
-    expect(names).toEqual([t("care.group.startup"), t("care.group.system"), t("care.group.homebrew"), t("care.group.games"), t("care.group.checks")]);
+    expect(names).toEqual([t("care.group.startup"), t("care.group.system"), t("care.group.homebrew"), t("care.group.games"), t("namesdb.title"), t("care.group.checks")]);
     const startUp = tile(t("care.group.startup"));
     expect(within(startUp).getByText(t("care.state.behind"))).toBeTruthy();
     expect(within(startUp).getByText(/Atmosphere 1\.12\.1 to 1\.12\.2, Hekate 6\.5\.5/)).toBeTruthy();

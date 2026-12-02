@@ -335,6 +335,12 @@ pub const TABLE: &[Entry] = &[
         &[
             "switch-sd-mgr games --help",
             "switch-sd-mgr games installed-titles --image card:SWITCHTEST",
+            "switch-sd-mgr games emummc-games --image card:SWITCHTEST",
+            "switch-sd-mgr games names-db-status",
+            "switch-sd-mgr games names-db-update",
+            "switch-sd-mgr games names-db-update --auto",
+            "switch-sd-mgr games names-db-settings --keep-up-to-date on --fetch-pictures off",
+            "switch-sd-mgr games names-db-pictures --title-ids 01008f6008c5e000",
             "switch-sd-mgr games setup-status",
             "switch-sd-mgr games care-status --card card:SWITCHTEST --refresh",
             "switch-sd-mgr games catalog-list --query ultra --limit 20",

@@ -290,18 +290,38 @@ export function buildSysnandGames(): Game[] {
       publisher,
       displayVersion: unnamed ? "" : "1.0.0",
       iconUrl: unnamed ? undefined : artwork(name, index),
+      ...(unnamed ? {} : { iconSource: "card" as const, nameSource: "card" as const }),
       sizeBytes,
       storage: "card",
       parts,
       extraMissing: 0,
       problems: state === "baseless" ? [{ code: "base_unreadable" as const }] : [],
       lastPlayed: undefined,
+      ...(state === "baseless" ? { baseReason: "1 part of the games on this card is made for a newer key than the card's key file has (key_area_key_application_13). Nothing on the card was changed, and every game's other parts are listed. Dump the keys again with Lockpick_RCM on the console (after its latest update) and put the new prod.keys in the switch folder of the card." } : {}),
     };
     if (unnamed) {
       game.nameKnown = false;
       game.nameReason = "The name is stored in a part of the game that needs a newer key file than this card has. The Game names database can name it by its game number.";
     }
     return game;
+  });
+}
+
+/** The games that card's emuMMC keeps in its own storage (read only): six games and an installer, as on the real card. */
+export function buildSysnandEmummcGames(): Game[] {
+  const rows: Array<[string, string, string, number]> = [
+    ["Lantern Lake", "Paper Lantern", "1.2.0", 6.4],
+    ["Brick Bear Builders", "Brick Bear", "1.0.3", 3.9],
+    ["Meadow Match", "Meadow Games", "1.0.0", 0.6],
+    ["Mochi Cafe Days", "Mochi Works", "2.1.0", 4.7],
+    ["Orbit Orange Rally", "Orbit Orange", "1.4.1", 5.2],
+    ["Gearhead Garage", "Gearhead", "1.1.0", 2.8],
+    ["Package Shelf", "Homebrew", "17.0", 0.05],
+  ];
+  return rows.map(([name, publisher, version, size], index) => {
+    const id = `0100e${index.toString(16)}00${(0x3a1 + index * 0x1f).toString(16).padStart(3, "0")}${index.toString(16)}0000`.slice(0, 16);
+    const bytes = Math.round(size * GB);
+    return { id, name, publisher, displayVersion: version, iconUrl: artwork(name, index + 2), iconSource: "card" as const, nameSource: "card" as const, sizeBytes: bytes, storage: "console" as const, parts: [part(id, "base", 0, version, "console", bytes)], extraMissing: 0, problems: [] };
   });
 }
 
@@ -321,7 +341,7 @@ export function buildSysnandCapability(): CardGames {
     sysnandFiles: 394,
     sysnandBytes: 177_623_769_088,
     keysSource: "card_file",
-    consoleFingerprint: "4D2B-A07E",
+    consoleFingerprint: "4D2B-A07E-91C3-5BF2",
   };
 }
 

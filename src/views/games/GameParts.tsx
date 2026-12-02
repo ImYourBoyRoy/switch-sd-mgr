@@ -10,7 +10,7 @@ import { Archive, Check, Copy } from "lucide-react";
 import { t } from "../../i18n";
 import { formatBytes } from "../../api/format";
 import { extraName, nameSourceHint } from "../../api/partLabel";
-import type { Game, GamePart, NamesStatus } from "../../api/types";
+import type { Game, GamePart, NamesDb } from "../../api/types";
 import { Badge, SearchBox, SortSelect, StorageChip } from "../../components/kit";
 import { extraRows, filterExtras, installedIds, sortExtras, summariseExtras } from "./partsModel";
 import { partWords, updateTitle } from "./versionWords";
@@ -106,7 +106,7 @@ const ExtraItem = memo(function ExtraItem({ row, selectable, selected, onToggle 
  * Every extra of a game: count and size, search, state filter and sort for long lists, a checkbox per row, and the removal actions.
  * `onRemove` gets the chosen title ids; nothing is removed here: the person sees a plan first.
  */
-export function ExtrasList({ game, writable, names, onRemove }: { game: Game; writable: boolean; names: NamesStatus | null; onRemove: (titleIds: string[]) => void }) {
+export function ExtrasList({ game, writable, names, onRemove }: { game: Game; writable: boolean; names: NamesDb | null; onRemove: (titleIds: string[]) => void }) {
   const rows = useMemo(() => extraRows(game.parts), [game.parts]);
   const summary = useMemo(() => summariseExtras(rows), [rows]);
   const [query, setQuery] = useState("");
@@ -143,7 +143,7 @@ export function ExtrasList({ game, writable, names, onRemove }: { game: Game; wr
   };
   if (rows.length === 0) return null;
   const unnamed = summary.count - summary.named;
-  const offline = names !== null && names.enabled && (names.state === "offline" || names.state === "not_checked");
+  const offline = names !== null && names.lastAttemptOk === false;
   const stateOptions: Array<{ id: ExtraState; label: string }> = [
     { id: "all", label: t("extras.filter.all", { count: summary.count }) },
     { id: "installed", label: t("extras.filter.installed", { count: summary.installed }) },
@@ -203,13 +203,13 @@ export function ExtrasList({ game, writable, names, onRemove }: { game: Game; wr
           {t("extras.more", { count: Math.min(PAGE, visible.length - page.length), left: visible.length - page.length })}
         </button>
       ) : null}
-      {unnamed > 0 ? <p className="drawer-note">{names?.enabled ? (offline ? t("extras.names.offline") : t("extras.names.some")) : t("extras.names.off")}</p> : null}
+      {unnamed > 0 ? <p className="drawer-note">{names?.state === "ready" ? (offline ? t("extras.names.offline") : t("extras.names.some")) : t("extras.names.off")}</p> : null}
     </section>
   );
 }
 
 /** The parts of a game: the game itself, its update (or the archived one) and the extras. */
-export function GameParts({ game, writable, names, onRemoveExtras }: { game: Game; writable: boolean; names: NamesStatus | null; onRemoveExtras: (titleIds: string[]) => void }) {
+export function GameParts({ game, writable, names, onRemoveExtras }: { game: Game; writable: boolean; names: NamesDb | null; onRemoveExtras: (titleIds: string[]) => void }) {
   const base = game.parts.find((p) => p.kind === "base");
   const update = game.parts.find((p) => p.kind === "update");
   return (

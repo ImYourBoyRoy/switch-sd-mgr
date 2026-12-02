@@ -15,7 +15,7 @@ use super::{
     bootmenu, cardapply, cardgames, cardhealth, cardrecord, cards, care, careapps, carecontent,
     carecurrent, carefirmware, careonline, carestage, carewrite, catalog, emmcfw, emmcrestore,
     finishjournal, fwinstall, gamelibrary, guard, healthfiles, installer as inst, installplan,
-    keyfile, library, moveplan, mover, nand, nandstore, nspfile, nspwrite, overlay as ov,
+    keyfile, library, moveplan, mover, namesdb, nand, nandstore, nspfile, nspwrite, overlay as ov,
     sdinstall as sdi, sdstorage as sdx, setup, sysnand, titleinfo, titlenames, titles,
     uninstallplan as up, userdata,
 };
@@ -568,8 +568,8 @@ fn find_keys(spec: &TargetSpec, sd_root: Option<&Path>) -> ApiResult<PathBuf> {
         None => keyfile::resolve_for_card(&keyfile::workspace_or_cwd(), sd_root).map(|k| k.path),
     };
     found.ok_or_else(|| {
-        ApiError::new(ErrorCode::NotFound, "prod.keys was not found")
-            .hint("put prod.keys in the keys folder next to the app (or in the switch folder on the card, or in ~/.switch); the app finds it by itself. On the command line you can also pass the keys path or set SWITCH_SD_MGR_KEYS")
+        ApiError::new(ErrorCode::NotFound, "prod.keys was not found: this card has no key file of its own and the app's workspace has none either")
+            .hint("run Lockpick_RCM on the console this card belongs to and put the prod.keys it saves in the switch folder of the card (each console has its own key file, and the app never uses one console's keys for another card). On the command line you can also pass the keys path or set SWITCH_SD_MGR_KEYS")
             .safe("Nothing was changed, and the key file is never shown, copied or sent anywhere.")
     })
 }
@@ -766,6 +766,17 @@ pub struct AppMeta {
     pub name_state: Option<String>,
     #[serde(default)]
     pub name_reason: Option<String>,
+    /// Where `icon_path` came from: `card` (the game's own Control content) or `database` (a picture fetched from the Game names database, only
+    /// when the card had none and the person allowed it). None when there is no picture.
+    #[serde(default)]
+    pub icon_source: Option<String>,
+    /// Games read from the card's own files only: whether the game's main part is readable. `present`, `needs_newer_key` (its Meta file needs a key
+    /// the card's key file lacks) or `not_on_card` (the card holds only its update and extras). None everywhere else.
+    #[serde(default)]
+    pub base_state: Option<String>,
+    /// The plain reason when `base_state` is not `present`, with what to do.
+    #[serde(default)]
+    pub base_reason: Option<String>,
     pub problem: Option<String>,
     pub warnings: Vec<String>,
 }
@@ -800,6 +811,19 @@ pub struct InstalledView {
     pub sysnand: Option<SysnandView>,
 }
 
+/// One Meta file the card's key file cannot open.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct KeyGapView {
+    /// The game it belongs to (16 hex digits), when its header said.
+    pub application_id: Option<String>,
+    /// `game`, `update` or `extra`.
+    pub part: Option<&'static str>,
+    /// The key it needs, by name (for example `key_area_key_application_13`).
+    pub needs_key: String,
+    /// The key generation in that name (for example 19 for 0x13).
+    pub key_generation: Option<u8>,
+}
+
 /// The games read from the card's own `Nintendo` folder (the console's own storage), without any registry: counts, and what could not be read.
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct SysnandView {
@@ -816,6 +840,14 @@ pub struct SysnandView {
     pub unreadable_files: usize,
     /// Meta files that need a newer key than the keys file holds: those games cannot be named.
     pub need_newer_keys: usize,
+    /// Games whose main part (its Meta file) needs a key the card's key file lacks: they are listed by their update and extras.
+    pub base_not_readable: Vec<String>,
+    /// Games the card holds only an update or extras of, with no main part and no key gap to explain it.
+    pub base_not_on_card: Vec<String>,
+    /// Each Meta file that needs a newer key: which game, which part, which key (a name, never a value).
+    pub key_gaps: Vec<KeyGapView>,
+    /// The three plain parts for a key gap, with the Lockpick advice (None when there is none).
+    pub key_gap_advice: Option<cardgames::Why>,
     /// Games with a part the card's own list names but the card lacks.
     pub damaged_games: Vec<String>,
     /// Files no game on the card names (said only when every game could be read).
@@ -824,19 +856,15 @@ pub struct SysnandView {
     pub problem: Option<cardgames::Why>,
 }
 
-/// The sources of names for extras: the online list already cached on this computer (only when `online` is true) and the
-/// library's file names. Never asks the network.
-fn name_book(online: bool) -> (titlenames::Names, NameSources) {
+/// The sources of names for extras and for games the card cannot name: the Game names list already on this computer (when there is one: it is
+/// always used, the card's own names still win) and the library's file names. Never asks the network.
+fn name_book() -> (titlenames::Names, NameSources) {
     let now = chrono::Utc::now();
     let cache_path = title_names_cache_path();
-    let list = if online {
-        titlenames::cached_online_names(&cache_path)
-    } else {
-        None
-    };
+    let list = titlenames::cached_online_names(&cache_path);
     let library = titlenames::library_names_from(&library_index_path());
     let sources = NameSources {
-        online: titlenames::online_state_cached(&cache_path, now, online),
+        online: titlenames::online_state_cached(&cache_path, now, true),
         library_titles_named: library.len(),
     };
     (titlenames::Names::new(list, library), sources)
@@ -848,7 +876,7 @@ pub struct TitleNamesRequest {
     /// Title ids (16 hex digits) to name. Leave empty to only look at the online list.
     #[serde(default)]
     pub title_ids: Vec<String>,
-    /// Look at the online list again (a list younger than three days is left alone unless `force`).
+    /// Look at the online list again (a list confirmed less than a day ago is left alone unless `force`).
     #[serde(default)]
     pub refresh: bool,
     /// With `refresh`: ask even when the list on this computer is recent.
@@ -882,6 +910,60 @@ pub fn title_names(request: &TitleNamesRequest) -> ApiResult<titlenames::TitleNa
     Ok(titlenames::lookup(&request.title_ids, &names, online))
 }
 
+// ---------------------------------------------------------------------------------------------
+// The Game names database (`core::namesdb`): the public list of game names and pictures, kept up to date
+
+/// What `names_db_pictures` is asked.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct NamesDbPicturesRequest {
+    /// Title ids (16 hex digits) of games the card could not show a picture for.
+    #[serde(default)]
+    pub title_ids: Vec<String>,
+}
+
+/// How the Game names database stands on this computer, without asking anyone: what it is, how many titles, when it changed and was last checked,
+/// and the two switches. Read-only.
+pub fn names_db_status() -> ApiResult<namesdb::Status> {
+    Ok(namesdb::status(&names_db_paths(), chrono::Utc::now()))
+}
+
+/// Looks at the Game names database now (`auto` false: one conditional request, a few hundred bytes when nothing changed, the whole list once when
+/// it did) or as the app does when it starts (`auto` true: only when the switch is on and a look is due). Changes only the list on this computer.
+pub fn names_db_update(request: &namesdb::UpdateRequest) -> ApiResult<namesdb::UpdateOutcome> {
+    namesdb::update_online(&names_db_paths(), request).map_err(|message| {
+        ApiError::new(
+            ErrorCode::Io,
+            format!("The Game names list could not be asked for: {message}"),
+        )
+        .safe("Nothing was changed; the list already on this computer, if any, is still used, and games the card can name still show their names.")
+        .hint("Try again when you are online.")
+    })
+}
+
+/// Changes the two switches that were given (`keep_up_to_date`, `fetch_pictures`) and returns the status afterwards.
+pub fn names_db_settings(change: &namesdb::SettingsChange) -> ApiResult<namesdb::Status> {
+    let paths = names_db_paths();
+    namesdb::set_settings(&paths, change).map_err(|message| {
+        ApiError::new(
+            ErrorCode::Io,
+            format!("The Game names settings could not be saved: {message}"),
+        )
+        .safe("Nothing else was changed.")
+        .hint("Check that the app's settings folder can be written, then try again.")
+    })?;
+    names_db_status()
+}
+
+/// Fetches the pictures the Game names database lists for these games, when the person turned that on. Each is fetched once from one image host and
+/// kept on this computer; nothing is changed on a card.
+pub fn names_db_pictures(request: &NamesDbPicturesRequest) -> ApiResult<namesdb::PicturesOutcome> {
+    namesdb::fetch_pictures(
+        &names_db_paths(),
+        &request.title_ids,
+        &namesdb::HttpPictures,
+    )
+}
+
 fn user_dir(env: &str, windows_env: &str, fallback_under_home: &str) -> PathBuf {
     std::env::var_os(env)
         .map(PathBuf::from)
@@ -913,6 +995,78 @@ pub fn title_names_cache_path() -> PathBuf {
 /// Where title icons (JPEG) are cached for the GUI.
 pub fn default_icon_dir() -> PathBuf {
     user_dir("XDG_CACHE_HOME", "LOCALAPPDATA", ".cache").join("icons")
+}
+
+/// Where what each console's Control content said (name, publisher, version) is kept: one folder per console code, so one console's cache is never
+/// read for another (`<cache>/controls/<console code>/`).
+pub fn controls_cache_dir() -> PathBuf {
+    user_dir("XDG_CACHE_HOME", "LOCALAPPDATA", ".cache").join("controls")
+}
+
+/// The icon cache that also keeps (and reuses) the names read with these keys, so the next look at the same card needs no decryption.
+fn card_icon_cache(keys: &nand::Keys) -> titleinfo::IconCache {
+    titleinfo::IconCache::new(default_icon_dir()).with_names(controls_cache_dir(), keys)
+}
+
+/// Where the Game names database keeps its list, its settings and its pictures.
+pub fn names_db_paths() -> namesdb::Paths {
+    namesdb::Paths {
+        list: title_names_cache_path(),
+        settings: user_dir("XDG_CONFIG_HOME", "APPDATA", ".config").join("names-db.json"),
+        icons: default_icon_dir(),
+    }
+}
+
+/// Names (and, where one is cached, pictures) from the Game names database or the library for the games whose own name could not be read, and a cached
+/// picture for any game the card has none for. A name the card itself gave is never replaced. Local caches only: it never asks the network.
+fn fill_from_database(meta: &mut BTreeMap<String, AppMeta>, names: &titlenames::Names) {
+    fill_known(meta, names, &default_icon_dir());
+}
+
+fn fill_known(meta: &mut BTreeMap<String, AppMeta>, names: &titlenames::Names, icon_dir: &Path) {
+    for (id, entry) in meta.iter_mut() {
+        if entry.name.is_none()
+            && let Some(known) = titlenames::resolve_known_game(id, names, icon_dir)
+        {
+            entry.name = Some(known.name);
+            entry.name_source = Some(known.source.to_string());
+            entry.name_state = Some("known".to_string());
+            entry.name_reason = None;
+        }
+        if entry.icon_path.is_none()
+            && let Some(picture) = titlenames::known_picture(id, icon_dir)
+        {
+            entry.icon_path = Some(picture.display().to_string());
+            entry.icon_source = Some("database".to_string());
+        }
+    }
+}
+
+/// The three plain parts for Meta files the card's key file cannot open, with the Lockpick advice.
+fn key_gap_words(gaps: &[sysnand::KeyGap]) -> cardgames::Why {
+    let key = gaps
+        .iter()
+        .map(|g| g.needs_key.as_str())
+        .find(|k| !k.is_empty());
+    cardgames::Why {
+        what_happened: format!(
+            "{} part{} of the games on this card {} made for a newer key than the card's key file has{}.",
+            gaps.len(),
+            if gaps.len() == 1 { "" } else { "s" },
+            if gaps.len() == 1 { "is" } else { "are" },
+            key.map(|k| format!(" ({k})")).unwrap_or_default()
+        ),
+        still_safe: "Nothing on the card was changed, and every game's other parts are listed.".to_string(),
+        what_to_do: "Dump the keys again with Lockpick_RCM on the console (after its latest update) and put the new prod.keys in the switch folder of the card.".to_string(),
+    }
+}
+
+/// The three parts as one line of text.
+fn why_line(why: &cardgames::Why) -> String {
+    format!(
+        "{} {} {}",
+        why.what_happened, why.still_safe, why.what_to_do
+    )
 }
 
 /// Tells a screen about each game as its Control data is read (stage `metadata`, one `discovered` item per game with the name,
@@ -994,6 +1148,13 @@ fn app_meta_of(t: &titleinfo::TitleInfo) -> AppMeta {
         name_source: t.name_source.map(str::to_string),
         name_state,
         name_reason,
+        icon_source: t
+            .icon
+            .as_ref()
+            .and_then(|i| i.path.as_ref())
+            .map(|_| "card".to_string()),
+        base_state: None,
+        base_reason: None,
         problem: t.problem.clone(),
         warnings: t.warnings.clone(),
     }
@@ -1024,7 +1185,7 @@ fn app_metadata_for(
     only: Option<u64>,
     events: Option<&dyn Progress>,
 ) -> (BTreeMap<String, AppMeta>, Option<String>) {
-    let icons = titleinfo::IconCache::new(default_icon_dir());
+    let icons = card_icon_cache(keys);
     let _ = std::fs::create_dir_all(default_icon_dir());
     let archived = std::cell::Cell::new(0u64);
     let on_event = |event: titleinfo::TitleEvent<'_>| {
@@ -1122,22 +1283,22 @@ pub fn installed_titles_with(
     installed_titles_full(target, progress, with_metadata, false)
 }
 
-/// Like `installed_titles_with`; `online_names` also names extras from the online title list that is already cached on this
-/// computer (it never asks the network: `title_names` with `refresh` does that).
+/// Like `installed_titles_with`. `_online_names` is ignored: since 2026-12-02 the Game names list is always used when this computer has it (it
+/// never asks the network: `names_db_update` does that), and a name the card itself holds always wins. Kept so older callers keep working.
 pub fn installed_titles_full(
     target: &Target,
     progress: &dyn Progress,
     with_metadata: bool,
-    online_names: bool,
+    _online_names: bool,
 ) -> ApiResult<InstalledView> {
     let games = target.games_facts();
     // A card whose games live in the console's own storage is read from its own files; the emuMMC (if any) holds no games to list.
     if let Some(facts) = games.clone()
         && facts.home == cardgames::Home::Sysnand
     {
-        return installed_titles_sysnand(target, facts, progress, with_metadata, online_names);
+        return installed_titles_sysnand(target, facts, progress, with_metadata);
     }
-    let mut view = installed_titles_emummc(target, progress, with_metadata, online_names)?;
+    let mut view = installed_titles_emummc(target, progress, with_metadata)?;
     view.games = games;
     Ok(view)
 }
@@ -1146,7 +1307,6 @@ fn installed_titles_emummc(
     target: &Target,
     progress: &dyn Progress,
     with_metadata: bool,
-    online_names: bool,
 ) -> ApiResult<InstalledView> {
     stage(
         progress,
@@ -1225,7 +1385,9 @@ fn installed_titles_emummc(
             ..Default::default()
         });
     }
-    let (names, name_sources) = name_book(online_names);
+    let (names, name_sources) = name_book();
+    let mut meta = meta;
+    fill_from_database(&mut meta, &names);
     let parts = inventory
         .apps
         .iter()
@@ -1260,7 +1422,6 @@ fn installed_titles_sysnand(
     facts: cardgames::GamesFacts,
     progress: &dyn Progress,
     with_metadata: bool,
-    online_names: bool,
 ) -> ApiResult<InstalledView> {
     stage(
         progress,
@@ -1273,7 +1434,7 @@ fn installed_titles_sysnand(
         .sd_root
         .clone()
         .ok_or_else(|| ApiError::invalid("the target has no SD root"))?;
-    let (names, name_sources) = name_book(online_names);
+    let (names, name_sources) = name_book();
     let mut view = InstalledView {
         label: target.label.clone(),
         firmware: None,
@@ -1327,6 +1488,34 @@ fn installed_titles_sysnand(
         }
         info.unreadable_files = scan.unreadable.len();
         info.need_newer_keys = scan.need_newer_keys.len();
+        info.key_gaps = scan
+            .key_gaps
+            .iter()
+            .map(|gap| KeyGapView {
+                application_id: gap.application_id.map(|id| format!("{id:016x}")),
+                part: gap.meta_type.map(|t| match t {
+                    0x80 => "game",
+                    0x81 => "update",
+                    _ => "extra",
+                }),
+                needs_key: gap.needs_key.clone(),
+                key_generation: gap.key_generation,
+            })
+            .collect();
+        info.base_not_readable = scan
+            .key_gaps
+            .iter()
+            .filter(|gap| gap.meta_type == Some(0x80))
+            .filter_map(|gap| gap.application_id.map(|id| format!("{id:016x}")))
+            .collect();
+        info.key_gap_advice = (!scan.key_gaps.is_empty()).then(|| key_gap_words(&scan.key_gaps));
+        info.base_not_on_card = inventory
+            .apps
+            .iter()
+            .filter(|app| !app.records.iter().any(|r| r.kind == "application"))
+            .map(|app| app.application_id.clone())
+            .filter(|id| !info.base_not_readable.contains(id))
+            .collect();
         info.damaged_games = damaged.keys().map(|id| format!("{id:016x}")).collect();
         info.unreferenced_files = scan.unreferenced.len();
     }
@@ -1337,7 +1526,7 @@ fn installed_titles_sysnand(
             "metadata",
             "Reading names and icons",
         )?;
-        let icons = titleinfo::IconCache::new(default_icon_dir());
+        let icons = card_icon_cache(&keys);
         let _ = std::fs::create_dir_all(default_icon_dir());
         let archived = std::cell::Cell::new(0u64);
         let on_event =
@@ -1363,17 +1552,22 @@ fn installed_titles_sysnand(
                 .notes
                 .push(format!("names and icons could not be read: {error:#}")),
         }
-        // A game whose own name could not be read may be known to the Game names database or the library (a local cache, never the network).
-        let icon_dir = default_icon_dir();
-        for (id, meta) in view.meta.iter_mut().filter(|(_, m)| m.name.is_none()) {
-            if let Some(known) = titlenames::resolve_known_game(id, &names, &icon_dir) {
-                meta.name = Some(known.name);
-                meta.name_source = Some(known.source.to_string());
-                meta.name_state = Some("known".to_string());
-                meta.name_reason = None;
-                if meta.icon_path.is_none() {
-                    meta.icon_path = known.icon.map(|p| p.display().to_string());
-                }
+        fill_from_database(&mut view.meta, &names);
+    }
+    // Which games are whole: the main part is readable, needs a newer key, or is not on the card at all (only its update and extras are).
+    if let Some(info) = view.sysnand.as_ref() {
+        for (id, meta) in view.meta.iter_mut() {
+            if info.base_not_readable.contains(id) {
+                meta.base_state = Some("needs_newer_key".to_string());
+                meta.base_reason = info.key_gap_advice.as_ref().map(why_line);
+            } else if info.base_not_on_card.contains(id) {
+                meta.base_state = Some("not_on_card".to_string());
+                meta.base_reason = Some(
+                    "The card holds this game's update and extras but not the game itself, so its size is only partly known. If the game is in the emuMMC on this card, it is listed in its own section."
+                        .to_string(),
+                );
+            } else {
+                meta.base_state = Some("present".to_string());
             }
         }
     }
@@ -1426,6 +1620,120 @@ pub fn sysnand_problem_words(problem: &sysnand::Problem) -> cardgames::Why {
         still_safe: "Nothing on the card was changed, and the games are as they were.".to_string(),
         what_to_do: todo,
     }
+}
+
+/// The games in the emuMMC's OWN storage on a card whose games live in the console's own storage (SysNAND): read only, in their own section.
+#[derive(Debug, Serialize)]
+pub struct EmummcGamesView {
+    /// True when this card's games are in the console's own storage and its emuMMC could be asked about: the section applies. False when the card's
+    /// games already are the emuMMC's (the Games list shows them) or the card has no usable emuMMC.
+    pub applicable: bool,
+    /// The emuMMC's list was read.
+    pub readable: bool,
+    pub label: Option<String>,
+    /// The system software the emuMMC holds, when it could be read.
+    pub firmware: Option<String>,
+    /// The games with files in the emuMMC's own storage, in the same shape as `installed_titles` (`inventory`, `meta`, `parts`).
+    pub inventory: titles::Inventory,
+    pub meta: BTreeMap<String, AppMeta>,
+    pub parts: BTreeMap<String, titlenames::AppParts>,
+    /// Games the emuMMC's list records as stored on the memory card (their files are not in the emuMMC): not listed here.
+    pub recorded_on_card: usize,
+    /// Why the section is empty or missing, in three plain parts.
+    pub why: Option<cardgames::Why>,
+    /// One plain sentence: the console does not use these games unless it was started from the emuMMC entry.
+    pub note: String,
+}
+
+/// The applications that have files in the emuMMC's own storage, and how many more the list records as stored on the memory card (those have no files
+/// in the emuMMC: they are not the emuMMC's games). Archived applications (the console keeps an entry, the files are gone) are neither.
+fn split_own_storage(apps: &[titles::App]) -> (Vec<titles::App>, usize) {
+    let own = |app: &titles::App| {
+        !app.is_archived()
+            && app
+                .records
+                .iter()
+                .any(|r| r.storage == "built-in user" && !r.contents.is_empty())
+    };
+    let on_card = apps.iter().filter(|a| !a.is_archived() && !own(a)).count();
+    (apps.iter().filter(|a| own(a)).cloned().collect(), on_card)
+}
+
+/// Lists the games the card's emuMMC keeps in its own storage (never changed). Only for a card whose own games live in the console's own storage: on
+/// any other card the games ARE the emuMMC's and `installed_titles` lists them.
+pub fn emummc_games(target: &Target, progress: &dyn Progress) -> ApiResult<EmummcGamesView> {
+    let note = "The console does not use these games unless it is started from the emuMMC entry. They are only shown here; nothing about them can be changed from the card.".to_string();
+    let empty = |applicable: bool, why: Option<cardgames::Why>| EmummcGamesView {
+        applicable,
+        readable: false,
+        label: target.label.clone(),
+        firmware: None,
+        inventory: titles::Inventory::default(),
+        meta: BTreeMap::new(),
+        parts: BTreeMap::new(),
+        recorded_on_card: 0,
+        why,
+        note: note.clone(),
+    };
+    let facts = target.games_facts();
+    let Some(facts) = facts.filter(|f| f.home == cardgames::Home::Sysnand && f.emummc_usable)
+    else {
+        return Ok(empty(
+            false,
+            Some(cardgames::Why {
+                what_happened: "This card has no separate emuMMC games to show.".to_string(),
+                still_safe: "Nothing was changed.".to_string(),
+                what_to_do: "Its games are in the Games list.".to_string(),
+            }),
+        ));
+    };
+    let _ = facts;
+    let view = match installed_titles_emummc(target, progress, true) {
+        Ok(view) => view,
+        Err(error) => {
+            return Ok(empty(
+                true,
+                Some(cardgames::Why {
+                    what_happened: format!(
+                        "The emuMMC on this card could not be read: {}.",
+                        error.message
+                    ),
+                    still_safe: "Nothing on the card was changed.".to_string(),
+                    what_to_do:
+                        "Check the card's emuMMC with Hekate on the console, then look again."
+                            .to_string(),
+                }),
+            ));
+        }
+    };
+    let (apps, recorded_on_card) = split_own_storage(&view.inventory.apps);
+    let ids: BTreeSet<&str> = apps.iter().map(|a| a.application_id.as_str()).collect();
+    let meta = view
+        .meta
+        .iter()
+        .filter(|(id, _)| ids.contains(id.as_str()))
+        .map(|(id, m)| (id.clone(), m.clone()))
+        .collect();
+    let parts = view
+        .parts
+        .iter()
+        .filter(|(id, _)| ids.contains(id.as_str()))
+        .map(|(id, p)| (id.clone(), p.clone()))
+        .collect();
+    let mut inventory = view.inventory.clone();
+    inventory.apps = apps;
+    Ok(EmummcGamesView {
+        applicable: true,
+        readable: true,
+        label: view.label,
+        firmware: view.firmware,
+        inventory,
+        meta,
+        parts,
+        recorded_on_card,
+        why: None,
+        note,
+    })
 }
 
 #[derive(Debug, Serialize)]
@@ -4353,7 +4661,7 @@ pub struct LibraryListRequest {
     /// Rows to send (0: up to 5,000).
     #[serde(default)]
     pub limit: usize,
-    /// Name games the Control content could not name from the optional online list already on this computer.
+    /// Ignored since 2026-12-02: the Game names list is always used when this computer has it. Kept so older callers keep working.
     #[serde(default)]
     pub online_names: bool,
     /// Read the card again instead of using what was read in the last 30 seconds.
@@ -4386,7 +4694,7 @@ pub fn library_list(
         limit: request.limit,
     };
     let model = library_model(config)?;
-    let (names, _) = name_book(request.online_names);
+    let (names, _) = name_book();
     let apps = target
         .map(|t| library_card_apps(t, request.fresh_card))
         .transpose()?;
@@ -4405,11 +4713,11 @@ pub fn library_list(
 pub fn library_game(
     config: &library::LibraryConfig,
     application_id: &str,
-    online_names: bool,
+    _online_names: bool,
     target: Option<&Target>,
 ) -> ApiResult<gamelibrary::GameDetail> {
     let model = library_model(config)?;
-    let (names, _) = name_book(online_names);
+    let (names, _) = name_book();
     let apps = target.map(|t| library_card_apps(t, false)).transpose()?;
     let card = match (target, apps.as_deref()) {
         (Some(t), Some(apps)) => Some(gamelibrary::CardView {
@@ -4432,6 +4740,7 @@ pub struct LibrarySelectRequest {
     /// The games to add. `title_ids` empty means the sensible default (what the card lacks or has older); otherwise only
     /// those parts (the game, its update, chosen extras).
     pub items: Vec<gamelibrary::SelectItem>,
+    /// Ignored since 2026-12-02 (see `LibraryListRequest::online_names`).
     #[serde(default)]
     pub online_names: bool,
 }
@@ -4447,7 +4756,7 @@ pub fn library_select(
         return Err(ApiError::invalid("choose at least one game"));
     }
     let model = library_model(config)?;
-    let (names, _) = name_book(request.online_names);
+    let (names, _) = name_book();
     let apps = target.map(|t| library_card_apps(t, false)).transpose()?;
     let card = match (target, apps.as_deref()) {
         (Some(t), Some(apps)) => Some(gamelibrary::CardView {
@@ -9351,7 +9660,7 @@ fn card_health_sysnand(
             _ => None,
         }
     };
-    let (names, _) = name_book(false);
+    let (names, _) = name_book();
     let mut known: BTreeMap<String, String> = BTreeMap::new();
     let access = sysnand::open(&root, keys);
     let result = match &access {
@@ -11264,6 +11573,175 @@ mod tests {
         let text = serde_json::to_string(&status).unwrap();
         assert!(!text.contains("00112233445566778899aabbccddeeff"));
         assert!(status.master_keys <= 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn meta_with(name: Option<&str>, icon: Option<&str>) -> AppMeta {
+        AppMeta {
+            name: name.map(str::to_string),
+            name_source: name.map(|_| "control".to_string()),
+            name_state: Some(if name.is_some() { "known" } else { "not_known" }.to_string()),
+            name_reason: name.is_none().then(|| "nothing could read it".to_string()),
+            icon_path: icon.map(str::to_string),
+            icon_source: icon.map(|_| "card".to_string()),
+            ..AppMeta::default()
+        }
+    }
+
+    #[test]
+    fn the_cards_own_name_and_picture_win_and_the_database_only_fills_what_the_card_could_not() {
+        let dir = std::env::temp_dir().join(format!("ssm-fill-known-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("known")).unwrap();
+        // The database has a picture for all three games; it also knows a different name for the first.
+        for id in ["0100000000001000", "0100000000002000", "0100000000003000"] {
+            std::fs::write(dir.join(format!("known/{id}.jpg")), [0xff, 0xd8]).unwrap();
+        }
+        let online = std::sync::Arc::new(BTreeMap::from([
+            ("0100000000001000".to_string(), "Database Name".to_string()),
+            (
+                "0100000000002000".to_string(),
+                "Only The Database Knows".to_string(),
+            ),
+        ]));
+        let names = titlenames::Names::new(Some(online), std::sync::Arc::new(BTreeMap::new()));
+        let mut meta = BTreeMap::from([
+            (
+                "0100000000001000".to_string(),
+                meta_with(Some("Card Name"), Some("/icons/card.jpg")),
+            ),
+            ("0100000000002000".to_string(), meta_with(None, None)),
+            (
+                "0100000000003000".to_string(),
+                meta_with(Some("Named Without Picture"), None),
+            ),
+        ]);
+        fill_known(&mut meta, &names, &dir);
+        // The card's own name and picture are never replaced.
+        let first = &meta["0100000000001000"];
+        assert_eq!(first.name.as_deref(), Some("Card Name"));
+        assert_eq!(first.name_source.as_deref(), Some("control"));
+        assert_eq!(first.icon_path.as_deref(), Some("/icons/card.jpg"));
+        assert_eq!(first.icon_source.as_deref(), Some("card"));
+        // A game the card could not name gets the database's name, says so, and loses the "not known" reason.
+        let second = &meta["0100000000002000"];
+        assert_eq!(second.name.as_deref(), Some("Only The Database Knows"));
+        assert_eq!(second.name_source.as_deref(), Some("online"));
+        assert_eq!(second.name_state.as_deref(), Some("known"));
+        assert!(second.name_reason.is_none());
+        assert_eq!(second.icon_source.as_deref(), Some("database"));
+        // A game with a card name but no card picture gets the kept picture, and keeps its own name.
+        let third = &meta["0100000000003000"];
+        assert_eq!(third.name.as_deref(), Some("Named Without Picture"));
+        assert!(
+            third
+                .icon_path
+                .as_deref()
+                .unwrap()
+                .ends_with("known/0100000000003000.jpg")
+        );
+        assert_eq!(third.icon_source.as_deref(), Some("database"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_key_gap_says_which_part_needs_which_key_and_points_to_lockpick() {
+        let gap = |meta_type, key: &str| sysnand::KeyGap {
+            content_id: "00".into(),
+            title_id: Some(0x0100_f430_08c4_4000),
+            application_id: Some(0x0100_f430_08c4_4000),
+            meta_type: Some(meta_type),
+            needs_key: key.into(),
+            key_generation: Some(0x13),
+        };
+        let one = key_gap_words(&[gap(0x80, "key_area_key_application_13")]);
+        assert!(
+            one.what_happened.contains("1 part")
+                && one.what_happened.contains("key_area_key_application_13")
+        );
+        assert!(one.still_safe.contains("Nothing on the card was changed"));
+        assert!(
+            one.what_to_do.contains("Lockpick_RCM") && one.what_to_do.contains("switch folder")
+        );
+        let two = key_gap_words(&[gap(0x80, "k13"), gap(0x81, "k13")]);
+        assert!(two.what_happened.contains("2 parts") && two.what_happened.contains("are made"));
+        assert!(why_line(&one).contains("Lockpick_RCM"));
+    }
+
+    #[test]
+    fn only_applications_with_files_in_the_emummcs_own_storage_are_its_games() {
+        let record = |storage: &str, files: usize, db: Option<bool>| titles::Record {
+            title_id: "0100000000001000".to_string(),
+            version: 0,
+            kind: "application",
+            storage: storage.to_string(),
+            in_content_db: db,
+            contents: (0..files)
+                .map(|i| titles::ContentRef {
+                    content_id: format!("{i:032x}"),
+                    size: 10,
+                    content_type: 5,
+                })
+                .collect(),
+            ticket: None,
+        };
+        let app = |id: &str, records: Vec<titles::Record>| titles::App {
+            application_id: id.to_string(),
+            registered_at: 0,
+            records,
+            listed_version: None,
+            required_version: None,
+        };
+        let apps = vec![
+            // A game with files in the emuMMC's own storage.
+            app(
+                "0100000000001000",
+                vec![record("built-in user", 2, Some(true))],
+            ),
+            // Recorded as stored on the memory card (the card's folder for it is not there): no files in the emuMMC.
+            app("0100000000002000", vec![record("sd card", 0, Some(true))]),
+            // An update with files on the memory card and a base with files in the emuMMC's storage.
+            app(
+                "0100000000003000",
+                vec![
+                    record("sd card", 0, Some(true)),
+                    record("built-in user", 1, Some(true)),
+                ],
+            ),
+            // Archived: the console keeps the entry, the files are gone: nobody's game.
+            app(
+                "0100000000004000",
+                vec![record("built-in user", 0, Some(false))],
+            ),
+        ];
+        let (own, on_card) = split_own_storage(&apps);
+        assert_eq!(
+            own.iter()
+                .map(|a| a.application_id.as_str())
+                .collect::<Vec<_>>(),
+            vec!["0100000000001000", "0100000000003000"]
+        );
+        assert_eq!(on_card, 1, "the archived entry is counted nowhere");
+    }
+
+    #[test]
+    fn the_keys_status_carries_the_console_code_in_groups_and_the_newest_generation_never_a_key() {
+        let dir = std::env::temp_dir().join(format!("ssm-keys-code-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("keys")).unwrap();
+        let mut text = String::new();
+        for i in 0..=0x12 {
+            text.push_str(&format!("master_key_{i:02x} = {}\n", "11".repeat(16)));
+        }
+        text.push_str(&format!("device_key = {}\n", "ab".repeat(16)));
+        std::fs::write(dir.join("keys/prod.keys"), text).unwrap();
+        let status = keys_status(&dir, None);
+        let code = status.console_fingerprint.clone().unwrap();
+        assert_eq!(code.len(), 19, "64 bits as four groups of four");
+        assert_eq!(code.matches('-').count(), 3);
+        assert_eq!(status.newest_key_generation, Some(0x12));
+        let json = serde_json::to_string(&status).unwrap();
+        assert!(!json.contains(&"ab".repeat(16)) && !json.contains(&"11".repeat(16)));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

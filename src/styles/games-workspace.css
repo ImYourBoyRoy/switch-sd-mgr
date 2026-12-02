@@ -81,6 +81,17 @@
   min-height: 0;
 }
 
+/* With a section under the list (the emuMMC's own games) the page scrolls as a whole and the list keeps a height of its own. */
+.games-workspace[data-extra="true"] .games-panel > .view-fill {
+  height: auto;
+  min-height: 0;
+}
+
+.games-workspace[data-extra="true"] .game-scroll {
+  flex: none;
+  height: max(24rem, calc(100vh - 24rem));
+}
+
 /* Narrow windows: the four tabs become a two by two grid instead of a ragged wrapped row. */
 @media (max-width: 40rem) {
   .games-tabs {
