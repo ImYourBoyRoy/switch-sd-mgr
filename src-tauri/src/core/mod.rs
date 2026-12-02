@@ -5,6 +5,8 @@ pub mod api;
 pub mod archive;
 pub mod backup;
 pub mod bootimages;
+pub mod bootini;
+pub mod bootmenu;
 pub mod cardapply;
 pub mod cardcompare;
 pub mod cardfacts;

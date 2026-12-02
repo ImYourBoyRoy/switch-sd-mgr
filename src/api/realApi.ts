@@ -44,6 +44,7 @@ import type { StringKey } from "../i18n";
 import { mapCloneError, mapRustError, mapUpdateError } from "./errors";
 import { mapClonePlan, toRustCloneRequest } from "./cloneMap";
 import type { RustClonePlan } from "./cloneMap";
+import type { BootApplyView, BootMenuStatus, BootPlan, BootUndoView } from "./bootTypes";
 import type { CareApplyView, CareCardsView, CarePlan, CareRuns, CareStatusView, CareUndoView, CareVerifyView, IconView } from "./careTypes";
 import type { AddSelection, GamesApi, ProgressListener } from "./gamesApi";
 import { UiErrorException } from "./gamesApi";
@@ -1083,6 +1084,19 @@ export function createRealApi(): GamesApi & { setKeysPath: (path: string) => voi
     careRuns: (card) => call<CareRuns>("cmd_care_runs", { request: { card } }),
 
     careVerify: (card, runId) => call<CareVerifyView>("cmd_care_verify", { request: { card, run: runId ?? null } }),
+
+    bootMenuStatus: (card) => call<BootMenuStatus>("cmd_boot_menu_status", { request: { card } }),
+    bootMenuPlan: (card, change) => call<BootPlan>("cmd_boot_menu_plan", { request: { card, ...change } }),
+    bootMenuApply(card, planHash, onProgress) {
+      // One command writes the file through the journal and reads it back; the engine's own steps ride on the progress events.
+      return withProgress(onProgress, async (step) => {
+        step(0, 3, t("boot.work.save"));
+        const applied = await call<BootApplyView>("cmd_boot_menu_apply", { request: { card, confirm: planHash } });
+        step(2, 3, t("boot.work.check"));
+        return applied;
+      });
+    },
+    bootMenuUndo: (card, runId, onProgress) => withProgress(onProgress, () => call<BootUndoView>("cmd_boot_menu_undo", { request: { card, confirm: runId } })),
 
     async listUndo(cardId): Promise<UndoEntry[]> {
       const journal = readJournal();

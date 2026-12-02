@@ -9,6 +9,7 @@ import type { ActiveTab } from "../app-types";
 export const TAB_LABELS: Record<ActiveTab, StringKey> = {
   mysd: "nav.mysd",
   homebrew: "nav.homebrew",
+  boot: "nav.boot",
   system: "nav.system",
   games: "nav.games",
   makeroom: "nav.room",

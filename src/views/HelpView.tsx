@@ -1,7 +1,7 @@
 // ./src/views/HelpView.tsx
 /** Help: what each page is for, the short answers about safety and undo, why some extras have no name, and Activity (what the app did in this session). */
 import { useState } from "react";
-import { Boxes, Coffee, Compass, Cpu, Gamepad2, HeartPulse, LifeBuoy, MemoryStick, Settings, ShieldCheck, Tags, Undo2 } from "lucide-react";
+import { Boxes, Coffee, Compass, Cpu, Gamepad2, HeartPulse, LifeBuoy, MemoryStick, Power, Settings, ShieldCheck, Tags, Undo2 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { t } from "../i18n";
 import type { StringKey } from "../i18n";
@@ -21,6 +21,7 @@ interface HelpViewProps {
 const PAGES: Array<[StringKey, StringKey, LucideIcon]> = [
   ["nav.mysd", "help.pages.mysd", MemoryStick],
   ["nav.homebrew", "help.pages.homebrew", Boxes],
+  ["nav.boot", "help.pages.boot", Power],
   ["nav.system", "help.pages.system", Cpu],
   ["nav.games", "help.pages.games", Gamepad2],
   ["nav.section.care", "help.pages.care", HeartPulse],

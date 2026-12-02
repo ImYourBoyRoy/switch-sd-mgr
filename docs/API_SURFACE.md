@@ -668,13 +668,43 @@ new bytes. A card is only ever changed through `core/carewrite.rs`; `libget`'s o
 
 **Unverified on real hardware:** every card write of this phase ran against temporary folders only (docs/DESIGN_SD_CARE.md section 25 holds the lab plan for `SWITCHTEST`).
 
+### Boot menu: `boot_menu_status`, `boot_menu_plan`, `boot_menu_apply`, `boot_menu_undo` (docs/DESIGN_SD_CARE.md section 32)
+
+Hekate's boot menu in plain words, with the normal plan, apply and undo. MCP tools of those names (`boot_menu_apply` and `boot_menu_undo` need `--allow-write`), `switch-sd-mgr games boot-menu-status|boot-menu-plan|boot-menu-apply|boot-menu-undo`,
+and the Tauri commands `cmd_boot_menu_status`, `cmd_boot_menu_plan`, `cmd_boot_menu_apply`, `cmd_boot_menu_undo` (all take `request: { ... }`). A card is `card:LABEL`; the main card is refused by every writing step (and by the plan) through the one switch in `core/guard.rs`.
+
+| Step | Command | Request | Writes |
+| --- | --- | --- | --- |
+| read | `boot_menu_status` | `{ card }` | nothing |
+| plan | `boot_menu_plan` | `{ card, action, entry?, template?, name?, caption?, icon?, seconds?, make_default? }` (flat; CLI flags `--action`, `--entry`, `--template`, `--name`, `--caption`, `--icon`, `--seconds`, `--make-default`) | nothing on the card (the plan is saved on this computer under its hash) |
+| apply | `boot_menu_apply` | `{ card, confirm: plan_hash }` | the menu file(s), through the care writer's journal; the old file goes to `~/switch-sd-backups/care/<run>/` |
+| undo | `boot_menu_undo` | `{ card, confirm: undo_id }` | the menu file(s), put back byte for byte |
+
+`action` is one of `add` (`template` `emummc`, `sysnand` or `stock`; optional `name`, `caption`, `icon`, `make_default`), `rename` (`entry`, `name`), `caption` (`entry`, `caption`; none removes it), `move_up`, `move_down`, `set_default` (`entry`),
+`clear_default`, `wait` (`seconds`, 1 to 20) , `icon` (`entry`, `icon` below `bootloader/res`; none removes it) and `remove` (`entry`). `entry` is the `id` of a status entry: `<file>#<n>#<name>` (n counts entries of that name in that file).
+
+**`boot_menu_status`** returns `{ card, is_main, writable, writable_reason, state: ready|no_hekate|no_menu_file|no_entries|unreadable, summary, explain: Note|null, facts: { emummc, emummc_usable, emummc_enabled, emummc_problem, package3, atmosphere },
+files: [{ path, bytes, sha256, line_endings: crlf|lf|mixed|none, readable, entries }], entries: [Entry], default: { entry, name, position, list }|null, autoboot, autoboot_list, wait_seconds, wait_is_set, icons: [path],
+templates: [{ id, name, kind, words, warning, can_be_default, keys, available, why_not }], problems: [Note] }`. An `Entry` is `{ id, file, list: main|ini_folder, position, name, caption, kind: emummc_cfw|sysnand_cfw|stock|payload|other, kind_words, explain, is_default,
+icon, files: [{ role, path, exists }], problems: [Note], can_move_up, can_move_down, can_be_default, can_remove }`. `position` is the number Hekate gives the entry in its list (what `autoboot` counts, from 1; the entries of `hekate_ipl.ini` and of the `ini` folder are two lists).
+A `Note` is `{ code, severity: problem|warning|note, what_happened, still_safe, what_to_do, entry? }`. A card with no Hekate is `state: no_hekate` with a calm `explain`, never an error. Problems named by code: `emummc_missing`, `emummc_disabled`, `package3_missing`, `payload_missing`, `icon_missing`, `kip_missing`,
+`stock_fuses`, `stock_needs_disable`, `stock_default`, `default_missing`, `menu_hidden`, `name_twice`, `file_unreadable`.
+
+**`boot_menu_plan`** returns `{ card, plan_hash, executable, undo, sentence, changes: [{ kind, text }], files: [{ path, old, new, lines: { kept, removed, added } }], entries_after: [{ position, name, kind_words, is_default }], warnings: [Note], refusals: [Note], nothing_to_do, kept }`.
+`plan_hash` is empty unless `executable`. Refusals (three parts, nothing changed): `no_hekate`, `no_emummc` (an emuMMC entry on a card with no usable emuMMC), `no_package3` (an emuMMC or SysNAND entry on a card with no `atmosphere/package3`), `stock_not_default`, `last_entry`, `bad_wait` (0 would hide the menu; over 20 is longer than Hekate honours),
+`name_taken`, `name_empty`, `name_long`, `name_chars`, `bad_template`, `icon_missing`, `entry_not_ready` (the entry cannot start: it cannot be the default), `already_first`, `already_last`, `no_such_entry`, `file_unreadable`, and the main card or a card that is not a Switch card (`refused`).
+**`boot_menu_apply`** plans again and compares: a card that changed since the plan (a file edited, the emuMMC gone) is refused (`confirmation_required`) and nothing is written; otherwise the files go through the care writer (journal on the card, the old file saved and hash-checked first, a temporary name then a rename, undo record) and are read back:
+`{ plan_hash, card, undo_id, run, resumed, files_written, bytes_written, verified: { ok, files: [{ path, expected_sha256, found_sha256, same }], lines_kept, lines_changed, unknown_content_preserved }, status, summary }`. A run stopped by a crash is finished by running it again with the same plan; `care_undo` or `boot_menu_undo` puts the card back.
+**`boot_menu_undo`** refuses a run that was not a boot menu change and returns `{ run, card, state, files_restored, files_removed, themes_switched_on, summary, status }`.
+`icon_get` also takes `kind: boot` (`path` a `.bmp` below `bootloader/res`, at most 512 KiB; the data URL is `image/bmp`).
+
 ## MCP tools (same functions, JSON in and out)
 
-Read-only (always): `cards`, `care_cards`, `care_status`, `care_plan`, `care_runs`, `care_verify`, `firmware_latest`, `icon_get`, `catalog_list`, `library_folders`, `library_list`, `library_game`, `library_select`, `helper_status`, `keys_status`, `setup_status`, `title_names`, `installed_titles` (`metadata: false` skips names
+Read-only (always): `cards`, `care_cards`, `care_status`, `care_plan`, `care_runs`, `care_verify`, `boot_menu_status`, `boot_menu_plan`, `firmware_latest`, `icon_get`, `catalog_list`, `library_folders`, `library_list`, `library_game`, `library_select`, `helper_status`, `keys_status`, `setup_status`, `title_names`, `installed_titles` (`metadata: false` skips names
 and icons), `title_detail`, `install_plan`, `uninstall_plan`, `uninstall_bulk_plan`, `move_plan`,
 `move_repair_plan`, `library_config`, `library_scan`, `library_plan` (takes `pin`), `package_inspect`, `delta_info`,
 `delta_verify`, `sd_ls`, `card_health`, `fix_plan`, `clone_plan`, `firmware_status`, `firmware_plan`, `undo_files`, `queue_list`,
-`app_update_check`. With `--allow-write`: `care_build` and `firmware_fetch` (write this computer only), `care_apply`, `care_undo` (the card's files), `install_build`, `uninstall_build`, `uninstall_bulk_build`, `uninstall_finish`,
+`app_update_check`. With `--allow-write`: `care_build` and `firmware_fetch` (write this computer only), `care_apply`, `care_undo`, `boot_menu_apply`, `boot_menu_undo` (the card's files), `install_build`, `uninstall_build`, `uninstall_bulk_build`, `uninstall_finish`,
 `fix_build`, `move_build`, `move_repair_build`, `move_finish`, `apply_delta` (also used to undo), `export_nsp`, and the
 tools that change only the app's own files: `library_set_config`, `setup_keys_folder`, `queue_add_install`, `queue_add_uninstall`,
 `queue_add_move`, `queue_clear`, `queue_run` (with `apply` it writes the card and needs `confirmed: true`), plus
@@ -756,6 +786,8 @@ tree). `games <command>` is the tool name with dashes.
 | `cards`, `helper_status`, `keys_status`, `setup_status` | `cmd_games_cards`, `cmd_games_helper_status`, `cmd_keys_status`, `cmd_setup_status` | no |
 | `care_cards`, `care_status`, `firmware_latest` | `cmd_care_cards`, `cmd_care_status`, `cmd_firmware_latest` | no (reads the card's files; with `refresh` the network; writes only the app's own online cache) |
 | `care_plan`, `care_runs`, `care_verify` | `cmd_care_plan`, `cmd_care_runs`, `cmd_care_verify` | no (`care_plan` saves its plan on this computer; with `refresh` the network) |
+| `boot_menu_status`, `boot_menu_plan` | `cmd_boot_menu_status`, `cmd_boot_menu_plan` | no (`boot_menu_plan` keeps its plan on this computer under its hash) |
+| `boot_menu_apply`, `boot_menu_undo` | `cmd_boot_menu_apply`, `cmd_boot_menu_undo` | the card's boot menu file(s) (a plain mounted folder, journaled by the care writer; never the main card) |
 | `care_build`, `firmware_fetch` | `cmd_care_build`, `cmd_firmware_fetch` | this computer only (downloads and staged files; never the card) |
 | `firmware_place` | `cmd_firmware_place` | the card's files (a plain mounted folder, journaled; never the main card): the one-command Daybreak route |
 | `emummc_firmware` | `cmd_emummc_firmware` | the card's emuMMC (raw partition) through the delta writer, with an undo file saved first; never the main card |

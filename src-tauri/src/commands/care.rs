@@ -9,12 +9,13 @@
 //! `ApiError` object (`{ code, message, hint }`). `cmd_care_status` emits the usual `games://progress` events. The front end
 //! never sends a keys path: for the deeper read the commands find the keys file themselves.
 use crate::core::api::{
-    self, ApiError, ApiResult, CareApplyView, CareBuildView, CareConfirmRequest, CarePlanRequest,
-    CareRunsRequest, CareRunsView, CareStatusRequest, CareUndoView, CareVerifyRequest,
-    CareVerifyView, CatalogListRequest, CatalogListView, EmummcFirmwareRequest, EmummcFirmwareView,
-    EmummcRestoreRequest, EmummcRestoreView, ErrorCode, FirmwareFetchRequest, FirmwareFetchView,
-    FirmwareLatestRequest, FirmwarePlaceRequest, FirmwarePlaceView, FnProgress, IconRequest,
-    IconView, ProgressEvent,
+    self, ApiError, ApiResult, BootMenuApplyView, BootMenuPlanRequest, BootMenuPlanView,
+    BootMenuStatusRequest, BootMenuStatusView, BootMenuUndoView, CareApplyView, CareBuildView,
+    CareConfirmRequest, CarePlanRequest, CareRunsRequest, CareRunsView, CareStatusRequest,
+    CareUndoView, CareVerifyRequest, CareVerifyView, CatalogListRequest, CatalogListView,
+    EmummcFirmwareRequest, EmummcFirmwareView, EmummcRestoreRequest, EmummcRestoreView, ErrorCode,
+    FirmwareFetchRequest, FirmwareFetchView, FirmwareLatestRequest, FirmwarePlaceRequest,
+    FirmwarePlaceView, FnProgress, IconRequest, IconView, ProgressEvent,
 };
 use crate::core::care::{CareCardsView, CareStatusView, FirmwareLatestView};
 use crate::core::carecurrent::CarePlan;
@@ -243,4 +244,48 @@ pub async fn cmd_care_undo(
 #[tauri::command]
 pub async fn cmd_care_runs(request: CareRunsRequest) -> ApiResult<CareRunsView> {
     blocking(move || api::care_runs(&request, api::MAIN_CARD_LABEL)).await
+}
+
+/// The boot menu of one card in plain words (read-only): every Hekate entry with what it starts, whether it starts by itself, whether the
+/// files it points to are there, the waiting time, the card's pictures and the three entries that can be added.
+#[tauri::command]
+pub async fn cmd_boot_menu_status(request: BootMenuStatusRequest) -> ApiResult<BootMenuStatusView> {
+    blocking(move || api::boot_menu_status(&request, api::MAIN_CARD_LABEL)).await
+}
+
+/// Plans one change to the boot menu (read-only for the card): the sentence, what changes, what stays, warnings, refusals and the plan hash.
+#[tauri::command]
+pub async fn cmd_boot_menu_plan(request: BootMenuPlanRequest) -> ApiResult<BootMenuPlanView> {
+    blocking(move || api::boot_menu_plan(&request, api::MAIN_CARD_LABEL)).await
+}
+
+/// Writes the planned menu file through the journaled writer and reads it back. `request.confirm` is the plan hash. Never the main card.
+/// Progress on `games://progress` (`operation: "boot_menu_apply"`).
+#[tauri::command]
+pub async fn cmd_boot_menu_apply(
+    app: tauri::AppHandle,
+    request: CareConfirmRequest,
+) -> ApiResult<BootMenuApplyView> {
+    blocking(move || {
+        let progress = FnProgress(move |event: &ProgressEvent| {
+            let _ = app.emit(PROGRESS_EVENT, event);
+        });
+        api::boot_menu_apply(&request, api::MAIN_CARD_LABEL, &progress)
+    })
+    .await
+}
+
+/// Puts a boot menu change back exactly. `request.confirm` is the run id. Never the main card.
+#[tauri::command]
+pub async fn cmd_boot_menu_undo(
+    app: tauri::AppHandle,
+    request: CareConfirmRequest,
+) -> ApiResult<BootMenuUndoView> {
+    blocking(move || {
+        let progress = FnProgress(move |event: &ProgressEvent| {
+            let _ = app.emit(PROGRESS_EVENT, event);
+        });
+        api::boot_menu_undo(&request, api::MAIN_CARD_LABEL, &progress)
+    })
+    .await
 }

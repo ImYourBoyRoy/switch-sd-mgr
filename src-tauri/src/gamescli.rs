@@ -32,6 +32,7 @@ fn example_value(key: &str) -> &'static str {
         "hardware" => "mariko",
         "choice" => "keep-on-console",
         "kind" => "nro",
+        "action" => "add",
         _ => "<value>",
     }
 }

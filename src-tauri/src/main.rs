@@ -809,7 +809,7 @@ enum Commands {
     },
     /// Runs a whole hardware lab as a scenario with every step asserted (PASS or FAIL in plain words on standard error, a
     /// JSON report saved): `care-install`, `care-replace`, `care-refuse-changed`, `care-nothing-to-do`, `care-themes`,
-    /// `care-firmware`, `care-firmware-force`, `care-interrupt`, `emummc-files`, or `all`. With `--dir FOLDER` it runs on a generated lab card with the fake sources (no network,
+    /// `boot-menu`, `care-firmware`, `care-firmware-force`, `care-interrupt`, `emummc-files`, or `all`. With `--dir FOLDER` it runs on a generated lab card with the fake sources (no network,
     /// no hardware: what CI runs). With `--target card:LABEL --real --yes --item ID` it runs the same steps on a real test
     /// card with the real sources; the main card is refused and the card is put back at the end of every scenario.
     LabRun {
@@ -7975,7 +7975,7 @@ mod cli_help_tests {
 
     /// Words that look like a command of this program but are ordinary names (never commands).
     /// Hyphenated words in help text that are not commands (the lab scenarios are named like commands but are arguments of `lab-run`).
-    const KEBAB_NOT_COMMANDS: [&str; 13] = [
+    const KEBAB_NOT_COMMANDS: [&str; 14] = [
         "sd-mgr",
         "sd-manager",
         "sd-backups",
@@ -7985,6 +7985,7 @@ mod cli_help_tests {
         "care-refuse-changed",
         "care-nothing-to-do",
         "care-themes",
+        "boot-menu",
         "care-firmware",
         "care-firmware-force",
         "care-interrupt",

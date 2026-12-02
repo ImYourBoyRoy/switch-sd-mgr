@@ -268,14 +268,14 @@ pub fn all_tools() -> Vec<Tool> {
         Tool {
             name: "icon_get",
             title: "One app icon",
-            description: "Read-only. The picture for one app, as a data URL: `kind` nro reads the icon inside the app's own file on a card (the .nro or .ovl at `path` below the card root, read-only, cached by the file's identity), `kind` catalog gives the Homebrew App Store's picture for a package (`name`), which is downloaded only when `network` is set (one small file from the store; without it the network is never used and an uncached picture says `not_downloaded`). No icon in the file, or a file that is not a picture, is `found: false` with a reason, never an error: a screen then shows a plain letter. Nothing is written to any card.",
+            description: "Read-only. The picture for one app, as a data URL: `kind` nro reads the icon inside the app's own file on a card (the .nro or .ovl at `path` below the card root, read-only, cached by the file's identity), `kind` boot reads a boot menu picture (a .bmp below bootloader/res at `path`, at most 512 KiB), `kind` catalog gives the Homebrew App Store's picture for a package (`name`), which is downloaded only when `network` is set (one small file from the store; without it the network is never used and an uncached picture says `not_downloaded`). No icon in the file, or a file that is not a picture, is `found: false` with a reason, never an error: a screen then shows a plain letter. Nothing is written to any card.",
             schema: schema(
                 &[
                     (
                         "kind",
                         e(
-                            &["nro", "catalog"],
-                            "nro (the app's own file on a card) or catalog (the store's picture).",
+                            &["nro", "catalog", "boot"],
+                            "nro (the app's own file on a card), catalog (the store's picture) or boot (a boot menu picture: a .bmp below bootloader/res on a card).",
                         ),
                     ),
                     (
@@ -485,6 +485,123 @@ pub fn all_tools() -> Vec<Tool> {
                         "confirm",
                         s("The run id: the undo_id of care_apply, or a run from care_runs."),
                     ),
+                ],
+                &["card", "confirm"],
+                false,
+            ),
+            write: true,
+        },
+        Tool {
+            name: "boot_menu_status",
+            title: "Read a card's boot menu",
+            description: "Read-only. Reads the start-up menu of ONE card (`card:LABEL`): every entry of Hekate's `bootloader/hekate_ipl.ini` and of the files in `bootloader/ini/`, in plain words. Each entry has its `name`, the `caption` (the label above it), a `kind` (`emummc_cfw`: emuMMC with Atmosphere, `sysnand_cfw`: the console's own storage with Atmosphere, `stock`: the original firmware, `payload`, `other`) with `kind_words` and `explain`, its `position` (the number Hekate counts for the entry that starts by itself), whether it `is_default`, its picture, the files it points to (package3, payload, picture, kips) and whether each is on the card, and `problems` in three parts (what happened, what is still safe, what to do): an emuMMC entry on a card with no emuMMC, a missing package3, the original firmware set to start by itself. Also the waiting time (`wait_seconds`), the pictures the card has (`icons`), the three `templates` that can be added (with `available` and `why_not`) and the `files` read (with their line endings). A card with no Hekate returns `state: no_hekate` with a calm explanation, not an error. The card is only read; nothing is changed.",
+            schema: schema(
+                &[("card", s("`card:LABEL` of the card."))],
+                &["card"],
+                false,
+            ),
+            write: false,
+        },
+        Tool {
+            name: "boot_menu_plan",
+            title: "Plan one change to a card's boot menu",
+            description: "Read-only for the card (the plan is kept on this computer under its hash). Plans ONE change to the start-up menu of one card and says in plain words what will change and what stays exactly as it is: `sentence`, `changes`, the new text's size and how many lines stay byte for byte (`files[].lines`), the menu as it will be (`entries_after`), `warnings` and `refusals` in three parts, and the `plan_hash` that `boot_menu_apply` needs as `confirm` (empty when `executable` is false or `nothing_to_do` is true). `action` is one of: `add` (with `template` emummc, sysnand or stock; optional `name`, `caption`, `icon`, `make_default`), `rename` (`entry`, `name`), `caption` (`entry`, `caption`; none removes it), `move_up`, `move_down` (`entry`), `set_default` (`entry`), `clear_default`, `wait` (`seconds`, 1 to 20), `icon` (`entry`, `icon`: a picture from bootloader/res; none removes it) and `remove` (`entry`). `entry` is the `id` from boot_menu_status. Refused: an emuMMC entry on a card with no usable emuMMC, an emuMMC or SysNAND entry on a card with no Atmosphere package3, the original firmware as the entry that starts by itself (it can burn fuses; adding it always carries that warning), removing the last entry, a waiting time of 0 (it would hide the menu), the main card. Every key, comment, caption, section order and line ending this app does not own is kept byte for byte. Refuses the main card (look-only while the product is being tested).",
+            schema: schema(
+                &[
+                    (
+                        "card",
+                        s("`card:LABEL` of the card (a card this app may change)."),
+                    ),
+                    (
+                        "action",
+                        e(
+                            &[
+                                "add",
+                                "rename",
+                                "caption",
+                                "move_up",
+                                "move_down",
+                                "set_default",
+                                "clear_default",
+                                "wait",
+                                "icon",
+                                "remove",
+                            ],
+                            "The change to plan.",
+                        ),
+                    ),
+                    (
+                        "entry",
+                        s(
+                            "The entry's `id` from boot_menu_status (rename, caption, move_up, move_down, set_default, icon, remove).",
+                        ),
+                    ),
+                    (
+                        "template",
+                        e(
+                            &["emummc", "sysnand", "stock"],
+                            "add: which way to start the console to add.",
+                        ),
+                    ),
+                    (
+                        "name",
+                        s(
+                            "add or rename: the name shown in the menu (up to 40 characters, no brackets).",
+                        ),
+                    ),
+                    (
+                        "caption",
+                        s("add or caption: the note shown above the entry (empty removes it)."),
+                    ),
+                    (
+                        "icon",
+                        s(
+                            "add or icon: a picture below bootloader/res, for example bootloader/res/icon_switch.bmp (empty removes it).",
+                        ),
+                    ),
+                    (
+                        "seconds",
+                        n(
+                            "wait: how long the menu waits for the volume button before it starts the default, 1 to 20.",
+                        ),
+                    ),
+                    (
+                        "make_default",
+                        b(
+                            "add: make the new entry the one that starts by itself (never for the original firmware).",
+                        ),
+                    ),
+                ],
+                &["card", "action"],
+                false,
+            ),
+            write: false,
+        },
+        Tool {
+            name: "boot_menu_apply",
+            title: "Change the boot menu (writes the card's menu file)",
+            description: "WRITES THE CARD'S MENU FILE (never the main card): applies the plan made by boot_menu_plan through the one card writer (a journal on the card, the old file copied to this computer and hash-checked first, a temporary name then a rename, an undo record) and reads the file back: its SHA-256 against what the plan promised, and that every line the plan did not mean to change is byte for byte what it was (`verified`). The plan is made again first and must give the same `plan_hash`: a card that changed since the plan (a file edited, the emuMMC gone) is refused and nothing is written. A run stopped by a crash is finished by running this again with the same plan. Returns the run id (`undo_id`) and the menu as it is now. `confirm` is the plan's `plan_hash`.",
+            schema: schema(
+                &[
+                    (
+                        "card",
+                        s("`card:LABEL` of the card (a card this app may change)."),
+                    ),
+                    ("confirm", s("The plan_hash returned by boot_menu_plan.")),
+                ],
+                &["card", "confirm"],
+                false,
+            ),
+            write: true,
+        },
+        Tool {
+            name: "boot_menu_undo",
+            title: "Put a boot menu change back (writes the card's menu file)",
+            description: "WRITES THE CARD'S MENU FILE (never the main card): puts a boot menu change back exactly: the saved old file returns byte for byte, and a file the change made is removed again. Refuses, naming the file, when the card's file is neither the old nor the new bytes (it was edited after the change). Works for a finished run and for one stopped before it finished. `confirm` is the run id (`undo_id` of boot_menu_apply). Returns the menu as it is now.",
+            schema: schema(
+                &[
+                    ("card", s("`card:LABEL` of the card.")),
+                    ("confirm", s("The run id: the undo_id of boot_menu_apply.")),
                 ],
                 &["card", "confirm"],
                 false,
@@ -2288,6 +2405,67 @@ impl McpServer {
                     data: to_data(&view)?,
                 })
             }
+            "boot_menu_status" => {
+                let view = api::boot_menu_status(
+                    &api::BootMenuStatusRequest {
+                        card: args["card"].as_str().unwrap_or("").to_string(),
+                    },
+                    &self.options.main_label,
+                )?;
+                Ok(ToolOutput {
+                    text: view.status.summary.clone(),
+                    data: to_data(&view)?,
+                })
+            }
+            "boot_menu_plan" => {
+                let request: api::BootMenuPlanRequest = serde_json::from_value(args.clone())
+                    .map_err(|e| {
+                        ApiError::invalid(format!(
+                            "that change is not complete ({e}); `action` says which change and the other arguments say what to change"
+                        ))
+                    })?;
+                let view = api::boot_menu_plan(&request, &self.options.main_label)?;
+                Ok(ToolOutput {
+                    text: if view.plan_hash.is_empty() {
+                        view.plan.sentence.clone()
+                    } else {
+                        format!("{} (plan_hash {})", view.plan.sentence, view.plan_hash)
+                    },
+                    data: to_data(&view)?,
+                })
+            }
+            "boot_menu_apply" => {
+                self.require_write()?;
+                let view = api::boot_menu_apply(
+                    &api::CareConfirmRequest {
+                        card: args["card"].as_str().unwrap_or("").to_string(),
+                        confirm: args["confirm"].as_str().unwrap_or("").to_string(),
+                        offline: false,
+                    },
+                    &self.options.main_label,
+                    progress,
+                )?;
+                Ok(ToolOutput {
+                    text: format!("{} (undo_id {})", view.summary, view.undo_id),
+                    data: to_data(&view)?,
+                })
+            }
+            "boot_menu_undo" => {
+                self.require_write()?;
+                let view = api::boot_menu_undo(
+                    &api::CareConfirmRequest {
+                        card: args["card"].as_str().unwrap_or("").to_string(),
+                        confirm: args["confirm"].as_str().unwrap_or("").to_string(),
+                        offline: false,
+                    },
+                    &self.options.main_label,
+                    progress,
+                )?;
+                Ok(ToolOutput {
+                    text: view.undone.summary.clone(),
+                    data: to_data(&view)?,
+                })
+            }
             "icon_get" => {
                 let request = api::IconRequest {
                     kind: args["kind"].as_str().unwrap_or("").to_string(),
@@ -3513,6 +3691,8 @@ mod tests {
             "care_plan",
             "care_runs",
             "care_verify",
+            "boot_menu_status",
+            "boot_menu_plan",
             "firmware_latest",
             "icon_get",
             "catalog_list",
@@ -3556,6 +3736,8 @@ mod tests {
             "care_build",
             "care_apply",
             "care_undo",
+            "boot_menu_apply",
+            "boot_menu_undo",
             "firmware_fetch",
             "firmware_place",
             "emummc_firmware",
@@ -4074,6 +4256,10 @@ mod tests {
         ("care_build", "cmd_care_build"),
         ("care_apply", "cmd_care_apply"),
         ("care_undo", "cmd_care_undo"),
+        ("boot_menu_status", "cmd_boot_menu_status"),
+        ("boot_menu_plan", "cmd_boot_menu_plan"),
+        ("boot_menu_apply", "cmd_boot_menu_apply"),
+        ("boot_menu_undo", "cmd_boot_menu_undo"),
         ("firmware_latest", "cmd_firmware_latest"),
         ("firmware_fetch", "cmd_firmware_fetch"),
         ("firmware_place", "cmd_firmware_place"),

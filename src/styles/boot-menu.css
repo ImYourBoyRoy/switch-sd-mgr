@@ -1,0 +1,245 @@
+/* ./src/styles/boot-menu.css */
+/*
+ * The Boot menu screen: the entries as item rows with their two pills and small actions, the three ways to add one, the forms inside the panels, and the
+ * "menu afterwards" lists of the plan and the result. It reuses the card screens' header, summary panel, item rows, settings card and folds
+ * (care.css, kit-panels.css, item-rows.css, settings-help.css); this only adds what is new. Tokens only; no motion.
+ */
+.boot-lists {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+}
+
+.boot-more {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.boot-more h3 {
+  font-size: var(--text-lead);
+}
+
+.boot-pills {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-1) var(--space-2);
+}
+
+.boot-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.boot-view .item-row > .care-icon img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  image-rendering: auto;
+}
+
+.boot-view .item-list .item-row {
+  grid-template-columns: var(--art-sm) minmax(0, 1fr) auto auto;
+  grid-template-areas: "art main status action";
+}
+
+/* ---- The three ways to add ---- */
+.boot-add {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.boot-add:focus {
+  outline: none;
+}
+
+.boot-templates {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.boot-template {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2);
+  padding: var(--space-4);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  box-shadow: var(--shadow-card);
+}
+
+.boot-template h3 {
+  font-size: var(--text-lead);
+}
+
+.boot-template p {
+  margin: 0;
+  color: var(--muted);
+}
+
+.boot-template > .btn-secondary,
+.boot-template > .btn-primary {
+  margin-top: auto;
+}
+
+.boot-warn {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius);
+  background: var(--warn-tint);
+  color: var(--text);
+  font-size: var(--text-caption);
+}
+
+.boot-template .boot-warn {
+  color: var(--text);
+}
+
+.boot-warn svg {
+  flex: none;
+  margin-top: 2px;
+  color: var(--warn);
+}
+
+.boot-why {
+  font-size: var(--text-caption);
+}
+
+/* ---- Forms inside the panels ---- */
+.boot-edit {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+}
+
+.boot-edit section {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2);
+}
+
+.boot-edit h3 {
+  font-size: var(--text-lead);
+}
+
+.boot-edit label {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  font-weight: var(--weight-medium);
+}
+
+.boot-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--space-2) var(--space-3);
+}
+
+.boot-form label {
+  flex: 1 1 14rem;
+}
+
+.boot-check {
+  flex-direction: row;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.boot-wait {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.boot-files {
+  margin: 0 0 var(--space-2);
+  padding-left: var(--space-5);
+}
+
+/* ---- The menu afterwards (plan and result) ---- */
+.boot-review {
+  gap: var(--space-4);
+}
+
+.boot-block {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.boot-block h3 {
+  font-size: var(--text-lead);
+}
+
+.boot-changes {
+  margin: 0;
+  padding-left: var(--space-5);
+}
+
+.boot-after {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: boot-step;
+}
+
+.boot-after li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-4);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--bg);
+}
+
+@media (max-width: 62rem) {
+  .boot-templates {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .boot-view .item-list .item-row {
+    grid-template-columns: var(--art-sm) minmax(0, 1fr) auto;
+    grid-template-areas:
+      "art main action"
+      ". status status";
+  }
+
+  .boot-pills {
+    justify-content: flex-start;
+  }
+}
+
+@media (max-width: 40rem) {
+  .boot-view .item-list .item-row {
+    grid-template-columns: var(--art-sm) minmax(0, 1fr);
+    grid-template-areas:
+      "art main"
+      ". status"
+      ". action";
+  }
+}
+
+.boot-after .care-sub {
+  overflow: visible;
+  text-overflow: clip;
+  white-space: normal;
+}

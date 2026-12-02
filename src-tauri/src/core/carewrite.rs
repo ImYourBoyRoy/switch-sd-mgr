@@ -730,6 +730,13 @@ fn remove_journal_and_tmp(root: &Path, run: &str) {
     for dir in [JOURNAL_DIR, TMP_DIR] {
         let _ = fs::remove_dir(root.join(dir));
     }
+    // A run that wrote no record (a change to a menu file only) leaves this app's own folder empty: it goes too (a folder with the record in it stays).
+    if let Some(own) = Path::new(RECORD_REL)
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+    {
+        let _ = fs::remove_dir(root.join(own));
+    }
 }
 
 // ---------------------------------------------------------------------------------------------

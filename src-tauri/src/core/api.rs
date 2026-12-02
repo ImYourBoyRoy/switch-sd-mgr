@@ -12,7 +12,7 @@
 //! `ApiError` values with stable codes. Nothing here types, reads or stores a password.
 use super::deltaapply::{ApplyReport, ApplyStatus};
 use super::{
-    cardapply, cardhealth, cards, care, careapps, carecontent, carecurrent, carefirmware,
+    bootmenu, cardapply, cardhealth, cards, care, careapps, carecontent, carecurrent, carefirmware,
     careonline, carestage, carewrite, catalog, emmcfw, emmcrestore, finishjournal, fwinstall,
     gamelibrary, guard, installer as inst, installplan, keyfile, library, moveplan, mover, nand,
     nandstore, nspfile, nspwrite, overlay as ov, sdinstall as sdi, sdstorage as sdx, setup,
@@ -4769,8 +4769,54 @@ pub fn icon_get(request: &IconRequest, main_label: &str) -> ApiResult<IconView> 
                 )),
             }
         }
+        "boot" => {
+            // A picture of the card's own boot menu (a .bmp below bootloader/res): read-only, never cached, small files only.
+            let label = request
+                .card
+                .as_deref()
+                .map(str::trim)
+                .map(|c| cards::card_ref(c).unwrap_or(c))
+                .filter(|c| !c.is_empty())
+                .ok_or_else(|| {
+                    ApiError::invalid("a boot menu picture needs the card (card:LABEL)")
+                })?;
+            let path = request
+                .path
+                .as_deref()
+                .map(str::trim)
+                .filter(|p| super::cardrecord::is_card_relative(p))
+                .filter(|p| {
+                    let lower = p.to_ascii_lowercase();
+                    lower.starts_with("bootloader/res/") && lower.ends_with(".bmp")
+                })
+                .ok_or_else(|| {
+                    ApiError::invalid("the picture must be a .bmp below bootloader/res")
+                })?;
+            let all = list_cards(main_label)?;
+            let card = care::find_card(&all, label).map_err(care_card_error)?;
+            let mount = care::card_mount(card).ok_or_else(|| {
+                ApiError::new(ErrorCode::NotFound, "the card is not open on this computer")
+                    .safe("Nothing was read or changed.")
+            })?;
+            let key = format!("boot-{label}-{path}");
+            let bytes = match carewrite::resolve_existing(&mount, path) {
+                carewrite::Resolved::Path(found) => std::fs::read(mount.join(found)).ok(),
+                _ => None,
+            };
+            Ok(match bytes {
+                Some(b) if b.len() <= 512 * 1024 && b.starts_with(b"BM") => icon_view(
+                    "boot",
+                    Some(key),
+                    Some(format!("data:image/bmp;base64,{}", base64_encode(&b))),
+                    "card",
+                    None,
+                ),
+                Some(_) => icon_view("boot", Some(key), None, "card", Some("unreadable")),
+                None => icon_view("boot", Some(key), None, "card", Some("no_icon_in_file")),
+            })
+        }
         other => Err(ApiError::invalid(format!(
-            "icon kind \"{other}\" is not one of nro, catalog"
+            "icon kind \"{other}\" is not one of nro, catalog, boot"
         ))),
     }
 }
@@ -6206,6 +6252,313 @@ pub fn care_undo_with(
         files_removed: outcome.files_removed,
         themes_switched_on: outcome.themes_switched_on,
         summary,
+    })
+}
+
+// ---------------------------------------------------------------------------------------------
+// The boot menu: Hekate's entries in plain words, and one change at a time (plan, apply, undo)
+
+/// What `boot_menu_status` is asked.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct BootMenuStatusRequest {
+    /// `card:LABEL` of the card.
+    pub card: String,
+}
+
+/// What `boot_menu_plan` is asked: the card and ONE change (`action` and its arguments, flat).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BootMenuPlanRequest {
+    pub card: String,
+    #[serde(flatten)]
+    pub change: bootmenu::BootChange,
+}
+
+/// The result of `boot_menu_status`.
+#[derive(Debug, Clone, Serialize)]
+pub struct BootMenuStatusView {
+    pub card: String,
+    pub is_main: bool,
+    /// This app may change the card (never the main card while the product is being tested).
+    pub writable: bool,
+    pub writable_reason: Option<&'static str>,
+    #[serde(flatten)]
+    pub status: bootmenu::BootStatus,
+}
+
+/// The card's folder and what the care status knows about its emuMMC and Atmosphere, in the shape the boot menu takes.
+fn boot_card_info(
+    card: &cards::Card,
+    label: &str,
+) -> ApiResult<(care::CareCard, bootmenu::CardInfo)> {
+    let looked = care::care_card(card, &care_time());
+    let mount = looked
+        .mount
+        .clone()
+        .ok_or_else(|| care_not_mounted(label))?;
+    let mut info = bootmenu::CardInfo {
+        root: PathBuf::from(mount),
+        ..Default::default()
+    };
+    if let Some(facts) = &looked.facts {
+        info.emummc = facts.emummc.kind.map(str::to_string);
+        info.emummc_usable = !facts.emummc.can.is_empty();
+        info.emummc_enabled = facts.emummc.enabled;
+        info.emummc_problem = facts.emummc.problem.map(str::to_string);
+        info.package3 = facts.atmosphere.package3;
+        info.atmosphere = facts.atmosphere.version.map(|v| v.to_string());
+    }
+    Ok((looked, info))
+}
+
+/// Reads a card's boot menu: every entry of `bootloader/hekate_ipl.ini` and `bootloader/ini/*.ini` in plain words (what it starts, whether it
+/// starts by itself, whether the files it points to are there, whether the card has the emuMMC it asks for), the waiting time, the pictures the
+/// card has and the three ways to add an entry. Read-only; a card with no Hekate is a calm explanation, not an error.
+pub fn boot_menu_status(
+    request: &BootMenuStatusRequest,
+    main_label: &str,
+) -> ApiResult<BootMenuStatusView> {
+    let (card, label) = care_find(main_label, &request.card)?;
+    let (looked, info) = boot_card_info(&card, &label)?;
+    Ok(BootMenuStatusView {
+        card: format!("card:{label}"),
+        is_main: looked.is_main,
+        writable: looked.writable,
+        writable_reason: looked.writable_reason,
+        status: bootmenu::status(&info),
+    })
+}
+
+/// The result of `boot_menu_plan`.
+#[derive(Debug, Clone, Serialize)]
+pub struct BootMenuPlanView {
+    pub card: String,
+    /// What `boot_menu_apply` needs as `confirm` (empty when the change cannot be made or changes nothing).
+    pub plan_hash: String,
+    pub executable: bool,
+    /// What Undo does, said before.
+    pub undo: String,
+    #[serde(flatten)]
+    pub plan: bootmenu::PlanCore,
+}
+
+/// Plans ONE change to the boot menu (`action`: add, rename, caption, move_up, move_down, set_default, clear_default, wait, icon, remove).
+/// Read-only: the files are read and the new text computed; the plan is kept on this computer under its hash. Says in plain words what will
+/// change, what stays exactly as it is, the warnings (the original firmware entry can burn fuses) and the refusals in three parts.
+pub fn boot_menu_plan(
+    request: &BootMenuPlanRequest,
+    main_label: &str,
+) -> ApiResult<BootMenuPlanView> {
+    boot_menu_plan_with(request, main_label, &care_dirs())
+}
+
+pub fn boot_menu_plan_with(
+    request: &BootMenuPlanRequest,
+    main_label: &str,
+    dirs: &carewrite::CareDirs,
+) -> ApiResult<BootMenuPlanView> {
+    let (card, label) = care_find(main_label, &request.card)?;
+    let handle = care_handle(&card, &label)?;
+    // The main card and a card that is not a Switch card are refused here too: there is nothing to plan for a card this app may not change.
+    open_writable(&handle)?;
+    let (_, info) = boot_card_info(&card, &label)?;
+    let plan = bootmenu::plan_change(&info, &request.change);
+    let executable = plan.executable();
+    let mut hash = String::new();
+    if executable {
+        hash = bootmenu::plan_hash(&handle.identity, &request.change, &plan.files);
+        bootmenu::SavedBootPlan {
+            version: 1,
+            plan_hash: hash.clone(),
+            card: handle.identity.clone(),
+            change: request.change.clone(),
+            created_at: care_time(),
+            files: plan.files.iter().map(bootmenu::SavedFile::of).collect(),
+        }
+        .save(&dirs.plans_root)
+        .map_err(|message| {
+            ApiError::new(ErrorCode::Io, message).safe("Nothing was changed on your card.")
+        })?;
+    }
+    Ok(BootMenuPlanView {
+        card: format!("card:{label}"),
+        plan_hash: hash,
+        executable,
+        undo: "Undo puts the menu file back exactly as it is now, byte for byte.".to_string(),
+        plan,
+    })
+}
+
+/// The result of `boot_menu_apply`.
+#[derive(Debug, Clone, Serialize)]
+pub struct BootMenuApplyView {
+    pub plan_hash: String,
+    pub card: String,
+    /// The id to pass to `boot_menu_undo` as `confirm`.
+    pub undo_id: String,
+    pub run: String,
+    pub resumed: bool,
+    pub files_written: usize,
+    pub bytes_written: u64,
+    /// The files read back from the card: each one's hash against what the plan promised, and that every line the plan did not mean to
+    /// change is byte for byte what it was.
+    pub verified: bootmenu::BootVerify,
+    /// The menu as it is now.
+    pub status: bootmenu::BootStatus,
+    pub summary: String,
+}
+
+fn boot_plan_error(note: &bootmenu::Note) -> ApiError {
+    ApiError::refused(note.what_happened.clone())
+        .hint(note.what_to_do.clone())
+        .safe(note.still_safe.clone())
+}
+
+/// Writes the plan's files through the one card writer (the journal, the old file saved first, a temporary name then a rename, an undo record)
+/// and reads them back. `confirm` is the plan's `plan_hash`. The plan is made again first and must give the same hash: a card that changed
+/// since the plan (a file edited, the emuMMC gone) is refused and nothing is written. A run that was stopped is finished from its own plan.
+/// Never the main card.
+pub fn boot_menu_apply(
+    request: &CareConfirmRequest,
+    main_label: &str,
+    progress: &dyn Progress,
+) -> ApiResult<BootMenuApplyView> {
+    boot_menu_apply_with(request, main_label, progress, &care_dirs())
+}
+
+pub fn boot_menu_apply_with(
+    request: &CareConfirmRequest,
+    main_label: &str,
+    progress: &dyn Progress,
+    dirs: &carewrite::CareDirs,
+) -> ApiResult<BootMenuApplyView> {
+    let saved = bootmenu::SavedBootPlan::load(&dirs.plans_root, request.confirm.trim()).map_err(
+        |message| {
+            ApiError::new(ErrorCode::ConfirmationRequired, message)
+                .hint("plan the change first, then pass the plan's hash as confirm")
+                .safe("Nothing was written to your card.")
+        },
+    )?;
+    let (card, label) = care_find(main_label, &request.card)?;
+    let handle = care_handle(&card, &label)?;
+    let wc = open_writable(&handle)?;
+    let (_, info) = boot_card_info(&card, &label)?;
+    let stopped = carewrite::unfinished_runs(wc.root())
+        .iter()
+        .any(|u| u.plan_hash == saved.plan_hash);
+    let files: Vec<bootmenu::FileEdit> = if stopped {
+        saved.files.iter().map(bootmenu::SavedFile::edit).collect()
+    } else {
+        let plan = bootmenu::plan_change(&info, &saved.change);
+        if let Some(refusal) = plan.refusals.first() {
+            return Err(boot_plan_error(refusal));
+        }
+        if bootmenu::plan_hash(&handle.identity, &saved.change, &plan.files) != saved.plan_hash {
+            return Err(ApiError::new(
+                ErrorCode::ConfirmationRequired,
+                "The card's start-up menu is not as it was when the plan was made.",
+            )
+            .hint("plan the change again and show the new plan")
+            .safe("Nothing was written to your card."));
+        }
+        plan.files
+    };
+    if files.is_empty() {
+        return Err(ApiError::refused("This plan changes nothing.")
+            .hint("pick a change that differs from what the menu has now")
+            .safe("Nothing was written to your card."));
+    }
+    let stage = carewrite::StageDir::new(dirs.stage_dir(&saved.plan_hash));
+    bootmenu::build_stage(
+        &stage,
+        &handle.identity,
+        &saved.plan_hash,
+        &files,
+        &care_time(),
+    )
+    .map_err(|m| ApiError::new(ErrorCode::Io, m).safe("Nothing was written to your card."))?;
+    let _guard = OperationGuard::acquire("boot_menu_apply")?;
+    let names = BTreeMap::from([(bootmenu::ITEM_ID.to_string(), "the boot menu".to_string())]);
+    let outcome = carewrite::apply(&wc, &stage, dirs, &carewrite::Hooks::none(), &mut |step| {
+        progress.report(&care_write_event("boot_menu_apply", &step, &names))
+    })
+    .map_err(care_apply_error)?;
+    care_progress(
+        progress,
+        "boot_menu_apply",
+        "verify",
+        "Reading the menu back",
+    );
+    let verified = bootmenu::verify_files(wc.root(), &files);
+    let (_, after_info) = boot_card_info(&card, &label)?;
+    let status = bootmenu::status(&after_info);
+    let summary = if verified.ok && verified.unknown_content_preserved {
+        format!(
+            "Done. {} read back from the card exactly as planned; {} line{} you did not touch are exactly as they were.",
+            if files.len() == 1 {
+                "The menu file was".to_string()
+            } else {
+                format!("{} menu files were", files.len())
+            },
+            verified.lines_kept,
+            if verified.lines_kept == 1 { "" } else { "s" },
+        )
+    } else {
+        "The menu was written, but reading it back did not match the plan; use Undo to put it back exactly.".to_string()
+    };
+    Ok(BootMenuApplyView {
+        plan_hash: saved.plan_hash,
+        card: format!("card:{label}"),
+        undo_id: outcome.run.clone(),
+        run: outcome.run,
+        resumed: outcome.resumed,
+        files_written: outcome.files_written,
+        bytes_written: outcome.bytes_written,
+        verified,
+        status,
+        summary,
+    })
+}
+
+/// The result of `boot_menu_undo`.
+#[derive(Debug, Clone, Serialize)]
+pub struct BootMenuUndoView {
+    #[serde(flatten)]
+    pub undone: CareUndoView,
+    pub status: bootmenu::BootStatus,
+}
+
+/// Puts a boot menu change back exactly: the saved old file returns byte for byte (a file the change made is removed), refusing and naming the
+/// file when the card changed after it. `confirm` is the run id (`undo_id`). Never the main card.
+pub fn boot_menu_undo(
+    request: &CareConfirmRequest,
+    main_label: &str,
+    progress: &dyn Progress,
+) -> ApiResult<BootMenuUndoView> {
+    boot_menu_undo_with(request, main_label, progress, &care_dirs())
+}
+
+pub fn boot_menu_undo_with(
+    request: &CareConfirmRequest,
+    main_label: &str,
+    progress: &dyn Progress,
+    dirs: &carewrite::CareDirs,
+) -> ApiResult<BootMenuUndoView> {
+    let run = request.confirm.trim();
+    if let Ok(record) = carewrite::RunRecord::load(dirs, run)
+        && !record.plan_hash.starts_with("boot-")
+    {
+        return Err(
+            ApiError::refused("That run was not a change to the boot menu.")
+                .hint("use care_undo for it")
+                .safe("Nothing was changed."),
+        );
+    }
+    let undone = care_undo_with(request, main_label, progress, dirs)?;
+    let (card, label) = care_find(main_label, &request.card)?;
+    let (_, info) = boot_card_info(&card, &label)?;
+    Ok(BootMenuUndoView {
+        undone,
+        status: bootmenu::status(&info),
     })
 }
 

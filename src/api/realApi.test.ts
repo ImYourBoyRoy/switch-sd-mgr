@@ -1126,4 +1126,22 @@ describe("make this card current: plan, build, apply, undo", () => {
     expect(callOf("cmd_care_undo")?.args).toEqual({ request: { card: "card:SWITCHTEST", confirm: "r1" } });
     expect(callOf("cmd_care_runs")?.args).toEqual({ request: { card: "card:SWITCHTEST" } });
   });
+
+  it("asks the boot menu commands with the flat request the engine takes, and applies and undoes by hash and run id", async () => {
+    handlers.cmd_boot_menu_status = () => ({ state: "ready", entries: [] });
+    handlers.cmd_boot_menu_plan = () => ({ plan_hash: "boot-abc", executable: true });
+    handlers.cmd_boot_menu_apply = () => ({ undo_id: "r9", run: "r9" });
+    handlers.cmd_boot_menu_undo = () => ({ run: "r9", state: "undone" });
+    const api = createRealApi();
+    await api.bootMenuStatus("card:SWITCHTEST");
+    await api.bootMenuPlan("card:SWITCHTEST", { action: "add", template: "sysnand", make_default: true });
+    const stages: string[] = [];
+    await api.bootMenuApply("card:SWITCHTEST", "boot-abc", (p) => stages.push(p.stage));
+    await api.bootMenuUndo("card:SWITCHTEST", "r9");
+    expect(callOf("cmd_boot_menu_status")?.args).toEqual({ request: { card: "card:SWITCHTEST" } });
+    expect(callOf("cmd_boot_menu_plan")?.args).toEqual({ request: { card: "card:SWITCHTEST", action: "add", template: "sysnand", make_default: true } });
+    expect(callOf("cmd_boot_menu_apply")?.args).toEqual({ request: { card: "card:SWITCHTEST", confirm: "boot-abc" } });
+    expect(callOf("cmd_boot_menu_undo")?.args).toEqual({ request: { card: "card:SWITCHTEST", confirm: "r9" } });
+    expect(stages).toContain("step-0");
+  });
 });

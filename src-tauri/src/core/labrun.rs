@@ -13,6 +13,8 @@
 //! * `care-firmware-force`: the system software into a firmware folder that holds files: refused without approval, with approval every file is saved
 //!   first and replaced, and the undo puts each one back exactly (generated card only).
 //! * `care-themes`: Home Menu themes are switched off by a move (nothing deleted) and switched back on by the undo (generated card only).
+//! * `boot-menu`: the boot menu (Hekate's entries) read in plain words and changed one plan at a time through the one gate: refusals, the default that follows its entry,
+//!   byte-exact read-back with only the menu file differing, a stale plan and an out-of-order undo refused, and the undo of every change returning the baseline (generated card only).
 //! * `care-interrupt`: the apply is stopped at every boundary; it then resumes to the same card as an uninterrupted run, or rolls back to the
 //!   exact baseline (generated card only: a crash is simulated in code).
 //! * `emummc-files`: a generated file-based emuMMC (BOOT0, BOOT1 and numbered parts on the card's FAT, a valid encrypted NAND inside; `core::labemummc`): discovery,
@@ -21,6 +23,7 @@
 //!
 //! Every scenario ends by putting the lab's changes back (the lab journal on this computer) and checking the card's manifest equals the baseline,
 //! also after a failed step. Nothing here opens a card for writing: the engine does, through the one gate (`labengine`, `api::lab_apply`).
+use super::bootmenu;
 use super::carefirmware;
 use super::carewrite::{self, Boundary, Hooks, RECORD_REL};
 use super::labemummc;
@@ -708,6 +711,358 @@ fn care_themes(c: &mut Ctx, rec: &mut Rec) -> Result<(), Stop> {
     )
 }
 
+/// Plans one boot menu change on the card, stages it and applies it through the engine (the one gate). Checks that the plan could be made, that the
+/// card reads back exactly as the plan promised, and that the card's files differ from before by exactly the menu file. Returns the run and the plan.
+fn boot_apply(
+    c: &mut Ctx,
+    rec: &mut Rec,
+    name: &str,
+    change: &bootmenu::BootChange,
+) -> Result<(String, bootmenu::PlanCore), Stop> {
+    let before = snapshot_of(c).map_err(|detail| {
+        rec.add(name, false, detail);
+        Stop
+    })?;
+    let result = (|| {
+        let root = c.engine.root().map_err(eng)?;
+        let identity = c.engine.identity().map_err(eng)?;
+        let plan = bootmenu::plan_change(&bootmenu::CardInfo::from_folder(&root), change);
+        if !plan.executable() {
+            return Err(format!(
+                "the plan cannot be made: {}",
+                plan.refusals
+                    .first()
+                    .map_or_else(|| plan.sentence.clone(), |n| n.what_happened.clone())
+            ));
+        }
+        let hash = bootmenu::plan_hash(&identity, change, &plan.files);
+        let stage = c.engine.stage(&hash);
+        bootmenu::build_stage(
+            &stage,
+            &identity,
+            &hash,
+            &plan.files,
+            &chrono::Utc::now().to_rfc3339(),
+        )?;
+        let applied = c.engine.apply_stage(&stage, &Hooks::none()).map_err(eng)?;
+        labfixture::note_run(
+            &*c.engine,
+            "apply",
+            &applied.run,
+            bootmenu::ITEM_ID,
+            None,
+            &plan.sentence,
+        )
+        .map_err(eng)?;
+        let verified = bootmenu::verify_files(&root, &plan.files);
+        if !verified.ok || !verified.unknown_content_preserved {
+            return Err(format!(
+                "the menu file read back from the card is not what the plan promised (hash equal: {}, untouched lines intact: {})",
+                verified.ok, verified.unknown_content_preserved
+            ));
+        }
+        let after = snapshot_of(c)?;
+        let diff = labfiles::diff(&before, &after);
+        let (added, removed, changed) = diff.paths();
+        if !added.is_empty()
+            || !removed.is_empty()
+            || changed != vec![bootmenu::MAIN_INI.to_string()]
+        {
+            return Err(format!(
+                "the card differs from before by {added:?} added, {removed:?} removed, {changed:?} changed, not by the menu file alone"
+            ));
+        }
+        let detail = format!(
+            "{} ({} lines kept, {} changed; read back equal; only {} differs)",
+            plan.sentence,
+            verified.lines_kept,
+            verified.lines_changed,
+            bootmenu::MAIN_INI
+        );
+        Ok(((applied.run, plan), detail))
+    })();
+    rec.run(name, result)
+}
+
+/// The boot menu on a generated card: the menu is read in plain words, an emuMMC entry is refused on a card with no emuMMC (nothing written),
+/// a SysNAND entry is added as the default, a stock entry is added with its warning and moved (the default follows its entry), one entry is renamed,
+/// removed and the waiting time changed, each change applied through the one gate and read back byte for byte with only the menu file differing;
+/// a stale plan is refused, an undo of an older change is refused while a later one is on the card, and undoing every change in reverse
+/// order returns the baseline exactly.
+fn boot_menu(c: &mut Ctx, rec: &mut Rec) -> Result<(), Stop> {
+    use super::bootmenu::{BootChange, CardInfo};
+    let before = c.base.clone();
+    let root = c.engine.root().map_err(|e| {
+        rec.add("Find the card's folder", false, e.message);
+        Stop
+    })?;
+    let first = bootmenu::status(&CardInfo::from_folder(&root));
+    rec.check(
+        "Read the boot menu: Hekate is there and its menu file has no entries yet",
+        if first.state == "no_entries" && first.files.len() == 1 && first.entries.is_empty() {
+            Ok(format!(
+                "{} ({} bytes, {} line endings)",
+                first.summary, first.files[0].bytes, first.files[0].line_endings
+            ))
+        } else {
+            Err(format!(
+                "expected a menu file with no entries, got state {} with {} entries",
+                first.state,
+                first.entries.len()
+            ))
+        },
+    )?;
+    rec.check(
+        "An emuMMC entry is refused on a card with no emuMMC, and nothing is written",
+        {
+            let plan = bootmenu::plan_change(
+                &CardInfo::from_folder(&root),
+                &BootChange::Add {
+                    template: "emummc".into(),
+                    name: None,
+                    caption: None,
+                    icon: None,
+                    make_default: false,
+                },
+            );
+            match plan.refusals.first() {
+                Some(n) if n.code == "no_emummc" && plan.files.is_empty() => {
+                    same_as(&*c.engine, &before, "the card")
+                }
+                other => Err(format!(
+                    "expected the refusal no_emummc, got {:?}",
+                    other.map(|n| n.code.clone())
+                )),
+            }
+        },
+    )?;
+    let (run1, _) = boot_apply(
+        c,
+        rec,
+        "Add a SysNAND entry that starts by itself",
+        &BootChange::Add {
+            template: "sysnand".into(),
+            name: None,
+            caption: Some("Lab: update the console".into()),
+            icon: None,
+            make_default: true,
+        },
+    )?;
+    let second = bootmenu::status(&CardInfo::from_folder(&root));
+    rec.check(
+        "The menu now has the SysNAND entry, and it starts by itself",
+        match (second.entries.first(), &second.default) {
+            (Some(e), Some(d))
+                if second.entries.len() == 1
+                    && e.kind == "sysnand_cfw"
+                    && d.name == e.name
+                    && second.autoboot == 1 =>
+            {
+                Ok(format!(
+                    "\"{}\" ({}) is number {} and the default",
+                    e.name, e.kind_words, e.position
+                ))
+            }
+            _ => Err(format!(
+                "unexpected menu: {} entries, default {:?}",
+                second.entries.len(),
+                second.default.as_ref().map(|d| d.name.clone())
+            )),
+        },
+    )?;
+    let (run2, plan2) = boot_apply(
+        c,
+        rec,
+        "Add the original firmware entry (it carries the fuse warning and is never the default)",
+        &BootChange::Add {
+            template: "stock".into(),
+            name: None,
+            caption: None,
+            icon: None,
+            make_default: false,
+        },
+    )?;
+    rec.check(
+        "The plan for the original firmware entry carried the fuse warning",
+        if plan2.warnings.iter().any(|w| w.code == "stock_fuses") {
+            Ok("stock_fuses".to_string())
+        } else {
+            Err("no fuse warning".to_string())
+        },
+    )?;
+    let stock_id = bootmenu::status(&CardInfo::from_folder(&root))
+        .entries
+        .iter()
+        .find(|e| e.kind == "stock")
+        .map(|e| e.id.clone())
+        .unwrap_or_default();
+    let refused = bootmenu::plan_change(
+        &CardInfo::from_folder(&root),
+        &BootChange::SetDefault {
+            entry: stock_id.clone(),
+        },
+    );
+    rec.check(
+        "The original firmware entry cannot be made the default",
+        match refused.refusals.first() {
+            Some(n) if n.code == "stock_not_default" => Ok(n.what_happened.clone()),
+            _ => Err("it was not refused".to_string()),
+        },
+    )?;
+    let (run3, _) = boot_apply(
+        c,
+        rec,
+        "Move the original firmware entry up: the default follows its own entry",
+        &BootChange::MoveUp { entry: stock_id },
+    )?;
+    rec.check(
+        "After the move the default is still the SysNAND entry (its number is now 2)",
+        {
+            let s = bootmenu::status(&CardInfo::from_folder(&root));
+            match &s.default {
+                Some(d)
+                    if d.position == 2
+                        && s.autoboot == 2
+                        && s.entries[d.position - 1].kind == "sysnand_cfw" =>
+                {
+                    Ok(format!("autoboot={} points at \"{}\"", s.autoboot, d.name))
+                }
+                other => Err(format!(
+                    "the default is {:?} with autoboot={}",
+                    other.as_ref().map(|d| d.name.clone()),
+                    s.autoboot
+                )),
+            }
+        },
+    )?;
+    let sysnand_id = bootmenu::status(&CardInfo::from_folder(&root))
+        .entries
+        .iter()
+        .find(|e| e.kind == "sysnand_cfw")
+        .map(|e| e.id.clone())
+        .unwrap_or_default();
+    let (run4, _) = boot_apply(
+        c,
+        rec,
+        "Rename the SysNAND entry",
+        &BootChange::Rename {
+            entry: sysnand_id,
+            name: "Update my console".into(),
+        },
+    )?;
+    let (run5, _) = boot_apply(
+        c,
+        rec,
+        "Make the menu wait 5 seconds",
+        &BootChange::Wait { seconds: 5 },
+    )?;
+    let stock_id = bootmenu::status(&CardInfo::from_folder(&root))
+        .entries
+        .iter()
+        .find(|e| e.kind == "stock")
+        .map(|e| e.id.clone())
+        .unwrap_or_default();
+    let (run6, _) = boot_apply(
+        c,
+        rec,
+        "Remove the original firmware entry: the default follows its own entry again",
+        &BootChange::Remove { entry: stock_id },
+    )?;
+    rec.check(
+        "The menu has one entry again, still the default, and the waiting time is 5 seconds",
+        {
+            let s = bootmenu::status(&CardInfo::from_folder(&root));
+            if s.entries.len() == 1
+                && s.entries[0].is_default
+                && s.autoboot == 1
+                && s.wait_seconds == 5
+                && s.entries[0].name == "Update my console"
+            {
+                Ok(s.summary.clone())
+            } else {
+                Err(format!("unexpected menu: {}", s.summary))
+            }
+        },
+    )?;
+    let last = bootmenu::status(&CardInfo::from_folder(&root)).entries[0]
+        .id
+        .clone();
+    rec.check(
+        "The last entry cannot be removed",
+        match bootmenu::plan_change(
+            &CardInfo::from_folder(&root),
+            &BootChange::Remove { entry: last },
+        )
+        .refusals
+        .first()
+        {
+            Some(n) if n.code == "last_entry" => Ok(n.what_happened.clone()),
+            _ => Err("it was not refused".to_string()),
+        },
+    )?;
+    // A plan made earlier is refused once the card moved on: stage a change, apply another, then try the first.
+    let stale = rec.run(
+        "A plan made before another change is refused (the card is not as the plan saw it) and writes nothing",
+        (|| {
+            let identity = c.engine.identity().map_err(eng)?;
+            let change = BootChange::Wait { seconds: 7 };
+            let plan = bootmenu::plan_change(&CardInfo::from_folder(&root), &change);
+            let hash = bootmenu::plan_hash(&identity, &change, &plan.files);
+            let stage = c.engine.stage(&hash);
+            bootmenu::build_stage(&stage, &identity, &hash, &plan.files, &chrono::Utc::now().to_rfc3339())?;
+            Ok((stage, "staged a wait of 7 seconds".to_string()))
+        })(),
+    )?;
+    let (run7, _) = boot_apply(
+        c,
+        rec,
+        "Another change goes on first: wait 6 seconds",
+        &BootChange::Wait { seconds: 6 },
+    )?;
+    let now = snapshot_of(c).map_err(|d| {
+        rec.add("Look at the card", false, d);
+        Stop
+    })?;
+    rec.check(
+        "The stale plan is refused",
+        match c.engine.apply_stage(&stale, &Hooks::none()) {
+            Err(e) if e.code == "card_changed" => {
+                same_as(&*c.engine, &now, "the card after the refusal")
+            }
+            Err(e) => Err(format!(
+                "refused with {} instead of card_changed: {}",
+                e.code, e.message
+            )),
+            Ok(_) => Err("the stale plan was applied".to_string()),
+        },
+    )?;
+    rec.check(
+        "Undoing the first change while later ones are on the card is refused and writes nothing",
+        match c.engine.undo(&run1) {
+            Err(_) => same_as(&*c.engine, &now, "the card after the refusal"),
+            Ok(_) => Err(
+                "the undo of an older change was accepted although later changes are on the card"
+                    .to_string(),
+            ),
+        },
+    )?;
+    for (n, run) in [&run7, &run6, &run5, &run4, &run3, &run2, &run1]
+        .into_iter()
+        .enumerate()
+    {
+        undo_checked(
+            c,
+            rec,
+            run,
+            &format!("Undo change {} of 7 (newest first)", 7 - n),
+        )?;
+    }
+    rec.check(
+        "After the undos the card equals the baseline",
+        same_as(&*c.engine, &before, "the card"),
+    )
+}
+
 /// System software: the verified firmware is put in the card's `firmware/` folder through the care pipeline (the fake source serves a small,
 /// valid system update), the card shows exactly the planned files, a second plan says it is already there, a file changed afterwards makes the
 /// undo refuse, and the undo returns the baseline. The real-card run downloads and places the real release, so it runs only when named.
@@ -1161,6 +1516,15 @@ pub const SCENARIOS: &[Scenario] = &[
         fixed_item: None,
         heavy: false,
         run: Some(care_themes),
+    },
+    Scenario {
+        name: "boot-menu",
+        about: "The boot menu: an emuMMC entry refused on a card with no emuMMC, a SysNAND entry added as the default, the original firmware entry added with its fuse warning and never the default, a move that keeps the default on its entry, a rename, a removal, the waiting time; each change read back byte for byte with only the menu file differing, a stale plan and an undo out of order refused, and the undo of every change returning the baseline. Generated card only.",
+        real_ok: false,
+        age: CardAge::Current,
+        fixed_item: None,
+        heavy: false,
+        run: Some(boot_menu),
     },
     Scenario {
         name: "care-firmware",

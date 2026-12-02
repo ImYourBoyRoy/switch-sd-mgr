@@ -236,7 +236,7 @@ const HUES = [210, 160, 28, 330, 262, 190, 95, 12];
 
 /** A small abstract picture standing in for an app's own icon (real ones are read from the app files). */
 export function mockIcon(request: IconRequest): IconView {
-  const key = request.kind === "nro" ? `nro-${request.path ?? ""}` : `catalog-${request.name ?? ""}`;
+  const key = request.kind === "nro" ? `nro-${request.path ?? ""}` : request.kind === "boot" ? `boot-${request.path ?? ""}` : `catalog-${request.name ?? ""}`;
   if (request.kind === "catalog" && request.network !== true) return { kind: request.kind, key, found: false, data_url: null, source: "catalog", reason: "not_downloaded" };
   let hash = 0;
   for (const c of key) hash = (hash * 31 + c.charCodeAt(0)) >>> 0;
@@ -244,5 +244,5 @@ export function mockIcon(request: IconRequest): IconView {
   const shape = hash % 3;
   const body = shape === 0 ? `<circle cx="32" cy="32" r="16" fill="hsl(${hue} 70% 96%)"/>` : shape === 1 ? `<rect x="16" y="16" width="32" height="32" rx="8" fill="hsl(${hue} 70% 96%)"/>` : `<path d="M32 14 50 48H14Z" fill="hsl(${hue} 70% 96%)"/>`;
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="12" fill="hsl(${hue} 55% 45%)"/>${body}</svg>`;
-  return { kind: request.kind, key, found: true, data_url: `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`, source: request.kind === "nro" ? "card" : "catalog", reason: null };
+  return { kind: request.kind, key, found: true, data_url: `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`, source: request.kind === "catalog" ? "catalog" : "card", reason: null };
 }

@@ -45,6 +45,7 @@ import type {
   Unsubscribe,
   StorageKind,
 } from "./types";
+import type { BootApplyView, BootChange, BootMenuStatus, BootPlan, BootUndoView } from "./bootTypes";
 import type { CareApplyView, CareCardsView, CarePlan, CarePlanRequest, CareRuns, CareStatusRequest, CareStatusView, CareUndoView, CareVerifyView, IconRequest, IconView } from "./careTypes";
 import { createMockApi } from "./mockApi";
 import { createRealApi } from "./realApi";
@@ -180,6 +181,15 @@ export interface GamesApi {
   careRuns(card: string): Promise<CareRuns>;
   /** Re-reads the card and compares it with a run (read-only). */
   careVerify(card: string, runId?: string): Promise<CareVerifyView>;
+
+  /** The card's boot menu (Hekate's entries) in plain words, read-only. A card with no Hekate is a calm `state`, not an error. */
+  bootMenuStatus(card: string): Promise<BootMenuStatus>;
+  /** Plans ONE change to the boot menu (read-only): the sentence, what changes and what stays, warnings, refusals and the `plan_hash`. */
+  bootMenuPlan(card: string, change: BootChange): Promise<BootPlan>;
+  /** Writes the planned menu file through the journaled writer and reads it back. `planHash` is the plan's hash. Never the main card. */
+  bootMenuApply(card: string, planHash: string, onProgress?: ProgressListener): Promise<BootApplyView>;
+  /** Puts a boot menu change back exactly (the run id is the apply's `undo_id`). */
+  bootMenuUndo(card: string, runId: string, onProgress?: ProgressListener): Promise<BootUndoView>;
 
   /** The waiting list (work queued from the command line or elsewhere). */
   listQueue(): Promise<QueueEntry[]>;

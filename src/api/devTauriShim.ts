@@ -4,6 +4,12 @@
  * every screen can be looked at and tested in a plain browser. It is never part of the production build (main.tsx imports it behind
  * `import.meta.env.DEV`). The game screens do not use it: they have their own mock engine (mockApi.ts).
  */
+import { createBootMock } from "./mockBoot";
+import type { BootChange } from "./bootTypes";
+
+const boot = createBootMock(() => true);
+const bootCard = (args: Record<string, unknown>) => String((args.request as { card?: string } | undefined)?.card ?? "card:SWITCHTEST");
+
 const handlers: Record<string, (args: Record<string, unknown>) => unknown> = {
   cmd_get_ui_settings: () => ({ theme: "dark", walkthrough_completed: true, payload_output_enabled: true, payload_naming_template: "{folder}/payload.bin", backup_before_config_apply: false }),
   cmd_set_ui_settings: () => ({ theme: "dark", walkthrough_completed: true, payload_output_enabled: true, payload_naming_template: "{folder}/payload.bin", backup_before_config_apply: false }),
@@ -16,6 +22,13 @@ const handlers: Record<string, (args: Record<string, unknown>) => unknown> = {
   cmd_app_update_check: () => ({ current: "7.0.0", latest: "7.1.0", newer: true, notes: "Demo update in the browser preview.", published_at: "2026-11-20", asset: "Switch-SD-Manager_Linux_Portable.tar.gz", has_checksums: true, releases_url: "", install: { kind: "portable", can_update_itself: true, reason: null, what_to_do: null } }),
   cmd_app_update_apply: () => ({ updated: true, from: "7.0.0", to: "7.1.0", asset: "x", sha256: "", replaced: "", previous_kept_as: null, restart_required: true, verify_hint: null }),
   cmd_queue_list: () => [],
+  cmd_boot_menu_status: (args) => boot.status(bootCard(args), true, false),
+  cmd_boot_menu_plan: (args) => {
+    const { card, ...change } = (args.request ?? {}) as { card: string } & BootChange;
+    return boot.plan(card, change as BootChange);
+  },
+  cmd_boot_menu_apply: (args) => boot.apply(bootCard(args), String((args.request as { confirm?: string }).confirm)),
+  cmd_boot_menu_undo: (args) => boot.undo(bootCard(args), String((args.request as { confirm?: string }).confirm)),
 };
 
 /** Installs a fake Tauri bridge when the page runs in a plain browser. */

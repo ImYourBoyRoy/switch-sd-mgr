@@ -218,7 +218,7 @@ export interface CareStatusRequest {
 }
 
 export interface IconRequest {
-  kind: "nro" | "catalog";
+  kind: "nro" | "catalog" | "boot";
   card?: string;
   path?: string;
   name?: string;
