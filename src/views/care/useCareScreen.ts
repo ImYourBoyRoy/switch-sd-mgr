@@ -7,6 +7,8 @@
  */
 import { useCallback, useState } from "react";
 import { t } from "../../i18n";
+import { toUiError, useGamesApi } from "../../api/gamesApi";
+import { useToast } from "../../components/kit";
 import { useGames } from "../games/GamesContext";
 import { useCare } from "./useCare";
 import type { CareControls, CareState } from "./useCare";
@@ -28,6 +30,10 @@ export interface CareScreen {
   network: boolean;
   /** Changes whenever the card changed (the "can be undone" bar reads the runs again when it does). */
   runsVersion: number;
+  /** Remembers (or with `stop` forgets) "leave this one alone" for one thing on the card, tells the person in a toast with an Undo, and reads the card again. */
+  leaveAlone: (item: string, name: string, stop: boolean) => void;
+  /** The id being written right now. */
+  leaving: string | null;
 }
 
 export function useCareScreen(): CareScreen {
@@ -41,10 +47,43 @@ export function useCareScreen(): CareScreen {
     setRunsVersion((v) => v + 1);
   }, [reload]);
   const change = useCareChange(cardRef, changed);
+  const api = useGamesApi();
+  const toast = useToast();
+  const [leaving, setLeaving] = useState<string | null>(null);
+  const leaveAlone = useCallback(
+    (item: string, name: string, stop: boolean) => {
+      if (!cardRef) return;
+      setLeaving(item);
+      api.careLeaveAlone({ card: cardRef, item, stop }).then(
+        (view) => {
+          setLeaving(null);
+          const undoId = view.undo_id;
+          toast.push({
+            tone: "good",
+            text: t(stop ? "care.choose.note.stopped" : "care.choose.note.left", { name }),
+            ...(undoId
+              ? {
+                  actionLabel: t("undo.bar.action"),
+                  onAction: () => {
+                    void api.careUndo(cardRef, undoId).then(changed, (raw) => toast.push({ tone: "danger", text: toUiError(raw).detail ?? t("error.unknown.next") }));
+                  },
+                }
+              : {}),
+          });
+          changed();
+        },
+        (raw) => {
+          setLeaving(null);
+          toast.push({ tone: "danger", text: toUiError(raw).detail ?? t("error.unknown.next") });
+        },
+      );
+    },
+    [api, cardRef, changed, toast],
+  );
   const status = care.status;
   const lookOnly = card ? !card.writable : false;
   const canChange = Boolean(card?.writable) && status?.card.kind === "switch_card" && status.card.writable && !status.card.is_main;
   const why = card?.reason === "main" || status?.card.is_main ? t("care.why.main") : lookOnly ? t("care.why.lookOnly") : t("care.why.other");
   const network = care.view ? care.view.online.state === "checked" || care.view.online.state === "partial" : false;
-  return { cardRef, cardName: card?.label ?? "", care, change, canChange, lookOnly, why, network, runsVersion };
+  return { cardRef, cardName: card?.label ?? "", care, change, canChange, lookOnly, why, network, runsVersion, leaveAlone, leaving };
 }

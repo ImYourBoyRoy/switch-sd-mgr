@@ -105,7 +105,7 @@ function Undone({ result, onClose }: { result: CareUndoView; onClose: () => void
   );
 }
 
-export function CareChange({ flow, confirmLabel, cardName }: { flow: CareChangeControls; confirmLabel: string; cardName: string }) {
+export function CareChange({ flow, confirmLabel, cardName, canLeaveAlone = true }: { flow: CareChangeControls; confirmLabel: string; cardName: string; /** The card may be changed: "Leave this one alone" is offered. */ canLeaveAlone?: boolean }) {
   const { state, progress } = flow;
   if (state.phase === "idle") return null;
   const working = state.phase === "working" || state.phase === "undoing";
@@ -115,7 +115,16 @@ export function CareChange({ flow, confirmLabel, cardName }: { flow: CareChangeC
   return (
     <Drawer label={state.label} onClose={flow.close} locked={working}>
       {state.phase === "planning" ? <LoadingPanel scene="stages" title={t("care.change.planning")} /> : null}
-      {state.phase === "review" ? <CareReview plan={state.plan} confirmLabel={confirmWords(state.plan, confirmLabel)} onConfirm={flow.confirm} onBack={flow.close} onApproveEmpty={() => flow.start(state.label, ["system_software"], true)} /> : null}
+      {state.phase === "review" ? (
+        <CareReview
+          plan={state.plan}
+          confirmLabel={confirmWords(state.plan, confirmLabel, Boolean(state.choose))}
+          onConfirm={flow.confirm}
+          onBack={flow.close}
+          onApproveEmpty={() => flow.start(state.label, ["system_software"], true)}
+          choose={state.choose ? { state: state.choose, onToggle: flow.toggle, onLeaveAlone: flow.leaveAlone, onUndoNote: flow.undoLeaveAlone, onDismissNote: flow.dismissNote, canLeaveAlone } : undefined}
+        />
+      ) : null}
       {state.phase === "working" && state.plan.firmware ? <CareStageStrip title={t(state.plan.firmware.route === "emummc" ? "care.work.title.emummc" : "care.work.title.firmware", { name: cardName })} progress={progress} emummc={state.plan.firmware.route === "emummc"} onCancel={flow.stop} /> : null}
       {state.phase === "working" && !state.plan.firmware ? <JobProgress title={t("care.work.title", { name: cardName })} progress={progress} steps={steps} onCancel={canStop ? flow.stop : undefined} /> : null}
       {state.phase === "undoing" ? <JobProgress title={t("care.undo.title")} progress={progress} /> : null}

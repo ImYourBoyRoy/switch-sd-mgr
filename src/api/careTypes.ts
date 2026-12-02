@@ -99,6 +99,8 @@ export interface StartUpItem {
   latest: string | null;
   supports_up_to: string | null;
   latest_supports_up_to: string | null;
+  /** The card's record says "leave this one alone": it is not counted as behind and "Make this card current" skips it. */
+  left_alone: boolean;
 }
 
 export interface FirmwareVerdict {
@@ -140,6 +142,8 @@ export interface CareApp {
   origins: Array<{ kind: "builtin" | "appstore" | "github" | "file"; name: string | null }>;
   tracked_by: "record" | "libget" | null;
   recommended: boolean;
+  /** The card's record says "leave this one alone" (it is then counted in `apps.counts.left_alone`, not as behind). */
+  left_alone: boolean;
   icon: AppIconRef;
   reason: { code: string; message: string };
 }
@@ -147,7 +151,7 @@ export interface CareApp {
 export interface CareApps {
   state: "ok" | "not_read";
   catalogue: { available: boolean; from: "appstore" | "mirror" | null; packages: number };
-  counts: { current: number; behind: number; not_installed: number; unknown: number; ahead: number; by_hand: number };
+  counts: { current: number; behind: number; not_installed: number; unknown: number; ahead: number; by_hand: number; left_alone: number };
   truncated: boolean;
   items: CareApp[];
 }
@@ -192,6 +196,8 @@ export interface CardStatus {
     folder: { present: boolean; nca_files: number; other_files: number; bytes: number };
     folder_version: string | null;
     verdict: FirmwareVerdict;
+    /** The card's record says to leave the system software alone: it is not counted as behind. */
+    left_alone: boolean;
   };
   /** The card's own record of what this app put there (system software included, as `system_software`). */
   record: { state: string; items: CareRecordItem[] };
@@ -267,6 +273,29 @@ export interface CarePlanStep {
   changes: CarePlanChange[];
   /** How many files change (`changes` may be shorter for a very large package). */
   changes_total: number;
+  /** The ids of the things that need this step (empty: it is a choice of its own). The Home Menu themes follow Atmosphere (or the system software). */
+  required_by: string[];
+  /** Why, in plain words, when `required_by` is not empty. */
+  why: string | null;
+}
+
+/** One thing the review lets the person tick or untick (`care_plan` `choices`): everything on the card that is behind, whatever this plan includes. */
+export interface CarePlanChoice {
+  /** `atmosphere`, `hekate`, an app's id or `system_software`. */
+  id: string;
+  name: string;
+  kind: "startup" | "app" | "system";
+  from: string | null;
+  to: string | null;
+  /** Ticked in this plan. */
+  selected: boolean;
+  /** Not planned: this time, or because the card's record says so (`left_alone_saved`). Never ticked. */
+  left_alone: boolean;
+  left_alone_saved: boolean;
+  /** Cannot be unticked while the things in `required_by` are in the plan. */
+  locked: boolean;
+  required_by: string[];
+  why: string | null;
 }
 
 export interface CarePlanChange {
@@ -314,6 +343,8 @@ export interface CarePlan {
   executable: boolean;
   sentence: { updates: number; adds: number; bytes: number; themes_switched_off: number; /** The system software version the plan puts in the firmware folder. */ system: string | null; themes_because: "atmosphere" | "system_software"; text: string };
   steps: CarePlanStep[];
+  /** Everything that can be ticked or unticked for this card; plan again with `items` set to the ids that stay ticked. */
+  choices: CarePlanChoice[];
   downloads: Array<{ item: string; name: string; host: string; bytes: number | null; proof: "sha256" | "md5" | "none" }>;
   themes: CarePlanTheme[];
   space: { needed_bytes: number; free_bytes: number | null; over_by_bytes: number; fits: boolean; estimate: boolean };
@@ -347,6 +378,26 @@ export interface CarePlanRequest {
   system_route?: "auto" | "folder";
   /** With `system_software`: approve emptying the card's firmware folder first (every file saved first; Undo puts each back). Without it a folder that holds anything is refused. */
   replace_firmware_folder?: boolean;
+}
+
+/** `careLeaveAlone`: remember (or with `stop` forget) "leave this one alone" in the card's own record; the old record is saved first and Undo puts it back. */
+export interface CareLeaveAloneRequest {
+  card: string;
+  item: string;
+  stop?: boolean;
+  dry_run?: boolean;
+}
+
+export interface CareLeaveAloneView {
+  card: string;
+  item: string;
+  name: string;
+  leave_alone: boolean;
+  /** False when it already was that way: nothing was written. */
+  changed: boolean;
+  dry_run: boolean;
+  undo_id: string | null;
+  summary: string;
 }
 
 export interface CareVerifiedItem {

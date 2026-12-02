@@ -7,14 +7,14 @@
  * Archived games (the console keeps an entry, the files are gone) are removed the same way, with their own
  * words: only the leftover entry goes, there is nothing to copy, saved progress and permission to play are kept.
  */
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { FolderOpen } from "lucide-react";
 import { t } from "../../i18n";
 import { formatBytes } from "../../api/format";
 import { chooseFolder } from "../../api/folderPicker";
 import { toUiError, useGamesApi } from "../../api/gamesApi";
 import type { ExportCheck, Plan, RemoveItem, UiError } from "../../api/types";
-import { ConfirmDialog, Drawer, ErrorPanel, JobProgress, PlanReview, LoadingPanel, SpaceCheckBar, isArchivedRemoval } from "../../components/kit";
+import { ConfirmDialog, Drawer, ErrorPanel, JobProgress, PlanReview, LoadingPanel, SpaceCheckBar, StepChecklist, isArchivedRemoval } from "../../components/kit";
 import { useGames, useJob } from "./GamesContext";
 
 const asSpace = (e: ExportCheck) => ({ storage: "console" as const, neededBytes: e.neededBytes, freeBytes: e.freeBytes, overByBytes: e.overByBytes, fits: e.fits, suggestions: [] });
@@ -37,7 +37,7 @@ export function nameList(plan: Plan): string {
 /** The confirmation lists the first lines and says how many more there are. */
 const CONFIRM_LINES = 8;
 
-export function RemoveFlow({ items, onClose }: { items: RemoveItem[]; onClose: () => void }) {
+export function RemoveFlow({ items: asked, names, onClose }: { items: RemoveItem[]; /** The games' names by id: with them, a removal of several can be ticked and unticked before it is confirmed. */ names?: Record<string, string>; onClose: () => void }) {
   const api = useGamesApi();
   const { card } = useGames();
   const job = useJob();
@@ -46,6 +46,10 @@ export function RemoveFlow({ items, onClose }: { items: RemoveItem[]; onClose: (
   const [plan, setPlan] = useState<Plan | null>(null);
   const [planError, setPlanError] = useState<UiError | null>(null);
   const [confirming, setConfirming] = useState(false);
+  // A removal of several is a checklist: a game that is unticked is left out of the plan (the plan is made again for the rest), nothing else changes.
+  const [dropped, setDropped] = useState<ReadonlySet<number>>(new Set());
+  const items = useMemo(() => asked.filter((_, index) => !dropped.has(index)), [asked, dropped]);
+  const choosing = asked.length > 1 && names !== undefined && asked.every((item) => names[item.gameId] !== undefined);
   const run = useRef(0);
 
   const makePlan = useCallback(() => {
@@ -54,6 +58,7 @@ export function RemoveFlow({ items, onClose }: { items: RemoveItem[]; onClose: (
     setPlanError(null);
     // Never leave an old plan on screen while a new one is made: it would not match the copy option.
     setPlan(null);
+    if (items.length === 0) return;
     api.planRemoveMany(card.id, items, { exportFirst, exportDir }).then(
       (p) => mine === run.current && setPlan(p),
       (raw) => mine === run.current && setPlanError(toUiError(raw)),
@@ -85,15 +90,27 @@ export function RemoveFlow({ items, onClose }: { items: RemoveItem[]; onClose: (
     } else void start();
   };
 
-  const names = plan ? nameList(plan) : "";
+  const gameNames = plan ? nameList(plan) : "";
   const archivedOnly = plan !== null && isArchivedRemoval(plan);
   const needsFolder = exportFirst && !exportDir && !archivedOnly;
-  const title = archivedOnly ? (items.length === 1 ? t("remove.archived.one") : t("remove.archived.many", { count: items.length })) : items.length === 1 ? t("remove.flow.one") : t("remove.flow.many", { count: items.length });
+  const title = archivedOnly ? (asked.length === 1 ? t("remove.archived.one") : t("remove.archived.many", { count: items.length })) : asked.length === 1 ? t("remove.flow.one") : t("remove.flow.many", { count: asked.length });
   const idle = job.state === "idle";
   return (
     <Drawer label={title} onClose={onClose} locked={job.state === "running"}>
+      {choosing && idle ? (
+        <StepChecklist
+          idPrefix="remove-choose"
+          title={t("remove.choose.title")}
+          hint={t("remove.choose.hint")}
+          busy={!plan && !planError && items.length > 0}
+          pickLabel={(name) => t("remove.choose.pick", { name })}
+          rows={asked.map((item, index) => ({ id: String(index), name: names[item.gameId] ?? item.gameId, sub: item.parts === "everything" ? t("remove.choose.everything") : t("remove.choose.some"), checked: !dropped.has(index) }))}
+          onToggle={(id) => setDropped((current) => { const next = new Set(current); if (next.has(Number(id))) next.delete(Number(id)); else next.add(Number(id)); return next; })}
+        />
+      ) : null}
+      {choosing && idle && items.length === 0 ? <p className="job-note">{t("remove.choose.none")}</p> : null}
       {planError ? <ErrorPanel error={planError} onRetry={makePlan} /> : null}
-      {!plan && !planError ? <LoadingPanel scene="card" size="sm" topic="plan" /> : null}
+      {!plan && !planError && items.length > 0 ? <LoadingPanel scene="card" size="sm" topic="plan" /> : null}
       {idle && !archivedOnly ? (
         <section className="export-box" aria-labelledby="export-title">
           <h3 id="export-title">{t("remove.export.title")}</h3>
@@ -141,7 +158,7 @@ export function RemoveFlow({ items, onClose }: { items: RemoveItem[]; onClose: (
       {confirming && plan ? (
         <ConfirmDialog
           title={archivedOnly ? t("remove.archived.confirm.title") : t("remove.confirm.title")}
-          body={archivedOnly ? t("remove.archived.confirm.body", { count: (plan.removal?.games ?? []).length }) : t("remove.confirm.body", { names })}
+          body={archivedOnly ? t("remove.archived.confirm.body", { count: (plan.removal?.games ?? []).length }) : t("remove.confirm.body", { names: gameNames })}
           confirmLabel={archivedOnly ? t("remove.archived.delete") : t("remove.delete", { count: (plan.removal?.games ?? []).length })}
           cancelLabel={archivedOnly ? t("remove.archived.keep") : t("remove.keep")}
           danger

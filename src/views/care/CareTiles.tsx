@@ -35,7 +35,7 @@ export function LookOnlyBanner({ text }: { text: string }) {
 
 export function StartUpTile({ status, ctx, openHomebrew }: { status: CardStatus; ctx: RowContext; openHomebrew: () => void }) {
   const verdict = startUpVerdict(status);
-  const behind = (["atmosphere", "hekate"] as const).filter((id) => status.start_up[id].status === "behind");
+  const behind = (["atmosphere", "hekate"] as const).filter((id) => status.start_up[id].status === "behind" && !status.start_up[id].left_alone);
   return (
     <StatTile
       icon={Rocket}
@@ -100,7 +100,7 @@ export function HomebrewTile({ status, ctx, openHomebrew }: { status: CardStatus
   const c = status.apps.counts;
   const read = status.apps.state === "ok";
   const verdict = appsVerdict(status);
-  const behindIds = status.apps.items.filter((a) => a.status === "behind").map((a) => a.id);
+  const behindIds = status.apps.items.filter((a) => a.status === "behind" && !a.left_alone).map((a) => a.id);
   return (
     <StatTile
       icon={Boxes}

@@ -83,6 +83,8 @@
   display: flex;
   grid-area: action;
   justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: var(--space-2);
 }
 
 /* Two columns, or a narrow window: the picture, the name and the action stay on top; the version and the status go under the name. */

@@ -48,7 +48,7 @@ import { mapCloneError, mapRustError, mapUpdateError } from "./errors";
 import { mapClonePlan, toRustCloneRequest } from "./cloneMap";
 import type { RustClonePlan } from "./cloneMap";
 import type { BootApplyView, BootMenuStatus, BootPlan, BootUndoView } from "./bootTypes";
-import type { CareApplyView, CareCardsView, CarePlan, CareRuns, CareStatusView, CareUndoView, CareVerifyView, IconView } from "./careTypes";
+import type { CareApplyView, CareCardsView, CareLeaveAloneView, CarePlan, CareRuns, CareStatusView, CareUndoView, CareVerifyView, IconView } from "./careTypes";
 import type { EmummcBackups, EmummcRestore } from "./restoreTypes";
 import type { AddSelection, GamesApi, ProgressListener } from "./gamesApi";
 import { UiErrorException } from "./gamesApi";
@@ -1088,6 +1088,11 @@ export function createRealApi(): GamesApi & { setKeysPath: (path: string) => voi
 
     careUndo(card, runId, onProgress) {
       return withProgress(onProgress, () => call<CareUndoView>("cmd_care_undo", { request: { card, confirm: runId } }));
+    },
+
+    careLeaveAlone(request, onProgress) {
+      // Writes only the card's small install record, through the journaled writer (the old record is saved first, so Undo puts it back).
+      return withProgress(onProgress, () => call<CareLeaveAloneView>("cmd_care_leave_alone", { request }));
     },
 
     careRuns: (card) => call<CareRuns>("cmd_care_runs", { request: { card } }),

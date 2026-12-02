@@ -11,12 +11,12 @@
 use crate::core::api::{
     self, ApiError, ApiResult, BootMenuApplyView, BootMenuPlanRequest, BootMenuPlanView,
     BootMenuStatusRequest, BootMenuStatusView, BootMenuUndoView, CareApplyView, CareBuildView,
-    CareConfirmRequest, CarePlanRequest, CareRunsRequest, CareRunsView, CareStatusRequest,
-    CareUndoView, CareVerifyRequest, CareVerifyView, CatalogListRequest, CatalogListView,
-    EmummcBackupsRequest, EmummcBackupsView, EmummcFirmwareRequest, EmummcFirmwareView,
-    EmummcRestoreRequest, EmummcRestoreView, ErrorCode, FirmwareFetchRequest, FirmwareFetchView,
-    FirmwareLatestRequest, FirmwarePlaceRequest, FirmwarePlaceView, FnProgress, IconRequest,
-    IconView, ProgressEvent,
+    CareConfirmRequest, CareLeaveAloneRequest, CareLeaveAloneView, CarePlanRequest,
+    CareRunsRequest, CareRunsView, CareStatusRequest, CareUndoView, CareVerifyRequest,
+    CareVerifyView, CatalogListRequest, CatalogListView, EmummcBackupsRequest, EmummcBackupsView,
+    EmummcFirmwareRequest, EmummcFirmwareView, EmummcRestoreRequest, EmummcRestoreView, ErrorCode,
+    FirmwareFetchRequest, FirmwareFetchView, FirmwareLatestRequest, FirmwarePlaceRequest,
+    FirmwarePlaceView, FnProgress, IconRequest, IconView, ProgressEvent,
 };
 use crate::core::care::{CareCardsView, CareStatusView, FirmwareLatestView};
 use crate::core::carecurrent::CarePlan;
@@ -280,6 +280,23 @@ pub async fn cmd_boot_menu_apply(
             let _ = app.emit(PROGRESS_EVENT, event);
         });
         api::boot_menu_apply(&request, api::MAIN_CARD_LABEL, &progress)
+    })
+    .await
+}
+
+/// Remembers (or, with `request.stop`, forgets) "leave this one alone" for one thing on a card, in the card's install record, through the
+/// journaled writer (the old record is saved first; `cmd_care_undo` puts it back). Never the main card. Progress on `games://progress`
+/// (`operation: "care_leave_alone"`).
+#[tauri::command]
+pub async fn cmd_care_leave_alone(
+    app: tauri::AppHandle,
+    request: CareLeaveAloneRequest,
+) -> ApiResult<CareLeaveAloneView> {
+    blocking(move || {
+        let progress = FnProgress(move |event: &ProgressEvent| {
+            let _ = app.emit(PROGRESS_EVENT, event);
+        });
+        api::care_leave_alone(&request, api::MAIN_CARD_LABEL, &progress)
     })
     .await
 }

@@ -70,3 +70,14 @@ describe("forced colours (Windows High Contrast)", () => {
     expect(forced).toMatch(/\.nav-item\[aria-current="page"\]\s*\{[^}]*text-decoration: underline/);
   });
 });
+
+describe("the checklist's touch targets and focus", () => {
+  it("makes the whole label at least the minimum target tall, keeps the real checkbox, and uses tokens only", () => {
+    const css = strip(sheet("step-checklist.css"));
+    expect(css).toMatch(/\.step-check\s*\{[^}]*min-height: var\(--target-min\)/);
+    expect(css).not.toMatch(/#[0-9a-fA-F]{3,8}\b|\b(?:rgba?|hsla?)\(/);
+    // The narrow layout keeps the second control's target too, and nothing here draws its own focus ring (the shared one applies to the checkbox).
+    expect(css).toMatch(/@media \(max-width: 600px\)[\s\S]*min-height: var\(--target-min\)/);
+    expect(css).not.toContain("outline: none");
+  });
+});

@@ -156,6 +156,35 @@ pub struct PlanStep {
     pub changes: Vec<PlanChange>,
     /// How many files the step changes (`changes` may be shorter).
     pub changes_total: usize,
+    /// The ids of the things that need this step (empty: it is a choice of its own). The Home Menu themes follow `atmosphere` (or
+    /// `system_software` when only the system software changes); Atmosphere and Hekate follow `system_software` when the system software
+    /// cannot start without them.
+    pub required_by: Vec<String>,
+    /// Why, in plain words, when `required_by` is not empty.
+    pub why: Option<String>,
+}
+
+/// One thing the review lets the person tick or untick: what is on the card and behind (or was asked for), with whether it is in this plan and
+/// why it cannot be unticked. Cleanup steps (the Home Menu themes) are never a choice: they follow the step named in their `required_by`.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct PlanChoice {
+    /// `atmosphere`, `hekate`, an app's id or `system_software`.
+    pub id: String,
+    pub name: String,
+    /// `startup`, `app` or `system`.
+    pub kind: &'static str,
+    pub from: Option<String>,
+    pub to: Option<String>,
+    /// It is asked for in this plan (ticked). A thing that is left alone is never ticked.
+    pub selected: bool,
+    /// It will not be planned: this time (`leave_alone`) or because the card's record says "leave this one alone".
+    pub left_alone: bool,
+    /// The card's record says "leave this one alone" (it stays that way until the person says otherwise); `left_alone` without this is for this plan only.
+    pub left_alone_saved: bool,
+    /// It cannot be unticked while the things in `required_by` are in the plan.
+    pub locked: bool,
+    pub required_by: Vec<String>,
+    pub why: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -279,6 +308,9 @@ pub struct CarePlan {
     pub executable: bool,
     pub sentence: Sentence,
     pub steps: Vec<PlanStep>,
+    /// Everything the person can tick or untick for this card (see `PlanChoice`), whatever this plan includes: plan again with `items` set to
+    /// the ids that stay ticked.
+    pub choices: Vec<PlanChoice>,
     pub downloads: Vec<PlanDownload>,
     pub themes: Vec<PlanTheme>,
     pub space: PlanSpace,
@@ -1086,18 +1118,23 @@ pub fn make_plan(
             .iter()
             .find(|r| r.id.eq_ignore_ascii_case(id))
     };
-    let skip = |id: &str, kept: &mut Kept| -> bool {
-        if options
+    let saved_left_alone = |id: &str| record_item(id).is_some_and(|r| r.left_alone);
+    let is_left_alone = |id: &str| {
+        options
             .leave_alone
             .iter()
             .any(|l| l.eq_ignore_ascii_case(id))
-            || record_item(id).is_some_and(|r| r.left_alone)
-        {
+            || saved_left_alone(id)
+    };
+    let skip = |id: &str, kept: &mut Kept| -> bool {
+        if is_left_alone(id) {
             kept.left_alone += 1;
             return true;
         }
         false
     };
+    // What the review lets the person tick: everything on the card that is behind (or asked for), in this order.
+    let mut choices: Vec<PlanChoice> = Vec::new();
     let wanted = |id: &str| {
         chosen
             .as_ref()
@@ -1110,14 +1147,32 @@ pub fn make_plan(
         ("atmosphere", "Atmosphere", &status.start_up.atmosphere),
         ("hekate", "Hekate", &status.start_up.hekate),
     ] {
-        if !wanted(id) {
-            continue;
-        }
+        let is_wanted = wanted(id);
         let needs = match item.status {
             "behind" | "unknown_version" => true,
             "not_on_card" => explicit || options.include_missing_startup,
             _ => false,
         };
+        let listed = matches!(item.status, "behind" | "unknown_version")
+            || (item.status == "not_on_card" && options.include_missing_startup);
+        if listed || (is_wanted && needs) {
+            choices.push(PlanChoice {
+                id: id.to_string(),
+                name: name.to_string(),
+                kind: "startup",
+                from: item.installed.map(|v| v.to_string()),
+                to: item.latest.map(|v| v.to_string()),
+                selected: is_wanted && needs && !is_left_alone(id),
+                left_alone: is_left_alone(id),
+                left_alone_saved: saved_left_alone(id),
+                locked: false,
+                required_by: Vec::new(),
+                why: None,
+            });
+        }
+        if !is_wanted {
+            continue;
+        }
         if item.status == "current" {
             kept.current += 1;
         }
@@ -1149,16 +1204,35 @@ pub fn make_plan(
     // Apps.
     let entries = catalog::merge(ctx.starters, ctx.catalogue);
     for app in &status.apps.items {
-        if !wanted(&app.id) {
-            continue;
-        }
-        let selected = explicit;
+        let is_wanted = wanted(&app.id);
         let needs = match app.status {
             "behind" => true,
-            "not_installed" => selected || (options.include_recommended && app.recommended),
+            "not_installed" => {
+                (explicit && is_wanted) || (options.include_recommended && app.recommended)
+            }
             "different" | "version_unknown" => true,
             _ => false,
         };
+        let listed = matches!(app.status, "behind" | "different" | "version_unknown")
+            || (app.status == "not_installed" && options.include_recommended && app.recommended);
+        if listed || (is_wanted && needs) {
+            choices.push(PlanChoice {
+                id: app.id.clone(),
+                name: app.name.clone(),
+                kind: "app",
+                from: app.installed.as_ref().and_then(|i| i.version.clone()),
+                to: app.latest.as_ref().map(|l| l.version.clone()),
+                selected: is_wanted && needs && !is_left_alone(&app.id),
+                left_alone: is_left_alone(&app.id),
+                left_alone_saved: saved_left_alone(&app.id),
+                locked: false,
+                required_by: Vec::new(),
+                why: None,
+            });
+        }
+        if !is_wanted {
+            continue;
+        }
         if app.status == "current" {
             kept.current += 1;
         }
@@ -1256,6 +1330,78 @@ pub fn make_plan(
             // is only left out, and the homebrew still goes ahead.
             Err(n) if n.code == "keys_missing" && asked_by_name => key_refusal = Some(*n),
             Err(n) => left_out.push(*n),
+        }
+    }
+    // The system software is a choice too: on a card with an emuMMC when the key file is found and it is behind, or whenever it was named.
+    let system_route = firmware_route(&status.card, options.system_route.as_deref());
+    if status.firmware.verdict.code == "update_ready"
+        && ((system_route == Route::Emummc && ctx.keys_found) || asked_by_name)
+    {
+        choices.push(PlanChoice {
+            id: carefirmware::ITEM_ID.to_string(),
+            name: carefirmware::ITEM_NAME.to_string(),
+            kind: "system",
+            from: status.firmware.installed.map(|v| v.to_string()),
+            to: status
+                .firmware
+                .verdict
+                .recommended
+                .or(status.firmware.verdict.wanted)
+                .map(|v| v.to_string()),
+            selected: asked_system && !is_left_alone(carefirmware::ITEM_ID),
+            left_alone: is_left_alone(carefirmware::ITEM_ID),
+            left_alone_saved: saved_left_alone(carefirmware::ITEM_ID),
+            locked: false,
+            required_by: Vec::new(),
+            why: None,
+        });
+    }
+    // THE DEPENDENCY RULE of the system software. Into the card's emuMMC the system software is written by this app, so a card whose Atmosphere
+    // or Hekate cannot start it afterwards is never left that way: the start-up files that are too old for it go in first, in the same plan,
+    // and the plan says so. (The Daybreak route only gets files ready on the card, so it keeps its warning.) A start-up file that is left
+    // alone, or cannot be planned, leaves the plan refused further down (`update_startup_first`), in three parts.
+    let mut pulled_in: Vec<&'static str> = Vec::new();
+    if system_stage
+        .as_ref()
+        .is_some_and(|i| i.route == carefirmware::ROUTE_EMUMMC)
+        && status.firmware.verdict.start_up_update_first
+        && let Some(target) = status.firmware.verdict.wanted
+    {
+        for (id, name, item) in [
+            ("atmosphere", "Atmosphere", &status.start_up.atmosphere),
+            ("hekate", "Hekate", &status.start_up.hekate),
+        ] {
+            let too_old = item
+                .supports_up_to
+                .is_some_and(|supports| supports < target);
+            let behind = matches!(item.status, "behind" | "unknown_version");
+            if !too_old || !behind || is_left_alone(id) {
+                continue;
+            }
+            // Already in the plan (ticked, or the default): it is only locked to the system software. Not in it: it is added, and said.
+            if wants.iter().any(|w| w.id == id) {
+                pulled_in.push(id);
+                continue;
+            }
+            wants.push(Want {
+                id: id.to_string(),
+                name: name.to_string(),
+                kind: "startup",
+                from: item.installed.map(|v| v.to_string()),
+                present: true,
+                prefer: "github",
+            });
+            pulled_in.push(id);
+            warnings.push(note(
+                "startup_first",
+                Some(id),
+                Some(name),
+                format!(
+                    "{name} goes in first, because the {name} on this card is too old to start system software {target} and the system software step needs it."
+                ),
+                "Nothing was changed. If the system software step stops, the card still starts on the old system software with the new start-up files.",
+                &format!("Nothing to do. To keep this version of {name}, leave the system software out of this update too."),
+            ));
         }
     }
 
@@ -1538,6 +1684,25 @@ pub fn make_plan(
                 ));
         }
     }
+    let is_pulled = |id: &str| pulled_in.contains(&id);
+    // Said, not silent: Atmosphere was left out of this plan while the card has themes that an Atmosphere update would have switched off.
+    if explicit
+        && !atmosphere_changes
+        && !system_in_plan
+        && options.switch_off_themes != Some(true)
+        && status.start_up.atmosphere.status == "behind"
+        && !wanted("atmosphere")
+        && contents_of(status).is_some_and(|c| !c.themes.is_empty())
+    {
+        warnings.push(note(
+            "themes_stay_on",
+            Some("themes"),
+            None,
+            "Your Home Menu themes stay on, because Atmosphere is not part of this update. They are switched off first only when Atmosphere or the system software changes.",
+            "Nothing was changed.",
+            "Tick Atmosphere again if you want it updated: its themes are then switched off first and kept on the card.",
+        ));
+    }
     let mut steps: Vec<PlanStep> = Vec::new();
     for item in items.iter().filter(|i| i.kind != carefirmware::KIND) {
         let recorded_files = record_item(&item.id).map_or(0, |r| r.files);
@@ -1586,6 +1751,17 @@ pub fn make_plan(
                 .get(&item.id)
                 .map(|c| c.iter().take(CHANGES_SHOWN).cloned().collect())
                 .unwrap_or_default(),
+            required_by: if is_pulled(&item.id) {
+                vec![carefirmware::ITEM_ID.to_string()]
+            } else {
+                Vec::new()
+            },
+            why: is_pulled(&item.id).then(|| {
+                format!(
+                    "It goes in first because the system software in this update needs a newer {} than the one on the card.",
+                    item.name
+                )
+            }),
         });
     }
     let mut firmware_plan: Option<FirmwarePlan> = None;
@@ -1633,6 +1809,8 @@ pub fn make_plan(
             recorded_files,
             changes: Vec::new(),
             changes_total: 0,
+            required_by: Vec::new(),
+            why: None,
         });
         if to_emummc {
             warnings.push(note(
@@ -1737,7 +1915,11 @@ pub fn make_plan(
                 carefirmware::DAYBREAK_STEPS.to_vec()
             },
         });
-    } else if status.firmware.verdict.code == "update_ready" && !asked_system {
+    } else if status.firmware.verdict.code == "update_ready"
+        && !asked_system
+        && chosen.is_none()
+        && !is_left_alone(carefirmware::ITEM_ID)
+    {
         steps.push(PlanStep {
             order: 0,
             id: "system_software".to_string(),
@@ -1755,6 +1937,8 @@ pub fn make_plan(
             recorded_files: 0,
             changes: Vec::new(),
             changes_total: 0,
+            required_by: Vec::new(),
+            why: None,
         });
     }
 
@@ -1776,6 +1960,21 @@ pub fn make_plan(
             recorded_files: 0,
             changes: Vec::new(),
             changes_total: 0,
+            // Never a choice of its own: it follows Atmosphere (or, when only the system software changes, the system software).
+            required_by: if options.switch_off_themes == Some(true) && !atmosphere_changes && !system_in_plan {
+                Vec::new()
+            } else if atmosphere_changes {
+                vec!["atmosphere".to_string()]
+            } else {
+                vec![carefirmware::ITEM_ID.to_string()]
+            },
+            why: Some(if options.switch_off_themes == Some(true) && !atmosphere_changes && !system_in_plan {
+                "You asked for the themes to be switched off.".to_string()
+            } else if atmosphere_changes {
+                "It is not a choice of its own: the themes are switched off first whenever Atmosphere is updated, and kept on the card.".to_string()
+            } else {
+                "It is not a choice of its own: the themes are switched off first whenever the system software changes, and kept on the card.".to_string()
+            }),
         });
     }
     // Order: themes go first (before anything that changes the version), then the rest in order.
@@ -1909,12 +2108,25 @@ pub fn make_plan(
     let executable = !steps.iter().all(|s| s.action == "none")
         && refusals.is_empty()
         && (!items.is_empty() || !theme_steps.is_empty());
+    // The start-up files that go in first for the system software are ticked and locked while it is in the plan.
+    for choice in choices.iter_mut() {
+        if is_pulled(&choice.id) && items.iter().any(|i| i.id == choice.id) {
+            choice.selected = true;
+            choice.locked = true;
+            choice.required_by = vec![carefirmware::ITEM_ID.to_string()];
+            choice.why = Some(format!(
+                "It goes in first because the system software needs a newer {} than the one on this card.",
+                choice.name
+            ));
+        }
+    }
     let plan = CarePlan {
         plan_hash: plan_hash.clone(),
         card: format!("card:{label}"),
         executable,
         sentence,
         steps,
+        choices,
         downloads,
         themes: theme_steps.iter().map(|t| PlanTheme { title_id: t.title_id.clone(), name: t.name.clone() }).collect(),
         space: PlanSpace {
@@ -2477,6 +2689,7 @@ mod tests {
             origins: Vec::new(),
             tracked_by: None,
             recommended: true,
+            left_alone: false,
             icon: AppIcon {
                 kind: "monogram",
                 path: None,
@@ -3653,6 +3866,250 @@ mod tests {
         assert!(plan.executable);
         // What is saved for the build keeps the files and the system software as separate items, so the apply can put the files on first.
         assert!(saved.items.iter().any(|i| i.kind == "startup"));
+        let _ = fs::remove_dir_all(base);
+    }
+
+    // ---- the selection: tick and untick, what follows what, and leave this one alone ----
+
+    fn choice<'a>(plan: &'a CarePlan, id: &str) -> &'a PlanChoice {
+        plan.choices
+            .iter()
+            .find(|c| c.id == id)
+            .unwrap_or_else(|| panic!("{id} is not a choice: {:?}", plan.choices))
+    }
+
+    fn step_ids(plan: &CarePlan) -> Vec<&str> {
+        plan.steps.iter().map(|s| s.id.as_str()).collect()
+    }
+
+    #[test]
+    fn every_thing_that_is_behind_is_a_choice_and_unticking_one_plans_the_rest_with_the_same_proof()
+    {
+        let base = temp("choices");
+        let root = fake_card(&base);
+        let card = card_of(&root, "SWITCHTEST", false);
+        let sources = sources_with_releases(&ams_zip(), &hekate_zip());
+        let (all, _) = plan_for(&root, &card, &sources, &PlanOptions::default()).unwrap();
+        let ids: Vec<&str> = all.choices.iter().map(|c| c.id.as_str()).collect();
+        assert_eq!(ids, vec!["atmosphere", "hekate"]);
+        assert!(
+            all.choices
+                .iter()
+                .all(|c| c.selected && !c.locked && !c.left_alone)
+        );
+        assert_eq!(choice(&all, "atmosphere").from.as_deref(), Some("1.12.1"));
+        // The Home Menu themes are not a choice of their own: they follow Atmosphere, and the step says so.
+        let themes = all.steps.iter().find(|s| s.id == "themes").unwrap();
+        assert_eq!(themes.required_by, vec!["atmosphere".to_string()]);
+        assert!(
+            themes
+                .why
+                .as_deref()
+                .is_some_and(|w| w.contains("not a choice of its own"))
+        );
+        assert!(all.choices.iter().all(|c| c.id != "themes"));
+        // Asking for exactly what is ticked is the same plan, byte for byte: the hash the person confirms is the one that was shown.
+        let both = PlanOptions {
+            items: Some(vec!["atmosphere".into(), "hekate".into()]),
+            ..Default::default()
+        };
+        let (same, _) = plan_for(&root, &card, &sources, &both).unwrap();
+        assert_eq!(all.plan_hash, same.plan_hash);
+        // Unticking Atmosphere: no Atmosphere step, no themes step, a note that the themes stay on, and every number follows.
+        let only_hekate = PlanOptions {
+            items: Some(vec!["hekate".into()]),
+            ..Default::default()
+        };
+        let (one, _) = plan_for(&root, &card, &sources, &only_hekate).unwrap();
+        assert_eq!(step_ids(&one), vec!["hekate"]);
+        assert!(!choice(&one, "atmosphere").selected && choice(&one, "hekate").selected);
+        assert_eq!(
+            (one.sentence.updates, one.sentence.themes_switched_off),
+            (1, 0)
+        );
+        assert!(one.sentence.bytes < all.sentence.bytes);
+        assert!(one.warnings.iter().any(|n| n.code == "themes_stay_on"));
+        assert_ne!(all.plan_hash, one.plan_hash);
+        // Nothing ticked: a plan that does nothing and cannot be confirmed, with every choice still listed (unticked).
+        let nothing = PlanOptions {
+            items: Some(Vec::new()),
+            ..Default::default()
+        };
+        let (none, _) = plan_for(&root, &card, &sources, &nothing).unwrap();
+        assert!(!none.executable && none.steps.is_empty() && none.refusals.is_empty());
+        assert_eq!(none.choices.len(), 2);
+        assert!(none.choices.iter().all(|c| !c.selected));
+        let _ = fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn a_thing_the_card_says_to_leave_alone_is_not_behind_is_never_planned_and_a_one_time_choice_is_not_the_same()
+     {
+        let base = temp("left-alone");
+        let root = fake_card(&base);
+        let card = card_of(&root, "SWITCHTEST", false);
+        let sources = sources_with_releases(&ams_zip(), &hekate_zip());
+        let before = status_of(&card, &latest((1, 12, 2), (6, 5, 5)));
+        assert!(before.issues.iter().any(|i| i.code == "hekate_behind"));
+        put(
+            &root,
+            "switch/switch-sd-mgr/installed.json",
+            br#"{"version":1,"tool":"t","items":{"hekate":{"left_alone":true}}}"#,
+        );
+        // My SD's own status stops counting it: no "behind" finding, and the item says why.
+        let status = status_of(&card, &latest((1, 12, 2), (6, 5, 5)));
+        assert!(status.start_up.hekate.left_alone && !status.start_up.atmosphere.left_alone);
+        assert!(status.issues.iter().all(|i| i.code != "hekate_behind"));
+        assert!(status.issues.iter().any(|i| i.code == "atmosphere_behind"));
+        assert_eq!(status.summary.out_of_date + 1, before.summary.out_of_date);
+        // The plan skips it, says it is left alone, and lists it as a choice that is not ticked and can be stopped.
+        let (plan, _) = plan_for(&root, &card, &sources, &PlanOptions::default()).unwrap();
+        assert_eq!(step_ids(&plan), vec!["themes", "atmosphere"]);
+        let hekate = choice(&plan, "hekate");
+        assert!(hekate.left_alone && hekate.left_alone_saved && !hekate.selected);
+        assert_eq!(plan.kept.left_alone, 1);
+        // Asking for it by name does not override what the card remembers.
+        let named = PlanOptions {
+            items: Some(vec!["hekate".into()]),
+            ..Default::default()
+        };
+        let (still, _) = plan_for(&root, &card, &sources, &named).unwrap();
+        assert!(still.steps.is_empty() && !still.executable);
+        // Leaving something out of ONE plan is not remembered: it is left alone for this plan only.
+        fs::remove_file(root.join("switch/switch-sd-mgr/installed.json")).unwrap();
+        let once = PlanOptions {
+            leave_alone: vec!["atmosphere".into()],
+            ..Default::default()
+        };
+        let (plan, _) = plan_for(&root, &card, &sources, &once).unwrap();
+        let atmosphere = choice(&plan, "atmosphere");
+        assert!(atmosphere.left_alone && !atmosphere.left_alone_saved && !atmosphere.selected);
+        assert_eq!(step_ids(&plan), vec!["hekate"]);
+        let status = status_of(&card, &latest((1, 12, 2), (6, 5, 5)));
+        assert!(
+            !status.start_up.atmosphere.left_alone,
+            "a one-time choice is never written to the card"
+        );
+        let _ = fs::remove_dir_all(base);
+    }
+
+    fn official_latest() -> Latest {
+        let mut latest = latest((1, 12, 2), (6, 5, 5));
+        latest.official = Some(crate::core::careonline::OfficialFirmware {
+            version: Hos(23, 5, 0),
+            published: None,
+            source: "test",
+        });
+        latest
+    }
+
+    fn emummc_plan_with(
+        root: &Path,
+        card: &Card,
+        offer: &FirmwareOffer,
+        sources: &FakeSources,
+        options: &PlanOptions,
+    ) -> Result<(CarePlan, SavedPlan), PlanRefusal> {
+        let latest = official_latest();
+        let status = crate::core::care::card_status_with_apps(
+            card,
+            "2026-12-02T10:00:00Z",
+            &latest,
+            &DeepRead {
+                installed: Some(Hos(23, 3, 0)),
+                installed_note: None,
+                folder_version: None,
+            },
+            &AppsRead::none(),
+        );
+        let dirs = dirs_in(root.parent().unwrap());
+        make_plan(
+            &PlanContext {
+                status: &status,
+                firmware: Some(offer),
+                starters: &[],
+                source_defs: &[],
+                catalogue: None,
+                sources,
+                online: latest.online.clone(),
+                root,
+                now: "2026-12-02T10:00:00Z",
+                dirs: &dirs,
+                packages_path: None,
+                keys_found: true,
+            },
+            options,
+        )
+    }
+
+    #[test]
+    fn the_system_software_pulls_in_the_start_up_files_it_needs_and_a_plan_that_cannot_is_refused_in_three_parts()
+     {
+        let base = temp("pull-in");
+        let root = fake_card(&base);
+        let card = emummc_card(&root);
+        let zip = labfake::firmware_zip(&labfake::firmware_files(30, 1));
+        let offer = fw_offer(&zip, Some(sha256_hex(&zip)));
+        let sources = sources_with_releases(&ams_zip(), &hekate_zip());
+        // The default plan has all three ticked: Atmosphere is locked to the system software, Hekate is a choice of its own.
+        let (plan, _) =
+            emummc_plan_with(&root, &card, &offer, &sources, &PlanOptions::default()).unwrap();
+        assert!(plan.refusals.is_empty(), "{:#?}", plan.refusals);
+        assert!(plan.choices.iter().all(|c| c.selected));
+        let atmosphere = choice(&plan, "atmosphere");
+        assert!(atmosphere.locked && atmosphere.required_by == vec!["system_software".to_string()]);
+        assert!(!choice(&plan, "hekate").locked);
+        assert!(!choice(&plan, "system_software").locked);
+        assert_eq!(step_ids(&plan).last(), Some(&"system_software"));
+        // Only the system software asked for: Atmosphere goes in FIRST with it, said in words, not silently.
+        let named = PlanOptions {
+            items: Some(vec![carefirmware::ITEM_ID.to_string()]),
+            ..Default::default()
+        };
+        let (pulled, saved) = emummc_plan_with(&root, &card, &offer, &sources, &named).unwrap();
+        assert!(pulled.refusals.is_empty(), "{:#?}", pulled.refusals);
+        assert_eq!(
+            step_ids(&pulled),
+            vec!["themes", "atmosphere", "system_software"]
+        );
+        let step = pulled.steps.iter().find(|s| s.id == "atmosphere").unwrap();
+        assert_eq!(step.required_by, vec!["system_software".to_string()]);
+        assert!(
+            step.why
+                .as_deref()
+                .is_some_and(|w| w.contains("goes in first"))
+        );
+        let first = choice(&pulled, "atmosphere");
+        assert!(first.selected && first.locked);
+        assert!(pulled.warnings.iter().any(|n| n.code == "startup_first"));
+        assert!(!choice(&pulled, "hekate").selected);
+        assert!(saved.items.iter().any(|i| i.id == "atmosphere"));
+        // Atmosphere left alone: the combination is unsafe, so the plan is refused (never a blank screen, never half a plan).
+        let blocked = PlanOptions {
+            leave_alone: vec!["atmosphere".into()],
+            ..named.clone()
+        };
+        let (refused, _) = emummc_plan_with(&root, &card, &offer, &sources, &blocked).unwrap();
+        assert!(!refused.executable);
+        let note = refused
+            .refusals
+            .iter()
+            .find(|n| n.code == "update_startup_first")
+            .expect("the refusal is surfaced");
+        assert!(
+            note.what_happened.contains("do not support")
+                && !note.still_safe.is_empty()
+                && !note.what_to_do.is_empty()
+        );
+        assert!(choice(&refused, "atmosphere").left_alone);
+        // The system software unticked: Atmosphere is free again.
+        let free = PlanOptions {
+            items: Some(vec!["atmosphere".into()]),
+            ..Default::default()
+        };
+        let (plan, _) = emummc_plan_with(&root, &card, &offer, &sources, &free).unwrap();
+        assert!(!choice(&plan, "atmosphere").locked);
+        assert!(!choice(&plan, "system_software").selected);
         let _ = fs::remove_dir_all(base);
     }
 }

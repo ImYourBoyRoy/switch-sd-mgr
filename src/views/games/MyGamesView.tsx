@@ -349,6 +349,7 @@ export function MyGamesView({ openAdd, openUpdates }: { openAdd: () => void; ope
       {removing ? (
         <RemoveFlow
           items={removing}
+          names={Object.fromEntries(games.map((g) => [g.id, g.name]))}
           onClose={() => {
             setRemoving(null);
             setOpen(null);

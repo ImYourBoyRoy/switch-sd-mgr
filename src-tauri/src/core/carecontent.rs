@@ -303,11 +303,22 @@ pub fn refine_apps(status: &mut CardStatus, root: &Path, cache: &PackageCache) {
     };
     status.apps.counts = super::careapps::AppCounts {
         current: n(&["current"]),
-        behind: n(&["behind"]),
+        behind: status
+            .apps
+            .items
+            .iter()
+            .filter(|i| i.status == "behind" && !i.left_alone)
+            .count(),
         not_installed: n(&["not_installed"]),
         unknown: n(&["different", "version_unknown", "latest_unknown"]),
         ahead: n(&["ahead"]),
         by_hand: n(&["by_hand"]),
+        left_alone: status
+            .apps
+            .items
+            .iter()
+            .filter(|i| i.status == "behind" && i.left_alone)
+            .count(),
     };
     status.summary = care::summarise(&status.card, &status.issues, &status.apps);
 }

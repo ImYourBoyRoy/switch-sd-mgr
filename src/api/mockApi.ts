@@ -16,7 +16,7 @@ import { careBeats, mockCareCards, mockCareStatus, mockIcon, mockOnline } from "
 import type { CareOnline, CareScenario } from "./mockCare";
 import { mockCareApplied, mockCarePlan, mockCareUndone, mockCareWorkBeats } from "./mockCareChange";
 import { MOCK_RESTORE_HASH, mockApplyBeats, mockBackups, mockCompareBeats, mockRestoreApplied, mockRestorePlan } from "./mockRestore";
-import type { CarePlan } from "./careTypes";
+import type { CareLeaveAloneView, CarePlan } from "./careTypes";
 import { buildMockCard, buildMockLibrary, detailMock, mockFolders, queryMock, selectMock } from "./mockLibrary";
 import { isLibraryKey, selectionKey } from "./libraryKeys";
 import { artwork, buildArchivedGames, buildCards, buildGames, buildGameWith99Extras, buildGameWithExtras, buildPartlyArchivedGame, buildHealth, buildSources, MOCK_NOW } from "./mockData";
@@ -138,6 +138,11 @@ export function createMockApi(options: MockOptions = {}): GamesApi {
   // Cards "made current" in this session (the status then shows nothing to do) and the plans that were made.
   const careApplied = new Map<string, { run: string; plan: CarePlan }>();
   const carePlans = new Map<string, CarePlan>();
+  /** What each card's record says to leave alone (card label to ids), remembered for the session like the real card's record. */
+  const careLeftAlone = new Map<string, Set<string>>();
+  /** Runs that only changed the record: Undo puts the old set back. */
+  const leftAloneRuns = new Map<string, { label: string; before: Set<string> }>();
+  const leftSet = (label: string) => careLeftAlone.get(label) ?? new Set<string>();
   const boot = createBootMock(() => options.careEmummc !== false);
   /** The system software a change put in a card's firmware folder (card label to version). */
   const firmwarePlaced = new Map<string, string>();
@@ -234,7 +239,7 @@ export function createMockApi(options: MockOptions = {}): GamesApi {
         await sleep(delay);
       }
       const now = new Date().toISOString();
-      const status = mockCareStatus(found, careApplied.has(label) ? "current" : (options.careScenario ?? "updates"), request.deep === true, now, firmwarePlaced.get(label) ?? null, options.careEmummc !== false);
+      const status = mockCareStatus(found, careApplied.has(label) ? "current" : (options.careScenario ?? "updates"), request.deep === true, now, firmwarePlaced.get(label) ?? null, options.careEmummc !== false, leftSet(label));
       return { looked_at: now, write_lock: mockCareCards(cards, now).write_lock, online: mockOnline(options.careOnline ?? "ok", request.refresh), cards: [status] };
     },
     async iconGet(request) {
@@ -252,7 +257,7 @@ export function createMockApi(options: MockOptions = {}): GamesApi {
       const now = new Date().toISOString();
       // The engine reads the emuMMC's system software itself when the card has an emuMMC and the keys are found (it decides whether the system software is behind).
       const deep = options.careEmummc !== false && options.careKeys !== false;
-      const plan = mockCarePlan(mockCareStatus(found, careApplied.has(label) ? "current" : (options.careScenario ?? "updates"), deep, now, firmwarePlaced.get(label) ?? null, options.careEmummc !== false), request, now, firmwarePlaced.get(label) ?? null, options.firmwareFolderFiles ?? 0, options.careKeys !== false);
+      const plan = mockCarePlan(mockCareStatus(found, careApplied.has(label) ? "current" : (options.careScenario ?? "updates"), deep, now, firmwarePlaced.get(label) ?? null, options.careEmummc !== false, leftSet(label)), request, now, firmwarePlaced.get(label) ?? null, options.firmwareFolderFiles ?? 0, options.careKeys !== false);
       carePlans.set(plan.plan_hash, plan);
       return plan;
     },
@@ -288,8 +293,37 @@ export function createMockApi(options: MockOptions = {}): GamesApi {
       if (plan.firmware) firmwarePlaced.set(label, plan.firmware.version);
       return mockCareApplied(plan, run);
     },
+    async careLeaveAlone(request) {
+      const label = request.card.replace(/^card:/, "");
+      const found = cards.find((c) => c.label === label);
+      if (!found) throw new UiErrorException({ kind: "card_removed", subject: label });
+      if (!found.writable) throw new UiErrorException({ kind: "protected", subject: label, detail: `${label} is the main card, and this app does not change it while it is being tested.` });
+      await sleep(options.paced ? 300 : delay / 2);
+      const status = mockCareStatus(found, careApplied.has(label) ? "current" : (options.careScenario ?? "updates"), options.careEmummc !== false && options.careKeys !== false, new Date().toISOString(), firmwarePlaced.get(label) ?? null, options.careEmummc !== false, leftSet(label));
+      const name = request.item === "atmosphere" ? "Atmosphere" : request.item === "hekate" ? "Hekate" : request.item === "system_software" ? "System software" : (status.apps.items.find((a) => a.id === request.item)?.name ?? "");
+      const present = request.item === "atmosphere" || request.item === "hekate" || request.item === "system_software" || status.apps.items.some((a) => a.id === request.item && a.installed);
+      if (!present) throw new UiErrorException({ kind: "refused", subject: label, detail: `${name || request.item} is not on this card, so there is nothing to leave alone.`, stillSafe: "Nothing was changed.", hint: "Leave alone only what is on the card." });
+      const leave = request.stop !== true;
+      const before = new Set(leftSet(label));
+      const view = (changed: boolean, run: string | null): CareLeaveAloneView => ({ card: `card:${label}`, item: request.item, name, leave_alone: leave, changed, dry_run: request.dry_run === true, undo_id: run, summary: changed ? (leave ? `${name} will be left alone.` : `${name} is no longer left alone.`) : `${name} is already as asked. Nothing was changed.` });
+      if (before.has(request.item) === leave) return view(false, null);
+      if (request.dry_run) return view(false, null);
+      const next = new Set(before);
+      if (leave) next.add(request.item);
+      else next.delete(request.item);
+      careLeftAlone.set(label, next);
+      const run = `leave-${(counter += 1)}`;
+      leftAloneRuns.set(run, { label, before });
+      return view(true, run);
+    },
     async careUndo(cardRef, runId) {
       const label = cardRef.replace(/^card:/, "");
+      const record = leftAloneRuns.get(runId);
+      if (record) {
+        careLeftAlone.set(record.label, record.before);
+        leftAloneRuns.delete(runId);
+        return mockCareUndone(cardRef, runId, undefined);
+      }
       const done = careApplied.get(label);
       if (!done || done.run !== runId) throw new UiErrorException({ kind: "card_changed", detail: "There is no such run to put back." });
       await sleep(options.paced ? 400 : delay);

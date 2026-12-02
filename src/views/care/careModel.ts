@@ -6,7 +6,8 @@
  */
 import { t } from "../../i18n";
 import type { StringKey } from "../../i18n";
-import type { AppState, CardStatus, CareApp, CareKind, OnlineState, StartUpItem } from "../../api/careTypes";
+import { formatBytes } from "../../api/format";
+import type { AppState, CardStatus, CareApp, CareKind, CarePlanStep, OnlineState, StartUpItem } from "../../api/careTypes";
 import type { Mood, PillTone } from "../../components/kit";
 
 /** What the page is about, in one word: the card is a Switch card with things to update, nothing to do, empty, or something else. */
@@ -23,8 +24,9 @@ export function moodOf(status: CardStatus): CareMood {
 
 /** The things that are behind: the start-up files, the system software when it is ready to update, and the apps with a proven newer version. */
 export function behindCount(status: CardStatus): number {
-  const startUp = [status.start_up.atmosphere, status.start_up.hekate].filter((item) => item.status === "behind").length;
-  const system = status.firmware.verdict.code === "update_ready" ? 1 : 0;
+  // A thing the card's record says to leave alone is not counted: it is skipped by every plan until the person says otherwise.
+  const startUp = [status.start_up.atmosphere, status.start_up.hekate].filter((item) => item.status === "behind" && !item.left_alone).length;
+  const system = status.firmware.verdict.code === "update_ready" && !status.firmware.left_alone ? 1 : 0;
   return startUp + system + status.apps.counts.behind;
 }
 
@@ -171,7 +173,7 @@ export interface PlanPreview {
 export function planPreview(status: CardStatus): PlanPreview {
   const blank = status.card.kind === "blank";
   const updates = blank ? 0 : behindCount(status);
-  const systemChange = status.start_up.atmosphere.status === "behind" || status.firmware.verdict.code === "update_ready";
+  const systemChange = (status.start_up.atmosphere.status === "behind" && !status.start_up.atmosphere.left_alone) || (status.firmware.verdict.code === "update_ready" && !status.firmware.left_alone);
   return {
     updates,
     adds: blank ? status.apps.counts.not_installed + 2 : 0,
@@ -245,7 +247,7 @@ function verdict(tone: Tone): AreaVerdict {
 /** Atmosphere and Hekate together: anything behind wins, then anything missing, then anything unreadable, else current. */
 export function startUpVerdict(status: CardStatus): AreaVerdict {
   const items = [status.start_up.atmosphere, status.start_up.hekate];
-  if (items.some((i) => i.status === "behind")) return verdict("warn");
+  if (items.some((i) => i.status === "behind" && !i.left_alone)) return verdict("warn");
   if (items.some((i) => i.status === "not_on_card")) return verdict("neutral");
   if (items.some((i) => i.status === "unknown_version")) return verdict("info");
   return verdict("good");
@@ -256,6 +258,7 @@ export function startUpLine(status: CardStatus): string {
   const part = (name: string, item: StartUpItem) => {
     if (item.status === "not_on_card") return t("care.area.startup.missing", { name });
     if (item.status === "unknown_version") return t("care.area.startup.unreadable", { name });
+    if (item.status === "behind" && item.left_alone) return t("care.area.startup.leftAlone", { name, version: item.installed ?? "" }).trim();
     return `${name} ${versionText(item.installed, item.latest, item.status === "behind")}`.trim();
   };
   return `${part(t("care.row.atmosphere"), status.start_up.atmosphere)}, ${part(t("care.row.hekate"), status.start_up.hekate)}`;
@@ -277,6 +280,7 @@ export function appsLine(status: CardStatus): string {
   if (c.current > 0) parts.push(t("care.area.apps.current", { count: c.current }));
   if (c.not_installed > 0) parts.push(t("care.area.apps.recommended", { count: c.not_installed }));
   if (c.by_hand > 0) parts.push(t("care.area.apps.byHand", { count: c.by_hand }));
+  if (c.left_alone > 0) parts.push(t("care.area.apps.leftAlone", { count: c.left_alone }));
   const look = c.unknown + c.ahead;
   if (look > 0) parts.push(t("care.area.apps.look", { count: look }));
   return parts.length > 0 ? parts.join(", ") : t("care.area.apps.none");
@@ -357,4 +361,21 @@ export function systemFacts(status: CardStatus): SystemFacts {
     layout,
     emummcProblem: Boolean(emummc?.problem),
   };
+}
+
+/** One step of a plan in words: its title, one plain line and its size (the review lists the steps, and the checklist rows use the same words). */
+export function stepLine(step: CarePlanStep): { title: string; sub: string; size: string } {
+  if (step.kind === "cleanup") return { title: t("care.review.step.themes", { count: step.themes.length }), sub: t("care.review.step.themes.note"), size: "" };
+  if (step.kind === "system" && step.action === "emummc_update") {
+    const where = step.origin ? t("care.review.from", { host: step.origin.host }) : "";
+    return { title: t("care.review.step.system.emummc", { version: step.to ?? "" }), sub: [t("care.review.step.system.emummc.sub"), where].filter(Boolean).join(" · "), size: step.bytes !== null ? formatBytes(step.bytes) : "" };
+  }
+  if (step.kind === "system" && step.action === "place") {
+    const where = step.origin ? t("care.review.from", { host: step.origin.host }) : "";
+    return { title: t("care.review.step.system.place", { version: step.to ?? "" }), sub: [t("care.review.step.system.place.sub"), where].filter(Boolean).join(" · "), size: step.bytes !== null ? formatBytes(step.bytes) : "" };
+  }
+  if (step.kind === "system") return { title: t("care.review.step.system", { from: step.from ?? "", to: step.to ?? "" }), sub: t("care.review.step.system.note"), size: "" };
+  const version = versionText(step.from, step.to, step.action === "update");
+  const where = step.origin ? t("care.review.from", { host: step.origin.host }) : "";
+  return { title: step.name, sub: [version, where].filter(Boolean).join(" · "), size: step.bytes !== null ? formatBytes(step.bytes) : "" };
 }

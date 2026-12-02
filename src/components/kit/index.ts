@@ -19,6 +19,7 @@ export * from "./loaderModel";
 export * from "./Skeletons";
 export * from "./Wizard";
 export * from "./PlanReview";
+export * from "./StepChecklist";
 export * from "./Dialogs";
 export * from "./Feedback";
 export * from "./Search";

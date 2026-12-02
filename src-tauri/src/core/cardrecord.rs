@@ -239,6 +239,53 @@ pub fn read_full_record(root: &Path) -> FullRecord {
     }
 }
 
+/// The record with "leave this one alone" set (or cleared) for one item, or None when it already is that way. An item the record does not know
+/// gets an entry that holds nothing but the flag (no version, no files), and clearing the flag removes an entry that holds nothing else, so the
+/// record never claims to know something it does not. Pure: the caller writes the text.
+pub fn with_left_alone(
+    record: &InstalledRecord,
+    id: &str,
+    left_alone: bool,
+) -> Option<InstalledRecord> {
+    let key = record
+        .items
+        .keys()
+        .find(|k| k.eq_ignore_ascii_case(id))
+        .cloned();
+    let mut next = record.clone();
+    match (key, left_alone) {
+        (Some(key), true) => {
+            let entry = next.items.get_mut(&key)?;
+            if entry.left_alone {
+                return None;
+            }
+            entry.left_alone = true;
+        }
+        (None, true) => {
+            next.items.insert(
+                id.to_ascii_lowercase(),
+                RecordItem {
+                    left_alone: true,
+                    ..RecordItem::default()
+                },
+            );
+        }
+        (Some(key), false) => {
+            let entry = next.items.get_mut(&key)?;
+            if !entry.left_alone {
+                return None;
+            }
+            entry.left_alone = false;
+            let bare = RecordItem::default();
+            if *entry == bare {
+                next.items.remove(&key);
+            }
+        }
+        (None, false) => return None,
+    }
+    Some(next)
+}
+
 /// The record as the text that goes on the card (pretty, with a closing newline).
 pub fn record_text(record: &InstalledRecord) -> String {
     let mut text = serde_json::to_string_pretty(record).unwrap_or_default();
@@ -472,6 +519,54 @@ mod tests {
         assert_eq!(atmosphere.version.as_deref(), Some("1.12.2"));
         assert_eq!(atmosphere.files, 1);
         assert!(!atmosphere.left_alone);
+    }
+
+    #[test]
+    fn leave_this_one_alone_is_set_and_cleared_without_inventing_what_the_record_does_not_know() {
+        let mut record = InstalledRecord {
+            version: 1,
+            ..Default::default()
+        };
+        record.items.insert(
+            "atmosphere".into(),
+            RecordItem {
+                version: Some("1.12.1".into()),
+                files: vec![RecordFile {
+                    path: "atmosphere/package3".into(),
+                    sha256: None,
+                    mode: None,
+                }],
+                ..Default::default()
+            },
+        );
+        // A known item keeps everything it had and gains the flag.
+        let left = with_left_alone(&record, "Atmosphere", true).unwrap();
+        assert!(left.items["atmosphere"].left_alone);
+        assert_eq!(left.items["atmosphere"].version.as_deref(), Some("1.12.1"));
+        assert_eq!(left.items["atmosphere"].files.len(), 1);
+        // Already so: nothing to write.
+        assert!(with_left_alone(&left, "atmosphere", true).is_none());
+        assert!(with_left_alone(&record, "atmosphere", false).is_none());
+        assert!(with_left_alone(&record, "nothing-here", false).is_none());
+        // Clearing it keeps what the item knew.
+        let back = with_left_alone(&left, "atmosphere", false).unwrap();
+        assert!(!back.items["atmosphere"].left_alone);
+        assert_eq!(back, record);
+        // An item the record does not know gets a bare entry, and clearing the flag removes it again.
+        let hekate = with_left_alone(&record, "hekate", true).unwrap();
+        assert_eq!(
+            hekate.items["hekate"],
+            RecordItem {
+                left_alone: true,
+                ..Default::default()
+            }
+        );
+        let gone = with_left_alone(&hekate, "hekate", false).unwrap();
+        assert!(!gone.items.contains_key("hekate"));
+        assert_eq!(gone, record);
+        // The text round-trips through the reader as a left-alone item.
+        let read = parse_record(&record_text(&hekate));
+        assert!(read.items.iter().any(|i| i.id == "hekate" && i.left_alone));
     }
 
     #[test]

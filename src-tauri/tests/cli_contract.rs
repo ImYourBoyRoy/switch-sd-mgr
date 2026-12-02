@@ -612,6 +612,35 @@ fn the_care_writing_commands_refuse_in_three_parts_and_write_nothing_without_a_s
             "--confirm",
             "20261128-180000-abcdef12",
         ],
+        // The selection of a plan (ids to include with --only, ids to leave out with --leave-alone) is accepted and a missing card is still
+        // said in three parts; leaving one thing alone for good is a writing command and says the same.
+        vec![
+            "care-plan",
+            "--card",
+            "card:NO-SUCH-CARD-ZZ9",
+            "--only",
+            "atmosphere",
+            "--only",
+            "hekate",
+            "--leave-alone",
+            "checkpoint",
+        ],
+        vec![
+            "care-leave-alone",
+            "--card",
+            "card:NO-SUCH-CARD-ZZ9",
+            "--item",
+            "checkpoint",
+        ],
+        vec![
+            "care-leave-alone",
+            "--card",
+            "card:NO-SUCH-CARD-ZZ9",
+            "--item",
+            "checkpoint",
+            "--stop",
+            "--dry-run",
+        ],
     ] {
         let out = care(&dir, &args);
         assert_eq!(
@@ -691,6 +720,19 @@ fn the_care_writing_commands_refuse_in_three_parts_and_write_nothing_without_a_s
         Some(2)
     );
     assert_eq!(care(&dir, &["care-plan"]).status.code(), Some(2));
+    // Leaving something alone names the card and the thing; either missing is a usage error, and the help says how to stop.
+    assert_eq!(
+        care(&dir, &["care-leave-alone", "--card", "card:X"])
+            .status
+            .code(),
+        Some(2)
+    );
+    let help = care(&dir, &["care-leave-alone", "--help"]);
+    let words = text(&help.stdout);
+    assert!(
+        words.contains("--stop") && words.contains("--item") && words.contains("--dry-run"),
+        "{words}"
+    );
     assert_eq!(
         care(
             &dir,

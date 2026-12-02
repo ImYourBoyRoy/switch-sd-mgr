@@ -19,6 +19,8 @@ export const rowKey = (row: HomebrewRow) => (row.kind === "startup" ? row.id : r
 export interface HomebrewSections {
   /** A newer version is proven: Update. */
   updates: HomebrewRow[];
+  /** A newer version is proven, but the card's record says to leave it alone: it is skipped by every plan until the person says otherwise. */
+  leftAlone: HomebrewRow[];
   /** On the card, but the two versions cannot be put in order or one is unreadable: said, never claimed. */
   look: HomebrewRow[];
   /** On the card and the newest. */
@@ -51,8 +53,10 @@ export function sectionsOf(status: CardStatus, query: string, filter: AppFilter)
   const all: HomebrewRow[] = [...startUp, ...apps.map((app) => ({ kind: "app" as const, app }))];
   const stateOf = (row: HomebrewRow) => (row.kind === "startup" ? row.item.status : row.app.status);
   const pick = (...states: string[]) => all.filter((row) => states.includes(stateOf(row)));
+  const left = (row: HomebrewRow) => (row.kind === "startup" ? row.item.left_alone : row.app.left_alone);
   return {
-    updates: pick("behind"),
+    updates: pick("behind").filter((row) => !left(row)),
+    leftAlone: pick("behind").filter(left),
     look: pick("different", "version_unknown", "unknown_version", "latest_unknown", "ahead"),
     installed: pick("current"),
     byHand: apps.filter((a) => a.status === "by_hand"),
@@ -63,13 +67,13 @@ export function sectionsOf(status: CardStatus, query: string, filter: AppFilter)
 /** How many things a filter of the toolbar shows, counted the way the sections are, so the number in the menu is the number on the screen. */
 export function filterCount(status: CardStatus, filter: AppFilter): number {
   const s = sectionsOf(status, "", filter);
-  return s.updates.length + s.look.length + s.installed.length + s.byHand.length + s.add.length;
+  return s.updates.length + s.leftAlone.length + s.look.length + s.installed.length + s.byHand.length + s.add.length;
 }
 
 /** The things "Update everything" changes: start-up files and apps that are proven behind (the system software has its own screen). */
 export function behindItems(status: CardStatus): string[] {
-  const startUp = STARTUP.filter((id) => status.start_up[id].status === "behind");
-  return [...startUp, ...status.apps.items.filter((a) => a.status === "behind").map((a) => a.id)];
+  const startUp = STARTUP.filter((id) => status.start_up[id].status === "behind" && !status.start_up[id].left_alone);
+  return [...startUp, ...status.apps.items.filter((a) => a.status === "behind" && !a.left_alone).map((a) => a.id)];
 }
 
 export interface Origins {
@@ -103,6 +107,7 @@ export function homebrewLine(sections: HomebrewSections): string {
   const parts: string[] = [];
   if (sections.updates.length > 0) parts.push(t("homebrew.line.updates", { count: sections.updates.length }));
   if (sections.installed.length > 0) parts.push(t("homebrew.line.current", { count: sections.installed.length }));
+  if (sections.leftAlone.length > 0) parts.push(t("homebrew.line.leftAlone", { count: sections.leftAlone.length }));
   if (sections.look.length > 0) parts.push(t("homebrew.line.look", { count: sections.look.length }));
   if (sections.byHand.length > 0) parts.push(t("homebrew.line.byHand", { count: sections.byHand.length }));
   if (sections.add.length > 0) parts.push(t("homebrew.line.add", { count: sections.add.length }));

@@ -12,11 +12,11 @@
 //! `ApiError` values with stable codes. Nothing here types, reads or stores a password.
 use super::deltaapply::{ApplyReport, ApplyStatus};
 use super::{
-    bootmenu, cardapply, cardhealth, cards, care, careapps, carecontent, carecurrent, carefirmware,
-    careonline, carestage, carewrite, catalog, emmcfw, emmcrestore, finishjournal, fwinstall,
-    gamelibrary, guard, installer as inst, installplan, keyfile, library, moveplan, mover, nand,
-    nandstore, nspfile, nspwrite, overlay as ov, sdinstall as sdi, sdstorage as sdx, setup,
-    titleinfo, titlenames, titles, uninstallplan as up, userdata,
+    bootmenu, cardapply, cardhealth, cardrecord, cards, care, careapps, carecontent, carecurrent,
+    carefirmware, careonline, carestage, carewrite, catalog, emmcfw, emmcrestore, finishjournal,
+    fwinstall, gamelibrary, guard, installer as inst, installplan, keyfile, library, moveplan,
+    mover, nand, nandstore, nspfile, nspwrite, overlay as ov, sdinstall as sdi, sdstorage as sdx,
+    setup, titleinfo, titlenames, titles, uninstallplan as up, userdata,
 };
 use crate::platform::{self, GateError};
 use anyhow::{Context, anyhow};
@@ -6612,6 +6612,216 @@ fn care_undo_steps(
         themes_switched_on: outcome.themes_switched_on,
         system_software_put_back: system_put_back,
         summary,
+    })
+}
+
+// ---------------------------------------------------------------------------------------------
+// "Leave this one alone": the card's record remembers it, so My SD stops counting the thing as behind and every plan skips it
+
+/// What `care_leave_alone` is asked.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct CareLeaveAloneRequest {
+    /// `card:LABEL` of the card (never the main card while the product is being tested).
+    pub card: String,
+    /// `atmosphere`, `hekate`, `system_software` or an app's id as My SD shows it.
+    pub item: String,
+    /// Stop leaving it alone (the default is to start: leave it alone from now on).
+    #[serde(default)]
+    pub stop: bool,
+    /// Say what would be written and write nothing.
+    #[serde(default)]
+    pub dry_run: bool,
+}
+
+/// The result of `care_leave_alone`.
+#[derive(Debug, Clone, Serialize)]
+pub struct CareLeaveAloneView {
+    pub card: String,
+    pub item: String,
+    pub name: String,
+    pub leave_alone: bool,
+    /// False when it already was that way: nothing was written.
+    pub changed: bool,
+    pub dry_run: bool,
+    /// The run id to hand to `care_undo` (None when nothing was written).
+    pub undo_id: Option<String>,
+    pub summary: String,
+}
+
+/// Remembers (or forgets) "leave this one alone" for one thing on a card, in the card's own install record, through the same journaled
+/// writer as every other card change: the old record is saved first and `care_undo` puts it back byte for byte. The thing must be on the card
+/// (an app that is not there has nothing to leave alone). Never the main card.
+pub fn care_leave_alone(
+    request: &CareLeaveAloneRequest,
+    main_label: &str,
+    progress: &dyn Progress,
+) -> ApiResult<CareLeaveAloneView> {
+    care_leave_alone_with(request, main_label, progress, &care_dirs())
+}
+
+pub fn care_leave_alone_with(
+    request: &CareLeaveAloneRequest,
+    main_label: &str,
+    progress: &dyn Progress,
+    dirs: &carewrite::CareDirs,
+) -> ApiResult<CareLeaveAloneView> {
+    let leave_alone = !request.stop;
+    let wanted = request.item.trim().to_ascii_lowercase();
+    if wanted.is_empty() {
+        return Err(ApiError::new(
+            ErrorCode::InvalidArgument,
+            "Which thing to leave alone is not named.",
+        )
+        .hint("pass `item`: atmosphere, hekate, system_software or an app's id as My SD shows it")
+        .safe("Nothing was changed."));
+    }
+    let (card, label) = care_find(main_label, &request.card)?;
+    let handle = care_handle(&card, &label)?;
+    let wc = open_writable(&handle)?;
+    // The thing must be on the card: the status is read (look only, no network) to name it and to know.
+    let view = care_status(
+        &CareStatusRequest {
+            card: Some(request.card.clone()),
+            refresh: false,
+            deep: false,
+            keys: None,
+            firmware_repo: None,
+        },
+        main_label,
+        progress,
+    )?;
+    let status = view.cards.first().ok_or_else(|| {
+        ApiError::new(
+            ErrorCode::NotFound,
+            "No attached card was found for that name.",
+        )
+        .safe("Nothing was read or changed.")
+    })?;
+    let not_on_card = |name: &str| {
+        ApiError::refused(format!(
+            "{name} is not on this card, so there is nothing to leave alone."
+        ))
+        .hint("leave alone only what is on the card; install it first if you want it")
+        .safe("Nothing was changed.")
+    };
+    let (id, name) = match wanted.as_str() {
+        "atmosphere" | "hekate" => {
+            let (item, name) = if wanted == "atmosphere" {
+                (&status.start_up.atmosphere, "Atmosphere")
+            } else {
+                (&status.start_up.hekate, "Hekate")
+            };
+            if item.status == "not_on_card" {
+                return Err(not_on_card(name));
+            }
+            (wanted.clone(), name.to_string())
+        }
+        id if id == carefirmware::ITEM_ID => (id.to_string(), carefirmware::ITEM_NAME.to_string()),
+        _ => {
+            let app = status
+                .apps
+                .items
+                .iter()
+                .find(|a| a.id.eq_ignore_ascii_case(&wanted))
+                .ok_or_else(|| {
+                    ApiError::new(
+                        ErrorCode::NotFound,
+                        format!("\"{}\" is not something this app knows on the card.", request.item.trim()),
+                    )
+                    .hint("pick it from the list on the My SD page (the `id` of an app in care_status)")
+                    .safe("Nothing was changed.")
+                })?;
+            if app.installed.is_none() {
+                return Err(not_on_card(&app.name));
+            }
+            (app.id.clone(), app.name.clone())
+        }
+    };
+    let full = cardrecord::read_full_record(wc.root());
+    if full.state == "newer_format" || full.state == "unreadable" || full.state == "too_large" {
+        return Err(ApiError::refused(format!(
+            "The record on {label} cannot be changed: it {}.",
+            if full.state == "newer_format" {
+                "was written by a newer version of this app"
+            } else {
+                "could not be read"
+            }
+        ))
+        .hint("update this app, or look at the card's install record by hand, then try again")
+        .safe("Nothing was changed."));
+    }
+    let record = full.record.clone().unwrap_or_default();
+    let verb = if leave_alone {
+        "leave alone"
+    } else {
+        "stop leaving alone"
+    };
+    let Some(next) = cardrecord::with_left_alone(&record, &id, leave_alone) else {
+        return Ok(CareLeaveAloneView {
+            card: format!("card:{label}"),
+            item: id,
+            name: name.clone(),
+            leave_alone,
+            changed: false,
+            dry_run: request.dry_run,
+            undo_id: None,
+            summary: if leave_alone {
+                format!("{name} is already being left alone. Nothing was changed.")
+            } else {
+                format!("{name} was not being left alone. Nothing was changed.")
+            },
+        });
+    };
+    if request.dry_run {
+        return Ok(CareLeaveAloneView {
+            card: format!("card:{label}"),
+            item: id,
+            name: name.clone(),
+            leave_alone,
+            changed: false,
+            dry_run: true,
+            undo_id: None,
+            summary: format!(
+                "Would {verb} {name}: only the card's install record would change (one small file, saved first so it can be put back). Nothing was written."
+            ),
+        });
+    }
+    let stage = carestage::stage_leave_alone(
+        wc.root(),
+        &handle.identity,
+        dirs,
+        &next,
+        &carestage::LeaveAloneChange {
+            item: &id,
+            name: &name,
+            leave_alone,
+        },
+        &care_time(),
+    )
+    .map_err(|m| ApiError::new(ErrorCode::Io, m).safe("Nothing was written to your card."))?;
+    let _guard = OperationGuard::acquire("care_leave_alone")?;
+    let names = BTreeMap::from([(id.clone(), name.clone())]);
+    let outcome = carewrite::apply(&wc, &stage, dirs, &carewrite::Hooks::none(), &mut |step| {
+        progress.report(&care_write_event("care_leave_alone", &step, &names))
+    })
+    .map_err(care_apply_error)?;
+    Ok(CareLeaveAloneView {
+        card: format!("card:{label}"),
+        item: id,
+        name: name.clone(),
+        leave_alone,
+        changed: true,
+        dry_run: false,
+        undo_id: Some(outcome.run),
+        summary: if leave_alone {
+            format!(
+                "{name} will be left alone: it is not counted as behind and \"Make this card current\" skips it until you say otherwise. Undo puts the card's record back."
+            )
+        } else {
+            format!(
+                "{name} is no longer left alone: it is counted again and \"Make this card current\" includes it. Undo puts the card's record back."
+            )
+        },
     })
 }
 

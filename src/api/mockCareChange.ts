@@ -4,7 +4,7 @@
  * origins, the Home Menu themes switched off first, the space check), the staged progress of the work, and the result with the card re-read.
  * Names are the public apps' own names; sizes are invented.
  */
-import type { CardStatus, CareApplyView, CareFirmwarePlan, CarePlan, CarePlanChange, CarePlanNote, CarePlanRequest, CarePlanStep, CareUndoView, CareVerifiedItem } from "./careTypes";
+import type { CardStatus, CareApplyView, CareFirmwarePlan, CarePlan, CarePlanChange, CarePlanChoice, CarePlanNote, CarePlanRequest, CarePlanStep, CareUndoView, CareVerifiedItem } from "./careTypes";
 import { MOCK_FIRMWARE, mockOnline } from "./mockCare";
 import type { JobProgress } from "./types";
 
@@ -37,39 +37,65 @@ function mockChanges(id: string, present: boolean): CarePlanChange[] {
   return present ? [program, { path: `switch/${id}/lang/en.json`, action: "create" }] : [program];
 }
 
-/** What a plan for this card would be, from the card's own made-up status. */
+function themesOf(status: CardStatus, on: boolean) {
+  return on ? (status.contents?.themes ?? []).map((t) => ({ title_id: t.title_id, name: null })) : [];
+}
+
+/** True when the version `a` is lower than `b` (`23.0.1` before `23.5.0`). */
+function versionBefore(a: string, b: string): boolean {
+  const x = a.split(".").map(Number);
+  const y = b.split(".").map(Number);
+  for (let i = 0; i < 3; i += 1) {
+    if ((x[i] ?? 0) !== (y[i] ?? 0)) return (x[i] ?? 0) < (y[i] ?? 0);
+  }
+  return false;
+}
+
+function startUpStep(id: string, name: string, item: { installed: string | null; latest: string | null }): CarePlanStep {
+  return { order: 0, id, name, kind: "startup", action: item.installed ? "update" : "install", from: item.installed, to: item.latest, bytes: sizeOf(id), origin: { kind: "builtin", repo: id === "atmosphere" ? "Atmosphere-NX/Atmosphere" : "CTCaer/hekate", name: null, host: "github.com" }, proof: "sha256", asset: `${id}.zip`, note: null, themes: [], recorded_files: item.installed ? 120 : 0, changes: [], changes_total: 0, required_by: [], why: null };
+}
+
+/**
+ * What a plan for this card would be, from the card's own made-up status. It follows the real engine's selection rules (`carecurrent.rs`): `items` ticks
+ * exactly those things; a thing that is left alone (the card's record, or `leave_alone` for this plan) is never planned; the Home Menu themes follow Atmosphere;
+ * on the emuMMC route the system software pulls in the start-up files that are too old for it, or is refused when they are left alone.
+ */
 export function mockCarePlan(status: CardStatus, request: CarePlanRequest, now: string, placedFirmware: string | null = null, folderFiles = 0, keysFound = true): CarePlan {
   const chosen = request.items?.map((i) => i.toLowerCase());
   const wants = (id: string) => (chosen ? chosen.includes(id) : true);
   const steps: CarePlanStep[] = [];
+  const choices: CarePlanChoice[] = [];
+  const savedLeft = new Set<string>([...(status.start_up.atmosphere.left_alone ? ["atmosphere"] : []), ...(status.start_up.hekate.left_alone ? ["hekate"] : []), ...status.apps.items.filter((a) => a.left_alone).map((a) => a.id), ...(status.firmware.left_alone ? ["system_software"] : [])]);
+  const thisTime = new Set((request.leave_alone ?? []).map((i) => i.toLowerCase()));
+  const isLeft = (id: string) => savedLeft.has(id) || thisTime.has(id);
+  const addChoice = (c: Pick<CarePlanChoice, "id" | "name" | "kind" | "from" | "to">, selected: boolean) => choices.push({ ...c, selected: selected && !isLeft(c.id), left_alone: isLeft(c.id), left_alone_saved: savedLeft.has(c.id), locked: false, required_by: [], why: null });
   const startUp = [
     { id: "atmosphere", name: "Atmosphere", item: status.start_up.atmosphere, to: status.start_up.atmosphere.latest },
     { id: "hekate", name: "Hekate", item: status.start_up.hekate, to: status.start_up.hekate.latest },
   ];
   for (const s of startUp) {
     const needs = s.item.status === "behind" || (chosen !== undefined && s.item.status === "not_on_card");
-    if (!wants(s.id) || !needs) continue;
-    steps.push({ order: 0, id: s.id, name: s.name, kind: "startup", action: s.item.installed ? "update" : "install", from: s.item.installed, to: s.to, bytes: sizeOf(s.id), origin: { kind: "builtin", repo: s.id === "atmosphere" ? "Atmosphere-NX/Atmosphere" : "CTCaer/hekate", name: null, host: "github.com" }, proof: "sha256", asset: `${s.id}.zip`, note: null, themes: [], recorded_files: s.item.installed ? 120 : 0, changes: [], changes_total: 0 });
+    if (s.item.status === "behind" || (wants(s.id) && needs)) addChoice({ id: s.id, name: s.name, kind: "startup", from: s.item.installed, to: s.to }, wants(s.id) && needs);
+    if (!wants(s.id) || !needs || isLeft(s.id)) continue;
+    steps.push(startUpStep(s.id, s.name, { installed: s.item.installed, latest: s.to }));
   }
   for (const app of status.apps.items) {
     const needs = app.status === "behind" || (chosen !== undefined && app.status === "not_installed");
-    if (!wants(app.id) || !needs || !app.latest) continue;
+    if (app.latest && (app.status === "behind" || (wants(app.id) && needs))) addChoice({ id: app.id, name: app.name, kind: "app", from: app.installed?.version ?? null, to: app.latest.version }, wants(app.id) && needs);
+    if (!wants(app.id) || !needs || !app.latest || isLeft(app.id)) continue;
     const store = app.latest.from === "appstore";
-    steps.push({ order: 0, id: app.id, name: app.name, kind: "app", action: app.installed ? "update" : "install", from: app.installed?.version ?? null, to: app.latest.version, bytes: sizeOf(app.id), origin: { kind: store ? "appstore" : "builtin", repo: store ? "https://switch.cdn.fortheusers.org" : "owner/repo", name: store ? app.name : null, host: store ? "switch.cdn.fortheusers.org" : "github.com" }, proof: store ? "md5" : "sha256", asset: `${app.name}.zip`, note: null, themes: [], recorded_files: app.tracked_by === "record" ? 4 : 0, changes: mockChanges(app.id, !!app.installed), changes_total: mockChanges(app.id, !!app.installed).length });
+    const changes = mockChanges(app.id, !!app.installed);
+    steps.push({ order: 0, id: app.id, name: app.name, kind: "app", action: app.installed ? "update" : "install", from: app.installed?.version ?? null, to: app.latest.version, bytes: sizeOf(app.id), origin: { kind: store ? "appstore" : "builtin", repo: store ? "https://switch.cdn.fortheusers.org" : "owner/repo", name: store ? app.name : null, host: store ? "switch.cdn.fortheusers.org" : "github.com" }, proof: store ? "md5" : "sha256", asset: `${app.name}.zip`, note: null, themes: [], recorded_files: app.tracked_by === "record" ? 4 : 0, changes, changes_total: changes.length, required_by: [], why: null });
   }
   const byName = chosen?.includes("system_software") === true;
-  const atmosphereChanges = steps.some((s) => s.id === "atmosphere" && s.action === "update");
-  const folderRoute = request.system_route === "folder" || !(status.card.facts?.emummc?.kind === "partition" && status.card.facts.emummc.enabled !== false);
-  // A firmware folder that holds files is not touched without the person's approval, so the system software is left out and nothing else follows from it.
-  const folderRefused = folderRoute && folderFiles > 0 && request.replace_firmware_folder !== true;
-  const systemAsked = (byName || (chosen === undefined && !folderRoute && status.firmware.verdict.code === "update_ready")) && keysFound && status.firmware.verdict.recommended !== null && placedFirmware !== status.firmware.verdict.recommended && !folderRefused;
-  const themes = (request.switch_off_themes ?? (atmosphereChanges || systemAsked)) && (steps.length > 0 || systemAsked) ? (status.contents?.themes ?? []).map((t) => ({ title_id: t.title_id, name: null })) : [];
   const version = status.firmware.verdict.recommended;
   // The route is found from the card: an emuMMC partition takes the offline emuMMC route, anything else the firmware folder.
   const toEmummc = request.system_route !== "folder" && status.card.facts?.emummc?.kind === "partition" && status.card.facts.emummc.enabled !== false;
   // The system software is planned when it is asked for by name (a download of hundreds of megabytes), and, on a card with an emuMMC, inside "make this
   // card current" when it is behind: nothing is left for the person to do on the console.
-  const asked = byName || (chosen === undefined && toEmummc && status.firmware.verdict.code === "update_ready");
+  const asked = (byName || (chosen === undefined && toEmummc && status.firmware.verdict.code === "update_ready")) && !isLeft("system_software");
+  // The system software is a choice too: on a card with an emuMMC when the key file is found and it is behind, or whenever it was named.
+  if (status.firmware.verdict.code === "update_ready" && version && ((toEmummc && keysFound) || byName)) addChoice({ id: "system_software", name: "System software", kind: "system", from: status.firmware.installed, to: version }, byName || (chosen === undefined && toEmummc));
   const leftOut: CarePlanNote[] = [];
   const warnings: CarePlanNote[] = [];
   const refusals: CarePlanNote[] = [];
@@ -85,8 +111,26 @@ export function mockCarePlan(status: CardStatus, request: CarePlanRequest, now: 
     leftOut.push({ code: "already_current", item: "system_software", name: "System software", what_happened: `System software ${version} is already installed on this card's emuMMC.`, still_safe: "Nothing was changed.", what_to_do: "Nothing to do." });
   } else if (asked && version && toEmummc) {
     const bytes = sizeOf("system_software");
-    steps.push({ order: 0, id: "system_software", name: "System software", kind: "system", action: "emummc_update", from: status.firmware.installed, to: version, bytes, origin: { kind: "github", repo: "THZoria/NX_Firmware", name: `Firmware.${version}.zip`, host: "github.com" }, proof: "sha256", asset: `Firmware.${version}.zip`, note: null, themes: [], recorded_files: 0, changes: [], changes_total: 0 });
+    steps.push({ order: 0, id: "system_software", name: "System software", kind: "system", action: "emummc_update", from: status.firmware.installed, to: version, bytes, origin: { kind: "github", repo: "THZoria/NX_Firmware", name: `Firmware.${version}.zip`, host: "github.com" }, proof: "sha256", asset: `Firmware.${version}.zip`, note: null, themes: [], recorded_files: 0, changes: [], changes_total: 0, required_by: [], why: null });
     firmware = { route: "emummc", version, asset: `Firmware.${version}.zip`, bytes, host: "github.com", repo: "THZoria/NX_Firmware", folder: "emuMMC", replaces_files: 0, empties_folder: false, left_alone: 0, checks: ["checksum", "archive", "contents", "space"], console_changes: false, daybreak: [] };
+    // THE DEPENDENCY RULE: into the emuMMC the start-up files that are too old for this system software go in first, in the same plan, and the plan says so.
+    const ams = status.start_up.atmosphere;
+    if (status.firmware.verdict.start_up_update_first && ams.status === "behind" && ams.supports_up_to !== null && versionBefore(ams.supports_up_to, version)) {
+      if (isLeft("atmosphere")) {
+        refusals.push({ code: "update_startup_first", item: "system_software", name: "System software", what_happened: `The Atmosphere and Hekate on this card do not support system software ${version} yet.`, still_safe: "Nothing was changed: the emuMMC stays on its old system software.", what_to_do: "Include Atmosphere and Hekate in this update (they go in first), then the system software." });
+      } else {
+        const existing = steps.find((s) => s.id === "atmosphere");
+        const atmosphere = existing ?? startUpStep("atmosphere", "Atmosphere", { installed: ams.installed, latest: ams.latest });
+        atmosphere.required_by = ["system_software"];
+        atmosphere.why = "It goes in first because the system software in this update needs a newer Atmosphere than the one on the card.";
+        if (!existing) {
+          steps.push(atmosphere);
+          warnings.push({ code: "startup_first", item: "atmosphere", name: "Atmosphere", what_happened: `Atmosphere goes in first, because the Atmosphere on this card is too old to start system software ${version} and the system software step needs it.`, still_safe: "Nothing was changed. If the system software step stops, the card still starts on the old system software with the new start-up files.", what_to_do: "Nothing to do. To keep this version of Atmosphere, leave the system software out of this update too." });
+        }
+        const pulled = choices.find((c) => c.id === "atmosphere");
+        if (pulled) Object.assign(pulled, { selected: true, locked: true, required_by: ["system_software"], why: atmosphere.why });
+      }
+    }
     warnings.push({ code: "emummc_update_order", item: "system_software", name: "System software", what_happened: `System software ${version} is installed into this card's emuMMC after everything else in this update. If it stops, the card still starts on the old system software with the new start-up files.`, still_safe: "The emuMMC's original bytes are saved before anything is written, and applying that undo file puts the emuMMC back exactly. The console's own system storage is never touched.", what_to_do: "Nothing to do. Keep your own backup image of the emuMMC as well." });
   } else if (asked && version && placedFirmware === version) {
     leftOut.push({ code: "already_placed", item: "system_software", name: "System software", what_happened: `System software ${version} is already in the card's firmware folder, file for file.`, still_safe: "Nothing was changed.", what_to_do: "Nothing to do: open Daybreak on your console to install it." });
@@ -94,15 +138,24 @@ export function mockCarePlan(status: CardStatus, request: CarePlanRequest, now: 
     leftOut.push({ code: "firmware_folder_not_empty", item: "system_software", name: "System software", what_happened: `The card's firmware folder is not empty: it holds ${folderFiles} files, and putting system software ${version} there means emptying it first.`, still_safe: "Nothing was changed, and nothing in that folder was touched.", what_to_do: "Approve emptying the folder to go on: every file in it is saved first and Undo puts each one back exactly." });
   } else if (asked && version) {
     const bytes = sizeOf("system_software");
-    steps.push({ order: 0, id: "system_software", name: "System software", kind: "system", action: "place", from: status.firmware.installed, to: version, bytes, origin: { kind: "github", repo: "THZoria/NX_Firmware", name: `Firmware.${version}.zip`, host: "github.com" }, proof: "sha256", asset: `Firmware.${version}.zip`, note: null, themes: [], recorded_files: 0, changes: [], changes_total: 0 });
+    steps.push({ order: 0, id: "system_software", name: "System software", kind: "system", action: "place", from: status.firmware.installed, to: version, bytes, origin: { kind: "github", repo: "THZoria/NX_Firmware", name: `Firmware.${version}.zip`, host: "github.com" }, proof: "sha256", asset: `Firmware.${version}.zip`, note: null, themes: [], recorded_files: 0, changes: [], changes_total: 0, required_by: [], why: null });
     firmware = { route: "folder", version, asset: `Firmware.${version}.zip`, bytes, host: "github.com", repo: "THZoria/NX_Firmware", folder: "firmware", replaces_files: folderFiles, empties_folder: folderFiles > 0, left_alone: 0, checks: ["checksum", "archive", "contents", "space"], console_changes: false, daybreak: DAYBREAK };
     if (status.firmware.verdict.start_up_update_first && !steps.some((s) => s.kind === "startup")) {
       warnings.push({ code: "update_startup_first", item: "system_software", name: "System software", what_happened: `The Atmosphere and Hekate on this card do not support system software ${version} yet.`, still_safe: "Putting the files on the card changes nothing on the console.", what_to_do: "Update Atmosphere and Hekate before you run Daybreak, or the card may not start Atmosphere afterwards." });
     }
-  } else if (status.firmware.verdict.code === "update_ready") {
-    steps.push({ order: 0, id: "system_software", name: "System software", kind: "system", action: "none", from: status.firmware.installed, to: status.firmware.verdict.wanted, bytes: null, origin: null, proof: null, asset: null, note: "The console's system software is updated separately (with Daybreak); this app does not download it in this version.", themes: [], recorded_files: 0, changes: [], changes_total: 0 });
+  } else if (status.firmware.verdict.code === "update_ready" && !isLeft("system_software") && chosen === undefined) {
+    steps.push({ order: 0, id: "system_software", name: "System software", kind: "system", action: "none", from: status.firmware.installed, to: status.firmware.verdict.wanted, bytes: null, origin: null, proof: null, asset: null, note: "The console's system software is updated separately (with Daybreak); this app does not download it in this version.", themes: [], recorded_files: 0, changes: [], changes_total: 0, required_by: [], why: null });
   }
-  if (themes.length > 0) steps.push({ order: 0, id: "themes", name: "Home Menu themes", kind: "cleanup", action: "quarantine", from: null, to: null, bytes: null, origin: null, proof: null, asset: null, note: null, themes, recorded_files: 0, changes: [], changes_total: 0 });
+  // The Home Menu themes follow Atmosphere (or the system software when only that changes): never a choice of their own.
+  const atmosphereChanges = steps.some((s) => s.id === "atmosphere" && s.action === "update");
+  const systemChanges = steps.some((s) => s.kind === "system" && s.action !== "none");
+  const forced = request.switch_off_themes === true && !atmosphereChanges && !systemChanges;
+  const themes = themesOf(status, (request.switch_off_themes ?? (atmosphereChanges || systemChanges)) && (steps.some((s) => s.action !== "none") || systemChanges));
+  if (themes.length > 0) {
+    steps.push({ order: 0, id: "themes", name: "Home Menu themes", kind: "cleanup", action: "quarantine", from: null, to: null, bytes: null, origin: null, proof: null, asset: null, note: null, themes, recorded_files: 0, changes: [], changes_total: 0, required_by: forced ? [] : [atmosphereChanges ? "atmosphere" : "system_software"], why: forced ? "You asked for the themes to be switched off." : `It is not a choice of its own: the themes are switched off first whenever ${atmosphereChanges ? "Atmosphere is updated" : "the system software changes"}, and kept on the card.` });
+  } else if (chosen !== undefined && !atmosphereChanges && !systemChanges && status.start_up.atmosphere.status === "behind" && !wants("atmosphere") && (status.contents?.themes.length ?? 0) > 0 && request.switch_off_themes !== true) {
+    warnings.push({ code: "themes_stay_on", item: "themes", name: null, what_happened: "Your Home Menu themes stay on, because Atmosphere is not part of this update. They are switched off first only when Atmosphere or the system software changes.", still_safe: "Nothing was changed.", what_to_do: "Tick Atmosphere again if you want it updated: its themes are then switched off first and kept on the card." });
+  }
   // The system software that goes into the emuMMC is applied last, after every file of the card (the engine orders the list the same way).
   const rank = (s: CarePlanStep) => (s.kind === "cleanup" ? 0 : s.kind === "startup" ? 1 : s.kind === "system" && s.action === "emummc_update" ? 4 : s.kind === "system" ? 2 : 3);
   steps.sort((a, b) => rank(a) - rank(b));
@@ -118,14 +171,15 @@ export function mockCarePlan(status: CardStatus, request: CarePlanRequest, now: 
   return {
     plan_hash: hashOf(`${status.card.label}|${steps.map((s) => `${s.id}:${s.from}>${s.to}`).join(",")}|${themes.length}`),
     card: `card:${status.card.label}`,
-    executable: changes.length > 0 || themes.length > 0,
+    executable: refusals.length === 0 && (changes.length > 0 || themes.length > 0),
     sentence: { updates, adds, bytes, themes_switched_off: themes.length, system: firmware?.version ?? null, themes_because: atmosphereChanges ? "atmosphere" : "system_software", text: "" },
     steps,
+    choices,
     downloads: changes.map((s) => ({ item: s.id, name: s.asset ?? s.id, host: s.origin?.host ?? "", bytes: s.bytes, proof: s.proof ?? "none" })),
     themes,
     space: { needed_bytes: needed, free_bytes: free, over_by_bytes: free === null ? 0 : Math.max(0, needed - free), fits, estimate: true },
     left_out: leftOut,
-    kept: { left_alone: 0, current: status.apps.counts.current },
+    kept: { left_alone: choices.filter((c) => c.left_alone).length, current: status.apps.counts.current },
     refusals: fits ? refusals : [...refusals, { code: "no_space", item: "card", name: null, what_happened: "The card does not have room for the downloads.", still_safe: "Nothing was changed.", what_to_do: "Make room on the card, then plan again." }],
     warnings,
     firmware,
@@ -136,6 +190,7 @@ export function mockCarePlan(status: CardStatus, request: CarePlanRequest, now: 
     looked_at: now,
   };
 }
+
 
 /**
  * The staged progress of getting the files and putting them on the card, with the engine's own kinds of counts and stage names. A plan with the

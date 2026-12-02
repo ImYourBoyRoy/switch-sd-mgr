@@ -195,9 +195,11 @@ describe("the System software row on a card with an emuMMC", () => {
     fireEvent.click(within(systemTile()).getByRole("button", { name: t("care.action.readSystem") }));
     fireEvent.click(await systemUpdate());
     const dialog = await screen.findByRole("dialog", { name: title });
-    expect(await within(dialog).findByRole("heading", { name: t("care.review.sentence", { what: t("care.review.part.systemEmummc", { version: "23.5.0" }), size: formatBytes(340_474_472) }) })).toBeTruthy();
+    // The card's Atmosphere is too old to start the new system software, so it goes in FIRST with it (the engine's dependency rule): the sentence counts both.
+    expect(await within(dialog).findByRole("heading", { name: t("care.review.sentence", { what: [t("care.review.part.updates", { count: 1 }), t("care.review.part.systemEmummc", { version: "23.5.0" })].join(` ${t("common.and")} `), size: formatBytes(340_474_472 + 38_000_000) }) })).toBeTruthy();
     const steps = within(dialog).getAllByRole("listitem").filter((li) => li.classList.contains("care-step"));
     expect(steps.map((li) => [li.getAttribute("data-kind"), li.getAttribute("data-action")])).toContainEqual(["system", "emummc_update"]);
+    expect(steps.map((li) => li.getAttribute("data-kind"))).toContain("startup");
     expect(within(dialog).getByRole("heading", { name: t("care.review.emummc.title") })).toBeTruthy();
     expect(within(dialog).getByText(t("care.review.emummc.intro"))).toBeTruthy();
     // No Daybreak steps for this route.

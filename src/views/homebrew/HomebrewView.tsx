@@ -49,7 +49,7 @@ function Section({ id, title, count, aside, children }: { id: string; title: str
 }
 
 export function HomebrewView({ openSystem }: { openSystem: () => void }) {
-  const { cardRef, cardName, care, change, canChange, lookOnly, why, network, runsVersion } = useCareScreen();
+  const { cardRef, cardName, care, change, canChange, lookOnly, why, network, runsVersion, leaveAlone, leaving } = useCareScreen();
   const status = care.status;
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<AppFilter>("all");
@@ -59,13 +59,13 @@ export function HomebrewView({ openSystem }: { openSystem: () => void }) {
   const sections = useMemo(() => (status ? sectionsOf(status, query, filter) : null), [status, query, filter]);
   const items = useMemo(() => (status ? behindItems(status) : []), [status]);
   const isSwitch = status?.card.kind === "switch_card";
-  const ctx: RowContext = { card: cardRef ?? "", cardName, network, canChange, onChange: (label, ids) => change.start(label, ids) };
+  const ctx: RowContext = { card: cardRef ?? "", cardName, network, canChange, onChange: (label, ids) => change.start(label, ids), onLeaveAlone: leaveAlone, leaving };
   const finished = care.justFinished && !care.working ? t("care.loading.done") : null;
   const fresh = care.view?.online.state === "checked";
   const systemReady = status ? systemFacts(status).verdict.tone === "warn" : false;
   const shownAdd = sections ? (searching ? sections.add.slice(0, ADD_MORE) : sections.add.slice(0, addCount)) : [];
   const whole = status ? sectionsOf(status, "", "all") : null;
-  const total = whole ? whole.updates.length + whole.look.length + whole.installed.length + whole.byHand.length : 0;
+  const total = whole ? whole.updates.length + whole.leftAlone.length + whole.look.length + whole.installed.length + whole.byHand.length : 0;
   const count = items.length;
   const updateLabel = t("homebrew.action.updateAll", { count });
   const action =
@@ -120,13 +120,19 @@ export function HomebrewView({ openSystem }: { openSystem: () => void }) {
               choices={APP_FILTERS.map((f) => ({ id: f, label: t(`homebrew.chip.${f === "all" ? "all" : f}` as StringKey), count: filterCount(status, f) }))}
             />
           </div>
-          {searching && sections.updates.length + sections.look.length + sections.installed.length + sections.byHand.length + sections.add.length === 0 ? (
+          {searching && sections.updates.length + sections.leftAlone.length + sections.look.length + sections.installed.length + sections.byHand.length + sections.add.length === 0 ? (
             <EmptyState icon={<SearchX size={32} strokeWidth={1.5} aria-hidden="true" />} title={t("homebrew.nomatch.title")} body={t("care.apps.none")} />
           ) : null}
           {!searching && total === 0 && sections.add.length > 0 ? <EmptyState icon={<Sparkles size={32} strokeWidth={1.5} aria-hidden="true" />} title={t("homebrew.empty.none")} body={t("homebrew.empty.none.detail")} /> : null}
           {sections.updates.length > 0 ? (
             <Section id="hb-updates" title={t("homebrew.section.updates")} count={sections.updates.length}>
               <Rows rows={sections.updates} ctx={ctx} />
+            </Section>
+          ) : null}
+          {sections.leftAlone.length > 0 ? (
+            <Section id="hb-left" title={t("homebrew.section.leftAlone")} count={sections.leftAlone.length}>
+              <p className="care-quiet">{t("homebrew.leftAlone.note")}</p>
+              <Rows rows={sections.leftAlone} ctx={ctx} />
             </Section>
           ) : null}
           {sections.look.length > 0 ? (

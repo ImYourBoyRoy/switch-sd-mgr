@@ -46,7 +46,7 @@ import type {
   StorageKind,
 } from "./types";
 import type { BootApplyView, BootChange, BootMenuStatus, BootPlan, BootUndoView } from "./bootTypes";
-import type { CareApplyView, CareCardsView, CarePlan, CarePlanRequest, CareRuns, CareStatusRequest, CareStatusView, CareUndoView, CareVerifyView, IconRequest, IconView } from "./careTypes";
+import type { CareApplyView, CareCardsView, CareLeaveAloneRequest, CareLeaveAloneView, CarePlan, CarePlanRequest, CareRuns, CareStatusRequest, CareStatusView, CareUndoView, CareVerifyView, IconRequest, IconView } from "./careTypes";
 import type { EmummcBackups, EmummcRestore } from "./restoreTypes";
 import { createMockApi } from "./mockApi";
 import { createRealApi } from "./realApi";
@@ -176,6 +176,11 @@ export interface GamesApi {
    * the journal, then checks the card. Streams staged progress (`step-0..2` with the engine's own counts). Only for a card that may be written.
    */
   careMakeCurrent(card: string, planHash: string, onProgress?: ProgressListener): Promise<CareApplyView>;
+  /**
+   * "Leave this one alone" for one thing on a card (Atmosphere, Hekate, the system software or an app), remembered in the card's own record: it is no longer
+   * counted as behind and no plan includes it until `stop`. Writes only that one small file, through the journaled writer, with Undo. Never the main card.
+   */
+  careLeaveAlone(request: CareLeaveAloneRequest, onProgress?: ProgressListener): Promise<CareLeaveAloneView>;
   /** Puts a finished or half-finished run back exactly (refuses, naming the files, when the card changed since). */
   careUndo(card: string, runId: string, onProgress?: ProgressListener): Promise<CareUndoView>;
   /** The card's runs on this computer and any run still journaled on the card. Read-only. */

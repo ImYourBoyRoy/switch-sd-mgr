@@ -2134,6 +2134,7 @@ pub fn run() {
             commands::care::cmd_care_cards,
             commands::care::cmd_care_status,
             commands::care::cmd_care_plan,
+            commands::care::cmd_care_leave_alone,
             commands::care::cmd_care_build,
             commands::care::cmd_care_apply,
             commands::care::cmd_care_verify,

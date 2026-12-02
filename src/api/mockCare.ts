@@ -58,7 +58,7 @@ export function mockCareCards(cards: CardInfo[], now: string, isCurrent: (label:
   };
 }
 
-type Draft = Omit<CareApp, "icon" | "reason" | "origins" | "tracked_by" | "recommended" | "summary" | "category" | "author" | "license" | "project_url" | "kind" | "latest" | "installed"> & {
+type Draft = Omit<CareApp, "icon" | "left_alone" | "reason" | "origins" | "tracked_by" | "recommended" | "summary" | "category" | "author" | "license" | "project_url" | "kind" | "latest" | "installed"> & {
   kind?: CareApp["kind"];
   have?: string | null;
   latest?: string | null;
@@ -112,6 +112,7 @@ function app(draft: Draft): CareApp {
     origins: draft.status === "by_hand" ? [{ kind: "file", name: null }] : ORIGIN(draft.catalogue),
     tracked_by: draft.tracked ?? null,
     recommended: draft.status !== "by_hand",
+    left_alone: false,
     icon: hasFile ? { kind: "nro", path: installed?.path ?? null, name: draft.catalogue ?? null, letter } : draft.catalogue ? { kind: "catalog", path: null, name: draft.catalogue, letter } : { kind: "monogram", path: null, name: null, letter },
     reason: { code, message },
   };
@@ -137,7 +138,7 @@ const APPS_UPDATES: Draft[] = [
 
 function counts(items: CareApp[]) {
   const n = (...s: string[]) => items.filter((i) => s.includes(i.status)).length;
-  return { current: n("current"), behind: n("behind"), not_installed: n("not_installed"), unknown: n("different", "version_unknown", "latest_unknown"), ahead: n("ahead"), by_hand: n("by_hand") };
+  return { current: n("current"), behind: n("behind"), not_installed: n("not_installed"), unknown: n("different", "version_unknown", "latest_unknown"), ahead: n("ahead"), by_hand: n("by_hand"), left_alone: 0 };
 }
 
 function online(kind: CareOnline, refresh: boolean): OnlineState {
@@ -153,21 +154,28 @@ function online(kind: CareOnline, refresh: boolean): OnlineState {
 /** The firmware the mock engine put in a card's firmware folder (the made-up release is 238 files, 340 MB, like the real one). */
 export const MOCK_FIRMWARE = { version: "23.5.0", files: 238, bytes: 340_438_016 };
 
-/** `placedFirmware`: the version of the system software a change put in the card's firmware folder (the card's record names it). */
-export function mockCareStatus(card: CardInfo, scenario: CareScenario, deep: boolean, now: string, placedFirmware: string | null = null, emummc = true): CardStatus {
+/**
+ * `placedFirmware`: the version of the system software a change put in the card's firmware folder (the card's record names it). `leftAlone`: the ids the
+ * card's record says to leave alone (the mock engine remembers them for the session): they are not counted as behind and carry `left_alone`.
+ */
+export function mockCareStatus(card: CardInfo, scenario: CareScenario, deep: boolean, now: string, placedFirmware: string | null = null, emummc = true, leftAlone: ReadonlySet<string> = new Set()): CardStatus {
   const care = mockCareCard(card, now, false, emummc);
   const current = scenario === "current" && care.kind === "switch_card" && !care.is_main;
   const blank = care.kind === "blank";
   const nothing = !(care.kind === "switch_card" || blank);
-  const apps = nothing ? [] : blank ? APPS_UPDATES.filter((a) => a.status !== "by_hand").map((a) => app({ ...a, status: "not_installed", have: undefined, path: undefined, tracked: undefined })) : APPS_UPDATES.map((a) => (current && (a.status === "behind" || a.status === "different" || a.status === "version_unknown") ? app({ ...a, status: "current", have: a.latest ?? a.have }) : app(a)));
+  const rawApps = nothing ? [] : blank ? APPS_UPDATES.filter((a) => a.status !== "by_hand").map((a) => app({ ...a, status: "not_installed", have: undefined, path: undefined, tracked: undefined })) : APPS_UPDATES.map((a) => (current && (a.status === "behind" || a.status === "different" || a.status === "version_unknown") ? app({ ...a, status: "current", have: a.latest ?? a.have }) : app(a)));
+  // A thing the card's record says to leave alone is not counted as behind: its row keeps its state and says why.
+  const apps = rawApps.map((a) => (leftAlone.has(a.id) && a.installed ? { ...a, left_alone: true } : a));
   const ams: StartUpItem = blank
-    ? { status: "not_on_card", installed: null, latest: "1.12.2", supports_up_to: null, latest_supports_up_to: "23.5.0" }
-    : { status: current ? "current" : "behind", installed: current ? "1.12.2" : "1.12.1", latest: "1.12.2", supports_up_to: current ? "23.5.0" : "23.0.1", latest_supports_up_to: "23.5.0" };
-  const hekate: StartUpItem = blank ? { status: "not_on_card", installed: null, latest: "6.5.5", supports_up_to: null, latest_supports_up_to: "23.5.0" } : { status: "current", installed: "6.5.5", latest: "6.5.5", supports_up_to: "23.5.0", latest_supports_up_to: "23.5.0" };
+    ? { status: "not_on_card", installed: null, latest: "1.12.2", supports_up_to: null, latest_supports_up_to: "23.5.0", left_alone: false }
+    : { status: current ? "current" : "behind", installed: current ? "1.12.2" : "1.12.1", latest: "1.12.2", supports_up_to: current ? "23.5.0" : "23.0.1", latest_supports_up_to: "23.5.0", left_alone: leftAlone.has("atmosphere") };
+  const hekate: StartUpItem = blank ? { status: "not_on_card", installed: null, latest: "6.5.5", supports_up_to: null, latest_supports_up_to: "23.5.0", left_alone: false } : { status: "current", installed: "6.5.5", latest: "6.5.5", supports_up_to: "23.5.0", latest_supports_up_to: "23.5.0", left_alone: leftAlone.has("hekate") };
+  const systemLeftAlone = leftAlone.has("system_software");
   // A system software update into the card's emuMMC shows as the installed version afterwards; one put in the firmware folder does not.
   const installedFirmware = emummc && placedFirmware && !blank ? placedFirmware : deep && !blank ? (current ? "23.5.0" : "23.0.1") : null;
   const code = blank ? "no_installed_version" : installedFirmware ? (current || installedFirmware === "23.5.0" ? "up_to_date" : "update_ready") : "no_installed_version";
-  const behind = apps.filter((a) => a.status === "behind").length + (ams.status === "behind" ? 1 : 0) + (code === "update_ready" ? 1 : 0);
+  const appsBehind = apps.filter((a) => a.status === "behind" && !a.left_alone).length;
+  const behind = appsBehind + (ams.status === "behind" && !ams.left_alone ? 1 : 0) + (code === "update_ready" && !systemLeftAlone ? 1 : 0);
   return {
     card: care,
     start_up: { atmosphere: ams, hekate },
@@ -176,6 +184,7 @@ export function mockCareStatus(card: CardInfo, scenario: CareScenario, deep: boo
       installed_note: installedFirmware ? null : "not_asked",
       folder: placedFirmware && !emummc ? { present: true, nca_files: MOCK_FIRMWARE.files, other_files: 0, bytes: MOCK_FIRMWARE.bytes } : { present: false, nca_files: 0, other_files: 0, bytes: 0 },
       folder_version: null,
+      left_alone: systemLeftAlone,
       verdict: {
         code,
         message: "The newest system software Atmosphere and Hekate support is 23.5.0.",
@@ -191,9 +200,15 @@ export function mockCareStatus(card: CardInfo, scenario: CareScenario, deep: boo
         folder_missing: true,
       },
     },
-    record: { state: placedFirmware && !emummc ? "ok" : "none", items: placedFirmware && !emummc ? [{ id: "system_software", version: placedFirmware, installed_at: now, files: MOCK_FIRMWARE.files, left_alone: false }] : [] },
+    record: {
+      state: (placedFirmware && !emummc) || leftAlone.size > 0 ? "ok" : "none",
+      items: [
+        ...(placedFirmware && !emummc ? [{ id: "system_software", version: placedFirmware, installed_at: now, files: MOCK_FIRMWARE.files, left_alone: systemLeftAlone }] : systemLeftAlone ? [{ id: "system_software", version: null, installed_at: null, files: 0, left_alone: true }] : []),
+        ...[...leftAlone].filter((id) => id !== "system_software").map((id) => ({ id, version: null, installed_at: null, files: 0, left_alone: true })),
+      ],
+    },
     contents: nothing ? null : { themes: current || blank ? [] : [{ title_id: "0100000000001000" }, { title_id: "0100000000001007" }], themes_switched_off: 0, theme_guard: false },
-    apps: { state: nothing ? "not_read" : "ok", catalogue: { available: true, from: "appstore", packages: 518 }, truncated: false, counts: counts(apps), items: apps },
+    apps: { state: nothing ? "not_read" : "ok", catalogue: { available: true, from: "appstore", packages: 518 }, truncated: false, counts: { ...counts(apps), behind: appsBehind, left_alone: apps.filter((a) => a.left_alone && a.status === "behind").length }, items: apps },
     issues: [],
     summary: {
       out_of_date: 0,
@@ -201,7 +216,7 @@ export function mockCareStatus(card: CardInfo, scenario: CareScenario, deep: boo
       unknown: 0,
       attention: 0,
       problems: 0,
-      apps_behind: apps.filter((a) => a.status === "behind").length,
+      apps_behind: appsBehind,
       apps_not_installed: apps.filter((a) => a.status === "not_installed").length,
       plan_hint: blank ? "set_up" : nothing ? "look_only" : behind > 0 ? "make_current" : "nothing",
     },

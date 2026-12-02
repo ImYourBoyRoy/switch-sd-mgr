@@ -239,6 +239,8 @@ pub struct StartUpItem {
     pub supports_up_to: Option<Hos>,
     /// The newest system software the latest release supports.
     pub latest_supports_up_to: Option<Hos>,
+    /// The card's record says "leave this one alone": it is not counted as behind and "make this card current" skips it.
+    pub left_alone: bool,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -281,6 +283,8 @@ pub struct FirmwareStatus {
     pub folder: cardfacts::FirmwareFolder,
     pub folder_version: Option<Hos>,
     pub verdict: Verdict,
+    /// The card's record says "leave this one alone" (`system_software`): it is not counted as behind and "make this card current" skips it.
+    pub left_alone: bool,
 }
 
 /// A count of what is wrong, and what the next step is.
@@ -479,7 +483,7 @@ fn issues_for(
             "Nothing on the card was changed.",
             "Install Atmosphere again to put its files back, then look again.",
         ));
-    } else if start_up.atmosphere.status == "behind" {
+    } else if start_up.atmosphere.status == "behind" && !start_up.atmosphere.left_alone {
         issues.push(issue(
             "atmosphere_behind",
             "out_of_date",
@@ -571,7 +575,7 @@ fn issues_for(
                 "Nothing to do now; updating Hekate replaces the file with one that can be read.",
             ));
         }
-        if start_up.hekate.status == "behind" {
+        if start_up.hekate.status == "behind" && !start_up.hekate.left_alone {
             issues.push(issue(
                 "hekate_behind",
                 "out_of_date",
@@ -608,6 +612,7 @@ fn issues_for(
     // System software
     let v = &firmware.verdict;
     match v.code {
+        "update_ready" if firmware.left_alone => {}
         "update_ready" => issues.push(issue(
             "firmware_update_ready",
             "out_of_date",
@@ -852,6 +857,12 @@ pub fn card_status_with_apps(
     let ams_latest = latest.atmosphere.as_ref().map(|a| a.release);
     let hek_latest = latest.hekate.as_ref().map(|h| h.release);
     let hek_supports_card = hek_version.and_then(|v| latest.hekate_supports(v));
+    let left_alone = |id: &str| {
+        record
+            .items
+            .iter()
+            .any(|r| r.left_alone && r.id.eq_ignore_ascii_case(id))
+    };
     let start_up = StartUp {
         atmosphere: StartUpItem {
             status: compare(ams_present, ams_version, ams_latest),
@@ -859,6 +870,7 @@ pub fn card_status_with_apps(
             latest: ams_latest,
             supports_up_to: ams_supports,
             latest_supports_up_to: latest.atmosphere.as_ref().map(|a| a.supports_up_to),
+            left_alone: left_alone("atmosphere"),
         },
         hekate: StartUpItem {
             status: compare(hek_present, hek_version, hek_latest),
@@ -866,6 +878,7 @@ pub fn card_status_with_apps(
             latest: hek_latest,
             supports_up_to: hek_supports_card,
             latest_supports_up_to: latest.hekate.as_ref().and_then(|h| h.supports_up_to),
+            left_alone: left_alone("hekate"),
         },
     };
     let folder = care
@@ -898,6 +911,7 @@ pub fn card_status_with_apps(
         folder,
         folder_version: deep.folder_version,
         verdict,
+        left_alone: left_alone("system_software"),
     };
     let issues = issues_for(&care, &start_up, &firmware, contents.as_ref(), &record);
     let apps = match (care.kind, mount) {

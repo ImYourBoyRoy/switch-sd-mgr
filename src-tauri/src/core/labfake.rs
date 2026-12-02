@@ -530,6 +530,7 @@ impl FakeWorld {
             origins: Vec::new(),
             tracked_by: recorded.map(|_| "record"),
             recommended: false,
+            left_alone: false,
             icon: AppIcon {
                 kind: "monogram",
                 path: None,

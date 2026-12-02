@@ -48,13 +48,13 @@ function panelWords(status: CardStatus, mood: CareMood, cardName: string, fresh:
 
 export function MySdView({ openGames, openLibrary, openHealth, openHomebrew, openSystem }: { openGames: () => void; openLibrary: () => void; openHealth: () => void; openHomebrew: () => void; openSystem: () => void }) {
   const { card, cards, selectCard } = useGames();
-  const { cardRef, cardName, care, change, canChange, lookOnly, why, network, runsVersion } = useCareScreen();
+  const { cardRef, cardName, care, change, canChange, lookOnly, why, network, runsVersion, leaveAlone, leaving } = useCareScreen();
   const [showCards, setShowCards] = useState(false);
   const status = care.status;
   const mood = status ? moodOf(status) : null;
   const fresh = care.view?.online.state === "checked";
   const finished = care.justFinished && !care.working ? t("care.loading.done") : null;
-  const ctx: RowContext = { card: cardRef ?? "", cardName, network, canChange, onChange: (label, items) => change.start(label, items) };
+  const ctx: RowContext = { card: cardRef ?? "", cardName, network, canChange, onChange: (label, items) => change.start(label, items), onLeaveAlone: leaveAlone, leaving };
   const words = status && mood ? panelWords(status, mood, cardName, fresh) : null;
   const behind = status ? planPreview(status).updates : 0;
   const action =

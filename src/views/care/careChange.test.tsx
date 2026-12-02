@@ -287,7 +287,7 @@ describe("the plan tells the truth about files", () => {
     expect(within(dialog).getByText(t("care.review.files.kept"))).toBeTruthy();
   });
 
-  it("when everything is already current it says so, notes the identical files, offers no confirm button and reads the page again", async () => {
+  it("when everything is already current it says so, notes the identical files, cannot be confirmed and reads the page again", async () => {
     choose("card-test");
     const api = mock();
     const original = api.carePlan.bind(api);
@@ -313,7 +313,10 @@ describe("the plan tells the truth about files", () => {
     const dialog = await openWholePlan();
     expect(await within(dialog).findByRole("heading", { name: t("care.review.nothing") })).toBeTruthy();
     expect(within(dialog).getByText(t("care.review.identical", { count: 1, names: "sys-patch" }))).toBeTruthy();
-    expect(within(dialog).queryByRole("button", { name: t("care.action.makeCurrent") })).toBeNull();
+    // Nothing to change in what is ticked: the button stays where it is, cannot be pressed and says why.
+    const confirm = within(dialog).getByRole("button", { name: t("care.action.makeCurrent") }) as HTMLButtonElement;
+    expect(confirm.disabled).toBe(true);
+    expect(within(dialog).getByText(t("care.choose.nothingToDo"))).toBeTruthy();
     await waitFor(() => expect(reads).toBeGreaterThan(1));
   });
 });

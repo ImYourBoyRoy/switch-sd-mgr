@@ -9,7 +9,7 @@ import type { StringKey } from "../../i18n";
 import { formatBytes } from "../../api/format";
 import { useGamesApi } from "../../api/gamesApi";
 import type { Advice, Game, RemoveItem } from "../../api/types";
-import { Badge, Button, EmptyState, ErrorPanel, GameArt, IconTile, ItemRow, ListSection, LoadingPanel, ScreenHead, SpaceBar, StatGrid, StatTile, StatusPill, SummaryPanel } from "../../components/kit";
+import { Badge, Button, EmptyState, ErrorPanel, GameArt, IconTile, ItemRow, ListSection, LoadingPanel, ScreenHead, SpaceBar, StatGrid, StatTile, StatusPill, StepChecklist, SummaryPanel } from "../../components/kit";
 import type { SpaceSegment } from "../../components/kit";
 import { ItemList } from "../care/CareRows";
 import { ActionFlow } from "./ActionFlow";
@@ -30,6 +30,9 @@ export function MakeRoomView() {
   const games = useCardData((id) => api.listGames(id));
   const [action, setAction] = useState<ActionRequest | null>(null);
   const [removing, setRemoving] = useState<RemoveItem[] | null>(null);
+  // The big games that are not played lately can be ticked together: one plan, one confirmation that names every game (the engine plans any subset).
+  // Removing is final, so nothing is ticked until the person ticks it.
+  const [ticked, setTicked] = useState<ReadonlySet<string>>(new Set());
   const byId = useMemo(() => new Map<string, Game>((games.data ?? []).map((g) => [g.id, g])), [games.data]);
 
   const segments: SpaceSegment[] = useMemo(() => {
@@ -93,7 +96,32 @@ export function MakeRoomView() {
                   <IconTile icon={a.kind === "big_unplayed" ? PackageMinus : a.kind === "folders" ? Layers : TriangleAlert} tone={a.kind === "big_unplayed" ? "accent" : "neutral"} />
                   <span>{adviceText(a)}</span>
                 </p>
-                {a.kind === "big_unplayed" ? (
+                {a.kind === "big_unplayed" && writable && a.gameIds.length > 1 ? (
+                  <>
+                    <StepChecklist
+                      idPrefix={`room-${a.id}`}
+                      title={t("room.choose.title")}
+                      hint={t("room.choose.hint")}
+                      pickLabel={(name) => t("room.choose.pick", { name })}
+                      rows={a.gameIds
+                        .map((id) => byId.get(id))
+                        .filter((g): g is Game => Boolean(g))
+                        .map((g) => ({ id: g.id, name: g.name, sub: t("room.idea.game.sub", { size: formatBytes(g.sizeBytes) }), meta: formatBytes(g.sizeBytes), checked: ticked.has(g.id) }))}
+                      onToggle={(id) => setTicked((current) => { const next = new Set(current); if (next.has(id)) next.delete(id); else next.add(id); return next; })}
+                    />
+                    <div className="wizard-footer">
+                      <Button
+                        variant="secondary"
+                        disabled={!a.gameIds.some((id) => ticked.has(id))}
+                        onClick={() => setRemoving(a.gameIds.filter((id) => ticked.has(id) && byId.has(id)).map((id) => ({ gameId: id, parts: "everything" as const })))}
+                      >
+                        {t("room.choose.action")}
+                      </Button>
+                      {!a.gameIds.some((id) => ticked.has(id)) ? <span className="drawer-note">{t("room.choose.nothing")}</span> : null}
+                    </div>
+                  </>
+                ) : null}
+                {a.kind === "big_unplayed" && !(writable && a.gameIds.length > 1) ? (
                   <ItemList>
                     {a.gameIds
                       .map((id) => byId.get(id))
@@ -136,7 +164,7 @@ export function MakeRoomView() {
           </ListSection>
         </div>
       ) : null}
-      {removing ? <RemoveFlow items={removing} onClose={() => { setRemoving(null); reload(); }} /> : null}
+      {removing ? <RemoveFlow items={removing} names={Object.fromEntries([...byId].map(([id, game]) => [id, game.name]))} onClose={() => { setRemoving(null); reload(); }} /> : null}
       {action ? <ActionFlow request={action} onClose={() => { setAction(null); reload(); }} /> : null}
     </div>
   );

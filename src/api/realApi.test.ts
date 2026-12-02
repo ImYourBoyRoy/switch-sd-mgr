@@ -1182,4 +1182,16 @@ describe("make this card current: plan, build, apply, undo", () => {
     expect(callOf("cmd_boot_menu_undo")?.args).toEqual({ request: { card: "card:SWITCHTEST", confirm: "r9" } });
     expect(stages).toContain("step-0");
   });
+
+  it("asks the engine to remember (or forget) leave this one alone, and plans again with exactly the ticked ids", async () => {
+    handlers.cmd_care_leave_alone = () => ({ item: "checkpoint", changed: true, undo_id: "r10" });
+    handlers.cmd_care_plan = () => ({ plan_hash: "0123456789abcdef", choices: [] });
+    const api = createRealApi();
+    await api.careLeaveAlone({ card: "card:SWITCHTEST", item: "checkpoint" });
+    await api.careLeaveAlone({ card: "card:SWITCHTEST", item: "checkpoint", stop: true });
+    await api.carePlan({ card: "card:SWITCHTEST", refresh: true, items: ["atmosphere", "hekate"] });
+    const leave = calls.filter((c) => c.command === "cmd_care_leave_alone").map((c) => c.args);
+    expect(leave).toEqual([{ request: { card: "card:SWITCHTEST", item: "checkpoint" } }, { request: { card: "card:SWITCHTEST", item: "checkpoint", stop: true } }]);
+    expect(callOf("cmd_care_plan")?.args).toEqual({ request: { card: "card:SWITCHTEST", refresh: true, items: ["atmosphere", "hekate"] } });
+  });
 });

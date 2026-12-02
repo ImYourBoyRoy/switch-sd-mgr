@@ -468,6 +468,7 @@ fn every_care_write_entry_point_takes_the_main_card_guard() {
     }
     for name in [
         "pub fn care_build_with(",
+        "pub fn care_leave_alone_with(",
         "fn care_apply_steps(",
         "fn care_undo_steps(",
     ] {

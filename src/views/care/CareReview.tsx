@@ -8,10 +8,12 @@
 import { CheckCircle2, Eye, ShieldCheck } from "lucide-react";
 import { t } from "../../i18n";
 import { formatBytes } from "../../api/format";
-import type { CarePlan, CarePlanNote, CarePlanStep } from "../../api/careTypes";
+import type { CarePlan, CarePlanNote } from "../../api/careTypes";
 import type { SpaceCheck } from "../../api/types";
 import { Button, Disclosure, SpaceCheckBar, StatusPill } from "../../components/kit";
-import { versionText } from "./careModel";
+import { stepLine } from "./careModel";
+import { CareChoices } from "./CareChoices";
+import type { ChoiceControls } from "./CareChoices";
 
 /** The engine's space guess in the shape the shared space bar takes. */
 export function spaceOf(plan: CarePlan): SpaceCheck {
@@ -33,8 +35,8 @@ export function reviewSentence(plan: CarePlan): string {
  * The confirm button names what it will do and how many things: "Update 3 things", "Add 2 things", "Apply 4 changes". A single named thing ("Update sys-patch")
  * and the system software (its own sentence) keep the label they were opened with.
  */
-export function confirmWords(plan: CarePlan, label: string): string {
-  if (label !== t("care.action.makeCurrent") || plan.sentence.system || plan.firmware) return label;
+export function confirmWords(plan: CarePlan, label: string, choosing = false): string {
+  if ((label !== t("care.action.makeCurrent") && !choosing) || plan.sentence.system || plan.firmware) return label;
   const { updates, adds } = plan.sentence;
   const count = updates + adds;
   if (count <= 0) return label;
@@ -43,22 +45,6 @@ export function confirmWords(plan: CarePlan, label: string): string {
 
 /** Findings that are good news or nothing to act on: they are not listed as "left out". */
 const QUIET = new Set(["already_current", "nothing_to_do", "not_newer", "files_identical", "already_placed"]);
-
-function stepLine(step: CarePlanStep): { title: string; sub: string; size: string } {
-  if (step.kind === "cleanup") return { title: t("care.review.step.themes", { count: step.themes.length }), sub: t("care.review.step.themes.note"), size: "" };
-  if (step.kind === "system" && step.action === "emummc_update") {
-    const where = step.origin ? t("care.review.from", { host: step.origin.host }) : "";
-    return { title: t("care.review.step.system.emummc", { version: step.to ?? "" }), sub: [t("care.review.step.system.emummc.sub"), where].filter(Boolean).join(" · "), size: step.bytes !== null ? formatBytes(step.bytes) : "" };
-  }
-  if (step.kind === "system" && step.action === "place") {
-    const where = step.origin ? t("care.review.from", { host: step.origin.host }) : "";
-    return { title: t("care.review.step.system.place", { version: step.to ?? "" }), sub: [t("care.review.step.system.place.sub"), where].filter(Boolean).join(" · "), size: step.bytes !== null ? formatBytes(step.bytes) : "" };
-  }
-  if (step.kind === "system") return { title: t("care.review.step.system", { from: step.from ?? "", to: step.to ?? "" }), sub: t("care.review.step.system.note"), size: "" };
-  const version = versionText(step.from, step.to, step.action === "update");
-  const where = step.origin ? t("care.review.from", { host: step.origin.host }) : "";
-  return { title: step.name, sub: [version, where].filter(Boolean).join(" · "), size: step.bytes !== null ? formatBytes(step.bytes) : "" };
-}
 
 function Notes({ title, notes, tone }: { title: string; notes: CarePlanNote[]; tone: "danger" | "warn" | "calm" }) {
   if (notes.length === 0) return null;
@@ -104,15 +90,19 @@ export function FirmwareNext({ plan, afterwards = false }: { plan: CarePlan; aft
 
 export const FIRMWARE_STEPS = ["care.review.firmware.step1", "care.review.firmware.step2", "care.review.firmware.step3", "care.review.firmware.step4", "care.review.firmware.step5", "care.review.firmware.step6"] as const;
 
-export function CareReview({ plan, confirmLabel, onConfirm, onBack, onApproveEmpty }: { plan: CarePlan; confirmLabel: string; onConfirm: () => void; onBack: () => void; /** The person approves emptying the firmware folder: the plan is made again with that approval. */ onApproveEmpty?: () => void }) {
+export function CareReview({ plan, confirmLabel, onConfirm, onBack, onApproveEmpty, choose }: { plan: CarePlan; confirmLabel: string; onConfirm: () => void; onBack: () => void; /** The person approves emptying the firmware folder: the plan is made again with that approval. */ onApproveEmpty?: () => void; /** The checklist: what is ticked, and what a tick does. Without it the steps are listed as they always were. */ choose?: ChoiceControls }) {
   const blocked = plan.refusals.length > 0;
   const nothing = !plan.executable && !blocked;
+  const busy = choose?.state.busy === true;
+  const nothingTicked = choose !== undefined && choose.state.selection.length === 0;
+  // With a checklist the button stays where it is and says why it cannot be pressed; without one there is nothing to confirm and no button.
+  const why = busy ? null : nothingTicked ? t("care.choose.nothingTicked") : choose && nothing ? t("care.choose.nothingToDo") : choose && blocked ? t("care.choose.blocked") : null;
   const themes = plan.sentence.themes_switched_off;
   const identical = plan.left_out.filter((n) => n.code === "files_identical");
   const unproven = plan.steps.some((s) => s.proof === "none");
   const needsApproval = plan.left_out.some((n) => n.code === "firmware_folder_not_empty");
   return (
-    <section className="plan-review care-review" aria-labelledby="care-review-headline">
+    <section className="plan-review care-review" aria-labelledby="care-review-headline" data-busy={busy ? "true" : undefined}>
       <p className="plan-eyebrow">
         <StatusPill tone="neutral" icon={<Eye size={14} strokeWidth={2.5} aria-hidden="true" />}>
           {t("plan.eyebrow")}
@@ -120,7 +110,7 @@ export function CareReview({ plan, confirmLabel, onConfirm, onBack, onApproveEmp
         <span>{t("plan.eyebrow.note")}</span>
       </p>
       <h2 className="plan-headline" id="care-review-headline">
-        {reviewSentence(plan)}
+        {nothingTicked ? t("care.choose.nothing.headline") : reviewSentence(plan)}
       </h2>
       {plan.left_out.some((n) => n.code === "keys_missing") || plan.refusals.some((n) => n.code === "keys_missing") ? (
         <p className="care-review-themes" data-tone="warn">
@@ -132,6 +122,7 @@ export function CareReview({ plan, confirmLabel, onConfirm, onBack, onApproveEmp
           {t(plan.sentence.themes_because === "system_software" ? "care.review.themes.system" : "care.review.themes", { count: themes })}
         </p>
       ) : null}
+      {choose ? <CareChoices plan={plan} controls={choose} /> : null}
       {plan.steps.length > 0 ? (
         <div className="care-review-steps">
           <h3>{t("care.review.steps")}</h3>
@@ -176,7 +167,7 @@ export function CareReview({ plan, confirmLabel, onConfirm, onBack, onApproveEmp
       ) : null}
       <Notes title={t("care.review.leftOut")} notes={plan.left_out.filter((n) => !QUIET.has(n.code))} tone="warn" />
       <Notes title={t("care.review.warnings")} notes={plan.warnings} tone="calm" />
-      {!blocked && !nothing ? (
+      {!blocked && !nothing && !nothingTicked ? (
         <>
           <p className="plan-reassure">
             <ShieldCheck size={18} aria-hidden="true" /> {t("care.review.keep")} {t("care.review.undo")}
@@ -207,12 +198,17 @@ export function CareReview({ plan, confirmLabel, onConfirm, onBack, onApproveEmp
             {t("care.review.firmware.approveEmpty")}
           </Button>
         ) : null}
-        {nothing ? null : (
-          <Button variant="primary" size="lg" icon={<CheckCircle2 size={18} aria-hidden="true" />} onClick={onConfirm} disabled={blocked}>
+        {nothing && !choose ? null : (
+          <Button variant="primary" size="lg" icon={<CheckCircle2 size={18} aria-hidden="true" />} onClick={onConfirm} disabled={blocked || busy || nothingTicked || (choose !== undefined && nothing)} aria-describedby={why ? "care-confirm-why" : undefined}>
             {confirmLabel}
           </Button>
         )}
       </div>
+      {why ? (
+        <p className="job-note care-confirm-why" id="care-confirm-why">
+          {why}
+        </p>
+      ) : null}
     </section>
   );
 }

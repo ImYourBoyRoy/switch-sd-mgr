@@ -120,7 +120,8 @@ describe("changing the card from here", () => {
     fireEvent.click(await screen.findByRole("button", { name: t("homebrew.action.updateAll", { count: 3 }) }));
     const dialog = await screen.findByRole("dialog", { name: t("homebrew.change.all") });
     expect(asked).toEqual([{ card: "card:SWITCHTEST", refresh: true, items: ["atmosphere", "sys_patch", "ultrahand_overlay"] }]);
-    const confirm = await within(dialog).findByRole("button", { name: t("homebrew.change.all") });
+    // Three things can be ticked, so the button counts what is ticked.
+    const confirm = await within(dialog).findByRole("button", { name: t("care.confirm.update", { count: 3 }) });
     expect(wrote).toBe(0);
     fireEvent.click(confirm);
     expect(await within(dialog).findByRole("heading", { name: t("care.done.headline") })).toBeTruthy();

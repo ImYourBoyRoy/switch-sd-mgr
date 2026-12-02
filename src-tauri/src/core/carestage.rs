@@ -1657,6 +1657,85 @@ fn record_op(
     })
 }
 
+/// What the person asked of one thing: its id, its name for the words, and whether it is left alone from now on (true) or not any more (false).
+#[derive(Debug, Clone, Copy)]
+pub struct LeaveAloneChange<'a> {
+    pub item: &'a str,
+    pub name: &'a str,
+    pub leave_alone: bool,
+}
+
+/// Stages the card's install record after "leave this one alone" was set or cleared (`next` is the changed record; its version and tool are filled in
+/// here): the new text on this computer and a sealed manifest with ONE `Put`, the old record's hash as the identity check the writer makes before it
+/// writes. The returned folder goes straight to `carewrite::apply`; the run it makes is undone like any other (the old record returns byte for byte,
+/// or is removed again when the card had none). Nothing here touches the card.
+pub fn stage_leave_alone(
+    root: &Path,
+    identity: &CardIdentity,
+    dirs: &CareDirs,
+    next: &InstalledRecord,
+    change: &LeaveAloneChange<'_>,
+    now: &str,
+) -> Result<StageDir, String> {
+    let LeaveAloneChange {
+        item,
+        name,
+        leave_alone,
+    } = *change;
+    let mut record = next.clone();
+    record.version = cardrecord::RECORD_VERSION;
+    record.tool = Some(format!("switch-sd-mgr {}", env!("CARGO_PKG_VERSION")));
+    let text = cardrecord::record_text(&record);
+    let rel = carewrite::RECORD_REL.to_string();
+    let old = carewrite::file_state(root, &rel)?;
+    let new = Blob {
+        sha256: carewrite::sha256_bytes(text.as_bytes()),
+        size: text.len() as u64,
+    };
+    let plan_hash = format!(
+        "leave-{}",
+        &carewrite::sha256_bytes(
+            format!(
+                "{}|{item}|{leave_alone}|{}|{}",
+                identity.label,
+                old.as_ref().map_or("none", |b| b.sha256.as_str()),
+                new.sha256
+            )
+            .as_bytes()
+        )[..24]
+    );
+    let stage = StageDir::new(dirs.stage_dir(&plan_hash));
+    stage.reset()?;
+    stage.write_file(&rel, text.as_bytes())?;
+    let verb = if leave_alone {
+        "leave alone"
+    } else {
+        "stop leaving alone"
+    };
+    let manifest = StageManifest {
+        version: 1,
+        plan_hash,
+        card: identity.clone(),
+        created_at: now.to_string(),
+        ops: vec![Op::Put {
+            path: rel.clone(),
+            item: item.to_string(),
+            stage_file: rel,
+            new,
+            old,
+            mode: "U".to_string(),
+        }],
+        bytes_new: 0,
+        bytes_needed: 0,
+        notes: vec![format!("The person asked to {verb} {name}.")],
+        steps: vec![serde_json::json!({"id": item, "name": name, "kind": "leave_alone"})],
+        stage_hash: String::new(),
+    }
+    .seal();
+    stage.save_manifest(&manifest)?;
+    Ok(stage)
+}
+
 #[cfg(test)]
 pub(crate) mod testkit {
     //! A fake source and small builders shared by the tests of the care modules (no network, no card).
@@ -2707,6 +2786,112 @@ mod tests {
                 "{name}: only paths inside the card"
             );
         }
+        let _ = fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn leave_this_one_alone_is_written_through_the_journaled_writer_read_back_and_undone_byte_for_byte()
+     {
+        let base = temp("leave-alone");
+        let root = base.join("card");
+        put(&root, "atmosphere/package3", b"p3");
+        let identity = CardIdentity {
+            label: "SWITCHTEST".into(),
+            size_bytes: 1,
+            model: None,
+        };
+        let wc = carewrite::WritableCard::open(&carewrite::CardHandle {
+            identity: identity.clone(),
+            mount: root.clone(),
+            is_main: false,
+            kind: "switch_card".into(),
+            free_bytes: Some(1 << 30),
+        })
+        .unwrap();
+        let dirs = dirs_in(&base);
+        let flagged = |root: &Path| {
+            cardrecord::read_record(root)
+                .items
+                .iter()
+                .any(|i| i.id == "hekate" && i.left_alone)
+        };
+        // A card with no record at all: the record is made with the one bare entry.
+        assert!(!flagged(&root));
+        let next =
+            cardrecord::with_left_alone(&InstalledRecord::default(), "hekate", true).unwrap();
+        let stage = stage_leave_alone(
+            &root,
+            &identity,
+            &dirs,
+            &next,
+            &LeaveAloneChange {
+                item: "hekate",
+                name: "Hekate",
+                leave_alone: true,
+            },
+            "now",
+        )
+        .unwrap();
+        let outcome =
+            carewrite::apply(&wc, &stage, &dirs, &carewrite::Hooks::none(), &mut |_| {}).unwrap();
+        assert_eq!(outcome.files_written, 1);
+        assert!(flagged(&root), "read back from the card");
+        let after = fs::read(root.join(carewrite::RECORD_REL)).unwrap();
+        // Setting it again with the new record as the base changes nothing (the pure rule says so before anything is staged).
+        let full = cardrecord::read_full_record(&root);
+        assert!(
+            cardrecord::with_left_alone(&full.record.clone().unwrap(), "hekate", true).is_none()
+        );
+        // Stopping writes the record again, with the entry gone, and its own undo.
+        let cleared = cardrecord::with_left_alone(&full.record.unwrap(), "hekate", false).unwrap();
+        let stage = stage_leave_alone(
+            &root,
+            &identity,
+            &dirs,
+            &cleared,
+            &LeaveAloneChange {
+                item: "hekate",
+                name: "Hekate",
+                leave_alone: false,
+            },
+            "later",
+        )
+        .unwrap();
+        let second =
+            carewrite::apply(&wc, &stage, &dirs, &carewrite::Hooks::none(), &mut |_| {}).unwrap();
+        assert!(!flagged(&root));
+        // Undo of the second run puts the first record back byte for byte; undo of the first removes the record the run made.
+        carewrite::undo_run(
+            &wc,
+            &dirs,
+            &second.run,
+            &carewrite::Hooks::none(),
+            &mut |_| {},
+        )
+        .unwrap();
+        assert_eq!(fs::read(root.join(carewrite::RECORD_REL)).unwrap(), after);
+        carewrite::undo_run(
+            &wc,
+            &dirs,
+            &outcome.run,
+            &carewrite::Hooks::none(),
+            &mut |_| {},
+        )
+        .unwrap();
+        assert!(!root.join(carewrite::RECORD_REL).exists());
+        // The main card is refused by the one gate before any of this can start.
+        assert_eq!(
+            carewrite::WritableCard::open(&carewrite::CardHandle {
+                identity,
+                mount: root,
+                is_main: true,
+                kind: "switch_card".into(),
+                free_bytes: None,
+            })
+            .unwrap_err()
+            .code,
+            "main_card"
+        );
         let _ = fs::remove_dir_all(base);
     }
 }

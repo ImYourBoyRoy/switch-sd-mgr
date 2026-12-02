@@ -336,7 +336,7 @@ pub fn all_tools() -> Vec<Tool> {
         Tool {
             name: "care_plan",
             title: "Plan making one card current",
-            description: "Read-only. Plans \"make this card current\" for ONE card (`card:LABEL`, for example card:SWITCHTEST) and returns the exact steps: which start-up files (Atmosphere, Hekate) and apps are updated or added (from the version on the card to the newest, with the size, where it comes from, and what proves the download: a published SHA-256, the store's MD5, or nothing), which Home Menu themes are switched off FIRST (listed in the sentence, kept on the card, reversible) because Atmosphere changes, what was left out and why (no checksum, not looked up online, not newer), the space check, `warnings`, `refusals` and the `plan_hash` that `care_build` and `care_apply` need as `confirm`. By default it plans what is on the card and behind; `only` names exactly what to change (an app id as My SD shows it, `atmosphere`, `hekate`, or `system_software`). `system_software` is the newest system update that the latest Atmosphere and Hekate both support (verified: the SHA-256 GitHub published, a complete zip, only system update files, no key file, each file's own hash). Its ROUTE is discovered from the card (`firmware.route`): a card with an emuMMC partition gets it installed into the emuMMC OFFLINE (step action `emummc_update`: prepared by care_build, written by care_apply AFTER the card's files through the delta writer with an undo file saved first, so the card only has to go back in the console; the plan says so and that nothing on the console's own storage changes; on such a card a default plan includes it when the emuMMC is behind and the keys are found, and a plan that would leave Atmosphere and Hekate unable to start the new system software is refused); any other card gets the files in its `firmware/` folder for Daybreak (step action `place`: never planned unless named; a folder that holds anything makes the plan leave it out as `firmware_folder_not_empty` unless `replace_firmware_folder` approves emptying it, then every file in it is saved first and undo puts each one back; the plan says plainly that nothing on the console changes until the person runs Daybreak, `firmware.daybreak` lists the steps). `system_route: folder` always takes the Daybreak route. Home Menu themes are switched off first like an Atmosphere update. The card, the catalogue and the saved online answers are only read; the network is used only with `refresh`. Refuses the main card (look-only while the product is being tested), a card that is not a Switch card, a card whose record is from a newer app, and a card with an update that was stopped half way. Nothing is written to any card; the plan is saved on this computer under its hash. Games are not part of this plan (the game library and the waiting list look after them).",
+            description: "Read-only. Plans \"make this card current\" for ONE card (`card:LABEL`, for example card:SWITCHTEST) and returns the exact steps: which start-up files (Atmosphere, Hekate) and apps are updated or added (from the version on the card to the newest, with the size, where it comes from, and what proves the download: a published SHA-256, the store's MD5, or nothing), which Home Menu themes are switched off FIRST (listed in the sentence, kept on the card, reversible) because Atmosphere changes, what was left out and why (no checksum, not looked up online, not newer), the space check, `warnings`, `refusals` and the `plan_hash` that `care_build` and `care_apply` need as `confirm`. By default it plans what is on the card and behind; `only` names exactly what to change (an app id as My SD shows it, `atmosphere`, `hekate`, or `system_software`). `system_software` is the newest system update that the latest Atmosphere and Hekate both support (verified: the SHA-256 GitHub published, a complete zip, only system update files, no key file, each file's own hash). Its ROUTE is discovered from the card (`firmware.route`): a card with an emuMMC partition gets it installed into the emuMMC OFFLINE (step action `emummc_update`: prepared by care_build, written by care_apply AFTER the card's files through the delta writer with an undo file saved first, so the card only has to go back in the console; the plan says so and that nothing on the console's own storage changes; on such a card a default plan includes it when the emuMMC is behind and the keys are found, and a plan that would leave Atmosphere and Hekate unable to start the new system software is refused); any other card gets the files in its `firmware/` folder for Daybreak (step action `place`: never planned unless named; a folder that holds anything makes the plan leave it out as `firmware_folder_not_empty` unless `replace_firmware_folder` approves emptying it, then every file in it is saved first and undo puts each one back; the plan says plainly that nothing on the console changes until the person runs Daybreak, `firmware.daybreak` lists the steps). `system_route: folder` always takes the Daybreak route. Home Menu themes are switched off first like an Atmosphere update. The card, the catalogue and the saved online answers are only read; the network is used only with `refresh`. Refuses the main card (look-only while the product is being tested), a card that is not a Switch card, a card whose record is from a newer app, and a card with an update that was stopped half way. Nothing is written to any card; the plan is saved on this computer under its hash. THE SELECTION: the plan lists `choices`, everything on the card that can be ticked or unticked (`id`, `name`, `kind` startup, app or system, `selected`, `left_alone`, `left_alone_saved`, `locked`, `required_by`, `why`), whatever this plan includes; plan again with `only` set to the ids that stay ticked to change the selection (a read-only plan each time, so the sentence, size, space check and steps always follow what is selected), and `leave_alone` to leave some out of this plan only. Every step has `required_by` and `why`: the Home Menu themes step is never a choice of its own, it follows Atmosphere (or the system software when only that changes), and so unticking Atmosphere removes it and a note says the themes stay on; for the offline emuMMC route the start-up files that are too old to start the system software are PULLED IN with it (`required_by: [system_software]`, `locked`, and a `startup_first` warning), and when they cannot be (left alone, no download) the plan is refused with `update_startup_first`. `leave_alone_saved` things are the ones the card's record says to leave alone for good (`care_leave_alone`). Games are not part of this plan (the game library and the waiting list look after them).",
             schema: schema(
                 &[
                     (
@@ -361,7 +361,7 @@ pub fn all_tools() -> Vec<Tool> {
                     ),
                     (
                         "leave_alone",
-                        json!({"type": "array", "items": {"type": "string"}, "description": "Things to leave alone this time."}),
+                        json!({"type": "array", "items": {"type": "string"}, "description": "Things to leave out of THIS plan only (ids as in `only`); nothing is remembered. To leave one alone for good use care_leave_alone."}),
                     ),
                     (
                         "themes",
@@ -576,6 +576,33 @@ pub fn all_tools() -> Vec<Tool> {
                 false,
             ),
             write: false,
+        },
+        Tool {
+            name: "care_leave_alone",
+            title: "Leave one thing alone (writes the card's install record)",
+            description: "WRITES THE CARD'S INSTALL RECORD (never the main card): remembers \"leave this one alone\" for one thing that is on the card (`atmosphere`, `hekate`, `system_software` or an app's id as My SD shows it), or with `stop` forgets it. A thing that is left alone is not counted as behind (`care_status`: `left_alone` on the item, `apps.counts.left_alone`), is never planned by `care_plan` (it shows as a choice with `left_alone` and `left_alone_saved` true) and is never changed by an update, until it is stopped. This is different from leaving something out of one plan (`care_plan` `only` or `leave_alone`), which asks nothing of the card and is forgotten. The record is changed through the one card writer (a journal on the card, the old record saved on this computer and hash-checked, a temporary name then a rename): it returns the run id (`undo_id`) and `care_undo` puts the old record back byte for byte. A thing that is not on the card is refused (nothing to leave alone); one that is already as asked changes nothing. `dry_run` says what would be written and writes nothing.",
+            schema: schema(
+                &[
+                    (
+                        "card",
+                        s("`card:LABEL` of the card (a card this app may change)."),
+                    ),
+                    (
+                        "item",
+                        s(
+                            "`atmosphere`, `hekate`, `system_software` or an app's id as My SD shows it.",
+                        ),
+                    ),
+                    (
+                        "stop",
+                        b("Stop leaving it alone (without it: start leaving it alone)."),
+                    ),
+                    ("dry_run", b("Say what would be written and write nothing.")),
+                ],
+                &["card", "item"],
+                false,
+            ),
+            write: true,
         },
         Tool {
             name: "boot_menu_apply",
@@ -2441,6 +2468,26 @@ impl McpServer {
                     data: to_data(&view)?,
                 })
             }
+            "care_leave_alone" => {
+                self.require_write()?;
+                let view = api::care_leave_alone(
+                    &api::CareLeaveAloneRequest {
+                        card: args["card"].as_str().unwrap_or("").to_string(),
+                        item: args["item"].as_str().unwrap_or("").to_string(),
+                        stop: args["stop"].as_bool().unwrap_or(false),
+                        dry_run: args["dry_run"].as_bool().unwrap_or(false),
+                    },
+                    &self.options.main_label,
+                    progress,
+                )?;
+                Ok(ToolOutput {
+                    text: match &view.undo_id {
+                        Some(undo) => format!("{} (undo_id {undo})", view.summary),
+                        None => view.summary.clone(),
+                    },
+                    data: to_data(&view)?,
+                })
+            }
             "boot_menu_plan" => {
                 let request: api::BootMenuPlanRequest = serde_json::from_value(args.clone())
                     .map_err(|e| {
@@ -3778,6 +3825,7 @@ mod tests {
             "care_build",
             "care_apply",
             "care_undo",
+            "care_leave_alone",
             "boot_menu_apply",
             "boot_menu_undo",
             "firmware_fetch",
@@ -4082,7 +4130,12 @@ mod tests {
     /// Tools that plan and write in one call: the call itself is the intent (the server needs --allow-write), and each carries its own explicit
     /// approval argument where something existing would be replaced (`overwrite`), or an optional `confirm` that is not required to plan
     /// (`emummc_firmware` says the version, `emummc_restore` the plan_hash; without it they refuse to write), so `confirm` is not a required argument.
-    const ONE_STEP_WRITES: [&str; 3] = ["firmware_place", "emummc_firmware", "emummc_restore"];
+    const ONE_STEP_WRITES: [&str; 4] = [
+        "firmware_place",
+        "emummc_firmware",
+        "emummc_restore",
+        "care_leave_alone",
+    ];
 
     const WRITES_APP_FILES_ONLY: [&str; 7] = [
         "setup_keys_folder",
@@ -4298,6 +4351,7 @@ mod tests {
         ("care_build", "cmd_care_build"),
         ("care_apply", "cmd_care_apply"),
         ("care_undo", "cmd_care_undo"),
+        ("care_leave_alone", "cmd_care_leave_alone"),
         ("boot_menu_status", "cmd_boot_menu_status"),
         ("boot_menu_plan", "cmd_boot_menu_plan"),
         ("boot_menu_apply", "cmd_boot_menu_apply"),

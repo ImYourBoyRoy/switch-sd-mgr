@@ -163,6 +163,8 @@ pub struct AppItem {
     pub tracked_by: Option<&'static str>,
     /// It is in the reviewed starter list (the owner's recommended apps).
     pub recommended: bool,
+    /// The card's record says "leave this one alone": it is not counted as behind (`counts.left_alone`) and "make this card current" skips it.
+    pub left_alone: bool,
     pub icon: AppIcon,
     pub reason: AppReason,
 }
@@ -176,6 +178,8 @@ pub struct AppCounts {
     pub unknown: usize,
     pub ahead: usize,
     pub by_hand: usize,
+    /// Apps behind that the person said to leave alone (not counted in `behind`).
+    pub left_alone: usize,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -490,6 +494,7 @@ pub fn apps_status(input: &AppsInput<'_>) -> AppsStatus {
                 .collect(),
             tracked_by,
             recommended: entry.starter.is_some(),
+            left_alone: record_item.is_some_and(|r| r.left_alone),
             icon,
             reason,
         });
@@ -561,6 +566,7 @@ pub fn apps_status(input: &AppsInput<'_>) -> AppsStatus {
                     .any(|l| l.name.eq_ignore_ascii_case(&package.name))
                     .then_some("libget"),
                 recommended: false,
+                left_alone: false,
                 icon: AppIcon {
                     kind: "nro",
                     path: Some(nro.path.clone()),
@@ -607,6 +613,7 @@ pub fn apps_status(input: &AppsInput<'_>) -> AppsStatus {
                 origins: vec![AppOrigin { kind: "file", name: None }],
                 tracked_by: None,
                 recommended: false,
+                left_alone: false,
                 icon: AppIcon {
                     kind: "nro",
                     path: Some(nro.path.clone()),
@@ -625,6 +632,7 @@ pub fn apps_status(input: &AppsInput<'_>) -> AppsStatus {
     for item in &items {
         match item.status {
             "current" => counts.current += 1,
+            "behind" if item.left_alone => counts.left_alone += 1,
             "behind" => counts.behind += 1,
             "not_installed" => counts.not_installed += 1,
             "ahead" => counts.ahead += 1,

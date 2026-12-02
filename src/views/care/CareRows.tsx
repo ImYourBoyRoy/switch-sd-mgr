@@ -20,6 +20,15 @@ export interface RowContext {
   canChange: boolean;
   /** Opens the plan for these things (`label` is the panel's title and the confirm button). */
   onChange: (label: string, items: string[]) => void;
+  /** Remembers (or with `stop` forgets) "leave this one alone" on the card; absent on a screen that does not offer it. */
+  onLeaveAlone?: (id: string, name: string, stop: boolean) => void;
+  /** The id that is being written right now (its button waits). */
+  leaving?: string | null;
+}
+
+/** The pill of a thing the card's record says to leave alone (words and a mark: never colour alone). */
+export function LeftAlonePill() {
+  return <StatusPill tone="neutral">{t("care.pill.leftAlone")}</StatusPill>;
 }
 
 export function StatePill({ state }: { state: AppState | StartUpItem["status"] }) {
@@ -37,6 +46,17 @@ function RowAction({ ctx, id, name, install }: { ctx: RowContext; id: string; na
   );
 }
 
+/** "Leave this one alone" / "Stop leaving it alone" for one row of a card this app may change; a quiet button beside the row's own action. */
+function LeaveAction({ ctx, id, name, left }: { ctx: RowContext; id: string; name: string; left: boolean }) {
+  if (!ctx.canChange || !ctx.onLeaveAlone) return null;
+  const busy = ctx.leaving === id;
+  return (
+    <Button variant="quiet" size="sm" busy={busy} disabled={busy} aria-label={t(left ? "care.choose.stopLeaving.aria" : "care.choose.leaveAlone.aria", { name })} onClick={() => ctx.onLeaveAlone?.(id, name, left)}>
+      {t(left ? "care.choose.stopLeaving" : "care.choose.leaveAlone")}
+    </Button>
+  );
+}
+
 function startUpSub(kind: "atmosphere" | "hekate", item: StartUpItem, ctx: RowContext): string {
   if (item.status === "not_on_card") return t("care.row.notOn", { card: ctx.cardName });
   if (item.status === "unknown_version") return t("care.row.versionUnreadable");
@@ -45,7 +65,8 @@ function startUpSub(kind: "atmosphere" | "hekate", item: StartUpItem, ctx: RowCo
 }
 
 export function StartUpRow({ kind, item, ctx }: { kind: "atmosphere" | "hekate"; item: StartUpItem; ctx: RowContext }) {
-  const behind = item.status === "behind";
+  const left = item.left_alone && item.status !== "not_on_card";
+  const behind = item.status === "behind" && !left;
   const name = t(kind === "atmosphere" ? "care.row.atmosphere" : "care.row.hekate");
   return (
     <ItemRow
@@ -54,9 +75,14 @@ export function StartUpRow({ kind, item, ctx }: { kind: "atmosphere" | "hekate";
       sub={startUpSub(kind, item, ctx)}
       change={behind && item.installed && item.latest ? { from: item.installed, to: item.latest } : null}
       version={behind && item.installed && item.latest ? undefined : (item.installed ?? undefined)}
-      status={<StatePill state={item.status} />}
+      status={left ? <LeftAlonePill /> : <StatePill state={item.status} />}
       lean={behind ? "update" : "quiet"}
-      action={item.status === "behind" || item.status === "not_on_card" ? <RowAction ctx={ctx} id={kind} name={name} install={item.status === "not_on_card"} /> : null}
+      action={
+        <>
+          {behind || item.status === "not_on_card" ? <RowAction ctx={ctx} id={kind} name={name} install={item.status === "not_on_card"} /> : null}
+          {item.status !== "not_on_card" && (left || behind) ? <LeaveAction ctx={ctx} id={kind} name={name} left={left} /> : null}
+        </>
+      }
     />
   );
 }
@@ -72,11 +98,12 @@ function appSub(app: CareApp): string {
 
 export function AppRow({ app, ctx }: { app: CareApp; ctx: RowContext }) {
   const sub = appSub(app);
-  const action = app.status === "behind" ? "update" : app.status === "not_installed" ? "install" : null;
+  const left = app.left_alone && app.installed !== null;
+  const action = app.status === "behind" && !left ? "update" : app.status === "not_installed" ? "install" : null;
   const origin = app.tracked_by ? t(app.tracked_by === "record" ? "care.row.trackedRecord" : "care.row.trackedStore") : null;
   const have = app.installed?.version ?? null;
   const newest = app.latest?.version ?? null;
-  const behind = app.status === "behind" && have !== null && newest !== null;
+  const behind = app.status === "behind" && !left && have !== null && newest !== null;
   return (
     <ItemRow
       art={<CareIcon icon={app.icon} card={ctx.card} network={ctx.network} name={app.name} />}
@@ -84,9 +111,14 @@ export function AppRow({ app, ctx }: { app: CareApp; ctx: RowContext }) {
       sub={[sub, app.kind === "overlay" ? t("care.kind.overlay") : app.kind === "module" ? t("care.kind.module") : null, origin].filter(Boolean).join(" · ") || null}
       change={behind ? { from: have, to: newest } : null}
       version={behind ? undefined : appVersionText(app)}
-      status={<StatePill state={app.status} />}
-      lean={app.status === "behind" ? "update" : "quiet"}
-      action={action ? <RowAction ctx={ctx} id={app.id} name={app.name} install={action === "install"} /> : null}
+      status={left ? <LeftAlonePill /> : <StatePill state={app.status} />}
+      lean={app.status === "behind" && !left ? "update" : "quiet"}
+      action={
+        <>
+          {action ? <RowAction ctx={ctx} id={app.id} name={app.name} install={action === "install"} /> : null}
+          {app.installed !== null && (left || app.status === "behind") ? <LeaveAction ctx={ctx} id={app.id} name={app.name} left={left} /> : null}
+        </>
+      }
     />
   );
 }
