@@ -38,6 +38,8 @@ const has = (text: string, ...needles: string[]) => needles.some((n) => text.inc
 function refusedKind(lower: string, hint?: string): ErrorKind {
   if (emummcUnusable(lower)) return "emummc_unusable";
   if (noEmummc(lower)) return "no_emummc";
+  // The games live in the console's own storage: the app shows them and never changes them (the engine's capability rule).
+  if (has(lower, "console's own storage")) return "games_not_changeable";
   // The raw undo file of a finished move or removal is refused: going back is a move (a removal is final).
   if (hint === "move_plan" || has(lower, "move the game back")) return "move_back";
   if (has(lower, "removal") && has(lower, "finished", "already")) return "removal_final";

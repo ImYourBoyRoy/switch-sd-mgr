@@ -39,7 +39,7 @@ function tickedLine(ids: readonly string[], ticked: ReadonlySet<string>, byId: R
 
 export function MakeRoomView() {
   const api = useGamesApi();
-  const { card } = useGames();
+  const { card, cardGames } = useGames();
   const { data, loading, error, reload } = useCardData((id) => api.spaceReport(id));
   const games = useCardData((id) => api.listGames(id));
   const [action, setAction] = useState<ActionRequest | null>(null);
@@ -63,7 +63,9 @@ export function MakeRoomView() {
   }, [data]);
 
   const adviceText = (a: Advice) => t(`room.advice.${a.kind}` as StringKey, { size: formatBytes(a.savesBytes) });
-  const writable = card?.writable ?? false;
+  // Games in the console's own storage are shown (the space map) but never offered for removal: the app cannot change them.
+  const canChange = cardGames?.canChange ?? true;
+  const writable = (card?.writable ?? false) && canChange;
   const safe = data ? freeableBytes(data.advice) : 0;
   const tidy = data?.advice.find((a) => a.fixId);
   const usedBytes = data ? Math.max(0, data.totalBytes - data.freeBytes) : 0;
@@ -79,6 +81,11 @@ export function MakeRoomView() {
   return (
     <div className="view care-view room-view">
       <ScreenHead title={t("room.title")} subtitle={t("room.subtitle")} />
+      {!canChange ? (
+        <div className="plan-notes" role="note">
+          <p>{t("room.sysnand.note")}</p>
+        </div>
+      ) : null}
       {error ? <ErrorPanel error={error} onRetry={reload} /> : null}
       {loading && !data ? <LoadingPanel scene="card" topic="space" rows="plain" rowCount={3} /> : null}
       {data ? (

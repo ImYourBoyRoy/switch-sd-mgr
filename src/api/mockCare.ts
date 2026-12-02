@@ -26,7 +26,7 @@ export function mockCareCard(card: CardInfo, now: string, current = false, emumm
   return {
     id: `card:${card.label}`,
     label: card.label,
-    device: card.id === "card-test" ? "/dev/sdb" : card.id === "card-main" ? "/dev/sdc" : "/dev/sdd",
+    device: card.id === "card-test" ? "/dev/sdb" : card.id === "card-main" ? "/dev/sdc" : card.id === "card-switch2" ? "/dev/sde" : "/dev/sdd",
     mount: `/run/media/me/${card.label}`,
     size_bytes: card.sizeBytes,
     total_bytes: card.sizeBytes * 0.93,
@@ -43,8 +43,14 @@ export function mockCareCard(card: CardInfo, now: string, current = false, emumm
           atmosphere: { folder: true, package3: true, version: current ? "1.12.2" : "1.12.1", supports_up_to: "23.0.1", read_from: "package3_header" },
           hekate: { folder: true, present: true, version: "6.5.5", read_from: "payload_header" },
           hbmenu: true,
-          emummc: emummc ? { kind: "partition", enabled: true } : null,
+          emummc: card.id === "card-switch2" ? { kind: "files", enabled: true, files: { parts: 8, segment_bytes: 4_261_412_864, storage_bytes: 31_268_536_320 }, nintendo_present: false, can: ["list_games", "install_games", "update_system", "restore_image"] } : emummc ? { kind: "partition", enabled: true } : null,
           firmware_folder: { present: false, nca_files: 0, bytes: 0 },
+          games:
+            card.id === "card-switch2"
+              ? { home: "sysnand", can_list: true, can_change: false, can_install: true, emummc_usable: true, emummc_nintendo_present: false, sysnand_files: 394, sysnand_bytes: 177_623_769_088, why: { what_happened: "These games live in your console's own storage.", still_safe: "This app can show them but cannot change them, and nothing on the card was touched.", what_to_do: "Use the console's Manage Software to remove or update them. You can still add games to the emuMMC on this card." } }
+              : { home: "emummc", can_list: true, can_change: true, can_install: true, emummc_usable: emummc, emummc_nintendo_present: true, sysnand_files: 0, sysnand_bytes: 0, why: null },
+          keys_source: card.id === "card-switch2" ? "card_file" : "workspace",
+          console_fingerprint: card.id === "card-switch2" ? "4D2B-A07E" : "7F3A-9C21",
         }
       : null,
     looked_at: now,

@@ -2,7 +2,7 @@
 /** Deterministic, realistic demo data for the mock engine: 40 games, cards, sources, health findings. */
 import { t } from "../i18n";
 import { shortId } from "./realMap";
-import type { CardInfo, Game, GamePart, HealthReport, LibrarySource, StorageKind } from "./types";
+import type { CardGames, CardInfo, Game, GamePart, HealthReport, LibrarySource, StorageKind } from "./types";
 
 const GB = 1_000_000_000;
 const MB = 1_000_000;
@@ -247,6 +247,100 @@ export function buildGameWith99Extras(): Game {
     extraMissing: 0,
     problems: [],
     lastPlayed: MOCK_NOW - 9 * 86400,
+  };
+}
+
+/**
+ * A card shaped like the owner's real SWITCH2: a console that keeps its games in its OWN storage (SysNAND), installed by the console into the card's
+ * Nintendo folder, and a stale emuMMC that keeps no games here. The games are read from the card's files alone, so every row has real sizes and no row is
+ * "0 B"; two have no name (the card has them, nothing could read the name) and one has a main part that needs a newer key file. All names are made up.
+ */
+export function buildSysnandGames(): Game[] {
+  const rows: Array<[string, string, number, number, number, number, "known" | "unnamed" | "baseless"]> = [
+    ["Harbor Lights", "Blue Door", 7.2, 0.4, 2, 0, "known"],
+    ["Kart Kingdom Deluxe", "Turbo Fox", 12.1, 0.6, 0, 3, "known"],
+    ["Starfall Drifter", "Orbit Orange", 5.3, 0.1, 0, 0, "known"],
+    ["Pocket Quest Heroes", "Candy Peak Games", 16.9, 2.1, 0, 4, "known"],
+    ["Meadow Match", "Meadow Games", 3.1, 0, 0, 0, "known"],
+    ["Legend of the Long Road", "Paper Lantern", 18.6, 1.4, 0, 101, "known"],
+    ["Fossil Flyers", "Fossil Fun", 8.3, 0.3, 0, 1, "known"],
+    ["Garden Friends", "Meadow Games", 2.9, 0.1, 0, 0, "known"],
+    ["Volcano Run", "Fossil Fun", 6.9, 0.2, 0, 0, "known"],
+    ["Treasure Tides", "Blue Door", 5.7, 0, 0, 0, "known"],
+    ["Pet Parade", "Meadow Games", 28.9, 1.8, 0, 8, "known"],
+    ["Hero Hall", "Candy Peak Games", 3.8, 0, 0, 0, "known"],
+    ["Cloud Courier", "Orbit Orange", 5.9, 0.1, 0, 0, "known"],
+    ["Bug Safari", "Turbo Fox", 17.5, 0.9, 0, 2, "known"],
+    ["Paper Pirates", "Paper Lantern", 7.7, 0.2, 0, 0, "known"],
+    ["Moon Market", "Blue Door", 8.3, 0, 0, 0, "unnamed"],
+    ["Snow Sprint", "", 6.0, 0, 0, 0, "unnamed"],
+    ["Zephyr Zone", "Orbit Orange", 0, 0.05, 0, 1, "baseless"],
+  ];
+  return rows.map(([name, publisher, base, update, , extras, state], index) => {
+    const id = `0100${(0x4c11 + index * 0x2d3).toString(16).padStart(4, "0")}${(0x80 + index).toString(16).padStart(2, "0")}${(index * 5 % 16).toString(16)}0${index.toString(16).padStart(2, "0")}000`.slice(0, 16);
+    const parts: GamePart[] = [];
+    if (state !== "baseless") parts.push(part(id, "base", 0, "1.0.0", "card", Math.round(base * GB)));
+    if (update > 0) parts.push(part(id.slice(0, 13) + "800", "update", 65536 * (1 + (index % 4)), String(1 + (index % 4)), "card", Math.round(update * GB)));
+    for (let e = 0; e < Math.min(extras, 6); e += 1) parts.push(extra(id, e + 1, "card", Math.round(0.02 * GB)));
+    const sizeBytes = parts.reduce((sum, p) => sum + p.sizeBytes, 0);
+    const unnamed = state === "unnamed";
+    const game: Game = {
+      id,
+      name: unnamed ? t("games.nameUnknown", { id: shortId(id) }) : name,
+      publisher,
+      displayVersion: unnamed ? "" : "1.0.0",
+      iconUrl: unnamed ? undefined : artwork(name, index),
+      sizeBytes,
+      storage: "card",
+      parts,
+      extraMissing: 0,
+      problems: state === "baseless" ? [{ code: "base_unreadable" as const }] : [],
+      lastPlayed: undefined,
+    };
+    if (unnamed) {
+      game.nameKnown = false;
+      game.nameReason = "The name is stored in a part of the game that needs a newer key file than this card has. The Game names database can name it by its game number.";
+    }
+    return game;
+  });
+}
+
+export function buildSysnandCard(): CardInfo {
+  return { id: "card-switch2", label: "SWITCH2", role: "memory_card", sizeBytes: 253.4 * GB, freeBytes: 42.4 * GB, health: "ok", writable: true };
+}
+
+/** What the card's games capability says for a card that keeps its games in the console's own storage (the engine's words, in the screens' shape). */
+export function buildSysnandCapability(): CardGames {
+  return {
+    home: "sysnand",
+    canList: true,
+    canChange: false,
+    canInstall: true,
+    emummcUsable: true,
+    why: { whatHappened: "These games live in your console's own storage.", stillSafe: "This app can show them but cannot change them, and nothing on the card was touched.", whatToDo: "Use the console's Manage Software to remove or update them. You can still add games to the emuMMC on this card." },
+    sysnandFiles: 394,
+    sysnandBytes: 177_623_769_088,
+    keysSource: "card_file",
+    consoleFingerprint: "4D2B-A07E",
+  };
+}
+
+/** The health of that card, as the engine words it: what passed, what is worth a look, and what could not be checked (never a problem). */
+export function buildSysnandHealth(): HealthReport {
+  return {
+    overall: "good",
+    headline: "Everything the app could check is fine.",
+    notChecked: [],
+    findings: [
+      { id: "s1", code: "games_complete", severity: "ok", title: "Every game has its files", whatHappened: "All 18 game(s) the app could read have every part their own list names.", stillSafe: "Nothing was changed.", whatToDo: "Nothing to do." },
+      { id: "s2", code: "files_open", severity: "ok", title: "Every game file opens", whatHappened: "All 394 game files on the card could be opened with this card's keys.", stillSafe: "Nothing was changed.", whatToDo: "Nothing to do." },
+      { id: "s3", code: "enough_space", severity: "ok", title: "There is room left", whatHappened: "39.5 GB of the memory card is free (16%).", stillSafe: "Nothing was changed.", whatToDo: "Nothing to do." },
+      { id: "s4", code: "emummc_unused", severity: "info", title: "The emuMMC has no game folder on this card", whatHappened: "This card has an emuMMC, but the folder it would keep games in on the card is not there, so none of the games on the card belong to it. They belong to the console's own storage.", stillSafe: "Nothing was changed, and both the emuMMC and the games are as they were.", whatToDo: "Nothing to do if you only use the console's own storage." },
+    ],
+    unchecked: [
+      { id: "u1", code: "games_need_newer_keys", title: "Games whose list needs a newer key file", whatHappened: "1 game list(s) on the card need a newer key file than this card has, so those games could not be named or checked.", stillSafe: "Nothing was changed, and nothing is known to be wrong.", whatToDo: "Dump the keys again with Lockpick_RCM on the console (after its latest update) and put the new prod.keys in the switch folder of the card." },
+      { id: "u2", code: "console_list", title: "Whether the console still lists each game", whatHappened: "The console keeps its list of installed games in its own storage, which this app cannot read from the card, so the files were not compared with that list.", stillSafe: "Nothing was changed, and nothing is known to be wrong.", whatToDo: "Nothing to do. The console's Manage Software shows that list." },
+    ],
   };
 }
 

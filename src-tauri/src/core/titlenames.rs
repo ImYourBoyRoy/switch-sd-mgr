@@ -99,6 +99,28 @@ pub trait NameBook {
     fn name_of(&self, title_id: &str) -> Option<(String, &'static str)>;
 }
 
+/// A game the local caches know: its name, where the name came from and a picture when one is cached.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KnownGame {
+    pub name: String,
+    /// `online` (the optional online list already on this computer) or `library` (the library's file names).
+    pub source: &'static str,
+    pub icon: Option<PathBuf>,
+}
+
+/// THE hook for the Game names database: resolves a game's title id to a name and a picture from what this computer already has, never from the
+/// network and never from the card. Today the sources are the cached online name list and the library's file names; the picture is
+/// `<icon_dir>/known/<title id>.jpg` (or `.png`) when one was cached. The database that will fill these caches plugs in here and nowhere else.
+pub fn resolve_known_game(title_id: &str, names: &Names, icon_dir: &Path) -> Option<KnownGame> {
+    let id = title_id.to_ascii_lowercase();
+    let (name, source) = names.name_of(&id)?;
+    let icon = ["jpg", "png"]
+        .iter()
+        .map(|ext| icon_dir.join("known").join(format!("{id}.{ext}")))
+        .find(|p| p.is_file());
+    Some(KnownGame { name, source, icon })
+}
+
 /// No names known: every extra gets its stand-in.
 pub struct NoNames;
 
@@ -1300,5 +1322,26 @@ mod tests {
             off.name_of("01005d100807b001").unwrap(),
             ("My Own Name".to_string(), "library")
         );
+    }
+
+    #[test]
+    fn the_known_game_hook_names_a_game_from_local_caches_only_and_finds_a_cached_picture() {
+        let dir = std::env::temp_dir().join(format!("ssm-known-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("known")).unwrap();
+        let online = Arc::new(BTreeMap::from([(
+            "0100000000001000".to_string(),
+            "Fake Game".to_string(),
+        )]));
+        let names = Names::new(Some(online), Arc::new(BTreeMap::new()));
+        // Not in any cache: no name, and the caller says "name not known".
+        assert_eq!(resolve_known_game("0100000000009999", &names, &dir), None);
+        let known = resolve_known_game("0100000000001000", &names, &dir).unwrap();
+        assert_eq!((known.name.as_str(), known.source), ("Fake Game", "online"));
+        assert!(known.icon.is_none());
+        std::fs::write(dir.join("known/0100000000001000.jpg"), b"jpg").unwrap();
+        let known = resolve_known_game("0100000000001000", &names, &dir).unwrap();
+        assert!(known.icon.unwrap().ends_with("known/0100000000001000.jpg"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -608,11 +608,22 @@ pub struct CardFacts {
     pub emummc: EmummcFacts,
     pub firmware_folder: FirmwareFolder,
     pub sigpatches: Sigpatches,
+    /// Where the card's games live and what the app may do with them (`core::cardgames`).
+    pub games: super::cardgames::GamesFacts,
+    /// Where the keys this card is read with came from: `card_file` (its own `switch/prod.keys`), `workspace`, `environment`, `home_folder`;
+    /// None when there are none. Never a key.
+    pub keys_source: Option<&'static str>,
+    /// A short code for the console the keys belong to (a hash of device-unique key material, never the key). None without keys.
+    pub console_fingerprint: Option<String>,
 }
 
 /// Reads the facts of a mounted card. `has_emummc_partition` comes from the disk listing.
 pub fn gather(root: &Path, has_emummc_partition: bool) -> CardFacts {
+    let keys = super::keyfile::card_key_facts(&super::keyfile::workspace_or_cwd(), root);
     CardFacts {
+        games: super::cardgames::assess(root, has_emummc_partition),
+        keys_source: keys.keys_source,
+        console_fingerprint: keys.console_fingerprint,
         atmosphere: read_atmosphere(root),
         hekate: read_hekate(root),
         hbmenu: root.join("hbmenu.nro").is_file(),

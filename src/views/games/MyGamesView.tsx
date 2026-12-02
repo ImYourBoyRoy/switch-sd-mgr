@@ -14,6 +14,7 @@ import { useGamesList } from "./useGamesList";
 import { ActionFlow } from "./ActionFlow";
 import { EveryId, GameParts } from "./GameParts";
 import { RemoveFlow } from "./RemoveFlow";
+import { SysnandNote } from "./SysnandNote";
 import type { ActionRequest } from "./ActionFlow";
 import { useGames, usePersistentSet } from "./GamesContext";
 import { filterCounts, filterGames, sortGames } from "./gameFilters";
@@ -81,6 +82,11 @@ function GameDrawer({ game, writable, names, onClose, onAction, onRemove, onInst
           <StorageChip storage={game.storage} />
         </div>
       </div>
+      {game.nameKnown === false ? (
+        <div className="plan-notes" role="note">
+          <span>{game.nameReason ?? t("games.nameUnknown.what")}</span>
+        </div>
+      ) : null}
       {game.problems.length > 0 ? (
         <div className="plan-notes" data-tone="warn">
           {game.problems.map((p) => (
@@ -157,7 +163,7 @@ function readingSnapshot(stream: GameStream): LoaderSnapshot {
 
 export function MyGamesView({ openAdd, openUpdates }: { openAdd: () => void; openUpdates?: () => void }) {
   const api = useGamesApi();
-  const { card } = useGames();
+  const { card, cardGames } = useGames();
   const { games: data, final, loading, stream, error, reload } = useGamesList();
   // The strip says "Done" for a moment once a read that was streaming has finished.
   const [streamedBefore, setStreamedBefore] = useState(false);
@@ -232,7 +238,11 @@ export function MyGamesView({ openAdd, openUpdates }: { openAdd: () => void; ope
     setSelected(new Set());
   };
   const allShownSelected = shown.length > 0 && shown.every((g) => selected.has(g.id));
-  const writable = card?.writable ?? false;
+  // Changing a game needs a card the app may write AND games it can reach: games in the console's own storage are shown, never changed.
+  const canChange = cardGames?.canChange ?? true;
+  const cardWritable = card?.writable ?? false;
+  const writable = cardWritable && canChange;
+  const canAdd = cardWritable && (cardGames?.canInstall ?? true);
 
   const sortOptions = [{ id: "name" as SortId, label: t("games.sort.name") }, { id: "size" as SortId, label: t("games.sort.size") }, { id: "recent" as SortId, label: t("games.sort.recent") }];
   const menuActive = useMemo(() => new Set([...filters].filter((f) => f !== "archived")), [filters]);
@@ -254,12 +264,13 @@ export function MyGamesView({ openAdd, openUpdates }: { openAdd: () => void; ope
     .filter(Boolean)
     .join(" · ");
   const addButton = (
-    <Button variant={updateCount > 0 ? "secondary" : "primary"} size="lg" icon={<Plus size={18} aria-hidden="true" />} onClick={openAdd} disabled={!writable}>
+    <Button variant={updateCount > 0 ? "secondary" : "primary"} size="lg" icon={<Plus size={18} aria-hidden="true" />} onClick={openAdd} disabled={!canAdd}>
       {t("nav.add")}
     </Button>
   );
   return (
     <div className="view view-fill games-view">
+      {cardGames && !cardGames.canChange ? <SysnandNote games={cardGames} /> : null}
       {data && games.length > 0 ? (
         <SummaryPanel
           id="games-summary-title"
@@ -285,16 +296,18 @@ export function MyGamesView({ openAdd, openUpdates }: { openAdd: () => void; ope
       {!final && !error ? <LoadingStrip snapshot={readingSnapshot(stream)} title={t("games.reading.title")} slowNote={t("games.reading.slow")} /> : null}
       {final && doneShown ? <LoadingStrip snapshot={readingSnapshot(stream)} title="" finished={t("games.reading.done", { count: libraryCount })} onGone={() => setDoneShown(false)} /> : null}
       {loading && !data ? <SkeletonRows kind="games" count={6} /> : null}
-      {data && games.length === 0 ? <EmptyState icon={<Gamepad2 size={28} aria-hidden="true" />} title={t("games.empty.title")} body={t("games.empty.body")} action={<Button variant="primary" size="lg" onClick={openAdd} disabled={!writable}>{t("games.empty.action")}</Button>} /> : null}
+      {data && games.length === 0 ? <EmptyState icon={<Gamepad2 size={28} aria-hidden="true" />} title={t("games.empty.title")} body={t("games.empty.body")} action={<Button variant="primary" size="lg" onClick={openAdd} disabled={!canAdd}>{t("games.empty.action")}</Button>} /> : null}
       {games.length > 0 ? (
         <>
           <div className="toolbar games-toolbar">
             <SearchBox value={query} onChange={setQuery} />
             <SortSelect<SortId> label={t("games.sort.label")} value={sort} onChange={setSort} options={sortOptions} />
             <ViewToggle mode={mode} onChange={setMode} />
-            <Button icon={<ListChecks size={16} aria-hidden="true" />} aria-pressed={selecting} onClick={() => (selecting ? stopSelecting() : setSelecting(true))} disabled={!writable}>
-              {t("select.toggle")}
-            </Button>
+            {canChange ? (
+              <Button icon={<ListChecks size={16} aria-hidden="true" />} aria-pressed={selecting} onClick={() => (selecting ? stopSelecting() : setSelecting(true))} disabled={!writable}>
+                {t("select.toggle")}
+              </Button>
+            ) : null}
           </div>
           <FilterChips<FilterId | "all"> label={t("games.chips.label")} value={chipValue} onChange={setChip} choices={chipChoices} />
           {selecting ? (

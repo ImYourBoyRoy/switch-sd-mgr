@@ -495,6 +495,9 @@ pub struct InstalledOptions<'a> {
     pub keys: &'a Keys,
     /// Mounted SD card root, for SD-stored titles.
     pub sd_root: Option<&'a Path>,
+    /// Keys and folder for the SD content when they are already known (a card read without its emuMMC: the SD seed then comes from the keys file,
+    /// see `core::sysnand`). `None`: the seed is read from the emuMMC's own NAND, as always.
+    pub sd_access: Option<(&'a sdstorage::SdKeys, &'a Path)>,
     /// Only this application.
     pub only: Option<u64>,
     pub cache: Option<&'a IconCache>,
@@ -547,6 +550,15 @@ fn read_sd_nca(nintendo: &Path, sd: &sdstorage::SdKeys, content_id: &str) -> Res
         sdstorage::NaxReader::open(f, &path, sd)?.read_to_end(&mut out)?;
     }
     Ok(out)
+}
+
+/// Names, versions and icons of the games of an inventory built from the card's own files (`core::sysnand`), where every record is on the memory card
+/// and no emuMMC is read. Read-only.
+pub fn infos_for_card_inventory(
+    inventory: &Inventory,
+    opts: &InstalledOptions,
+) -> Result<Vec<TitleInfo>> {
+    infos_from_inventory(inventory, &[], opts)
 }
 
 /// Metadata for every installed application of an emuMMC (or the one in `only`), read-only.
@@ -659,7 +671,10 @@ fn infos_from_inventory(
         })?;
     }
     let sd = if plan.iter().flatten().any(|(r, _)| r.storage == "sd card") {
-        sd_access(opts, opts.image).unwrap_or(None)
+        match opts.sd_access {
+            Some((keys, folder)) => Some((keys.clone(), folder.to_path_buf())),
+            None => sd_access(opts, opts.image).unwrap_or(None),
+        }
     } else {
         None
     };
@@ -1298,6 +1313,7 @@ mod tests {
             base_offset: 0,
             keys: &keys,
             sd_root: None,
+            sd_access: None,
             only: Some(0x1234),
             cache: None,
             on_event: None,

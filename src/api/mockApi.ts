@@ -19,7 +19,7 @@ import { MOCK_RESTORE_HASH, mockApplyBeats, mockBackups, mockCompareBeats, mockR
 import type { CareLeaveAloneView, CarePlan } from "./careTypes";
 import { buildMockCard, buildMockLibrary, detailMock, mockFolders, queryMock, selectMock } from "./mockLibrary";
 import { isLibraryKey, selectionKey } from "./libraryKeys";
-import { artwork, buildArchivedGames, buildCards, buildGames, buildGameWith99Extras, buildGameWithExtras, buildPartlyArchivedGame, buildHealth, buildSources, MOCK_NOW } from "./mockData";
+import { artwork, buildArchivedGames, buildCards, buildGames, buildSysnandCapability, buildSysnandCard, buildSysnandGames, buildSysnandHealth, buildGameWith99Extras, buildGameWithExtras, buildPartlyArchivedGame, buildHealth, buildSources, MOCK_NOW } from "./mockData";
 import type {
   AppUpdateInfo,
   AppUpdateResult,
@@ -31,6 +31,7 @@ import type {
   Game,
   GameDetail,
   GamePart,
+  CardGames,
   HealthReport,
   LibraryFolderEdit,
   LibraryFolders,
@@ -89,6 +90,8 @@ export interface MockOptions {
   careOnline?: CareOnline;
   /** Adds an empty card to the made-up cards (on by default in the browser preview, off in tests). */
   extraCards?: boolean;
+  /** Adds a card shaped like the owner's real SWITCH2: its games live in the console's own storage (the app only shows them) and its emuMMC keeps none (`?mock=1&card=switch2`). */
+  switch2Card?: boolean;
 }
 
 const LIBRARY_ONLY: Array<[string, string, number]> = [
@@ -115,6 +118,12 @@ export function createMockApi(options: MockOptions = {}): GamesApi {
     ["card-rcm", []],
     ["card-blank", []],
   ]);
+  if (options.switch2Card) {
+    cards.push(buildSysnandCard());
+    gamesByCard.set("card-switch2", buildSysnandGames());
+  }
+  /** The engine's capability rule: only a card whose games live in the console's own storage cannot be changed. */
+  const capabilityOf = (id: string): CardGames => (id === "card-switch2" ? buildSysnandCapability() : { home: "emummc", canList: true, canChange: true, canInstall: true, emummcUsable: true, why: null, sysnandFiles: 0, sysnandBytes: 0, keysSource: "card_file", consoleFingerprint: "7F3A-9C21" });
   let sources = buildSources();
   // The made-up game library: a scan reveals its games batch by batch, the same way the real engine fills its index.
   const lib = buildMockLibrary(options.libraryGames ?? (options.paced ? 520 : 24));
@@ -171,6 +180,10 @@ export function createMockApi(options: MockOptions = {}): GamesApi {
   function protect(cardId: string) {
     if (!card(cardId).writable) throw new UiErrorException({ kind: "protected", subject: card(cardId).label });
   }
+  /** The engine refuses to change games it cannot reach (same three parts on every face). */
+  function requireCanChange(cardId: string) {
+    if (!capabilityOf(cardId).canChange) throw new UiErrorException({ kind: "games_not_changeable", subject: card(cardId).label });
+  }
 
   /** The space check: what is needed against the card's free space, and what to leave out (biggest first). */
   function spaceFor(cardId: string, storage: StorageKind, chosen: Array<{ id: string; name: string; sizeBytes: number }>): SpaceCheck {
@@ -220,6 +233,11 @@ export function createMockApi(options: MockOptions = {}): GamesApi {
       const list = gamesOf(cardId).map((g) => ({ ...g }));
       await playGames(list, narrate(onProgress), sleep);
       return list;
+    },
+    async cardGames(cardId) {
+      await sleep(delay / 4);
+      card(cardId);
+      return capabilityOf(cardId);
     },
     async careCards() {
       await sleep(delay / 2);
@@ -592,6 +610,7 @@ export function createMockApi(options: MockOptions = {}): GamesApi {
     async planUpdates(cardId, exclude = []) {
       await sleep(delay / 2);
       protect(cardId);
+      requireCanChange(cardId);
       await play("updates:check", updateBeats(), narrate());
       const all = gamesOf(cardId).filter((g) => g.update);
       const games = all.filter((g) => !exclude.includes(g.id));
@@ -612,6 +631,7 @@ export function createMockApi(options: MockOptions = {}): GamesApi {
     async planRemoveMany(cardId, requested: RemoveItem[], opts: RemoveOptions) {
       await sleep(delay / 2);
       protect(cardId);
+      requireCanChange(cardId);
       // Like the engine: one line per record taken out (each extra is its own line), or one line for a whole game.
       const lines = requested.flatMap((r) => {
         const game = gamesOf(cardId).find((g) => g.id === r.gameId);
@@ -658,6 +678,7 @@ export function createMockApi(options: MockOptions = {}): GamesApi {
     async planMove(cardId, gameId, to: StorageKind) {
       await sleep(delay / 2);
       protect(cardId);
+      requireCanChange(cardId);
       const game = gamesOf(cardId).find((g) => g.id === gameId);
       if (!game) throw new UiErrorException({ kind: "unknown", detail: "not found" });
       if (game.storage === to) {
@@ -672,6 +693,7 @@ export function createMockApi(options: MockOptions = {}): GamesApi {
     async planMoveRepair(cardId, gameId): Promise<RepairPlan> {
       await sleep(delay / 2);
       protect(cardId);
+      requireCanChange(cardId);
       const game = gamesOf(cardId).find((g) => g.id === gameId);
       if (!game) throw new UiErrorException({ kind: "not_found", detail: "not found" });
       const recordedOn: StorageKind = game.storage === "card" ? "card" : "console";
@@ -731,6 +753,8 @@ export function createMockApi(options: MockOptions = {}): GamesApi {
       await play("space:read", cardBeats(), narrate());
       const games = gamesOf(cardId);
       const slices = games.map((g) => ({ gameId: g.id, name: g.name, sizeBytes: g.sizeBytes, storage: g.storage, lastPlayed: g.lastPlayed })).sort((a, b) => b.sizeBytes - a.sizeBytes);
+      // Games in the console's own storage: the space map is shown, and nothing is offered to remove (the engine suggests nothing for them).
+      if (!capabilityOf(cardId).canChange) return { totalBytes: c.sizeBytes, freeBytes: c.freeBytes ?? 0, slices, leftovers: [], advice: [] };
       const big = slices.filter((s) => s.sizeBytes > 3 * GB && (!s.lastPlayed || MOCK_NOW - s.lastPlayed > 90 * 86400)).slice(0, 3);
       return {
         totalBytes: c.sizeBytes,
@@ -748,6 +772,7 @@ export function createMockApi(options: MockOptions = {}): GamesApi {
       await sleep(delay / 2);
       const c = card(cardId);
       await play("health:read", cardBeats(), narrate());
+      if (cardId === "card-switch2") return buildSysnandHealth();
       if (!c.writable) {
         return {
           overall: "good",
@@ -791,6 +816,7 @@ export function createMockApi(options: MockOptions = {}): GamesApi {
     async planFix(cardId) {
       await sleep(delay / 2);
       protect(cardId);
+      requireCanChange(cardId);
       const items: PlanItem[] = tidy ? [{ gameName: t("fix.item.archive_bits"), what: t("fix.what.count", { count: 2 }), sizeBytes: 0 }, { gameName: t("fix.item.empty_folders"), what: t("fix.what.count", { count: 4 }), sizeBytes: 0 }] : [];
       return makePlan(cardId, "fix", items, 0, 0, () => {
         tidy = false;

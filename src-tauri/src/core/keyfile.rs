@@ -6,8 +6,14 @@
 //! `<sd>/switch/prod.keys` (the chosen card, then every plugged-in card, read in place), then
 //! `~/.switch/prod.keys` (the usual homebrew location). `status` returns only facts (found, where, readable, private permissions, which key families are present); key values are
 //! never returned, logged or serialized.
+//!
+//! One card, one set of keys (`resolve_for_card`): a card that carries its own `switch/prod.keys` is read with THOSE keys (they are its console's);
+//! only a card without one falls back to the app's keys folder, and the answer always says which it was (`KeySource`), so one console's keys are
+//! never applied to another card silently. `console_fingerprint` is a short code made from a hash of device-unique key material, so a person can
+//! tell two consoles apart without a key ever being shown.
 use super::nand::Keys;
 use serde::Serialize;
+use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 
 /// Where a keys file was found.
@@ -18,6 +24,19 @@ pub enum KeySource {
     Workspace,
     SdCard,
     HomeFolder,
+}
+
+impl KeySource {
+    /// The word the card facts carry: `card_file` (the card's own `switch/prod.keys`), `workspace` (the app's keys folder), `environment` or
+    /// `home_folder`.
+    pub fn card_word(self) -> &'static str {
+        match self {
+            Self::Environment => "environment",
+            Self::Workspace => "workspace",
+            Self::SdCard => "card_file",
+            Self::HomeFolder => "home_folder",
+        }
+    }
 }
 
 /// Facts about a keys file; no key value is ever included.
@@ -217,6 +236,141 @@ pub fn status_of(path: PathBuf, source: KeySource) -> KeyStatus {
     }
 }
 
+// ---------------------------------------------------------------------------------------------
+// The keys of one card
+
+/// The keys file chosen for one card, and where it came from. The path is for the engine; nothing here carries a key.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CardKeys {
+    pub path: PathBuf,
+    pub source: KeySource,
+}
+
+/// The candidate keys files for ONE card, in order: the environment variable (the person said so), the card's own `switch/prod.keys`, the app's keys
+/// folder, the home folder. Other cards are never candidates (their keys belong to their consoles). Without a card root (an image file) the card
+/// step is skipped.
+pub fn candidates_for_card(
+    workspace: &Path,
+    card_root: Option<&Path>,
+    home: Option<&Path>,
+    env_keys: Option<PathBuf>,
+) -> Vec<(PathBuf, KeySource)> {
+    let mut out = Vec::new();
+    if let Some(path) = env_keys {
+        out.push((path, KeySource::Environment));
+    }
+    if let Some(root) = card_root {
+        out.push((root.join("switch").join("prod.keys"), KeySource::SdCard));
+    }
+    out.push((
+        workspace.join("keys").join("prod.keys"),
+        KeySource::Workspace,
+    ));
+    if let Some(home) = home {
+        out.push((
+            home.join(".switch").join("prod.keys"),
+            KeySource::HomeFolder,
+        ));
+    }
+    out
+}
+
+/// A file that holds at least one key line the app can read (an empty or garbled file does not count as a card's own keys).
+fn holds_keys(path: &Path) -> bool {
+    std::fs::read_to_string(path).is_ok_and(|text| {
+        let keys = Keys::parse(&text);
+        keys.get("master_key_00", 16).is_ok() || keys.get("device_key", 16).is_ok()
+    })
+}
+
+/// The one place that decides which keys file a card is read with (the engine, the desktop app, the command line and the MCP server all call it).
+pub fn resolve_for_card(workspace: &Path, card_root: Option<&Path>) -> Option<CardKeys> {
+    let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"));
+    let env_keys = std::env::var_os("SWITCH_SD_MGR_KEYS").filter(|p| !p.is_empty());
+    resolve_from(
+        candidates_for_card(
+            workspace,
+            card_root,
+            home.map(PathBuf::from).as_deref(),
+            env_keys.map(PathBuf::from),
+        ),
+        |path| path.is_file(),
+    )
+}
+
+fn resolve_from(
+    candidates: Vec<(PathBuf, KeySource)>,
+    exists: impl Fn(&Path) -> bool,
+) -> Option<CardKeys> {
+    candidates
+        .into_iter()
+        .filter(|(path, source)| exists(path) && (*source != KeySource::SdCard || holds_keys(path)))
+        .map(|(path, source)| CardKeys { path, source })
+        .next()
+}
+
+/// All-zero or missing key material says nothing about a console.
+fn usable(bytes: &[u8]) -> bool {
+    !bytes.is_empty() && bytes.iter().any(|b| *b != 0)
+}
+
+/// A short, stable code for the console these keys belong to: a SHA-256 over device-unique key material (`device_key`, else the BIS keys), shown as
+/// two groups of four hex digits (for example `7F3A-9C21`). Never the key, and not reversible. `None` when the file holds neither.
+pub fn console_fingerprint(keys: &Keys) -> Option<String> {
+    let mut material: Vec<u8> = Vec::new();
+    if let Ok(device) = keys.get("device_key", 16)
+        && usable(device)
+    {
+        material.extend_from_slice(device);
+    } else {
+        for index in 0..=3 {
+            if let Ok(bis) = keys.get(&format!("bis_key_{index:02}"), 32)
+                && usable(bis)
+            {
+                material.extend_from_slice(bis);
+            }
+        }
+    }
+    if material.is_empty() {
+        return None;
+    }
+    let mut hash = Sha256::new();
+    hash.update(b"switch-sd-mgr console fingerprint v1");
+    hash.update(&material);
+    let digest = hash.finalize();
+    Some(format!(
+        "{:02X}{:02X}-{:02X}{:02X}",
+        digest[0], digest[1], digest[2], digest[3]
+    ))
+}
+
+/// What the card facts say about the keys of a card: where they came from and which console they belong to. No key value is ever included.
+#[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
+pub struct CardKeyFacts {
+    /// `card_file`, `workspace`, `environment` or `home_folder`; `None` when no keys file was found.
+    pub keys_source: Option<&'static str>,
+    pub console_fingerprint: Option<String>,
+}
+
+/// Reads the keys facts of a card (a small text file; nothing is changed).
+pub fn card_key_facts(workspace: &Path, card_root: &Path) -> CardKeyFacts {
+    let Some(found) = resolve_for_card(workspace, Some(card_root)) else {
+        return CardKeyFacts::default();
+    };
+    CardKeyFacts {
+        keys_source: Some(found.source.card_word()),
+        console_fingerprint: Keys::load(&found.path)
+            .ok()
+            .and_then(|keys| console_fingerprint(&keys)),
+    }
+}
+
+/// The workspace to look in when the caller has none: the folder the desktop app set, else the folder the command was started from.
+pub fn workspace_or_cwd() -> PathBuf {
+    workspace_hint()
+        .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -235,6 +389,119 @@ mod tests {
         text.push_str(&format!("sd_card_nca_key_source = {}\n", "66".repeat(32)));
         text.push_str(&format!("sd_card_save_key_source = {}\n", "77".repeat(32)));
         text
+    }
+
+    #[test]
+    fn a_card_reads_with_its_own_keys_before_the_workspace_and_never_with_another_cards() {
+        let root =
+            std::env::temp_dir().join(format!("switch-sd-mgr-cardkeys-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let workspace = root.join("ws");
+        let card_a = root.join("a");
+        let card_b = root.join("b");
+        for dir in [
+            workspace.join("keys"),
+            card_a.join("switch"),
+            card_b.join("switch"),
+        ] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        std::fs::write(workspace.join("keys/prod.keys"), fake_keys()).unwrap();
+        std::fs::write(card_a.join("switch/prod.keys"), fake_keys()).unwrap();
+        // The card with its own file: the card's file, even though the workspace has one too.
+        let found = candidates_for_card(&workspace, Some(&card_a), None, None);
+        let chosen = resolve_from(found, |p| p.is_file()).unwrap();
+        assert_eq!(chosen.source, KeySource::SdCard);
+        assert_eq!(chosen.path, card_a.join("switch/prod.keys"));
+        // A card without one falls back to the workspace, and says so; card A's keys are never offered for card B.
+        let found = candidates_for_card(&workspace, Some(&card_b), None, None);
+        assert!(found.iter().all(|(p, _)| !p.starts_with(&card_a)));
+        let chosen = resolve_from(found, |p| p.is_file()).unwrap();
+        assert_eq!(chosen.source, KeySource::Workspace);
+        assert_eq!(KeySource::SdCard.card_word(), "card_file");
+        assert_eq!(KeySource::Workspace.card_word(), "workspace");
+        // An empty or garbled file on the card is not the card's keys.
+        std::fs::write(card_b.join("switch/prod.keys"), "nothing useful here\n").unwrap();
+        let found = candidates_for_card(&workspace, Some(&card_b), None, None);
+        assert_eq!(
+            resolve_from(found, |p| p.is_file()).unwrap().source,
+            KeySource::Workspace
+        );
+        // No card root (an image file): workspace first.
+        let found = candidates_for_card(&workspace, None, None, None);
+        assert_eq!(
+            resolve_from(found, |p| p.is_file()).unwrap().source,
+            KeySource::Workspace
+        );
+        // The environment variable is the person's own choice and wins.
+        let env = root.join("env.keys");
+        std::fs::write(&env, fake_keys()).unwrap();
+        let found = candidates_for_card(&workspace, Some(&card_a), None, Some(env));
+        assert_eq!(
+            resolve_from(found, |p| p.is_file()).unwrap().source,
+            KeySource::Environment
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn the_console_fingerprint_is_short_stable_per_console_and_never_the_key() {
+        let one = Keys::parse(&format!("device_key = {}\n", "ab".repeat(16)));
+        let other = Keys::parse(&format!("device_key = {}\n", "cd".repeat(16)));
+        let a = console_fingerprint(&one).unwrap();
+        assert_eq!(a, console_fingerprint(&one).unwrap(), "stable");
+        assert_ne!(a, console_fingerprint(&other).unwrap(), "one per console");
+        assert_eq!(a.len(), 9);
+        assert!(a.chars().all(|c| c.is_ascii_hexdigit() || c == '-'));
+        assert!(
+            !a.to_ascii_lowercase().contains("abab"),
+            "never the key itself"
+        );
+        // The BIS keys do when there is no device key; a zero key is ignored; nothing at all is no fingerprint.
+        let bis = Keys::parse(&format!(
+            "bis_key_00 = {}\nbis_key_01 = {}\n",
+            "00".repeat(32),
+            "ee".repeat(32)
+        ));
+        assert!(console_fingerprint(&bis).is_some());
+        let zero = Keys::parse(&format!("device_key = {}\n", "00".repeat(16)));
+        assert_eq!(console_fingerprint(&zero), None);
+        assert_eq!(
+            console_fingerprint(&Keys::parse("master_key_00 = 00\n")),
+            None
+        );
+        // The same files give the same code whichever file they are read from.
+        let text = format!("device_key = {}\n", "12".repeat(16));
+        assert_eq!(
+            console_fingerprint(&Keys::parse(&text)),
+            console_fingerprint(&Keys::parse(
+                &text.to_uppercase().replace("DEVICE_KEY", "device_key")
+            ))
+        );
+    }
+
+    #[test]
+    fn the_card_key_facts_say_where_the_keys_came_from_and_carry_no_key() {
+        let root =
+            std::env::temp_dir().join(format!("switch-sd-mgr-keyfacts-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let card = root.join("card");
+        std::fs::create_dir_all(card.join("switch")).unwrap();
+        std::fs::write(
+            card.join("switch/prod.keys"),
+            format!(
+                "master_key_00 = {}\ndevice_key = {}\n",
+                "11".repeat(16),
+                "9a".repeat(16)
+            ),
+        )
+        .unwrap();
+        let facts = card_key_facts(&root.join("no-workspace"), &card);
+        assert_eq!(facts.keys_source, Some("card_file"));
+        let code = facts.console_fingerprint.clone().unwrap();
+        let json = serde_json::to_string(&facts).unwrap();
+        assert!(json.contains(&code) && !json.contains("9a9a") && !json.contains("1111"));
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

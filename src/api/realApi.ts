@@ -60,6 +60,7 @@ import {
   mapSpace,
   mapApp,
   mapCard,
+  mapCardGames,
   mapNamesStatus,
   mapFirmwarePlan,
   mapBulkUninstall,
@@ -81,6 +82,7 @@ import type {
   AppUpdateResult,
   InstallKind,
   RepairPlan,
+  CardGames,
   CardInfo,
   ClonePlan,
   Discovery,
@@ -364,13 +366,17 @@ export function createRealApi(): GamesApi & { setKeysPath: (path: string) => voi
     healthCache.set(cardId, { at: Date.now(), report });
     report.then(
       (r) => {
-        cardHealthState.set(cardId, r.overall === "good" ? "ok" : r.overall === "problem" ? "problem" : "attention");
+        // Only a real problem says "Has a problem"; a check that could not run is "Not checked yet", never a problem.
+        cardHealthState.set(cardId, r.overall === "good" ? "ok" : r.overall === "problem" ? "problem" : r.overall === "not_checked" ? "unknown" : "attention");
       },
       () => healthCache.delete(cardId),
     );
     return report;
   }
+  /** Where each card's games live (the engine's `facts.games`), kept for a short while so the screens do not ask again at every tab. */
+  const gamesFactsCache = new Map<string, { at: number; facts: Promise<CardGames> }>();
   const forgetCard = (cardId: string) => {
+    gamesFactsCache.delete(cardId);
     healthCache.delete(cardId);
     gamesCache.delete(cardId);
   };
@@ -662,6 +668,18 @@ export function createRealApi(): GamesApi & { setKeysPath: (path: string) => voi
 
     async listGames(cardId, onProgress) {
       return withOffers(cardId, await loadGames(cardId, onProgress));
+    },
+
+    async cardGames(cardId) {
+      const hit = gamesFactsCache.get(cardId);
+      if (hit && Date.now() - hit.at < HEALTH_TTL_MS) return hit.facts;
+      const facts = call<CareCardsView>("cmd_care_cards").then((view) => {
+        const found = view.cards.find((c) => c.id === cardId);
+        return mapCardGames(found?.facts?.games, { keys_source: found?.facts?.keys_source, console_fingerprint: found?.facts?.console_fingerprint });
+      });
+      gamesFactsCache.set(cardId, { at: Date.now(), facts });
+      facts.catch(() => gamesFactsCache.delete(cardId));
+      return facts;
     },
 
     async namesStatus(): Promise<NamesStatus> {

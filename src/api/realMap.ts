@@ -10,6 +10,7 @@ import { t } from "../i18n";
 import type { StringKey } from "../i18n";
 import type {
   Advice,
+  CardGames,
   CardInfo,
   CardRole,
   FirmwarePlanSummary,
@@ -107,6 +108,9 @@ export interface RustMeta {
   archived?: boolean;
   /** `control` or `console_cache` (an archived game's name, from what the console cached). */
   name_source?: string | null;
+  /** `known`, or `not_known` when the card has the game's files but nothing could read its name (`name_reason` says why in plain words). */
+  name_state?: string | null;
+  name_reason?: string | null;
 }
 /** One part (the base game, the update or one extra) as the engine describes it (`core::titlenames::PartRow`). */
 export interface RustPartRow {
@@ -146,6 +150,8 @@ export interface RustInstalled {
   /** Application id -> its parts (older engines send none: the parts are then read from the records). */
   parts?: Record<string, RustAppParts>;
   name_sources?: RustNameSources;
+  /** What reading the games straight from the card's files found (only when they live in the console's own storage). */
+  sysnand?: { readable?: boolean; base_not_readable?: string[] } | null;
 }
 
 /** Update numbers are stored as `release << 16`; people see the release number. */
@@ -156,10 +162,12 @@ const storageOf = (value: string): StorageKind => (value.includes("sd") ? "card"
 /** "0100…A000": enough to tell archived games apart when the console's cache has no name for one. */
 export const shortId = (id: string): string => `${id.slice(0, 4)}…${id.slice(-4).toUpperCase()}`;
 
-function problemsOf(app: RustApp): Problem[] {
+function problemsOf(app: RustApp, baseUnreadable = false): Problem[] {
   const out: Problem[] = [];
   // An archived game has nothing to be wrong: the console remembers it and its files are gone on purpose.
   if (app.archived) return out;
+  // A game read from the card's own files whose main part needs a newer key file: said as that, never as "extra without its game".
+  if (baseUnreadable) return [{ code: "base_unreadable" }];
   const base = app.records.some((r) => r.kind === "application");
   // A record the content database does not list and that has no content is an archived part (the console
   // would download it again), not a problem. One that has content but is not listed still is.
@@ -202,7 +210,7 @@ export function mapPart(row: RustPartRow, appArchived: boolean): GamePart {
   };
 }
 
-export function mapApp(app: RustApp, meta: RustMeta | undefined | null, iconUrl?: string, rows?: RustAppParts | null): Game {
+export function mapApp(app: RustApp, meta: RustMeta | undefined | null, iconUrl?: string, rows?: RustAppParts | null, baseUnreadable = false): Game {
   const fromEngine = rows ? [rows.base, rows.update, ...(rows.extras ?? []), ...(rows.other ?? [])].filter((r): r is RustPartRow => Boolean(r)) : null;
   const parts: GamePart[] = fromEngine
     ? fromEngine.map((r) => mapPart(r, app.archived === true))
@@ -221,7 +229,7 @@ export function mapApp(app: RustApp, meta: RustMeta | undefined | null, iconUrl?
   return {
     id: app.application_id,
     // An archived game's name comes from the console's own cache; when that has none, a plain stand-in from its id.
-    name: meta?.name ?? (archived ? t("games.archived.name", { id: shortId(app.application_id) }) : t("games.unnamed")),
+    name: meta?.name ?? (archived ? t("games.archived.name", { id: shortId(app.application_id) }) : meta?.name_state === "not_known" ? t("games.nameUnknown", { id: shortId(app.application_id) }) : t("games.unnamed")),
     publisher: meta?.publisher ?? "",
     displayVersion: meta?.display_version ?? "",
     iconUrl,
@@ -229,15 +237,16 @@ export function mapApp(app: RustApp, meta: RustMeta | undefined | null, iconUrl?
     storage: storages.size > 1 ? "both" : (storages.values().next().value ?? "console"),
     parts,
     extraMissing: 0,
-    problems: problemsOf(app),
+    problems: problemsOf(app, baseUnreadable),
     ...(archived ? { archived: true } : {}),
+    ...(meta?.name_state === "not_known" && !meta.name ? { nameKnown: false, ...(meta.name_reason ? { nameReason: meta.name_reason } : {}) } : {}),
   };
 }
 
 export function mapInstalled(view: RustInstalled, iconUrl: (path: string) => string | undefined = (p) => p): Game[] {
   return view.inventory.apps.map((app) => {
     const meta = view.meta?.[app.application_id];
-    return mapApp(app, meta, meta?.icon_path ? iconUrl(meta.icon_path) : undefined, view.parts?.[app.application_id]);
+    return mapApp(app, meta, meta?.icon_path ? iconUrl(meta.icon_path) : undefined, view.parts?.[app.application_id], view.sysnand?.base_not_readable?.includes(app.application_id) ?? false);
   });
 }
 
@@ -564,6 +573,10 @@ export interface RustHealth {
   space_map?: Array<{ application_id: string; storage: string; total_bytes: number; last_played?: number }>;
   suggestions?: Array<{ kind: string; bytes_freed: number; application_id?: string | null; title_ids?: string[] }>;
   not_checked?: string[];
+  /** The checks that could not run, in three plain parts (never findings). */
+  unchecked?: Array<{ code: string; title: string; what_happened: string; still_safe: string; what_to_do: string }>;
+  /** Where the card's games live and what the app may do with them. */
+  games?: RustGamesFacts | null;
   /** One entry per game whose move was left half done (the engine's own list: no parsing of detail lines). */
   repairs?: Array<{ application_id: string }>;
 }
@@ -571,7 +584,7 @@ export interface RustHealth {
 export const SAFE_FIX_ID = "safe-fixes";
 
 const SEVERITIES: Record<string, Severity> = { good: "ok", info: "info", advice: "advice", warning: "warning", problem: "problem" };
-const OVERALL: Record<string, OverallHealth> = { good: "good", needs_attention: "attention", problem: "problem" };
+const OVERALL: Record<string, OverallHealth> = { good: "good", needs_attention: "attention", problem: "problem", not_checked: "not_checked" };
 
 export function mapFinding(f: RustFinding, index: number, repairs: Array<{ application_id: string }> = []): HealthFinding {
   return {
@@ -601,6 +614,39 @@ export function mapHealth(report: RustHealth): HealthReport {
     findings: report.findings.map((f, i) => mapFinding(f, i, report.repairs)),
     tidy: report.tidy ? { emptyFoldersFound: report.tidy.empty_folders_found, emptyFoldersRemovable: report.tidy.empty_folders_removable, archiveMarkers: report.tidy.archive_markers } : undefined,
     notChecked: report.not_checked ?? [],
+    unchecked: (report.unchecked ?? []).map((u, i) => ({ id: `${u.code}:${i}`, code: u.code, title: u.title, whatHappened: u.what_happened, stillSafe: u.still_safe, whatToDo: u.what_to_do })),
+  };
+}
+
+/** The engine's games facts (`core::cardgames`) as the screens use them. */
+export interface RustGamesFacts {
+  home: string;
+  can_list: boolean;
+  can_change: boolean;
+  can_install: boolean;
+  emummc_usable: boolean;
+  sysnand_files: number;
+  sysnand_bytes: number;
+  why?: { what_happened: string; still_safe: string; what_to_do: string } | null;
+}
+
+const HOMES = new Set<string>(["emummc", "sysnand", "unknown"]);
+const KEY_SOURCES = new Set<string>(["card_file", "workspace", "environment", "home_folder"]);
+
+export function mapCardGames(games: RustGamesFacts | null | undefined, keys: { keys_source?: string | null; console_fingerprint?: string | null } = {}): CardGames {
+  const home = games && HOMES.has(games.home) ? (games.home as CardGames["home"]) : "emummc";
+  return {
+    home,
+    // An engine without these facts is an older one: nothing is hidden from the person, and the engine refuses what it cannot do.
+    canList: games?.can_list ?? true,
+    canChange: games?.can_change ?? true,
+    canInstall: games?.can_install ?? true,
+    emummcUsable: games?.emummc_usable ?? true,
+    why: games?.why ? { whatHappened: games.why.what_happened, stillSafe: games.why.still_safe, whatToDo: games.why.what_to_do } : null,
+    sysnandFiles: games?.sysnand_files ?? 0,
+    sysnandBytes: games?.sysnand_bytes ?? 0,
+    keysSource: keys.keys_source && KEY_SOURCES.has(keys.keys_source) ? (keys.keys_source as CardGames["keysSource"]) : null,
+    consoleFingerprint: keys.console_fingerprint ?? null,
   };
 }
 

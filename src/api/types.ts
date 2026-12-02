@@ -27,6 +27,38 @@ export interface CardInfo {
 
 export type NameSource = "card" | "online" | "library";
 
+/** What happened, what is still safe, what to do: the engine's three plain sentences. */
+export interface PlainThree {
+  whatHappened: string;
+  stillSafe: string;
+  whatToDo: string;
+}
+
+/** Where a card's games live: in an emuMMC (the app can change them), in the console's own storage (`sysnand`: the app can only show them) or nowhere it can place. */
+export type GamesHome = "emummc" | "sysnand" | "unknown";
+
+/** Where the keys a card is read with came from (the engine's words; never a key). */
+export type KeysSource = "card_file" | "workspace" | "environment" | "home_folder";
+
+/** The card's games capability: one truth from the engine (`facts.games`), read by every screen that offers to change a game. */
+export interface CardGames {
+  home: GamesHome;
+  canList: boolean;
+  /** Move, remove a game, its update or its extras, repair a move. False for games in the console's own storage. */
+  canChange: boolean;
+  /** Add games and updates (through the card's usable emuMMC). */
+  canInstall: boolean;
+  emummcUsable: boolean;
+  /** Why the games cannot be changed, in the three plain parts; null when they can. */
+  why: PlainThree | null;
+  /** Game files in the card's own Nintendo folder, and the bytes they use. */
+  sysnandFiles: number;
+  sysnandBytes: number;
+  keysSource: KeysSource | null;
+  /** A short code for the console the keys belong to (never the key). */
+  consoleFingerprint: string | null;
+}
+
 /** How the optional online name list stands (the "Look up game and extra names online" setting and its cached list). */
 export interface NamesStatus {
   /** The setting is on. */
@@ -67,6 +99,7 @@ export type ProblemCode =
   | "ticket_missing"
   | "leftover_records"
   | "extra_without_game"
+  | "base_unreadable"
   | "not_listed"
   | "no_space";
 
@@ -105,6 +138,9 @@ export interface Game {
   pending?: boolean;
   /** A row drawn from the console's list before the read is over: its size and status are not known yet either. */
   partial?: boolean;
+  /** False when the card has the game's files but nothing could read its name: the row says "Name not known yet" and the details say why (`nameReason`). */
+  nameKnown?: boolean;
+  nameReason?: string;
 }
 
 export interface GameDetail extends Game {
@@ -615,7 +651,18 @@ export interface HealthFinding {
   repairGameIds?: string[];
 }
 
-export type OverallHealth = "good" | "attention" | "problem";
+/** `not_checked`: nothing could be checked, which is neither good nor a problem. */
+export type OverallHealth = "good" | "attention" | "problem" | "not_checked";
+
+/** A check that could not run, in three plain parts. Never a problem. */
+export interface UncheckedItem {
+  id: string;
+  code: string;
+  title: string;
+  whatHappened: string;
+  stillSafe: string;
+  whatToDo: string;
+}
 
 /** The one set of tidy-up numbers every screen shows (the engine's `tidy`). */
 export interface TidyCounts {
@@ -629,8 +676,10 @@ export interface HealthReport {
   headline?: string;
   findings: HealthFinding[];
   tidy?: TidyCounts;
-  /** What could not be checked, in plain words. */
+  /** What could not be checked, in plain words (one line each). */
   notChecked: string[];
+  /** The same, each in three plain parts; listed apart from the findings. */
+  unchecked?: UncheckedItem[];
 }
 
 export interface FirmwareInfo {
@@ -666,6 +715,7 @@ export type ErrorKind =
   | "keys_missing"
   | "no_emummc"
   | "emummc_unusable"
+  | "games_not_changeable"
   | "partly_updated"
   | "refused"
   | "io"

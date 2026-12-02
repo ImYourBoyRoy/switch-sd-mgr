@@ -974,6 +974,38 @@ fn plausible(size: u64) -> u64 {
     }
 }
 
+/// Where the emuMMC's NAND is read from, as `(path, offset of the GPP)`: the card's device and `emummc_gpp_offset(sector)` for an emuMMC on its own
+/// partition; for files, the first part file, which opens as the whole logical device (BOOT0, BOOT1, then the GPP), so the GPP starts 8 MiB in.
+/// (A real card's part `00` begins with the 512 zero bytes of the GPP's first sector, and its GPT header sits 512 bytes after that: the first
+/// part is NOT a device of its own, and reading it at offset 0 finds no GPT.) The error is the plain note the screen shows.
+fn nand_source(opened: &Opened, emu: &EmummcFacts) -> Result<(PathBuf, u64), String> {
+    match emu.kind {
+        EmuKind::Partition => {
+            let (Some(device), Some(sector)) = (&opened.raw_device, emu.sector) else {
+                return Err(
+                    "The emuMMC is on a separate partition, which a folder cannot show: give the card (card:LABEL) or its disk image to list what is inside."
+                        .to_string(),
+                );
+            };
+            Ok((device.clone(), nand::emummc_gpp_offset(sector)))
+        }
+        EmuKind::File => {
+            let Some(host) = emu
+                .first_part
+                .as_deref()
+                .and_then(|p| opened.fs.host_path(p))
+            else {
+                return Err(
+                    "The emuMMC files are inside a disk image, so the games inside them are not listed (their total size is exact)."
+                        .to_string(),
+                );
+            };
+            Ok((host, super::nandstore::GPP_OFFSET))
+        }
+        EmuKind::Unknown => Err(String::new()),
+    }
+}
+
 /// Reads the firmware, the games and the saves inside the emuMMC. Every failure becomes a note.
 fn read_insight(
     opened: &Opened,
@@ -997,32 +1029,14 @@ fn read_insight(
             return out;
         }
     };
-    let (image, base) = match emu.kind {
-        EmuKind::Partition => {
-            let (Some(device), Some(sector)) = (&opened.raw_device, emu.sector) else {
-                out.notes.push(
-                    "The emuMMC is on a separate partition, which a folder cannot show: give the card (card:LABEL) or its disk image to list what is inside."
-                        .to_string(),
-                );
-                return out;
-            };
-            (device.clone(), nand::emummc_gpp_offset(sector))
+    let (image, base) = match nand_source(opened, emu) {
+        Ok(found) => found,
+        Err(note) => {
+            if !note.is_empty() {
+                out.notes.push(note);
+            }
+            return out;
         }
-        EmuKind::File => {
-            let Some(host) = emu
-                .first_part
-                .as_deref()
-                .and_then(|p| opened.fs.host_path(p))
-            else {
-                out.notes.push(
-                    "The emuMMC files are inside a disk image, so the games inside them are not listed (their total size is exact)."
-                        .to_string(),
-                );
-                return out;
-            };
-            (host, 0)
-        }
-        EmuKind::Unknown => return out,
     };
     match nand::SplitImage::open(&image)
         .and_then(|source| nand::read_firmware(source, base, &keys, "clone plan"))
@@ -1037,6 +1051,7 @@ fn read_insight(
         base_offset: base,
         keys: &keys,
         sd_root: opened.sd_root.as_deref(),
+        sd_access: None,
         only: None,
         cache: None,
         on_event: None,
@@ -1875,6 +1890,24 @@ mod tests {
             emu.partition_bytes.is_none(),
             "a folder cannot show the partition"
         );
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// The Clone screen's "No GPT found" on the owner's real card: the emuMMC's first part must be read as the whole logical device, with the GPP 8 MiB in.
+    #[test]
+    fn the_clone_scan_reads_a_file_based_emummc_of_the_real_layout_at_the_gpp() {
+        let root = temp("real-layout");
+        crate::core::nandstore::tests::real_card_layout(&root);
+        let opened = open_source(&root.display().to_string(), "SWITCH SD").unwrap();
+        let mut notes = Vec::new();
+        let emu = detect_emummc(opened.fs.as_ref(), None, &mut notes).unwrap();
+        assert_eq!(emu.kind, EmuKind::File);
+        assert_eq!(emu.file_parts.len(), 8);
+        let (image, base) = nand_source(&opened, &emu).unwrap();
+        assert_eq!(base, crate::core::nandstore::GPP_OFFSET);
+        let mut source = nand::SplitImage::open(&image).unwrap();
+        let partitions = nand::read_partitions(&mut source, base).unwrap();
+        assert_eq!(partitions.len(), 2);
         let _ = std::fs::remove_dir_all(root);
     }
 

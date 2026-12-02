@@ -37,6 +37,7 @@ import type {
   RemoveOptions,
   SpaceCheck,
   SpaceReport,
+  CardGames,
   HealthReport,
   FirmwareInfo,
   FirmwarePlanSummary,
@@ -84,6 +85,8 @@ export interface GamesApi {
    */
   listGames(cardId: string, onProgress?: ProgressListener): Promise<Game[]>;
   getGame(cardId: string, gameId: string): Promise<GameDetail>;
+  /** Where this card's games live and what the app may do with them (the engine's `facts.games`); the screens offer a change only when `canChange`. */
+  cardGames(cardId: string): Promise<CardGames>;
   /**
    * Where the names of extra content come from right now: the "Look up game and extra names online" setting and the state of the cached
    * public list (read-only, no network). The card stores no names for extras; the engine names them from the optional list and from the
@@ -256,7 +259,7 @@ export function createDefaultApi(): GamesApi {
   const online = /[?&]online=limited\b/.test(search) ? "limited" : /[?&]online=offline\b/.test(search) ? "offline" : "ok";
   // `&keys=missing` (the console key file is not found), `&stops=system` (the system software step stops after the files went on) and `&backups=none|nofit` show the calm and the refused states of plug in and go.
   const backups = /[?&]backups=none\b/.test(search) ? "none" : /[?&]backups=nofit\b/.test(search) ? "nofit" : undefined;
-  return shouldUseMock() ? createMockApi({ paced: true, libraryEmpty: /[?&]library=empty\b/.test(search), libraryScanned: /[?&]library=scanned\b/.test(search) ? true : undefined, careScenario: care, careOnline: online, careKeys: /[?&]keys=missing\b/.test(search) ? false : undefined, careSystemStops: /[?&]stops=system\b/.test(search) ? true : undefined, backups }) : createRealApi();
+  return shouldUseMock() ? createMockApi({ paced: true, libraryEmpty: /[?&]library=empty\b/.test(search), libraryScanned: /[?&]library=scanned\b/.test(search) ? true : undefined, careScenario: care, careOnline: online, careKeys: /[?&]keys=missing\b/.test(search) ? false : undefined, switch2Card: /[?&]card=switch2\b/.test(search), careSystemStops: /[?&]stops=system\b/.test(search) ? true : undefined, backups }) : createRealApi();
 }
 
 export function GamesApiProvider({ api, children }: { api?: GamesApi; children: ReactNode }) {

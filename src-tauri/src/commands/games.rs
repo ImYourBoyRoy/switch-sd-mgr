@@ -18,29 +18,27 @@ use tauri::Emitter;
 #[derive(Clone)]
 struct Workspace {
     root: PathBuf,
-    sd: PathBuf,
 }
 
 fn workspace_of(state: &tauri::State<'_, crate::AppState>) -> Workspace {
     let cm = state.config_mgr.lock().unwrap_or_else(|e| e.into_inner());
     Workspace {
         root: cm.workspace_root.clone(),
-        sd: cm.sd_root.clone(),
     }
 }
 
-/// Fills in the keys file the app found itself (`core::keyfile`): the front end never sends a path.
+/// Fills in the keys file the app found itself (`core::keyfile`): the front end never sends a path. A card (`card:LABEL`) is left to the engine, which
+/// reads it with its OWN `switch/prod.keys` first (`keyfile::resolve_for_card`); an image file or folder uses the app's keys folder, never another
+/// card's keys.
 fn keyed(ws: &Workspace, mut spec: TargetSpec) -> TargetSpec {
-    if spec.keys.is_none() {
+    if spec.keys.is_none() && crate::core::cards::card_ref(&spec.image).is_none() {
         let sd = spec
             .sd_root
             .as_deref()
             .filter(|s| !s.is_empty() && *s != "auto")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| ws.sd.clone());
-        let mounts = api::plugged_card_mounts();
-        if let Some((path, _)) = crate::core::keyfile::locate_with(&ws.root, Some(&sd), &mounts) {
-            spec.keys = Some(path.display().to_string());
+            .map(PathBuf::from);
+        if let Some(found) = crate::core::keyfile::resolve_for_card(&ws.root, sd.as_deref()) {
+            spec.keys = Some(found.path.display().to_string());
         }
     }
     spec
@@ -610,21 +608,10 @@ pub async fn cmd_games_card_health(
 #[tauri::command]
 pub async fn cmd_games_clone_plan(
     app: tauri::AppHandle,
-    state: tauri::State<'_, crate::AppState>,
     request: api::ClonePlanRequest,
 ) -> ApiResult<serde_json::Value> {
-    let ws = workspace_of(&state);
     blocking(move || {
-        let mut request = request;
-        if request.keys.is_none()
-            && let Some((path, _)) = crate::core::keyfile::locate_with(
-                &ws.root,
-                Some(&ws.sd),
-                &api::plugged_card_mounts(),
-            )
-        {
-            request.keys = Some(path.display().to_string());
-        }
+        // The clone plan names the source card; the engine reads that card with its own keys when `keys` is left out.
         api::clone_plan(&request, api::MAIN_CARD_LABEL, &emitter(app))
     })
     .await

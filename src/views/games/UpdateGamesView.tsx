@@ -7,6 +7,7 @@ import { useGamesApi } from "../../api/gamesApi";
 import type { Plan } from "../../api/types";
 import { Button, EmptyState, ErrorPanel, JobProgress, PlanReview, LoadingPanel, ScreenHead, SettingRow, SettingsCard, SummaryPanel, UndoBar, useToast } from "../../components/kit";
 import { useCardData, useGames, useJob } from "./GamesContext";
+import { SysnandNote } from "./SysnandNote";
 
 const POLICY_KEY = "ssm.updatePolicy";
 
@@ -25,7 +26,7 @@ function loadPolicy(): Policy {
   return { extras: true, skipBig: true };
 }
 
-export function UpdateGamesView() {
+function UpdatePlanView() {
   const api = useGamesApi();
   const { card, reportUpdateCount } = useGames();
   const toast = useToast();
@@ -140,4 +141,18 @@ export function UpdateGamesView() {
       </div>
     </div>
   );
+}
+
+/** Update my games: for games the app can change it plans from the library; for games in the console's own storage it says the console does that. */
+export function UpdateGamesView() {
+  const { cardGames } = useGames();
+  if (cardGames && !cardGames.canChange) {
+    return (
+      <div className="view care-view">
+        <ScreenHead title={t("update.sysnand.title")} subtitle={t("update.sysnand.body")} />
+        <SysnandNote games={cardGames} />
+      </div>
+    );
+  }
+  return <UpdatePlanView />;
 }

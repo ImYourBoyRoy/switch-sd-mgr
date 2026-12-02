@@ -10,7 +10,7 @@ import { t } from "../../i18n";
 import type { StringKey } from "../../i18n";
 import { hasString } from "../../i18n";
 import { useGamesApi } from "../../api/gamesApi";
-import type { HealthFinding, Severity } from "../../api/types";
+import type { HealthFinding, Severity, UncheckedItem } from "../../api/types";
 import { Button, Disclosure, ErrorPanel, ListSection, LoadingPanel, ScreenHead, StatGrid, StatTile, StatusPill, SummaryPanel, ThreePart } from "../../components/kit";
 import type { IconTone, PillTone } from "../../components/kit";
 import { ActionFlow } from "./ActionFlow";
@@ -74,6 +74,21 @@ function FindingCard({ finding, canFix, onFix, names, onRepair, partial }: { fin
   );
 }
 
+/** A check that could not run: three plain parts and no alarm. Nothing is known to be wrong with it. */
+function UncheckedCard({ item }: { item: UncheckedItem }) {
+  return (
+    <li className="finding-card" data-tone="accent">
+      <header className="finding-card-head">
+        <span className="icon-tile" data-tone="accent" aria-hidden="true">
+          <Info size={20} strokeWidth={2} />
+        </span>
+        <h3>{item.title}</h3>
+      </header>
+      <ThreePart wide tone="accent" what={item.whatHappened} safe={item.stillSafe} next={item.whatToDo} />
+    </li>
+  );
+}
+
 export function CardHealthView() {
   const api = useGamesApi();
   const { card } = useGames();
@@ -88,6 +103,8 @@ export function CardHealthView() {
   const writable = card?.writable ?? false;
   const split = data ? splitFindings(data.findings) : null;
   const toDo = split ? [...split.problems, ...split.look] : [];
+  // The checks that could not run (never findings): three plain parts each; an older engine's one-line notes fall back to plain text.
+  const unchecked = data?.unchecked ?? [];
   // When only some of the empty folders can be removed here, one short sentence says which (the same numbers Make room shows).
   const tidy = data?.tidy;
   const partial = tidy && tidy.emptyFoldersRemovable > 0 && tidy.emptyFoldersRemovable < tidy.emptyFoldersFound ? t("room.left.partial", { removable: tidy.emptyFoldersRemovable, found: tidy.emptyFoldersFound, rest: tidy.emptyFoldersFound - tidy.emptyFoldersRemovable }) : null;
@@ -110,10 +127,20 @@ export function CardHealthView() {
           <SummaryPanel
             id="health-summary-title"
             mood={overall === "good" ? "current" : overall === "problem" ? "danger" : "attention"}
-            icon={overall === "good" ? HeartPulse : undefined}
-            title={overall === "good" ? t("health.ok.title") : overall === "problem" ? t("health.problem.title") : t("health.attention.title")}
+            icon={overall === "good" || overall === "not_checked" ? HeartPulse : undefined}
+            title={overall === "good" ? (unchecked.length > 0 && data.headline ? data.headline : t("health.ok.title")) : overall === "problem" ? t("health.problem.title") : overall === "not_checked" ? t("health.notchecked.title") : t("health.attention.title")}
           >
-            <p>{overall === "good" ? t("health.ok.body") : overall === "problem" ? t("health.problem.body") : t("health.attention.body")}</p>
+            <p>
+              {overall === "good"
+                ? unchecked.length > 0
+                  ? t("health.ok.partial", { count: split.good.length })
+                  : t("health.ok.body")
+                : overall === "problem"
+                  ? t("health.problem.body")
+                  : overall === "not_checked"
+                    ? t("health.notchecked.body")
+                    : t("health.attention.body")}
+            </p>
             {firmware.data?.installed ? <p>{t("health.system", { version: firmware.data.installed })}</p> : firmware.error ? <p>{t("health.system.unknown")}</p> : null}
           </SummaryPanel>
           <StatGrid columns={3}>
@@ -139,7 +166,15 @@ export function CardHealthView() {
               </ul>
             </ListSection>
           ) : null}
-          {data.notChecked.length > 0 ? (
+          {unchecked.length > 0 ? (
+            <ListSection title={t("health.section.unchecked")} count={unchecked.length} note={t("health.notChecked.sub")}>
+              <ul className="finding-cards">
+                {unchecked.map((u) => (
+                  <UncheckedCard key={u.id} item={u} />
+                ))}
+              </ul>
+            </ListSection>
+          ) : data.notChecked.length > 0 ? (
             <ListSection title={t("health.notChecked.title")} count={data.notChecked.length}>
               <ul className="finding-cards" data-quiet="true">
                 {data.notChecked.map((line) => (

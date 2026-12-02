@@ -1124,6 +1124,53 @@ pub struct FirmwareReport {
     pub note: String,
 }
 
+/// The system software version the console's own content database names: the newest SystemUpdate meta (title `0100000000000816`, meta type 0x03) in
+/// the SYSTEM save `8000000000000120`. Unlike the SystemVersion archive, this needs only the BIS keys, so it works when the key file is older than the
+/// firmware. `None` when the database lists no system update. Read-only.
+pub fn read_system_update_version<R: Read + Seek>(
+    source: R,
+    base: u64,
+    keys: &Keys,
+) -> Result<Option<SystemVersion>> {
+    const SYSTEM_UPDATE: u64 = 0x0100_0000_0000_0816;
+    let files = extract_system_files(source, base, keys, &["/save/8000000000000120".to_string()])?;
+    let save = super::savefs::SaveContainer::parse(
+        files
+            .into_iter()
+            .next()
+            .map(|(_, bytes)| bytes)
+            .ok_or_else(|| anyhow!("the content database save was not found"))?,
+    )?;
+    let db = save.read_file("/meta/imkvdb.arc")?;
+    let newest = super::ncmdb::parse_imkv(&db)?
+        .into_iter()
+        .filter(|(key, _)| key.len() >= 13 && key[12] == 0x03)
+        .filter(|(key, _)| {
+            u64::from_le_bytes(key[0..8].try_into().unwrap_or_default()) == SYSTEM_UPDATE
+        })
+        .map(|(key, _)| u32::from_le_bytes(key[8..12].try_into().unwrap_or_default()))
+        .max();
+    Ok(newest.map(system_version_of_meta))
+}
+
+/// The system software version a SystemUpdate meta's version number says (`major << 26 | minor << 20 | micro << 16 | revision`).
+fn system_version_of_meta(version: u32) -> SystemVersion {
+    let (major, minor, micro) = (
+        (version >> 26) as u8,
+        ((version >> 20) & 0x3f) as u8,
+        ((version >> 16) & 0xf) as u8,
+    );
+    SystemVersion {
+        major,
+        minor,
+        micro,
+        display_version: format!("{major}.{minor}.{micro}"),
+        display_title: format!(
+            "Firmware {major}.{minor}.{micro} (from the console's content list)"
+        ),
+    }
+}
+
 /// Reads the installed firmware from a GPP image. `base` is the byte offset of the GPP
 /// image inside `source` (0 for a Hekate rawnand dump, emuMMC sector * 512 + 0x4000 * 512
 /// for a partition-based emuMMC read from the whole card device).
@@ -1145,55 +1192,69 @@ pub fn read_firmware<R: Read + Seek>(
                 names.join(", ")
             )
         })?;
-    let len = (system.last_lba + 1 - system.first_lba) * SECTOR;
-    let window = Window::new(source, base + system.first_lba * SECTOR, len);
-    let xts = keys.xts("bis_key_02").or_else(|_| keys.xts("bis_key_03"))?;
-    let bis = BisXts::new(window, xts, len);
-    let fs = fatfs::FileSystem::new(bis, fatfs::FsOptions::new()).map_err(|e| {
-        anyhow!("SYSTEM is not a readable FAT volume (wrong keys or offset?): {e:?}")
-    })?;
+    let (scanned, mut best, decrypted, data_titles, errors) = {
+        let len = (system.last_lba + 1 - system.first_lba) * SECTOR;
+        let window = Window::new(&mut source, base + system.first_lba * SECTOR, len);
+        let xts = keys.xts("bis_key_02").or_else(|_| keys.xts("bis_key_03"))?;
+        let bis = BisXts::new(window, xts, len);
+        let fs = fatfs::FileSystem::new(bis, fatfs::FsOptions::new()).map_err(|e| {
+            anyhow!("SYSTEM is not a readable FAT volume (wrong keys or offset?): {e:?}")
+        })?;
 
-    let mut paths = Vec::new();
-    let root = fs.root_dir();
-    let registered = root
-        .open_dir("Contents/registered")
-        .map_err(|e| anyhow!("Contents/registered not found: {e:?}"))?;
-    collect_ncas(registered, &mut paths, "Contents/registered")?;
-    let scanned = paths.len();
+        let mut paths = Vec::new();
+        let root = fs.root_dir();
+        let registered = root
+            .open_dir("Contents/registered")
+            .map_err(|e| anyhow!("Contents/registered not found: {e:?}"))?;
+        collect_ncas(registered, &mut paths, "Contents/registered")?;
+        let scanned = paths.len();
 
-    let mut best: Option<SystemVersion> = None;
-    let mut decrypted = 0usize;
-    let mut data_titles: Vec<String> = Vec::new();
-    let mut errors: Vec<String> = Vec::new();
-    for path in &paths {
-        let mut file = match root.open_file(path) {
-            Ok(file) => file,
-            Err(_) => continue,
-        };
-        let probe = match probe_nca(&mut file, keys) {
-            Ok(Some(probe)) => probe,
-            Ok(None) => continue,
-            Err(error) => {
-                if errors.len() < 5 {
-                    errors.push(format!("{path}: {error}"));
+        let mut best: Option<SystemVersion> = None;
+        let mut decrypted = 0usize;
+        let mut data_titles: Vec<String> = Vec::new();
+        let mut errors: Vec<String> = Vec::new();
+        for path in &paths {
+            let mut file = match root.open_file(path) {
+                Ok(file) => file,
+                Err(_) => continue,
+            };
+            let probe = match probe_nca(&mut file, keys) {
+                Ok(Some(probe)) => probe,
+                Ok(None) => continue,
+                Err(error) => {
+                    if errors.len() < 5 {
+                        errors.push(format!("{path}: {error}"));
+                    }
+                    continue;
                 }
-                continue;
+            };
+            decrypted += 1;
+            if probe.content_type == 4 && data_titles.len() < 40 {
+                data_titles.push(format!("{:016x}", probe.program_id));
             }
-        };
-        decrypted += 1;
-        if probe.content_type == 4 && data_titles.len() < 40 {
-            data_titles.push(format!("{:016x}", probe.program_id));
-        }
-        if let Some(version) = probe.version {
-            let newer = best
-                .as_ref()
-                .is_none_or(|current| version.as_triplet() > current.as_triplet());
-            if newer {
-                best = Some(version);
+            if let Some(version) = probe.version {
+                let newer = best
+                    .as_ref()
+                    .is_none_or(|current| version.as_triplet() > current.as_triplet());
+                if newer {
+                    best = Some(version);
+                }
             }
         }
+        (scanned, best, decrypted, data_titles, errors)
+    };
+    // Keys older than the firmware cannot open its SystemVersion archive, but the console's own content database (not encrypted with a firmware
+    // key) names the system update that is installed: the version comes from there, said as such.
+    let mut from_list = false;
+    if best.is_none()
+        && let Ok(Some(version)) = read_system_update_version(&mut source, base, keys)
+    {
+        best = Some(version);
+        from_list = true;
     }
-    let note = if best.is_some() {
+    let note = if from_list {
+        "Version read from the console's own content list: the keys are older than this firmware, so its SystemVersion archive could not be opened.".to_string()
+    } else if best.is_some() {
         "Version read from the SystemVersion archive in the SYSTEM partition.".to_string()
     } else {
         "No SystemVersion archive was found; the keys may not match this NAND.".to_string()
@@ -1809,5 +1870,15 @@ mod tests {
         assert_eq!(diff[0].1.removed, vec!["/save/2"]);
         assert!(diff[1].1.changed.is_empty() && diff[1].1.added.is_empty());
         assert!(diff_snapshots(&root.join("none"), &root.join("b")).is_err());
+    }
+
+    #[test]
+    fn a_system_update_meta_version_is_read_as_the_firmware_version() {
+        // The owner's SWITCH2 emuMMC: the SystemUpdate meta says 1347420260, which is 20.5.0.
+        let v = system_version_of_meta(1_347_420_260);
+        assert_eq!((v.major, v.minor, v.micro), (20, 5, 0));
+        assert_eq!(v.display_version, "20.5.0");
+        let older = system_version_of_meta((9 << 26) | (1 << 20) | (1 << 16));
+        assert_eq!(older.display_version, "9.1.1");
     }
 }

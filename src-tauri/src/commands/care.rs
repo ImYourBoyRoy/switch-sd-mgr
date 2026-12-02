@@ -46,24 +46,11 @@ pub async fn cmd_care_cards() -> ApiResult<CareCardsView> {
 /// `request.refresh` asks the online sources; without it the network is not used.
 #[tauri::command]
 pub async fn cmd_care_status(
-    state: tauri::State<'_, crate::AppState>,
     app: tauri::AppHandle,
     request: CareStatusRequest,
 ) -> ApiResult<CareStatusView> {
-    let (workspace, sd) = {
-        let cm = state.config_mgr.lock().unwrap_or_else(|e| e.into_inner());
-        (cm.workspace_root.clone(), cm.sd_root.clone())
-    };
     blocking(move || {
-        let mut request = request;
-        if request.deep && request.keys.is_none() {
-            let mounts = api::plugged_card_mounts();
-            if let Some((path, _)) =
-                crate::core::keyfile::locate_with(&workspace, Some(&sd), &mounts)
-            {
-                request.keys = Some(path.display().to_string());
-            }
-        }
+        // The deeper read finds the keys by itself, card by card: each card with its OWN `switch/prod.keys` first (`keyfile::resolve_for_card`).
         let progress = FnProgress(move |event: &ProgressEvent| {
             let _ = app.emit(PROGRESS_EVENT, event);
         });

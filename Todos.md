@@ -317,3 +317,16 @@ SWITCH2 is a 256 GB card with a file-based emuMMC (`emuMMC/SD00/eMMC/` files), p
 - **done** One set of tidy-up numbers (`count`, `fix_count`, `tidy`) on Make room, Card health and the clean-up plan; the Leftovers row has the action; the ticked-games bar no longer moves.
 - **next (owner, with SWITCHTEST)** Run the Hekate set update on a TEST card that holds an old Hekate folder (copy SWITCH2's `bootloader/` state: a 6.3.1 folder with 6.5.5 payload copies) through `lab-run` style steps, boot it through RCM and confirm the "Old Nyx GUI found" warning is gone; then record it in `docs/FORMATS.md`. Not done: no scenario on a generated card is part of `make ci-labs` for this state yet (the unit tests cover the plan; a `care-hekate-set` scenario would put it in the lab).
 - **open (owner decision)** Whether a root `hekate_ctcaer_*.bin` older than the release should only be tidied when the person has not chosen to keep it (today "leave this one alone" on Hekate keeps it).
+
+## Where a card's games live, SysNAND games, honest health (2026-12-02)
+
+- **done (engine, three faces, screens; nothing written to SWITCH2)** The Clone screen's "No GPT found" on SWITCH2 was this app's bug (the first part read at offset 0); `clonescan::nand_source` decides the offset in one place and `nandstore` tests the real layout.
+- **done** `core/cardgames.rs`: where a card's games live (`emummc`, `sysnand`, `unknown`) and what the app may do (`can_list`, `can_change`, `can_install`, `why`); every plan that changes a game refuses in three plain parts on a card whose games the app cannot change; Games, Make room and Update my games follow it (`docs/DESIGN_SD_CARE.md` section 36).
+- **done** `core/sysnand.rs`: the games of a SysNAND card read from its own files with the key file's `sd_seed`: real sizes, updates and extras from each Meta NCA, names from the Control content, an honest "name not known yet" with a reason. On SWITCH2: 18 games named, 394 files opened.
+- **done** `core/keyfile.rs`: `resolve_for_card` (the card's own keys first, never another card's), `keys_source` and `console_fingerprint` in the card facts.
+- **done** Card health: passed checks are listed, a check that could not run is `unchecked` (never a problem), the false "does not belong to this console storage" is gone, the version-list "disagreement" is dropped, and the chip says "Has a problem" only for a real problem.
+- **todo (next task)** The Game names database: fill `titlenames::resolve_known_game` (name and picture by title id from a local cache) and show the names it knows on the "Name not known yet" rows.
+- **open (owner decision)** The 6 games and Tinfoil that SWITCH2's emuMMC holds in its own storage are not listed while its games live in the console's own storage: hide, list in their own section, or a switch between the two places.
+- **open (owner)** Dump the keys again with Lockpick_RCM on the console's newest system software: one game's main part needs key generation 0x13 (the emuMMC's system software, 20.5.0, is now read from the console's content list instead).
+- **not proven** The new rules on a console; the screens in the native window; nothing was written to any card.
+

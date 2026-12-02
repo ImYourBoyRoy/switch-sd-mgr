@@ -1166,7 +1166,7 @@ pub fn discover(mount: &Path, has_partition: bool) -> Discovery {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     fn temp(name: &str) -> PathBuf {
@@ -1208,6 +1208,76 @@ mod tests {
     }
 
     const SEG: u64 = 1 << 20;
+
+    /// The layout of a real card (the owner's SWITCH2, `docs/FORMATS.md`): BOOT0 and BOOT1 of 4 MiB, then parts `00`..`07` of 4064 MiB each with a
+    /// short last part, where part `00` is the GPP itself: its first 512 bytes are zeros (the protective MBR's place), the GPT header sits at byte 512
+    /// of that part and the table after it. The files are sparse (nothing is written but the first sector of the GPP), so the real sizes are used.
+    pub(crate) fn real_card_layout(dir: &Path) -> PathBuf {
+        use std::io::Write;
+        let folder = dir.join("emuMMC/SD00/eMMC");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("BOOT0"), pattern(BOOT_REGION_BYTES, 1)).unwrap();
+        std::fs::write(folder.join("BOOT1"), pattern(BOOT_REGION_BYTES, 2)).unwrap();
+        let segment: u64 = 4_261_412_864;
+        let last: u64 = 1_438_646_272;
+        let total = 7 * segment + last;
+        let head = gpt_head(
+            &[
+                ("PRODINFO".to_string(), 0x22, 0x3FFF),
+                ("USER".to_string(), 0x8000, total / 512 - 0x2000),
+            ],
+            total / 512,
+        );
+        // The real card has zeros where the protective MBR would be, not a boot signature.
+        let mut head = head;
+        head[0x1fe] = 0;
+        head[0x1ff] = 0;
+        assert!(head[..512].iter().all(|b| *b == 0));
+        for i in 0..8u64 {
+            let mut file = File::create(folder.join(format!("{i:02}"))).unwrap();
+            file.set_len(if i == 7 { last } else { segment }).unwrap();
+            if i == 0 {
+                file.write_all(&head).unwrap();
+            }
+        }
+        std::fs::write(folder.parent().unwrap().join("file_based"), b"").unwrap();
+        std::fs::write(
+            dir.join("emuMMC/emummc.ini"),
+            "[emummc]\nenabled=1\nsector=0x0\npath=emuMMC/SD00\nid=0x30304453\nnintendo_path=emuMMC/SD00/Nintendo\n",
+        )
+        .unwrap();
+        folder
+    }
+
+    #[test]
+    fn a_real_card_with_zeros_in_front_of_the_gpt_in_part_00_reads_its_partitions() {
+        let dir = temp("real-layout");
+        let folder = real_card_layout(&dir);
+        let layout = SplitLayout::discover(&folder).unwrap();
+        assert_eq!(layout.segment, 4_261_412_864);
+        assert_eq!(layout.parts.len(), 8);
+        assert_eq!(layout.gpp_bytes, 31_268_536_320);
+        // The first part is NOT a device of its own: it opens as BOOT0, BOOT1, then the GPP, and the GPP starts 8 MiB in.
+        let mut view = super::super::nand::SplitImage::open(&folder.join("00")).unwrap();
+        assert_eq!(view.len(), GPP_OFFSET + 31_268_536_320);
+        let found = super::super::nand::read_partitions(&mut view, GPP_OFFSET).unwrap();
+        let names: Vec<&str> = found.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(names, ["PRODINFO", "USER"]);
+        // Reading the first part as if it were the image (offset 0, or 8 MiB into the part) finds no GPT: this was the Clone screen's bug.
+        let mut part_only = File::open(folder.join("00")).unwrap();
+        assert!(super::super::nand::read_partitions(&mut part_only, 0).is_ok());
+        let mut wrong = super::super::nand::SplitImage::open(&folder.join("00")).unwrap();
+        let error = super::super::nand::read_partitions(&mut wrong, 0).unwrap_err();
+        assert!(format!("{error:#}").contains("No GPT"), "{error:#}");
+        // Discovery from the card's own files (ini and markers) agrees.
+        match discover(&dir, false) {
+            Discovery::Found(found) => {
+                assert_eq!(found.kind, NandKind::SplitFiles);
+                assert_eq!(found.split.unwrap().gpp_bytes, 31_268_536_320);
+            }
+            other => panic!("{other:?}"),
+        }
+    }
 
     #[test]
     fn the_segment_size_is_the_length_of_part_00_and_the_last_part_may_be_short() {

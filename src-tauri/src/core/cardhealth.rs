@@ -40,6 +40,63 @@ pub enum Severity {
     Problem,
 }
 
+/// A check that could not run, in the three plain parts. Never a problem: nothing is wrong, the app just does not know.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct Unchecked {
+    /// Stable code for the GUI, CLI and MCP (for example `card_pairing`).
+    pub code: &'static str,
+    /// A short heading a child can read ("Whether the card belongs to this emuMMC").
+    pub title: String,
+    pub what_happened: String,
+    pub still_safe: String,
+    pub what_to_do: String,
+}
+
+impl Unchecked {
+    pub fn new(
+        code: &'static str,
+        title: impl Into<String>,
+        what_happened: impl Into<String>,
+        what_to_do: impl Into<String>,
+    ) -> Self {
+        Self {
+            code,
+            title: title.into(),
+            what_happened: what_happened.into(),
+            still_safe: "Nothing was changed, and nothing is known to be wrong.".into(),
+            what_to_do: what_to_do.into(),
+        }
+    }
+
+    /// The one-line text older callers show (the command line, the older JSON field `not_checked`).
+    pub fn line(&self) -> String {
+        format!("{} {}", self.what_happened, self.what_to_do)
+    }
+}
+
+impl Finding {
+    /// A check that ran and found nothing wrong ("Checks passed" counts these).
+    fn passed(
+        code: &'static str,
+        title: impl Into<String>,
+        what_happened: impl Into<String>,
+    ) -> Self {
+        Self {
+            code,
+            severity: Severity::Good,
+            title: title.into(),
+            what_happened: what_happened.into(),
+            still_safe: "Nothing was changed.".into(),
+            what_to_do: "Nothing to do.".into(),
+            details: Vec::new(),
+            bytes: None,
+            safe_fix: false,
+            count: None,
+            fix_count: None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct Finding {
     /// Stable code for the GUI, CLI and MCP (for example `leftover_files`).
@@ -288,8 +345,13 @@ pub struct HealthReport {
     /// Games stuck half way through a move between storages, with plans to finish or undo the move
     /// (plans only: nothing here is applied automatically).
     pub repairs: Vec<RepairPlan>,
-    /// What could not be checked (no SD root given, keys missing...), in plain words.
+    /// What could not be checked (no SD root given, keys missing...), one line each, in plain words (the older field; `unchecked` has the three parts).
     pub not_checked: Vec<String>,
+    /// The checks that could not run, each in three plain parts. Listed apart from the findings: a check that could not run is never a problem.
+    pub unchecked: Vec<Unchecked>,
+    /// Where the card's games live and what the app may do with them (so Make room and the other screens read one truth); None for an image file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub games: Option<super::cardgames::GamesFacts>,
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -402,6 +464,8 @@ pub struct HealthInputs {
     /// Menu index flags per application (`/index` of the ns save), when it was read.
     pub index_flags: BTreeMap<u64, u64>,
     pub not_checked: Vec<String>,
+    /// Checks that could not run, with their three parts.
+    pub unchecked: Vec<Unchecked>,
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -602,6 +666,61 @@ pub struct HealthOptions {
     pub library_index: Option<serde_json::Value>,
 }
 
+/// Why the memory card could not be paired with the emuMMC's storage.
+enum PairingError {
+    /// Both were read and the card's token is another console storage's: a real problem.
+    DoesNotBelong,
+    /// Something to compare was missing (no Nintendo folder yet, no token, a key): nothing is known to be wrong.
+    Unchecked(Unchecked),
+}
+
+/// Opens the SD side for the emuMMC. A card that cannot be compared (the emuMMC's own Nintendo folder is not there, it holds no token) is never
+/// "the wrong card": only two tokens that were both read and differ are.
+fn pair_card(root: &Path, image: &Image) -> std::result::Result<SdTarget, PairingError> {
+    let nintendo = sdst::nintendo_dir(root).ok();
+    let shown = nintendo
+        .as_ref()
+        .and_then(|n| n.strip_prefix(root).ok())
+        .map(|p| p.display().to_string())
+        .unwrap_or_else(|| "Nintendo".to_string());
+    if !nintendo
+        .as_ref()
+        .is_some_and(|n| n.join("Contents/private").is_file())
+    {
+        let missing = nintendo.as_ref().is_none_or(|n| !n.is_dir());
+        return Err(PairingError::Unchecked(Unchecked::new(
+            "card_pairing",
+            "The games the emuMMC keeps on the memory card",
+            if missing {
+                format!(
+                    "The emuMMC's own game folder ({shown}) is not on the card, so the games it keeps on the card could not be compared with its list."
+                )
+            } else {
+                format!(
+                    "The emuMMC's game folder ({shown}) has no card number file yet, so the games it keeps on the card could not be compared with its list."
+                )
+            },
+            "Nothing to do if you keep your games in the console's own storage. If you use this emuMMC for games, install one so the folder is made.",
+        )));
+    }
+    match SdTarget::for_image(root, image) {
+        Ok(target) => Ok(target),
+        Err(error) => {
+            let text = format!("{error:#}");
+            if text.contains("does not belong") {
+                Err(PairingError::DoesNotBelong)
+            } else {
+                Err(PairingError::Unchecked(Unchecked::new(
+                    "card_pairing",
+                    "Whether the card belongs to this emuMMC",
+                    "The memory card could not be matched to this emuMMC's storage, so the games it keeps on the card were not checked.",
+                    "Check that the key file on the card belongs to this console, then check again.",
+                )))
+            }
+        }
+    }
+}
+
 /// Gathers the inputs from an emuMMC image/card and, optionally, its memory card root. Read-only.
 pub fn gather(
     image: &Image,
@@ -631,26 +750,28 @@ pub fn gather(
                 .map(|(id, flags, _)| (*id, *flags))
                 .collect();
         }
-        Err(error) => inputs
-            .not_checked
-            .push(format!("The game menu order could not be read ({error}).")),
+        Err(error) => inputs.unchecked.push(Unchecked::new(
+            "menu_order",
+            "The order of the games on the Home screen",
+            format!("The order of the games on the Home screen could not be read ({error})."),
+            "Nothing to do; this only matters for finding a game that was moved half way.",
+        )),
     }
 
     // The memory card, when its root is known.
     let mut sd_target: Option<SdTarget> = None;
     match sd_root {
-        Some(root) => match SdTarget::for_image(root, image) {
+        Some(root) => match pair_card(root, image) {
             Ok(target) => sd_target = Some(target),
-            Err(error) => {
-                inputs.card_token_ok = Some(false);
-                inputs.not_checked.push(format!(
-                    "The memory card could not be matched to this console storage ({error})."
-                ));
-            }
+            Err(PairingError::DoesNotBelong) => inputs.card_token_ok = Some(false),
+            Err(PairingError::Unchecked(note)) => inputs.unchecked.push(note),
         },
-        None => inputs
-            .not_checked
-            .push("The memory card was not given, so games stored on it were not checked.".into()),
+        None => inputs.unchecked.push(Unchecked::new(
+            "card_not_given",
+            "The games stored on the memory card",
+            "The memory card was not given, so the games stored on it were not checked.",
+            "Plug the card in and check again.",
+        )),
     }
     inputs.inventory = match &sd_target {
         Some(target) => sdinstall::inventory_with_sd(image, target)?,
@@ -723,7 +844,15 @@ fn sane(size: u64) -> u64 {
 pub fn analyze(inputs: &HealthInputs) -> HealthReport {
     let inv = &inputs.inventory;
     let mut findings: Vec<Finding> = Vec::new();
-    let mut not_checked = inputs.not_checked.clone();
+    let mut unchecked = inputs.unchecked.clone();
+    for line in &inputs.not_checked {
+        unchecked.push(Unchecked::new(
+            "note",
+            "Something else the check could not read",
+            line.clone(),
+            "Nothing to do.",
+        ));
+    }
 
     // Content the records reference, per storage.
     let mut referenced: BTreeMap<Storage, BTreeSet<String>> = BTreeMap::new();
@@ -1078,9 +1207,12 @@ pub fn analyze(inputs: &HealthInputs) -> HealthReport {
             fix_count: None,
         });
     } else {
-        not_checked.push(
-            "File contents were not hashed (ask for a deeper check to read every file).".into(),
-        );
+        unchecked.push(Unchecked::new(
+            "not_hashed",
+            "Whether a game file is damaged",
+            "The contents of the game files were not read, so a damaged file would not show here.",
+            "Run the deeper check to read every file.",
+        ));
     }
 
     // 5. Empty folders and unfinished installs.
@@ -1268,10 +1400,14 @@ pub fn analyze(inputs: &HealthInputs) -> HealthReport {
         .filter(|r| r.ticket.is_some())
         .count();
     let _ = (unused_tickets, &installed_titles);
+    // The console's list of known update numbers (the version list) is filled by the console itself when it learns of an update; games put on the card
+    // by other tools (or by an older firmware) keep the number 0 there while the update is installed and runs. That is the list being behind, not a
+    // contradiction in anything the console uses to start a game, so it is not a finding.
     let disagreements: Vec<String> = inv
         .warnings
         .iter()
         .filter(|w| !elsewhere.iter().any(|t| w.contains(t.as_str())))
+        .filter(|w| !w.contains("but the version list says"))
         .cloned()
         .collect();
     if !disagreements.is_empty() {
@@ -1491,6 +1627,69 @@ pub fn analyze(inputs: &HealthInputs) -> HealthReport {
         )
     });
 
+    // The checks that ran and found nothing: "Checks passed" lists them, so a card that is mostly fine does not read "0 passed".
+    {
+        let has = |findings: &[Finding], code: &str| findings.iter().any(|f| f.code == code);
+        let any_scan = inputs.console_scan.is_some() || inputs.card_scan.is_some();
+        let mut passed: Vec<Finding> = Vec::new();
+        if any_scan && !has(&findings, "broken_games") && !has(&findings, "unlisted_games") {
+            passed.push(Finding::passed(
+                "games_complete",
+                "Every game has its files",
+                "Every game the console lists has all its files where they should be.",
+            ));
+        }
+        if any_scan && !has(&findings, "leftover_files") {
+            passed.push(Finding::passed(
+                "no_leftovers",
+                "No leftover game files",
+                "Every game file belongs to a game the console lists.",
+            ));
+        }
+        if inputs.console_scan.is_some()
+            && inputs.card_scan.is_some()
+            && !has(&findings, "duplicate_content")
+        {
+            passed.push(Finding::passed(
+                "no_duplicates",
+                "No game file is stored twice",
+                "No game file is on both the console storage and the memory card.",
+            ));
+        }
+        if any_scan
+            && !has(&findings, "half_moved_game")
+            && !has(&findings, "missing_archive_bits")
+            && !has(&findings, "unfinished_installs")
+        {
+            passed.push(Finding::passed(
+                "no_half_done",
+                "No game was left half done",
+                "No move or install was left unfinished.",
+            ));
+        }
+        if !inputs.inventory.apps.is_empty()
+            && !has(&findings, "odd_sizes")
+            && !has(&findings, "records_disagree")
+        {
+            passed.push(Finding::passed(
+                "lists_agree",
+                "The console's lists make sense",
+                "The console's own lists of games, updates and extras fit together.",
+            ));
+        }
+        if !storage.is_empty()
+            && storage.iter().all(|s| s.total_bytes.is_some())
+            && !has(&findings, "low_space")
+        {
+            passed.push(Finding::passed(
+                "enough_space",
+                "There is room left",
+                "Every storage that was measured has more than a twentieth of its space free.",
+            ));
+        }
+        findings.extend(passed);
+    }
+
     // The overall word and headline.
     let worst = findings
         .iter()
@@ -1500,11 +1699,15 @@ pub fn analyze(inputs: &HealthInputs) -> HealthReport {
     let (overall, headline) = match worst {
         Severity::Problem => (
             "problem",
-            "Something needs fixing, and your games are safe as they are.".to_string(),
+            "Something needs fixing. Your games are safe as they are.".to_string(),
         ),
         Severity::Warning => (
             "needs_attention",
-            "Mostly fine; a few things deserve a look.".to_string(),
+            "Mostly fine. A few things deserve a look.".to_string(),
+        ),
+        _ if !unchecked.is_empty() => (
+            "good",
+            "Everything the app could check is fine.".to_string(),
         ),
         _ => ("good", "Your card looks healthy.".to_string()),
     };
@@ -1542,7 +1745,9 @@ pub fn analyze(inputs: &HealthInputs) -> HealthReport {
         suggestions,
         safe_fixes: safe,
         repairs,
-        not_checked,
+        not_checked: unchecked.iter().map(Unchecked::line).collect(),
+        unchecked,
+        games: None,
     }
 }
 
@@ -2043,8 +2248,22 @@ mod tests {
         assert_eq!(report.overall, "good", "{:?}", codes(&report));
         assert!(report.findings.iter().all(|f| f.severity <= Severity::Good));
         assert!(codes(&report).contains(&"card_matches"));
-        assert!(report.not_checked.iter().any(|n| n == "a thing"));
-        assert!(report.not_checked.iter().any(|n| n.contains("not hashed")));
+        assert!(report.not_checked.iter().any(|n| n.contains("a thing")));
+        assert!(report.not_checked.iter().any(|n| n.contains("not read")));
+        assert!(report.unchecked.iter().any(|u| u.code == "not_hashed"));
+        // The checks that ran and found nothing are listed, so a healthy card is not "0 passed".
+        for code in [
+            "games_complete",
+            "no_leftovers",
+            "no_duplicates",
+            "enough_space",
+        ] {
+            assert!(
+                codes(&report).contains(&code),
+                "{code}: {:?}",
+                codes(&report)
+            );
+        }
         assert_eq!(report.storage.len(), 2);
         assert!(
             report.suggestions.is_empty() || report.suggestions.iter().all(|s| s.risk != "safe")

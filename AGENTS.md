@@ -24,6 +24,7 @@ three parts (what happened, what is still safe, what to do), never a password, n
 - **Identify content by what it is**, never by file name: base, update, DLC, title id and version come from the content meta.
 - **Byte exact or refuse.** Hash-check content before committing it; refuse what cannot be proven.
 - **Every user-facing string** goes through `src/locales/en.json` (`t()`); every engine error maps to the three-part message.
+- **Games the app cannot reach are never changed.** `core/cardgames.rs` decides where a card's games live (`emummc`, `sysnand`, `unknown`) and what the app may do; any command that moves, removes or updates a game starts with `Target::require_can_change` (the same three-part refusal on every face) and every screen reads `facts.games` (`cardGames` in the front end), never its own guess. A card is read with its own `switch/prod.keys` first (`keyfile::resolve_for_card`); a check that could not run is `unchecked` in Card health, never a problem.
 - **Keep the docs current.** `docs/*.md` describe the code; every tracked source file must have a row in
   `docs/ARCHITECTURE.md` (a policy test checks it). Formats learned from hardware go in `docs/FORMATS.md`.
 

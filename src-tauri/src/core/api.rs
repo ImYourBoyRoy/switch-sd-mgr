@@ -12,11 +12,12 @@
 //! `ApiError` values with stable codes. Nothing here types, reads or stores a password.
 use super::deltaapply::{ApplyReport, ApplyStatus};
 use super::{
-    bootmenu, cardapply, cardhealth, cardrecord, cards, care, careapps, carecontent, carecurrent,
-    carefirmware, careonline, carestage, carewrite, catalog, emmcfw, emmcrestore, finishjournal,
-    fwinstall, gamelibrary, guard, installer as inst, installplan, keyfile, library, moveplan,
-    mover, nand, nandstore, nspfile, nspwrite, overlay as ov, sdinstall as sdi, sdstorage as sdx,
-    setup, titleinfo, titlenames, titles, uninstallplan as up, userdata,
+    bootmenu, cardapply, cardgames, cardhealth, cardrecord, cards, care, careapps, carecontent,
+    carecurrent, carefirmware, careonline, carestage, carewrite, catalog, emmcfw, emmcrestore,
+    finishjournal, fwinstall, gamelibrary, guard, healthfiles, installer as inst, installplan,
+    keyfile, library, moveplan, mover, nand, nandstore, nspfile, nspwrite, overlay as ov,
+    sdinstall as sdi, sdstorage as sdx, setup, sysnand, titleinfo, titlenames, titles,
+    uninstallplan as up, userdata,
 };
 use crate::platform::{self, GateError};
 use anyhow::{Context, anyhow};
@@ -560,21 +561,13 @@ pub fn default_delta_dir() -> PathBuf {
 }
 
 fn find_keys(spec: &TargetSpec, sd_root: Option<&Path>) -> ApiResult<PathBuf> {
-    let mut candidates: Vec<PathBuf> = Vec::new();
-    if let Some(k) = &spec.keys {
-        candidates.push(PathBuf::from(k));
-    } else {
-        // The same order as `keyfile::status`: environment, `<workspace>/keys`, the card, the home folder.
-        // The app's own workspace when the desktop app set one, else the folder the command was started from.
-        let workspace = keyfile::workspace_hint()
-            .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
-        candidates.extend(
-            keyfile::candidates(&workspace, sd_root)
-                .into_iter()
-                .map(|(path, _)| path),
-        );
-    }
-    candidates.into_iter().find(|p| p.is_file()).ok_or_else(|| {
+    // The one rule (`keyfile::resolve_for_card`): the environment, then the card's OWN `switch/prod.keys`, then the app's keys folder, then the home
+    // folder. Another card's keys are never used, so one console's keys never open another console's card without being asked.
+    let found = match &spec.keys {
+        Some(path) => Some(PathBuf::from(path)).filter(|p| p.is_file()),
+        None => keyfile::resolve_for_card(&keyfile::workspace_or_cwd(), sd_root).map(|k| k.path),
+    };
+    found.ok_or_else(|| {
         ApiError::new(ErrorCode::NotFound, "prod.keys was not found")
             .hint("put prod.keys in the keys folder next to the app (or in the switch folder on the card, or in ~/.switch); the app finds it by itself. On the command line you can also pass the keys path or set SWITCH_SD_MGR_KEYS")
             .safe("Nothing was changed, and the key file is never shown, copied or sent anywhere.")
@@ -694,6 +687,28 @@ impl Target {
     fn source(&self) -> ApiResult<nand::SplitImage> {
         nand::SplitImage::open(&self.image).map_err(ApiError::from)
     }
+    /// The games capability of a card target (`None` for an image file or a folder: those are rehearsals and have no console behind them).
+    pub fn games_facts(&self) -> Option<cardgames::GamesFacts> {
+        if !self.is_card {
+            return None;
+        }
+        let root = self.sd_root.as_deref()?;
+        Some(cardgames::assess(
+            root,
+            !nandstore::names_a_set(&self.image),
+        ))
+    }
+    /// Refuses, in three plain parts, an operation that changes games on a card whose games this app cannot change (they live in the console's own
+    /// storage, or the card has no place for them). The same refusal on every face.
+    pub fn require_can_change(&self) -> ApiResult<()> {
+        match self.games_facts() {
+            Some(facts) if !facts.can_change => Err(cardgames::refusal(
+                &facts,
+                &format!("card:{}", self.label.clone().unwrap_or_default()),
+            )),
+            _ => Ok(()),
+        }
+    }
     fn refuse_main(&self, main_label: &str) -> ApiResult<()> {
         if self
             .label
@@ -746,6 +761,11 @@ pub struct AppMeta {
     /// cached of it). None when no name is known.
     #[serde(default)]
     pub name_source: Option<String>,
+    /// `known` when the game has a name, `not_known` when it has none (`name_reason` says why in plain words and points to the Game names database).
+    #[serde(default)]
+    pub name_state: Option<String>,
+    #[serde(default)]
+    pub name_reason: Option<String>,
     pub problem: Option<String>,
     pub warnings: Vec<String>,
 }
@@ -772,6 +792,36 @@ pub struct InstalledView {
     /// Where the extras' names could come from this time.
     pub name_sources: NameSources,
     pub notes: Vec<String>,
+    /// Where the games on this card live and what the app may do with them (None for an image file).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub games: Option<cardgames::GamesFacts>,
+    /// What reading the games straight from the card's own files found (only when they live in the console's own storage).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sysnand: Option<SysnandView>,
+}
+
+/// The games read from the card's own `Nintendo` folder (the console's own storage), without any registry: counts, and what could not be read.
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct SysnandView {
+    /// The card's game files were opened (with the keys file's SD seed) and the games are listed.
+    pub readable: bool,
+    /// Game files on the card and the bytes they use (counted without any key).
+    pub files: usize,
+    pub bytes: u64,
+    /// Games, updates and extras found.
+    pub games: usize,
+    pub updates: usize,
+    pub extras: usize,
+    /// Files whose wrapping did not open (damaged, or wrapped by another console).
+    pub unreadable_files: usize,
+    /// Meta files that need a newer key than the keys file holds: those games cannot be named.
+    pub need_newer_keys: usize,
+    /// Games with a part the card's own list names but the card lacks.
+    pub damaged_games: Vec<String>,
+    /// Files no game on the card names (said only when every game could be read).
+    pub unreferenced_files: usize,
+    /// Why the games could not be read, in three plain parts (None when they could).
+    pub problem: Option<cardgames::Why>,
 }
 
 /// The sources of names for extras: the online list already cached on this computer (only when `online` is true) and the
@@ -917,6 +967,56 @@ fn report_title_event(
     }
 }
 
+/// The display data of one application from what its Control content gave. A name that could not be read is said as such, with the reason.
+fn app_meta_of(t: &titleinfo::TitleInfo) -> AppMeta {
+    let text = |s: &str| (!s.is_empty()).then(|| s.to_string());
+    let name = text(&t.name);
+    let (name_state, name_reason) = if name.is_some() {
+        (Some("known".to_string()), None)
+    } else if t.archived {
+        (None, None)
+    } else {
+        (
+            Some("not_known".to_string()),
+            Some(plain_name_reason(t.problem.as_deref())),
+        )
+    };
+    AppMeta {
+        name,
+        publisher: text(&t.publisher),
+        display_version: text(&t.display_version),
+        icon_path: t.icon.as_ref().and_then(|i| i.path.clone()),
+        storage: text(&t.storage),
+        update_version: t.update_version,
+        dlc_count: t.dlc_count,
+        sizes: serde_json::to_value(&t.sizes).ok(),
+        archived: t.archived,
+        name_source: t.name_source.map(str::to_string),
+        name_state,
+        name_reason,
+        problem: t.problem.clone(),
+        warnings: t.warnings.clone(),
+    }
+}
+
+/// Why a game has no name, in plain words (the raw reason stays in `problem`). Every one points to the Game names database as the way to learn it.
+fn plain_name_reason(problem: Option<&str>) -> String {
+    let text = problem.unwrap_or_default();
+    let why = if text.contains("is missing from the keys file") {
+        "The name is stored in a part of the game that needs a newer key file than this card has."
+    } else if text.contains("no Control content") {
+        "The card does not hold the part of the game that has its name."
+    } else if text.contains("NAX0")
+        || text.contains("is not on the SD card")
+        || text.contains("give the mounted card")
+    {
+        "The part of the game that holds its name could not be opened from the card."
+    } else {
+        "The game's name could not be read from the card."
+    };
+    format!("{why} The Game names database can name it by its game number.")
+}
+
 /// Display data of every application, or of one (`only`: much faster). With `events` the read reports each game as it is read.
 fn app_metadata_for(
     target: &Target,
@@ -937,6 +1037,7 @@ fn app_metadata_for(
         base_offset: target.base_offset,
         keys,
         sd_root: target.sd_root.as_deref(),
+        sd_access: None,
         only,
         cache: Some(&icons),
         on_event: events
@@ -946,26 +1047,7 @@ fn app_metadata_for(
     match titleinfo::installed_titles_info(&options) {
         Ok(list) => (
             list.into_iter()
-                .map(|t| {
-                    let text = |s: &str| (!s.is_empty()).then(|| s.to_string());
-                    (
-                        t.application_id.clone(),
-                        AppMeta {
-                            name: text(&t.name),
-                            publisher: text(&t.publisher),
-                            display_version: text(&t.display_version),
-                            icon_path: t.icon.as_ref().and_then(|i| i.path.clone()),
-                            storage: text(&t.storage),
-                            update_version: t.update_version,
-                            dlc_count: t.dlc_count,
-                            sizes: serde_json::to_value(&t.sizes).ok(),
-                            archived: t.archived,
-                            name_source: t.name_source.map(str::to_string),
-                            problem: t.problem.clone(),
-                            warnings: t.warnings.clone(),
-                        },
-                    )
-                })
+                .map(|t| (t.application_id.clone(), app_meta_of(&t)))
                 .collect(),
             None,
         ),
@@ -1043,6 +1125,24 @@ pub fn installed_titles_with(
 /// Like `installed_titles_with`; `online_names` also names extras from the online title list that is already cached on this
 /// computer (it never asks the network: `title_names` with `refresh` does that).
 pub fn installed_titles_full(
+    target: &Target,
+    progress: &dyn Progress,
+    with_metadata: bool,
+    online_names: bool,
+) -> ApiResult<InstalledView> {
+    let games = target.games_facts();
+    // A card whose games live in the console's own storage is read from its own files; the emuMMC (if any) holds no games to list.
+    if let Some(facts) = games.clone()
+        && facts.home == cardgames::Home::Sysnand
+    {
+        return installed_titles_sysnand(target, facts, progress, with_metadata, online_names);
+    }
+    let mut view = installed_titles_emummc(target, progress, with_metadata, online_names)?;
+    view.games = games;
+    Ok(view)
+}
+
+fn installed_titles_emummc(
     target: &Target,
     progress: &dyn Progress,
     with_metadata: bool,
@@ -1147,7 +1247,185 @@ pub fn installed_titles_full(
         parts,
         name_sources,
         notes,
+        games: None,
+        sysnand: None,
     })
+}
+
+/// The games of a card whose games live in the console's own storage, read from the card's own `Nintendo` folder (`core::sysnand`). Nothing is
+/// written and no registry is consulted: sizes are the real sizes of the files, the title ids, updates and extras come from the files' own
+/// content lists, names and icons from the Control content, and a game whose name cannot be read says so and why.
+fn installed_titles_sysnand(
+    target: &Target,
+    facts: cardgames::GamesFacts,
+    progress: &dyn Progress,
+    with_metadata: bool,
+    online_names: bool,
+) -> ApiResult<InstalledView> {
+    stage(
+        progress,
+        "installed_titles",
+        "read",
+        "Reading the games on the card",
+    )?;
+    let keys = target.keys()?;
+    let root = target
+        .sd_root
+        .clone()
+        .ok_or_else(|| ApiError::invalid("the target has no SD root"))?;
+    let (names, name_sources) = name_book(online_names);
+    let mut view = InstalledView {
+        label: target.label.clone(),
+        firmware: None,
+        inventory: titles::Inventory::default(),
+        meta: BTreeMap::new(),
+        parts: BTreeMap::new(),
+        name_sources,
+        notes: Vec::new(),
+        games: Some(facts.clone()),
+        sysnand: Some(SysnandView {
+            files: facts.sysnand_files,
+            bytes: facts.sysnand_bytes,
+            ..SysnandView::default()
+        }),
+    };
+    let access = match sysnand::open(&root, &keys) {
+        Ok(access) => access,
+        Err(problem) => {
+            let why = sysnand_problem_words(&problem);
+            view.notes.push(why.what_happened.clone());
+            if let Some(info) = view.sysnand.as_mut() {
+                info.problem = Some(why);
+            }
+            return Ok(view);
+        }
+    };
+    let mut last_report = 0usize;
+    let scan = sysnand::scan(&access, &keys, &mut |done, total| {
+        if done == total || done >= last_report + 40 {
+            last_report = done;
+            progress.report(&ProgressEvent {
+                operation: "installed_titles".into(),
+                stage: "read".into(),
+                message: "Reading the games on the card".into(),
+                done: Some(done as u64),
+                total: Some(total as u64),
+                ..Default::default()
+            });
+        }
+    })
+    .map_err(ApiError::from)?;
+    let inventory = scan.inventory();
+    report_console_list(progress, &inventory);
+    let damaged = scan.damaged_games();
+    if let Some(info) = view.sysnand.as_mut() {
+        info.readable = true;
+        info.games = inventory.apps.len();
+        for app in &inventory.apps {
+            info.updates += app.records.iter().filter(|r| r.kind == "patch").count();
+            info.extras += app.records.iter().filter(|r| r.kind == "add-on").count();
+        }
+        info.unreadable_files = scan.unreadable.len();
+        info.need_newer_keys = scan.need_newer_keys.len();
+        info.damaged_games = damaged.keys().map(|id| format!("{id:016x}")).collect();
+        info.unreferenced_files = scan.unreferenced.len();
+    }
+    if with_metadata {
+        stage(
+            progress,
+            "installed_titles",
+            "metadata",
+            "Reading names and icons",
+        )?;
+        let icons = titleinfo::IconCache::new(default_icon_dir());
+        let _ = std::fs::create_dir_all(default_icon_dir());
+        let archived = std::cell::Cell::new(0u64);
+        let on_event =
+            |event: titleinfo::TitleEvent<'_>| report_title_event(progress, &archived, event);
+        let options = titleinfo::InstalledOptions {
+            image: Path::new(""),
+            base_offset: 0,
+            keys: &keys,
+            sd_root: Some(&root),
+            sd_access: Some((&access.sd, &access.nintendo)),
+            only: None,
+            cache: Some(&icons),
+            on_event: Some(&on_event as &dyn Fn(titleinfo::TitleEvent<'_>)),
+        };
+        match titleinfo::infos_for_card_inventory(&inventory, &options) {
+            Ok(list) => {
+                for info in &list {
+                    view.meta
+                        .insert(info.application_id.clone(), app_meta_of(info));
+                }
+            }
+            Err(error) => view
+                .notes
+                .push(format!("names and icons could not be read: {error:#}")),
+        }
+        // A game whose own name could not be read may be known to the Game names database or the library (a local cache, never the network).
+        let icon_dir = default_icon_dir();
+        for (id, meta) in view.meta.iter_mut().filter(|(_, m)| m.name.is_none()) {
+            if let Some(known) = titlenames::resolve_known_game(id, &names, &icon_dir) {
+                meta.name = Some(known.name);
+                meta.name_source = Some(known.source.to_string());
+                meta.name_state = Some("known".to_string());
+                meta.name_reason = None;
+                if meta.icon_path.is_none() {
+                    meta.icon_path = known.icon.map(|p| p.display().to_string());
+                }
+            }
+        }
+    }
+    view.parts = inventory
+        .apps
+        .iter()
+        .map(|app| {
+            let base_name = view
+                .meta
+                .get(&app.application_id)
+                .and_then(|m| m.name.as_deref());
+            (
+                app.application_id.clone(),
+                titlenames::describe(app, base_name, &names),
+            )
+        })
+        .collect();
+    view.inventory = inventory;
+    if !scan.need_newer_keys.is_empty() {
+        view.notes.push(format!(
+            "{} game part(s) need a newer key file than this card has, so those games cannot be named.",
+            scan.need_newer_keys.len()
+        ));
+    }
+    Ok(view)
+}
+
+/// Why the card's own game files could not be opened, in three plain parts.
+pub fn sysnand_problem_words(problem: &sysnand::Problem) -> cardgames::Why {
+    let (what, todo) = match problem {
+        sysnand::Problem::NoFolder => (
+            "The card has no game files of the console's own storage.".to_string(),
+            "Nothing to do.".to_string(),
+        ),
+        sysnand::Problem::NoSeed => (
+            "The games are there, but the app cannot open them: the key file on this card has no copy of the console's SD number.".to_string(),
+            "Dump the keys again with Lockpick_RCM on the console and put the new prod.keys in the switch folder of the card.".to_string(),
+        ),
+        sysnand::Problem::SeedDoesNotOpen => (
+            "The games are there, but the key file does not open them: its keys belong to another console.".to_string(),
+            "Put the prod.keys of this card's console in the switch folder of the card.".to_string(),
+        ),
+        sysnand::Problem::KeyMissing(name) => (
+            format!("The games are there, but the key file is missing {name}, which opening them needs."),
+            "Dump the keys again with Lockpick_RCM on the console and put the new prod.keys in the switch folder of the card.".to_string(),
+        ),
+    };
+    cardgames::Why {
+        what_happened: what,
+        still_safe: "Nothing on the card was changed, and the games are as they were.".to_string(),
+        what_to_do: todo,
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -2393,6 +2671,7 @@ pub fn uninstall_bulk_plan(
     options: &UninstallOptions,
     progress: &dyn Progress,
 ) -> ApiResult<BulkUninstallPlanView> {
+    target.require_can_change()?;
     stage(
         progress,
         "uninstall_plan",
@@ -2423,6 +2702,7 @@ pub fn uninstall_plan(
     options: &UninstallOptions,
     progress: &dyn Progress,
 ) -> ApiResult<UninstallPlanView> {
+    target.require_can_change()?;
     let mut view = uninstall_bulk_plan(target, &single(title, options), options, progress)?;
     let item = view.items.remove(0);
     Ok(UninstallPlanView {
@@ -2448,6 +2728,7 @@ pub fn move_plan(
     to: &str,
     progress: &dyn Progress,
 ) -> ApiResult<MovePlanView> {
+    target.require_can_change()?;
     use super::cardhealth::Storage;
     stage(progress, "move_plan", "plan", "planning the move")?;
     let id = parse_title_id(title)?;
@@ -2595,6 +2876,7 @@ pub fn uninstall_bulk_build(
     confirm: &str,
     progress: &dyn Progress,
 ) -> ApiResult<BuildResult> {
+    target.require_can_change()?;
     let _guard = OperationGuard::acquire("uninstall_build")?;
     target.refuse_main(MAIN_CARD_LABEL)?;
     stage(
@@ -2814,6 +3096,7 @@ pub fn uninstall_build(
     confirm: &str,
     progress: &dyn Progress,
 ) -> ApiResult<BuildResult> {
+    target.require_can_change()?;
     uninstall_bulk_build(
         target,
         &single(title, options),
@@ -3765,6 +4048,7 @@ pub fn library_plan(
     request: &LibraryPlanRequest,
     progress: &dyn Progress,
 ) -> ApiResult<LibraryPlanView> {
+    target.require_can_change()?;
     stage(
         progress,
         "library_plan",
@@ -9023,11 +9307,18 @@ pub fn card_health(
     let _guard = OperationGuard::acquire("card_health")?;
     stage(progress, "card_health", "check", "checking the card")?;
     let keys = target.keys()?;
+    let games = target.games_facts();
+    // A card whose games live in the console's own storage is checked from its own files: there is no registry of ours to compare with.
+    if let Some(facts) = games.clone()
+        && facts.home == cardgames::Home::Sysnand
+    {
+        return card_health_sysnand(target, &keys, facts, progress);
+    }
     let library_index = std::fs::read(library_index_path())
         .ok()
         .and_then(|bytes| serde_json::from_slice(&bytes).ok());
     let image = inst::Image::file(&target.image, target.base_offset, &keys);
-    cardhealth::check(
+    let mut report = cardhealth::check(
         &image,
         target.sd_root.as_deref(),
         &cardhealth::HealthOptions {
@@ -9035,7 +9326,83 @@ pub fn card_health(
             library_index,
         },
     )
-    .map_err(ApiError::from)
+    .map_err(ApiError::from)?;
+    report.games = games;
+    Ok(report)
+}
+
+fn card_health_sysnand(
+    target: &Target,
+    keys: &nand::Keys,
+    facts: cardgames::GamesFacts,
+    progress: &dyn Progress,
+) -> ApiResult<cardhealth::HealthReport> {
+    let root = target
+        .sd_root
+        .clone()
+        .ok_or_else(|| ApiError::invalid("the target has no SD root"))?;
+    let card_free = {
+        let info = <super::preflight::SystemProbe as super::preflight::VolumeProbe>::probe(
+            &super::preflight::SystemProbe,
+            &root,
+        );
+        match (info.total_bytes, info.free_bytes) {
+            (Some(total), Some(free)) => Some((total, free)),
+            _ => None,
+        }
+    };
+    let (names, _) = name_book(false);
+    let mut known: BTreeMap<String, String> = BTreeMap::new();
+    let access = sysnand::open(&root, keys);
+    let result = match &access {
+        Ok(access) => {
+            stage(
+                progress,
+                "card_health",
+                "check",
+                "reading the games on the card",
+            )?;
+            let mut last = 0usize;
+            let scan = sysnand::scan(access, keys, &mut |done, total| {
+                if done == total || done >= last + 40 {
+                    last = done;
+                    progress.report(&ProgressEvent {
+                        operation: "card_health".into(),
+                        stage: "check".into(),
+                        message: "reading the games on the card".into(),
+                        done: Some(done as u64),
+                        total: Some(total as u64),
+                        ..Default::default()
+                    });
+                }
+            })
+            .map_err(ApiError::from)?;
+            for app in &scan.inventory().apps {
+                if let Some(known_game) =
+                    titlenames::resolve_known_game(&app.application_id, &names, &default_icon_dir())
+                {
+                    known.insert(app.application_id.clone(), known_game.name);
+                }
+            }
+            Ok(scan)
+        }
+        Err(problem) => Err(problem.clone()),
+    };
+    let report = match &result {
+        Ok(scan) => healthfiles::analyze(&healthfiles::FilesHealthInputs {
+            facts: &facts,
+            scan: Ok(scan),
+            card_free,
+            names: &known,
+        }),
+        Err(problem) => healthfiles::analyze(&healthfiles::FilesHealthInputs {
+            facts: &facts,
+            scan: Err((problem, sysnand_problem_words(problem))),
+            card_free,
+            names: &known,
+        }),
+    };
+    Ok(report)
 }
 
 /// What the safe clean-ups of the card health check would do (console storage only).
@@ -9090,6 +9457,7 @@ fn fix_plan_inner(target: &Target, image: &inst::Image) -> ApiResult<FixPlanView
 /// looks for and removing empty hash folders on the console storage. Nothing else is ever offered
 /// as a fix. Build it with `fix_build`, apply the delta with `apply_delta` (undo included).
 pub fn fix_plan(target: &Target, progress: &dyn Progress) -> ApiResult<FixPlanView> {
+    target.require_can_change()?;
     let _guard = OperationGuard::acquire("fix_plan")?;
     stage(progress, "fix_plan", "check", "looking for safe clean-ups")?;
     let keys = target.keys()?;
@@ -9106,6 +9474,7 @@ pub fn fix_build(
     confirm: &str,
     progress: &dyn Progress,
 ) -> ApiResult<BuildResult> {
+    target.require_can_change()?;
     let _guard = OperationGuard::acquire("fix_build")?;
     target.refuse_main(MAIN_CARD_LABEL)?;
     stage(
@@ -9432,6 +9801,7 @@ pub fn move_build(
     confirm: &str,
     progress: &dyn Progress,
 ) -> ApiResult<BuildResult> {
+    target.require_can_change()?;
     let _guard = OperationGuard::acquire("move_build")?;
     target.refuse_main(MAIN_CARD_LABEL)?;
     move_destination(to)?;
@@ -9866,6 +10236,7 @@ pub fn move_repair_plan(
     title: &str,
     progress: &dyn Progress,
 ) -> ApiResult<MoveRepairPlanView> {
+    target.require_can_change()?;
     let _guard = OperationGuard::acquire("move_repair_plan")?;
     stage(
         progress,
@@ -9890,6 +10261,7 @@ pub fn move_repair_build(
     confirm: &str,
     progress: &dyn Progress,
 ) -> ApiResult<BuildResult> {
+    target.require_can_change()?;
     let _guard = OperationGuard::acquire("move_repair_build")?;
     target.refuse_main(MAIN_CARD_LABEL)?;
     open_journal(&finish_journal_path())?;
@@ -12364,5 +12736,62 @@ mod tests {
         .unwrap();
         assert!(view.images.is_empty() && view.summary.starts_with("No backup images"));
         let _ = std::fs::remove_dir_all(base);
+    }
+
+    /// A card whose games live in the console's own storage: every operation that changes a game is refused with the same three plain parts, and
+    /// the games can still be read; an image file (a rehearsal) is never refused.
+    #[test]
+    fn a_card_whose_games_live_in_the_consoles_own_storage_refuses_every_change_in_three_parts() {
+        let root = std::env::temp_dir().join(format!("ssm-api-sysnand-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let folder = sysnand::registered_folder(&root).join("00000001");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("aa.nca"), vec![0u8; 64]).unwrap();
+        let target = Target {
+            image: PathBuf::from("/dev/null"),
+            base_offset: 0,
+            label: Some("SWITCH2".into()),
+            keys_path: PathBuf::from("/no/keys"),
+            sd_root: Some(root.clone()),
+            is_card: true,
+        };
+        let facts = target.games_facts().unwrap();
+        assert_eq!(facts.home, cardgames::Home::Sysnand);
+        assert!(facts.can_list && !facts.can_change);
+        let options = UninstallOptions::default();
+        let refusals = [
+            uninstall_plan(&target, "0100000000001000", &options, &NoProgress).err(),
+            move_plan(&target, "0100000000001000", "nand", &NoProgress).err(),
+            move_repair_plan(&target, "0100000000001000", &NoProgress).err(),
+            fix_plan(&target, &NoProgress).err(),
+        ];
+        for error in refusals {
+            let error = error.expect("refused");
+            assert_eq!(error.code, ErrorCode::Refused);
+            assert!(
+                error.message.contains("console's own storage"),
+                "{}",
+                error.message
+            );
+            assert!(
+                error
+                    .hint
+                    .as_deref()
+                    .is_some_and(|h| h.contains("Manage Software"))
+            );
+            assert!(
+                error
+                    .still_safe
+                    .as_deref()
+                    .is_some_and(|s| s.contains("cannot change"))
+            );
+        }
+        // An image file is a rehearsal: no capability applies.
+        let image = Target {
+            is_card: false,
+            ..target
+        };
+        assert!(image.games_facts().is_none() && image.require_can_change().is_ok());
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

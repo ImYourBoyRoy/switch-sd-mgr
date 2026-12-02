@@ -36,12 +36,33 @@ export interface CareEmummcFacts {
   can?: string[];
 }
 
+/** Where a card's games live and what the app may do with them (`core::cardgames`). */
+export interface CareGamesFacts {
+  /** `emummc`, `sysnand` or `unknown`. */
+  home: string;
+  can_list: boolean;
+  can_change: boolean;
+  can_install: boolean;
+  emummc_usable: boolean;
+  emummc_nintendo_present?: boolean | null;
+  emummc_problem?: string | null;
+  sysnand_files: number;
+  sysnand_bytes: number;
+  /** Set only when the games cannot be changed. */
+  why?: { what_happened: string; still_safe: string; what_to_do: string } | null;
+}
+
 export interface CareCardFacts {
   atmosphere: CareAtmosphereFacts;
   hekate: CareHekateFacts;
   hbmenu: boolean;
   emummc: CareEmummcFacts | null;
   firmware_folder: { present: boolean; nca_files: number; bytes: number };
+  games?: CareGamesFacts;
+  /** `card_file`, `workspace`, `environment` or `home_folder`; null when no keys file was found. Never a key. */
+  keys_source?: string | null;
+  /** A short code for the console the keys belong to (a hash, never the key). */
+  console_fingerprint?: string | null;
 }
 
 export interface CareCard {

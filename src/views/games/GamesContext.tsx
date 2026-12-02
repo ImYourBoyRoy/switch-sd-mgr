@@ -3,12 +3,17 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { toUiError, useGamesApi } from "../../api/gamesApi";
-import type { CardInfo, JobProgress, RunResult, UiError } from "../../api/types";
+import type { CardGames, CardInfo, JobProgress, RunResult, UiError } from "../../api/types";
 
 interface GamesState {
   cards: CardInfo[];
   cardsLoaded: boolean;
   card: CardInfo | null;
+  /**
+   * Where the selected card's games live and what the app may do with them (the engine's one truth). Null until it is known (the screens then offer
+   * everything and the engine refuses what it cannot do); `canChange` false means the games live in the console's own storage: shown, never changed.
+   */
+  cardGames: CardGames | null;
   selectCard: (id: string) => void;
   refreshCards: () => Promise<void>;
   /** Bumps whenever a change was applied, so lists reload. */
@@ -72,7 +77,22 @@ export function GamesProvider({ children }: { children: ReactNode }) {
     writeStored(SELECTED_KEY, id);
   }, []);
   const bump = useCallback(() => setVersion((v) => v + 1), []);
-  const value = useMemo(() => ({ cards, cardsLoaded, card, selectCard, refreshCards, version, bump, updateCounts, reportUpdateCount }), [cards, cardsLoaded, card, selectCard, refreshCards, version, bump, updateCounts, reportUpdateCount]);
+  // Where the selected card's games live: asked again when another card is chosen or a change was applied.
+  const [capability, setCapability] = useState<{ cardId: string; games: CardGames } | null>(null);
+  const cardId = card?.id ?? null;
+  useEffect(() => {
+    if (!cardId) return;
+    let live = true;
+    api.cardGames(cardId).then(
+      (games) => live && setCapability({ cardId, games }),
+      () => undefined,
+    );
+    return () => {
+      live = false;
+    };
+  }, [api, cardId, version]);
+  const cardGames = capability && capability.cardId === cardId ? capability.games : null;
+  const value = useMemo(() => ({ cards, cardsLoaded, card, cardGames, selectCard, refreshCards, version, bump, updateCounts, reportUpdateCount }), [cards, cardsLoaded, card, cardGames, selectCard, refreshCards, version, bump, updateCounts, reportUpdateCount]);
   return <GamesContext.Provider value={value}>{children}</GamesContext.Provider>;
 }
 
