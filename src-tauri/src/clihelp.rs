@@ -649,10 +649,18 @@ pub const TABLE: &[Entry] = &[
     ),
     e(
         "helper-status",
-        "Show how a card write will be authorised on this computer",
+        "Show how a card write will be authorised and whether the installed helper is current",
         &[
             "switch-sd-mgr helper-status",
             "switch-sd-mgr helper-status --json",
+        ],
+    ),
+    e(
+        "helper-protocol",
+        "Print this copy's card helper protocol number and entry points (read-only)",
+        &[
+            "switch-sd-mgr helper-protocol",
+            "switch-sd-mgr helper-protocol --json",
         ],
     ),
     e(

@@ -145,14 +145,71 @@ fn helper_status_needs_no_rights_and_says_how_a_write_will_be_authorised() {
         "method",
         "ready",
         "helper_installed",
+        "helper_state",
+        "helper_protocol",
+        "helper_verbs",
+        "protocol_needed",
+        "reinstall_reason",
         "setup_command",
         "note",
     ] {
         assert!(json.get(key).is_some(), "{key} in {json}");
     }
+    // The staleness rule is the protocol: there is no byte or build comparison any more.
+    assert!(json.get("helper_up_to_date").is_none(), "{json}");
+    assert!(
+        [
+            "not_applicable",
+            "not_installed",
+            "current",
+            "needs_reinstall"
+        ]
+        .contains(&json["helper_state"].as_str().unwrap_or("")),
+        "{json}"
+    );
+    assert!(json["protocol_needed"].as_u64().unwrap_or(0) >= 1, "{json}");
+    // `needs_reinstall` always carries its reason in plain words, and nothing else does.
+    assert_eq!(
+        json["helper_state"] == "needs_reinstall",
+        json["reinstall_reason"].is_string(),
+        "{json}"
+    );
     let plain = run(&["helper-status"]);
     assert_eq!(plain.status.code(), Some(0));
     assert!(!text(&plain.stdout).trim().is_empty());
+}
+
+#[test]
+fn helper_protocol_reports_the_number_and_the_exact_entry_points_without_rights() {
+    let out = run(&["helper-protocol", "--json"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let json: serde_json::Value = serde_json::from_slice(&out.stdout).expect("JSON on stdout");
+    assert!(json["protocol"].as_u64().unwrap_or(0) >= 1, "{json}");
+    assert!(
+        json["oldest_client_protocol"].as_u64().unwrap_or(0) >= 1
+            && json["oldest_client_protocol"].as_u64() <= json["protocol"].as_u64(),
+        "{json}"
+    );
+    let verbs: Vec<&str> = json["verbs"]
+        .as_array()
+        .expect("verbs")
+        .iter()
+        .filter_map(|v| v.as_str())
+        .collect();
+    assert_eq!(
+        verbs,
+        ["elevated-apply"],
+        "the one entry point the sudo rule names"
+    );
+    assert!(json["program_version"].is_string(), "{json}");
+    // The same words for a person.
+    let plain = run(&["helper-protocol"]);
+    assert_eq!(plain.status.code(), Some(0));
+    let words = text(&plain.stdout);
+    assert!(
+        words.contains("card helper protocol") && words.contains("elevated-apply"),
+        "{words}"
+    );
 }
 
 #[test]
@@ -211,6 +268,7 @@ fn every_command_describes_itself_in_one_line_in_the_top_level_help() {
         "delta-apply",
         "helper-install",
         "helper-status",
+        "helper-protocol",
         "image-copy",
         "image-verify",
     ] {

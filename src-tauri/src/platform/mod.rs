@@ -21,6 +21,7 @@ use std::io;
 
 pub mod elevate;
 pub mod helper;
+pub mod helperproto;
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub mod linux;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
@@ -264,6 +265,9 @@ pub enum GateCode {
     LayoutMismatch,
     /// The apply needs administrator rights.
     NeedsAdministrator,
+    /// The installed passwordless helper is not one this program may hand the write to (an older protocol, a
+    /// missing entry point, or it cannot say): refused before anything is asked of it.
+    HelperOutdated,
     /// A read, write or verify step failed.
     Io,
     /// The apply was cancelled before the first write.
@@ -296,6 +300,7 @@ impl GateCode {
             Self::NotMounted => "not_mounted",
             Self::LayoutMismatch => "layout_mismatch",
             Self::NeedsAdministrator => "needs_administrator",
+            Self::HelperOutdated => "helper_outdated",
             Self::Io => "io",
             Self::Cancelled => "cancelled",
             Self::VerifyFailed => "verify_failed",
@@ -701,5 +706,10 @@ mod tests {
         assert_eq!(GateCode::HoldsMainCard.as_str(), "holds_main_card");
         let json = serde_json::to_string(&GateCode::NeedsAdministrator).unwrap();
         assert_eq!(json, "\"needs_administrator\"");
+        assert_eq!(GateCode::HelperOutdated.as_str(), "helper_outdated");
+        assert_eq!(
+            serde_json::to_string(&GateCode::HelperOutdated).unwrap(),
+            "\"helper_outdated\""
+        );
     }
 }

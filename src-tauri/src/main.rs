@@ -1385,9 +1385,14 @@ enum Commands {
     /// udev rule. Files this program did not write are left alone. Run it with sudo.
     HelperUninstall,
     /// Shows how a card write will be authorised on this computer: whether the passwordless helper is
-    /// installed, is up to date and works, whether the card reader access rule is installed, and the one
-    /// command to run when something is missing. Needs no rights and changes nothing.
+    /// installed, whether its protocol is current for this program (a rebuild alone never makes it stale),
+    /// whether it works without a password, whether the card reader access rule is installed, and the one
+    /// command to run when something is missing or the helper must be installed again. Needs no rights and
+    /// changes nothing.
     HelperStatus,
+    /// Prints this copy's card helper protocol number and the exact entry points it offers. The program asks the
+    /// installed root-owned copy this to decide whether it is still current. Needs no rights and changes nothing.
+    HelperProtocol,
     /// Copies an emuMMC image to a NEW file (never overwriting, owner-only, zero runs left sparse) after
     /// checking free space, then proves the copy identical by hashing both files. If a `SOURCE.sha256`
     /// file exists its first field is the expected hash. The source is only read; a copy that cannot be
@@ -1670,7 +1675,6 @@ fn build_state(
 
     Ok(lib::AppState {
         operation: tokio::sync::Mutex::new(()),
-        ssh_session: std::sync::Mutex::new(None),
         downloader: std::sync::Mutex::new(
             lib::core::downloader::Downloader::from_network_config(
                 app_config
@@ -4536,7 +4540,24 @@ fn helper_uninstall_command(json: bool) -> i32 {
     }
 }
 
+fn helper_protocol_command(json: bool) -> i32 {
+    let ours = lib::platform::helperproto::HelperProtocol::ours();
+    if json {
+        print_json(&ours);
+    } else {
+        println!("card helper protocol: {}", ours.protocol);
+        println!(
+            "oldest program protocol served: {}",
+            ours.oldest_client_protocol
+        );
+        println!("entry points: {}", ours.verbs.join(", "));
+        println!("program version: {}", ours.program_version);
+    }
+    0
+}
+
 fn helper_status_command(json: bool) -> i32 {
+    use lib::core::api::HelperProtocolState;
     let status = lib::core::api::helper_status();
     if json {
         print_json(&status);
@@ -4547,16 +4568,32 @@ fn helper_status_command(json: bool) -> i32 {
     println!("  authorised by:          {:?}", status.method);
     if cfg!(target_os = "linux") {
         println!("  helper installed:       {}", status.helper_installed);
-        if let Some(current) = status.helper_up_to_date {
-            println!("  helper up to date:      {current}");
+        if let Some(found) = status.helper_protocol {
+            println!(
+                "  helper protocol:        {found} (this program needs {} or newer)",
+                status.protocol_needed
+            );
+        }
+        match status.helper_state {
+            HelperProtocolState::Current => println!("  helper is current:      true"),
+            HelperProtocolState::NeedsReinstall => {
+                println!("  helper is current:      false");
+                if let Some(reason) = &status.reinstall_reason {
+                    println!("  why:                    {reason}");
+                }
+            }
+            HelperProtocolState::NotInstalled | HelperProtocolState::NotApplicable => {}
         }
         if let Some(ok) = status.passwordless {
             println!("  works without password: {ok}");
         }
         println!("  card reader access:     {}", status.udev_rule_installed);
-        if !status.helper_installed || status.helper_up_to_date == Some(false) {
+        if matches!(
+            status.helper_state,
+            HelperProtocolState::NotInstalled | HelperProtocolState::NeedsReinstall
+        ) {
             println!(
-                "To set it up (or update it), run once: {}",
+                "To set it up (or install it again), run once: {}",
                 status.setup_command
             );
         }
@@ -4702,6 +4739,7 @@ fn run_workspace_free(command: Commands, json: bool) -> Result<i32, Commands> {
         }
         Commands::HelperUninstall => Ok(helper_uninstall_command(json)),
         Commands::HelperStatus => Ok(helper_status_command(json)),
+        Commands::HelperProtocol => Ok(helper_protocol_command(json)),
         Commands::ImageCopy { source, copy } => Ok(image_copy_command(source, copy, json)),
         Commands::ImageVerify { emummc_image, card } => {
             Ok(image_verify_command(emummc_image, card, json))
@@ -6841,6 +6879,7 @@ async fn main() {
         | Commands::HelperInstall { .. }
         | Commands::HelperUninstall
         | Commands::HelperStatus
+        | Commands::HelperProtocol
         | Commands::ImageCopy { .. }
         | Commands::ImageVerify { .. }
         | Commands::LabFilesCapture { .. }

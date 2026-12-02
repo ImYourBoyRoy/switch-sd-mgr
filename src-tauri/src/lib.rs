@@ -8,7 +8,6 @@ pub mod core;
 pub mod platform;
 
 use crate::core::downloader::Source;
-use crate::core::ssh::SshManager;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
@@ -54,7 +53,6 @@ struct ProgressPayload {
 
 pub struct AppState {
     pub operation: tokio::sync::Mutex<()>,
-    pub ssh_session: Mutex<Option<SshManager>>,
     pub downloader: Mutex<crate::core::downloader::Downloader>,
     pub config_mgr: Mutex<crate::core::config::ConfigManager>,
     pub app_config: Mutex<crate::core::config::AppConfig>,
@@ -92,42 +90,6 @@ pub struct UiSettingsUpdate {
     pub backup_before_config_apply: Option<bool>,
     pub update_check: Option<bool>,
     pub online_names: Option<bool>,
-}
-
-#[derive(Serialize, Deserialize, Clone, Debug)]
-pub struct InstallPlanEntry {
-    pub id: String,
-    pub name: String,
-    pub status: String,
-    pub phase: String,
-    pub phase_label: String,
-    pub priority: i32,
-    pub installed: bool,
-    pub has_update: bool,
-    pub local_version: String,
-    pub remote_version: String,
-}
-
-#[derive(Serialize, Deserialize, Clone, Debug)]
-pub struct InstallPlanPhaseSummary {
-    pub phase: String,
-    pub label: String,
-    pub count: usize,
-}
-
-#[derive(Serialize, Deserialize, Clone, Debug)]
-pub struct InstallPlanResponse {
-    pub mode: String,
-    pub total_count: usize,
-    pub entries: Vec<InstallPlanEntry>,
-    pub phase_summary: Vec<InstallPlanPhaseSummary>,
-}
-
-#[derive(Serialize, Deserialize, Clone, Debug)]
-pub struct PostInstallSummary {
-    pub defaults_enforced: usize,
-    pub override_files_applied: usize,
-    pub applied_files: Vec<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -704,88 +666,6 @@ fn sort_sources_for_install(sources: &mut [Source]) {
     });
 }
 
-async fn install_plan_for_mode(
-    state: &AppState,
-    mode: &str,
-) -> Result<InstallPlanResponse, String> {
-    let cached_updates = {
-        let cache = state.cached_updates.lock().unwrap();
-        cache.as_ref().cloned()
-    };
-    let updates = match cached_updates {
-        Some(cached) => cached,
-        None => check_updates_logic(state).await?,
-    };
-    let (sources_path, _) = {
-        let cm = state.config_mgr.lock().unwrap();
-        let app_config = state.app_config.lock().unwrap();
-        source_paths(&cm, &app_config)
-    };
-    let mut sources = load_sources_file(&sources_path)?;
-    sort_sources_for_install(&mut sources);
-
-    let status_map: HashMap<String, Value> = updates
-        .into_iter()
-        .filter_map(|value| {
-            let id = value["id"].as_str()?.to_string();
-            Some((id, value))
-        })
-        .collect();
-
-    let entries: Vec<InstallPlanEntry> = sources
-        .into_iter()
-        .filter_map(|source| {
-            let update = status_map.get(&source.id)?;
-            let status = update["status"].as_str().unwrap_or("unknown").to_string();
-            let include = match mode {
-                "updates" => status == "update_available",
-                "all" => status == "update_available" || status == "not_installed",
-                _ => false,
-            };
-            if !include {
-                return None;
-            }
-            let phase = install_phase_for_source(&source);
-            let priority = install_priority_for_source(&source);
-            Some(InstallPlanEntry {
-                id: source.id.clone(),
-                name: source.name.clone(),
-                status,
-                phase: phase.clone(),
-                phase_label: install_phase_label(&phase).to_string(),
-                priority,
-                installed: update["installed"].as_bool().unwrap_or(false),
-                has_update: update["has_update"].as_bool().unwrap_or(false),
-                local_version: update["local_version"].as_str().unwrap_or("").to_string(),
-                remote_version: update["remote_version"].as_str().unwrap_or("").to_string(),
-            })
-        })
-        .collect();
-
-    let phase_summary = ["core_cfw", "bootloader", "standard"]
-        .into_iter()
-        .filter_map(|phase| {
-            let count = entries.iter().filter(|entry| entry.phase == phase).count();
-            if count == 0 {
-                None
-            } else {
-                Some(InstallPlanPhaseSummary {
-                    phase: phase.to_string(),
-                    label: install_phase_label(phase).to_string(),
-                    count,
-                })
-            }
-        })
-        .collect::<Vec<_>>();
-
-    Ok(InstallPlanResponse {
-        mode: mode.to_string(),
-        total_count: entries.len(),
-        entries,
-        phase_summary,
-    })
-}
-
 pub fn open_external_url(url: &str) -> Result<(), String> {
     let parsed = url::Url::parse(url.trim()).map_err(|e| format!("Invalid external URL: {e}"))?;
     if !matches!(parsed.scheme(), "http" | "https") || parsed.host_str().is_none() {
@@ -1239,18 +1119,6 @@ pub async fn plan_updates_logic(state: &AppState, ids: Vec<String>) -> Result<Ve
         report.push(entry);
     }
     Ok(report)
-}
-
-pub async fn get_cached_updates_logic(state: &AppState) -> Result<Vec<Value>, String> {
-    let cached_updates = {
-        let cache = state.cached_updates.lock().unwrap();
-        cache.clone()
-    };
-    if let Some(c) = cached_updates {
-        Ok(c)
-    } else {
-        check_updates_logic_with_progress(state, None).await
-    }
 }
 
 pub async fn check_updates_logic_with_progress(
@@ -2129,291 +1997,6 @@ pub async fn run_update_logic_with_progress(
     }
 }
 
-pub async fn run_remote_update_logic_with_progress(
-    state: &AppState,
-    ids: Vec<String>,
-    remote_root: String,
-    app: Option<&tauri::AppHandle>,
-) -> Result<String, String> {
-    let _operation = state
-        .operation
-        .try_lock()
-        .map_err(|_| "Another workspace operation is running".to_string())?;
-    use crate::core::archive::ArchiveHandler;
-
-    let (sources_path, temp_dir, smart_paths, archive_rules, user_agent, network, sd_root) = {
-        let cm = state.config_mgr.lock().unwrap();
-        let app_config = state.app_config.lock().unwrap();
-        let (sources_path, _) = source_paths(&cm, &app_config);
-        let temp_dir =
-            cm.resolve_data_file(app_config.paths.get("temp_dir").map(|s| s.as_str()), "temp");
-        let smart_paths = app_config.smart_paths.clone();
-        let archive_rules = app_config.archive_rules.clone();
-        let user_agent = app_config
-            .network
-            .get("user_agent")
-            .and_then(|v| v.as_str())
-            .map(|s| s.to_string());
-        (
-            sources_path,
-            temp_dir,
-            smart_paths,
-            archive_rules,
-            user_agent,
-            app_config.network.clone(),
-            cm.sd_root.clone(),
-        )
-    };
-
-    let sources = load_sources_file(&sources_path)?;
-    let source_map: HashMap<String, Source> = sources
-        .into_iter()
-        .map(|source| (source.id.clone(), source))
-        .collect();
-    let archive_handler = ArchiveHandler::new(
-        archive_rules.valid_tops,
-        archive_rules.global_blacklist,
-        archive_rules.allowed_root_exts,
-        archive_rules.skip_root_stems,
-    );
-
-    let mut planned_sources = Vec::new();
-    for id in ids {
-        planned_sources.push(
-            source_map
-                .get(&id)
-                .ok_or_else(|| format!("Source {} not found", id))?
-                .clone(),
-        );
-    }
-    sort_sources_for_install(&mut planned_sources);
-    let total = planned_sources.len();
-    let remote_root = if remote_root.trim().is_empty() {
-        "/".to_string()
-    } else {
-        let normalized = remote_root.replace('\\', "/");
-        if normalized.starts_with('/') {
-            normalized
-        } else {
-            format!("/{}", normalized.trim_start_matches('/'))
-        }
-    };
-
-    for (index, source) in planned_sources.into_iter().enumerate() {
-        let downloader = crate::core::downloader::Downloader::from_network_config(
-            user_agent.as_deref(),
-            &network,
-        )
-        .map_err(|e| e.to_string())?;
-        let source_id = source.id.clone();
-        let prerelease = source
-            .prerelease
-            .or(source
-                .source
-                .as_ref()
-                .and_then(|descriptor| descriptor.prerelease))
-            .unwrap_or(false);
-        let blacklist = source
-            .blacklist
-            .clone()
-            .or_else(|| {
-                source
-                    .source
-                    .as_ref()
-                    .and_then(|descriptor| descriptor.blacklist.clone())
-            })
-            .unwrap_or_default();
-        emit_progress(
-            app,
-            "ssh",
-            format!(
-                "Preparing SSH transfer for {}/{}: {}",
-                index + 1,
-                total,
-                source.name
-            ),
-            Some(source_id.clone()),
-            Some(index + 1),
-            Some(total),
-        );
-
-        let repo = source
-            .github_repo
-            .as_ref()
-            .or(source
-                .source
-                .as_ref()
-                .and_then(|descriptor| descriptor.repo.as_ref()))
-            .ok_or_else(|| format!("No repo configured for {}", source_id))?;
-        let alt_repo = source
-            .alt_github_repo
-            .as_ref()
-            .or(source
-                .alt_source
-                .as_ref()
-                .and_then(|descriptor| descriptor.repo.as_ref()))
-            .map(|value| value.as_str());
-        let source_type = source
-            .source
-            .as_ref()
-            .map(|descriptor| descriptor.kind.as_str())
-            .unwrap_or("github_release");
-        let alt_type = source
-            .alt_source
-            .as_ref()
-            .map(|descriptor| descriptor.kind.as_str());
-        let metadata = downloader
-            .get_release_metadata(repo, alt_repo, source_type, alt_type, prerelease)
-            .await
-            .map_err(|e: anyhow::Error| e.to_string())?;
-
-        let preferred_assets = source.asset_pattern.clone().unwrap_or_default();
-        let asset =
-            crate::core::downloader::select_asset(&metadata.assets, &blacklist, &preferred_assets)
-                .ok_or_else(|| format!("No valid asset found for {}", source_id))?;
-
-        let asset_name =
-            crate::core::utils::safe_file_name(&asset.name).map_err(|e| e.to_string())?;
-        std::fs::create_dir_all(&temp_dir).map_err(|e| e.to_string())?;
-        let downloads_root = crate::core::utils::safe_join(
-            &temp_dir,
-            &crate::core::utils::safe_relative_path("ssh_downloads").map_err(|e| e.to_string())?,
-        )
-        .map_err(|e| e.to_string())?;
-        let stage_base = crate::core::utils::safe_join(
-            &temp_dir,
-            &crate::core::utils::safe_relative_path("ssh_stage").map_err(|e| e.to_string())?,
-        )
-        .map_err(|e| e.to_string())?;
-        std::fs::create_dir_all(&downloads_root).map_err(|e| e.to_string())?;
-        std::fs::create_dir_all(&stage_base).map_err(|e| e.to_string())?;
-        let nonce = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_err(|error| format!("Unable to create SSH transfer ID: {error}"))?
-            .as_nanos();
-        let tmp_path = crate::core::utils::safe_join(
-            &downloads_root,
-            &crate::core::utils::safe_relative_path(&asset_name).map_err(|e| e.to_string())?,
-        )
-        .map_err(|e| e.to_string())?;
-        let stage_root = crate::core::utils::safe_join(
-            &stage_base,
-            &crate::core::utils::safe_relative_path(&format!("{source_id}-{nonce}"))
-                .map_err(|e| e.to_string())?,
-        )
-        .map_err(|e| e.to_string())?;
-        std::fs::create_dir_all(&stage_root).map_err(|e| e.to_string())?;
-
-        emit_progress(
-            app,
-            "ssh",
-            format!("Downloading {} for remote transfer", asset.name),
-            Some(source_id.clone()),
-            Some(index + 1),
-            Some(total),
-        );
-        let hash = downloader
-            .download_file(&asset.browser_download_url, &tmp_path)
-            .await
-            .map_err(|e| e.to_string())?;
-        verify_asset_hash(asset, &hash, &tmp_path)?;
-
-        if asset.name.to_lowercase().ends_with(".zip") {
-            archive_handler
-                .extract_zip(&tmp_path, &stage_root, &blacklist)
-                .map_err(|e| e.to_string())?;
-        } else {
-            let install_to = if let Some(dir) = &source.install_dir {
-                state
-                    .config_mgr
-                    .lock()
-                    .unwrap()
-                    .resolve_target_path_checked(dir)
-                    .map_err(|e| e.to_string())?
-            } else {
-                let extension = format!(".{}", asset.name.split('.').next_back().unwrap_or(""));
-                smart_paths
-                    .get(&extension)
-                    .map(|path| {
-                        state
-                            .config_mgr
-                            .lock()
-                            .unwrap()
-                            .resolve_target_path_checked(path)
-                            .map_err(|e| e.to_string())
-                    })
-                    .transpose()?
-                    .unwrap_or_else(|| sd_root.clone())
-            };
-            let relative_dir = install_to.strip_prefix(&sd_root).map_err(|_| {
-                format!("Install path for {} is outside the SD target", source.name)
-            })?;
-            let relative_dir =
-                crate::core::utils::safe_relative_path(&relative_dir.to_string_lossy())
-                    .map_err(|e| e.to_string())?;
-            let destination_dir = crate::core::utils::safe_join(&stage_root, &relative_dir)
-                .map_err(|e| e.to_string())?;
-            archive_handler
-                .install_single_file(&tmp_path, &destination_dir, Some(&asset.name))
-                .map_err(|e| e.to_string())?;
-        }
-
-        emit_progress(
-            app,
-            "ssh",
-            format!("Uploading {} to {}", source.name, remote_root),
-            Some(source_id.clone()),
-            Some(index + 1),
-            Some(total),
-        );
-        let uploaded_count = {
-            let session = state.ssh_session.lock().unwrap();
-            let manager = session.as_ref().ok_or("Not connected")?;
-            manager
-                .upload_tree(&stage_root, &remote_root)
-                .map_err(|e: anyhow::Error| e.to_string())?
-                .len()
-        };
-        emit_progress(
-            app,
-            "ssh",
-            format!("Transferred {} file(s) for {}", uploaded_count, source.name),
-            Some(source_id.clone()),
-            Some(index + 1),
-            Some(total),
-        );
-
-        if let Err(error) = std::fs::remove_file(&tmp_path) {
-            emit_progress(
-                app,
-                "ssh_warning",
-                format!(
-                    "Remote transfer completed, but temporary download cleanup failed for {}: {error}",
-                    source.name
-                ),
-                Some(source_id.clone()),
-                Some(index + 1),
-                Some(total),
-            );
-        }
-        if let Err(error) = std::fs::remove_dir_all(&stage_root) {
-            emit_progress(
-                app,
-                "ssh_warning",
-                format!(
-                    "Remote transfer completed, but staging cleanup failed for {}: {error}",
-                    source.name
-                ),
-                Some(source_id),
-                Some(index + 1),
-                Some(total),
-            );
-        }
-    }
-
-    Ok("Remote transfer complete. Local manifest was not modified.".to_string())
-}
-
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     use crate::core::config::{AppConfig, ArchiveRules, ConfigManager, normalize_drive_path};
@@ -2534,7 +2117,6 @@ pub fn run() {
         )
         .manage(AppState {
             operation: tokio::sync::Mutex::new(()),
-            ssh_session: Mutex::new(None),
             downloader: Mutex::new(downloader),
             config_mgr: Mutex::new(config_mgr),
             app_config: Mutex::new(app_config),
@@ -2581,12 +2163,8 @@ pub fn run() {
             commands::blacklist::cmd_get_global_blacklist,
             commands::blacklist::cmd_set_global_blacklist,
             commands::updates::cmd_check_updates,
-            commands::updates::cmd_get_cached_updates,
-            commands::updates::cmd_get_install_plan,
             commands::updates::cmd_run_update,
-            commands::updates::cmd_run_remote_update,
             commands::updates::cmd_sync_custom_stuff,
-            commands::updates::cmd_run_post_install_actions,
             commands::configs::cmd_backup_config_file,
             commands::configs::cmd_list_configs,
             commands::configs::cmd_get_config,
@@ -2642,14 +2220,8 @@ pub fn run() {
             commands::games::cmd_queue_add_move,
             commands::games::cmd_queue_clear,
             commands::games::cmd_queue_run,
-            commands::homebrew::cmd_get_installed_homebrew,
-            commands::homebrew::cmd_get_icon,
-            commands::homebrew::cmd_check_integrity,
             commands::homebrew::cmd_uninstall_homebrew,
             commands::homebrew::cmd_uninstall_homebrew_bulk,
-            commands::workspace::cmd_validate_workspace,
-            commands::workspace::cmd_reset_manifest,
-            commands::workspace::cmd_wipe_sd,
             commands::sources::cmd_list_sources,
             commands::sources::cmd_get_sources_raw,
             commands::sources::cmd_save_sources_raw,
@@ -2665,14 +2237,6 @@ pub fn run() {
             commands::paths::cmd_open_external,
             commands::sources::cmd_restore_default_sources,
             commands::sources::cmd_import_sources_file,
-            commands::ssh::ssh_connect,
-            commands::ssh::ssh_read_config,
-            commands::ssh::ssh_write_config,
-            commands::ssh::ssh_list_dir,
-            commands::ssh::ssh_delete_item,
-            commands::ssh::ssh_create_directory,
-            commands::ssh::ssh_upload_file,
-            commands::ssh::ssh_download_file,
             commands::configs::cmd_get_raw_config_payload,
             commands::configs::cmd_create_config_file,
             commands::utilities::cmd_write_bootlogo,

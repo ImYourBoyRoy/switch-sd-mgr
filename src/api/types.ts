@@ -463,6 +463,8 @@ export interface RemoveOptions {
 export interface HelperStatus {
   platformSupported: boolean;
   installed: boolean;
+  /** The installed permission helper is too old for this app (decided by its protocol, never by the build): it must be refreshed once with `setupCommand` before a write. */
+  needsRefresh?: boolean;
   /** Shown only inside Details. */
   setupCommand?: string;
 }
@@ -632,6 +634,7 @@ export type ErrorKind =
   | "needs_newer_system"
   | "personal_ticket"
   | "helper_missing"
+  | "helper_outdated"
   | "busy"
   | "cancelled"
   | "protected"

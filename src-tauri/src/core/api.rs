@@ -3013,6 +3013,22 @@ pub enum WriteMethod {
     OsPrompt,
     /// No way to ask for rights here: run the command from an administrator shell.
     None,
+    /// Linux with the helper installed, but the installed copy is too old (or cannot say what it supports) for this
+    /// program: the write is refused until `helper-install` has been run again.
+    HelperNeedsReinstall,
+}
+
+/// Where the passwordless helper stands for this program, in one word.
+#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum HelperProtocolState {
+    /// Windows and macOS have no helper: the operating system asks each time.
+    NotApplicable,
+    NotInstalled,
+    /// The installed copy speaks the protocol this program needs and offers the entry points it calls.
+    Current,
+    /// The installed copy is too old, too new for this program, lacks an entry point or cannot say: run the setup command again.
+    NeedsReinstall,
 }
 
 #[derive(Debug, Serialize)]
@@ -3026,8 +3042,17 @@ pub struct HelperStatus {
     pub ready: bool,
     /// The root-owned passwordless helper is installed (Linux only; Windows and macOS have none).
     pub helper_installed: bool,
-    /// The installed copy is byte-identical to this program (None: not installed or not checked).
-    pub helper_up_to_date: Option<bool>,
+    /// Whether the installed copy is still good enough for this program, decided by the protocol the copy reports
+    /// (never by comparing builds or file times): `not_applicable`, `not_installed`, `current` or `needs_reinstall`.
+    pub helper_state: HelperProtocolState,
+    /// The card helper protocol the installed copy reports (None: nothing installed, or it could not say).
+    pub helper_protocol: Option<u32>,
+    /// The entry points the installed copy reports (None: nothing installed, or it could not say).
+    pub helper_verbs: Option<Vec<String>>,
+    /// The oldest card helper protocol this program can use.
+    pub protocol_needed: u32,
+    /// In plain words, why the installed copy must be installed again (None unless `helper_state` is `needs_reinstall`).
+    pub reinstall_reason: Option<String>,
     /// The read-only card reader access rule is installed (Linux).
     pub udev_rule_installed: bool,
     /// Whether `sudo -n` may run the helper without a password (None when it could not be tested).
@@ -3058,38 +3083,89 @@ pub fn setup_command_for(exe: Option<&Path>, path_env: Option<&std::ffi::OsStr>)
     }
 }
 
-pub fn helper_status() -> HelperStatus {
-    use platform::elevate::{Method, Os, choose_methods, detect_env};
-    let os = platform::elevate::Os::current();
-    let supported = cfg!(any(target_os = "linux", windows, target_os = "macos"));
-    let linux = os == Os::Linux;
-    let paths = platform::helper::Paths::system();
-    let exe = platform::helper::running_program().ok();
-    let state = if linux {
-        Some(platform::helper::state(
-            &paths,
-            exe.as_deref(),
-            &platform::helper::RealSystem,
-        ))
+/// The words and the method for one helper situation: a pure function of what was found, so every case is tested.
+fn describe_helper(
+    linux: bool,
+    state: Option<&platform::helper::HelperState>,
+    os_prompt: bool,
+) -> (WriteMethod, HelperProtocolState, Option<String>, String) {
+    use platform::helperproto::Compat;
+    let installed = state.is_some_and(|s| s.installed);
+    let passwordless = state.and_then(|s| s.passwordless);
+    let reason = state
+        .and_then(|s| s.compat.as_ref())
+        .and_then(Compat::reason)
+        .map(str::to_string);
+    let word = if !linux {
+        HelperProtocolState::NotApplicable
+    } else if !installed {
+        HelperProtocolState::NotInstalled
+    } else if reason.is_some() {
+        HelperProtocolState::NeedsReinstall
     } else {
-        None
+        HelperProtocolState::Current
     };
-    let installed = state.as_ref().is_some_and(|s| s.installed);
-    let passwordless = state.as_ref().and_then(|s| s.passwordless);
-    let os_prompt = choose_methods(os, &detect_env(), None).iter().any(|m| {
-        matches!(
-            m,
-            Method::Pkexec | Method::MacAdminPrompt | Method::WindowsUac
-        )
-    });
-    let helper_works = installed && passwordless != Some(false);
-    let method = if helper_works {
+    let helper_works = word == HelperProtocolState::Current && passwordless != Some(false);
+    let method = if word == HelperProtocolState::NeedsReinstall {
+        WriteMethod::HelperNeedsReinstall
+    } else if helper_works {
         WriteMethod::PasswordlessHelper
     } else if os_prompt {
         WriteMethod::OsPrompt
     } else {
         WriteMethod::None
     };
+    let note = match (method, linux) {
+        (WriteMethod::HelperNeedsReinstall, _) => format!(
+            "{}: {}. It is not asked to write to a card until you run the setup command again (once).",
+            cardapply::HELPER_OUTDATED_PREFIX,
+            reason.as_deref().unwrap_or("it cannot be used as it is")
+        ),
+        (WriteMethod::PasswordlessHelper, _) => {
+            "The card helper is installed: changes are written without a password prompt.".to_string()
+        }
+        (WriteMethod::OsPrompt, true) => {
+            "No card helper is installed: this computer will show its own administrator prompt for each write. Run the setup command once to skip the prompt."
+                .to_string()
+        }
+        (WriteMethod::OsPrompt, false) => {
+            "This computer shows its own administrator prompt for each card write; nothing needs to be set up."
+                .to_string()
+        }
+        (WriteMethod::None, true) => {
+            "There is no way to ask for administrator rights here. Run the setup command once from a terminal."
+                .to_string()
+        }
+        (WriteMethod::None, false) => {
+            "There is no way to ask for administrator rights here; run the command from an administrator shell."
+                .to_string()
+        }
+    };
+    (method, word, reason, note)
+}
+
+pub fn helper_status() -> HelperStatus {
+    use platform::elevate::{Method, Os, choose_methods, detect_env};
+    let os = platform::elevate::Os::current();
+    let supported = cfg!(any(target_os = "linux", windows, target_os = "macos"));
+    let linux = os == Os::Linux;
+    let paths = platform::helper::Paths::system();
+    let state = if linux {
+        Some(platform::helper::state(
+            &paths,
+            &platform::helper::RealSystem,
+        ))
+    } else {
+        None
+    };
+    let os_prompt = choose_methods(os, &detect_env(), None).iter().any(|m| {
+        matches!(
+            m,
+            Method::Pkexec | Method::MacAdminPrompt | Method::WindowsUac
+        )
+    });
+    let (method, helper_state, reinstall_reason, note) =
+        describe_helper(linux, state.as_ref(), os_prompt);
     let exe_for_command = std::env::current_exe().ok();
     let setup_command = if linux {
         setup_command_for(
@@ -3099,41 +3175,28 @@ pub fn helper_status() -> HelperStatus {
     } else {
         String::new()
     };
-    let note = match (method, linux, installed) {
-        (WriteMethod::PasswordlessHelper, _, _)
-            if state.as_ref().and_then(|s| s.up_to_date) == Some(false) =>
-        {
-            "The card helper works, but it is an older copy of this program. Run the setup command again to update it."
-                .to_string()
-        }
-        (WriteMethod::PasswordlessHelper, _, _) => {
-            "The card helper is installed: changes are written without a password prompt.".to_string()
-        }
-        (WriteMethod::OsPrompt, true, _) => {
-            "No card helper is installed: this computer will show its own administrator prompt for each write. Run the setup command once to skip the prompt."
-                .to_string()
-        }
-        (WriteMethod::OsPrompt, false, _) => {
-            "This computer shows its own administrator prompt for each card write; nothing needs to be set up."
-                .to_string()
-        }
-        (WriteMethod::None, true, _) => {
-            "There is no way to ask for administrator rights here. Run the setup command once from a terminal."
-                .to_string()
-        }
-        (WriteMethod::None, false, _) => {
-            "There is no way to ask for administrator rights here; run the command from an administrator shell."
-                .to_string()
-        }
-    };
     HelperStatus {
         platform_supported: supported,
         method,
-        ready: supported && method != WriteMethod::None,
-        helper_installed: installed,
-        helper_up_to_date: state.as_ref().and_then(|s| s.up_to_date),
+        ready: supported
+            && !matches!(
+                method,
+                WriteMethod::None | WriteMethod::HelperNeedsReinstall
+            ),
+        helper_installed: state.as_ref().is_some_and(|s| s.installed),
+        helper_state,
+        helper_protocol: state
+            .as_ref()
+            .and_then(|s| s.protocol.as_ref())
+            .map(|p| p.protocol),
+        helper_verbs: state
+            .as_ref()
+            .and_then(|s| s.protocol.as_ref())
+            .map(|p| p.verbs.clone()),
+        protocol_needed: platform::helperproto::MIN_HELPER_PROTOCOL,
+        reinstall_reason,
         udev_rule_installed: state.as_ref().is_some_and(|s| s.udev_rule_installed),
-        passwordless,
+        passwordless: state.as_ref().and_then(|s| s.passwordless),
         helper_path: if linux {
             paths.binary().display().to_string()
         } else {
@@ -3193,6 +3256,15 @@ pub fn gate_error(error: GateError, undo_file: Option<&Path>) -> ApiError {
                 )
             },
             Some("Nothing was written to the card.".to_string()),
+        ),
+        G::HelperOutdated => (
+            ErrorCode::HelperMissing,
+            if setup.is_empty() {
+                "install the card helper again from this program (helper-install, run once)".to_string()
+            } else {
+                format!("run once: {setup}  (it replaces the installed card helper with this program's own copy)")
+            },
+            Some("Nothing was written to the card, and the old helper was not asked to do anything.".to_string()),
         ),
         G::Cancelled => (ErrorCode::Cancelled, "run it again when you are ready".to_string(), None),
         G::DeltaHasNoLabel | G::DeltaTargetsMainCard | G::HoldsMainCard => (
@@ -10312,6 +10384,11 @@ mod tests {
             (G::UndoPath, ErrorCode::Refused, "undo file name"),
             (G::VerifyFailed, ErrorCode::Io, "delta-undo"),
             (G::Io, ErrorCode::Io, "unplug"),
+            (
+                G::HelperOutdated,
+                ErrorCode::HelperMissing,
+                "helper-install",
+            ),
             (G::Cancelled, ErrorCode::Cancelled, "again"),
         ] {
             let error = gate_error(
@@ -10436,7 +10513,10 @@ mod tests {
         }
         assert_eq!(
             status.ready,
-            status.method != WriteMethod::None && status.platform_supported
+            !matches!(
+                status.method,
+                WriteMethod::None | WriteMethod::HelperNeedsReinstall
+            ) && status.platform_supported
         );
         assert!(!status.note.is_empty());
         // The JSON the GUI and MCP read keeps the fields they already know.
@@ -10449,9 +10529,123 @@ mod tests {
             "setup_command",
             "method",
             "ready",
+            "helper_state",
+            "helper_protocol",
+            "helper_verbs",
+            "protocol_needed",
+            "reinstall_reason",
         ] {
             assert!(json.get(key).is_some(), "{key}");
         }
+        assert!(
+            json.get("helper_up_to_date").is_none(),
+            "the byte comparison is gone: staleness is the protocol"
+        );
+        assert_eq!(
+            json["protocol_needed"],
+            platform::helperproto::MIN_HELPER_PROTOCOL
+        );
+    }
+
+    fn helper_state_for_test(
+        installed: bool,
+        compat: Option<platform::helperproto::Compat>,
+        passwordless: Option<bool>,
+    ) -> platform::helper::HelperState {
+        platform::helper::HelperState {
+            binary: "/usr/local/lib/switch-sd-mgr/switch-sd-mgr".into(),
+            installed,
+            protocol: None,
+            compat,
+            udev_rule_installed: true,
+            passwordless,
+        }
+    }
+
+    #[test]
+    fn the_helper_status_words_follow_the_protocol_and_only_the_protocol() {
+        use platform::helperproto::Compat;
+        let current = helper_state_for_test(true, Some(Compat::Current), Some(true));
+        let (method, word, reason, note) = describe_helper(true, Some(&current), true);
+        assert_eq!(method, WriteMethod::PasswordlessHelper);
+        assert_eq!(word, HelperProtocolState::Current);
+        assert_eq!(reason, None);
+        assert!(note.contains("without a password"), "{note}");
+        // An older protocol: refused, not ready, the reason in the note, the setup command asked for.
+        let old = helper_state_for_test(
+            true,
+            Some(Compat::NeedsReinstall(
+                "the installed copy speaks card helper protocol 0".into(),
+            )),
+            Some(true),
+        );
+        let (method, word, reason, note) = describe_helper(true, Some(&old), true);
+        assert_eq!(method, WriteMethod::HelperNeedsReinstall);
+        assert_eq!(word, HelperProtocolState::NeedsReinstall);
+        assert_eq!(
+            reason.as_deref(),
+            Some("the installed copy speaks card helper protocol 0")
+        );
+        assert!(
+            note.starts_with(cardapply::HELPER_OUTDATED_PREFIX),
+            "{note}"
+        );
+        assert!(note.contains("setup command"), "{note}");
+        // Nothing installed: the operating system's prompt, or nothing.
+        let none = helper_state_for_test(false, None, None);
+        let (method, word, _, _) = describe_helper(true, Some(&none), true);
+        assert_eq!(
+            (method, word),
+            (WriteMethod::OsPrompt, HelperProtocolState::NotInstalled)
+        );
+        assert_eq!(
+            describe_helper(true, Some(&none), false).0,
+            WriteMethod::None
+        );
+        // A current copy that sudo will not run without a password falls back to the prompt.
+        let no_sudo = helper_state_for_test(true, Some(Compat::Current), Some(false));
+        assert_eq!(
+            describe_helper(true, Some(&no_sudo), true).0,
+            WriteMethod::OsPrompt
+        );
+        // Windows and macOS: no helper, the prompt, nothing to set up.
+        let (method, word, _, note) = describe_helper(false, None, true);
+        assert_eq!(
+            (method, word),
+            (WriteMethod::OsPrompt, HelperProtocolState::NotApplicable)
+        );
+        assert!(note.contains("nothing needs to be set up"), "{note}");
+    }
+
+    #[test]
+    fn a_refused_helper_is_a_three_part_error_that_names_the_one_command() {
+        let error = gate_error(
+            GateError::new(
+                platform::GateCode::HelperOutdated,
+                format!(
+                    "{}: the installed copy speaks protocol 0.",
+                    cardapply::HELPER_OUTDATED_PREFIX
+                ),
+            ),
+            None,
+        );
+        assert_eq!(error.code, ErrorCode::HelperMissing);
+        let plain = error.plain();
+        assert!(
+            plain
+                .what_happened
+                .starts_with(cardapply::HELPER_OUTDATED_PREFIX)
+        );
+        assert!(
+            plain.still_safe.contains("Nothing was written"),
+            "{}",
+            plain.still_safe
+        );
+        assert!(
+            plain.what_to_do.contains("helper-install"),
+            "{}",
+            plain.what_to_do
+        );
     }
 
     #[test]

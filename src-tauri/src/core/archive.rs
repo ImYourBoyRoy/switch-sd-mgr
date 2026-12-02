@@ -1,5 +1,5 @@
 // ./src-tauri/src/core/archive.rs
-//! Safe archive extraction, single-file installation, and surgical wipe helpers.
+//! Safe archive extraction and single-file installation.
 //! Operational Notes: every archive entry and destination is validated before filesystem writes.
 use super::utils;
 use anyhow::Result;
@@ -279,29 +279,6 @@ impl ArchiveHandler {
         )?;
 
         Ok(final_path)
-    }
-
-    pub fn surgical_wipe(&self, files: Vec<PathBuf>) -> anyhow::Result<()> {
-        let mut failures = Vec::new();
-        for f in files {
-            // Do not ascend and delete parents: this helper has no trusted
-            // root boundary and an empty configured target must remain intact.
-            if f.exists()
-                && f.is_file()
-                && let Err(error) = utils::safe_delete(&f)
-            {
-                failures.push(format!("{}: {error}", f.display()));
-            }
-        }
-        if failures.is_empty() {
-            Ok(())
-        } else {
-            Err(anyhow::anyhow!(
-                "Failed to delete {} tracked file(s): {}",
-                failures.len(),
-                failures.join("; ")
-            ))
-        }
     }
 }
 

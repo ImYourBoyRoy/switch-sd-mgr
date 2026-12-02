@@ -15,7 +15,12 @@
 //! re-runs every card gate itself (`core::cardapply`). All system touching goes through the `System`
 //! trait and a `Paths` value, so the whole install, status and uninstall logic is tested against a
 //! temporary folder and a fake system, never against `/etc`.
+//! Staleness: the installed copy is a copy, so a newer program does not change it. Whether it is still
+//! good enough is decided by the protocol number the copy reports about itself (`helper-protocol`, see
+//! `helperproto`), never by comparing builds, bytes or modification times: a rebuild alone changes nothing,
+//! and a copy that is too old, lacks an entry point or cannot say is refused before it is asked to write.
 #![cfg_attr(not(unix), allow(dead_code, unused_variables))]
+use super::helperproto::{self, AskError, Compat, HelperProtocol};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::io::{self, Read, Write};
@@ -99,6 +104,8 @@ pub trait System {
     fn reload_udev(&self) -> Result<(), String>;
     /// Whether `user` may run the entry point of `binary` without a password (None: could not tell).
     fn passwordless(&self, user: &str, binary: &Path) -> Option<bool>;
+    /// What the installed copy `binary` says about itself (`helper-protocol`), asked as the current user.
+    fn ask_protocol(&self, binary: &Path) -> Result<HelperProtocol, AskError>;
 }
 
 /// The live system.
@@ -196,6 +203,33 @@ impl System for RealSystem {
             .status()
             .ok()
             .map(|s| s.success())
+    }
+
+    fn ask_protocol(&self, binary: &Path) -> Result<HelperProtocol, AskError> {
+        use std::sync::Mutex;
+        // The answer is remembered for as long as the installed file itself is the same file (the
+        // status is asked for often); a reinstall replaces the file and so asks again. A copy that
+        // could not be run is never remembered.
+        type Key = (PathBuf, u64, Option<std::time::SystemTime>);
+        static MEMO: Mutex<Option<(Key, Result<HelperProtocol, AskError>)>> = Mutex::new(None);
+        let key: Key = {
+            let meta =
+                std::fs::metadata(binary).map_err(|e| AskError::CouldNotRun(e.to_string()))?;
+            (binary.to_path_buf(), meta.len(), meta.modified().ok())
+        };
+        if let Ok(memo) = MEMO.lock()
+            && let Some((known, answer)) = memo.as_ref()
+            && *known == key
+        {
+            return answer.clone();
+        }
+        let answer = helperproto::ask(binary);
+        if !matches!(answer, Err(AskError::CouldNotRun(_)))
+            && let Ok(mut memo) = MEMO.lock()
+        {
+            *memo = Some((key, answer.clone()));
+        }
+        answer
     }
 }
 
@@ -694,63 +728,26 @@ pub fn uninstall(
 // ---------------------------------------------------------------------------------------------
 // Status (no rights needed)
 
-#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HelperState {
     pub binary: String,
     pub installed: bool,
-    /// The installed copy is byte-identical to the running program (None: not installed or unreadable).
-    pub up_to_date: Option<bool>,
+    /// What the installed copy reported about itself (None: not installed, or it could not say).
+    pub protocol: Option<HelperProtocol>,
+    /// Whether this program may hand the card write to the installed copy (None: nothing installed).
+    pub compat: Option<Compat>,
     pub udev_rule_installed: bool,
     /// Whether sudo lets this account run the entry point without a password (None: not tested).
     pub passwordless: Option<bool>,
 }
-/// Whether two files have the same bytes. Sizes first; equal sizes are hashed once and the answer is
-/// remembered for as long as neither file's size or modification time changes (the status is asked for
-/// often and the program is tens of megabytes).
-fn same_bytes(a: &Path, b: &Path) -> Option<bool> {
-    use std::sync::Mutex;
-    type Key = (
-        PathBuf,
-        PathBuf,
-        u64,
-        u64,
-        Option<std::time::SystemTime>,
-        Option<std::time::SystemTime>,
-    );
-    static MEMO: Mutex<Option<(Key, bool)>> = Mutex::new(None);
-    let (ma, mb) = (std::fs::metadata(a).ok()?, std::fs::metadata(b).ok()?);
-    if ma.len() != mb.len() {
-        return Some(false);
-    }
-    let key: Key = (
-        a.to_path_buf(),
-        b.to_path_buf(),
-        ma.len(),
-        mb.len(),
-        ma.modified().ok(),
-        mb.modified().ok(),
-    );
-    if let Ok(memo) = MEMO.lock()
-        && let Some((known, answer)) = memo.as_ref()
-        && *known == key
-    {
-        return Some(*answer);
-    }
-    let answer = sha256_file(a).ok()? == sha256_file(b).ok()?;
-    if let Ok(mut memo) = MEMO.lock() {
-        *memo = Some((key, answer));
-    }
-    Some(answer)
-}
 
-pub fn state(paths: &Paths, running: Option<&Path>, sys: &dyn System) -> HelperState {
+/// What is installed, and whether the installed copy is still good enough for this program: decided by
+/// the protocol the copy reports (`helperproto::judge`), never by comparing builds, bytes or times.
+pub fn state(paths: &Paths, sys: &dyn System) -> HelperState {
     let binary = paths.binary();
     let installed = std::fs::metadata(&binary).is_ok_and(|m| m.is_file());
-    let up_to_date = if installed {
-        running.and_then(|exe| same_bytes(exe, &binary))
-    } else {
-        None
-    };
+    let answer = installed.then(|| sys.ask_protocol(&binary));
+    let compat = answer.as_ref().map(helperproto::judge_for_this_build);
     let passwordless = if installed {
         sys.passwordless("", &binary)
     } else {
@@ -759,9 +756,19 @@ pub fn state(paths: &Paths, running: Option<&Path>, sys: &dyn System) -> HelperS
     HelperState {
         binary: binary.display().to_string(),
         installed,
-        up_to_date,
+        protocol: answer.and_then(Result::ok),
+        compat,
         udev_rule_installed: paths.udev_rule.is_file(),
         passwordless,
+    }
+}
+
+/// The write gate for the installed copy: `Ok` when nothing is installed (the operating system's own
+/// prompt is used then) or when the copy is current; the plain reason when the copy must be reinstalled.
+pub fn gate(paths: &Paths, sys: &dyn System) -> Result<(), String> {
+    match state(paths, sys).compat {
+        Some(Compat::NeedsReinstall(reason)) => Err(reason),
+        Some(Compat::Current) | None => Ok(()),
     }
 }
 
@@ -849,6 +856,8 @@ mod tests {
         all_ok: bool,
         setfacl: Option<PathBuf>,
         calls: RefCell<Vec<String>>,
+        /// What the installed copy answers when asked its protocol.
+        protocol: Result<HelperProtocol, AskError>,
     }
 
     impl Fake {
@@ -859,6 +868,7 @@ mod tests {
                 all_ok: true,
                 setfacl: Some("/usr/bin/setfacl".into()),
                 calls: RefCell::new(Vec::new()),
+                protocol: Ok(HelperProtocol::ours()),
             }
         }
     }
@@ -897,6 +907,10 @@ mod tests {
         }
         fn passwordless(&self, _: &str, _: &Path) -> Option<bool> {
             Some(true)
+        }
+        fn ask_protocol(&self, _: &Path) -> Result<HelperProtocol, AskError> {
+            self.calls.borrow_mut().push("ask-protocol".into());
+            self.protocol.clone()
         }
     }
 
@@ -1097,31 +1111,70 @@ mod tests {
     }
 
     #[test]
-    fn installing_again_replaces_the_copy_and_the_state_reports_up_to_date() {
+    fn installing_again_replaces_the_copy_and_a_new_build_alone_never_makes_it_stale() {
         let (root, paths, source) = sandbox("again");
         let sys = Fake::good();
         install(&paths, &sys, &options(&source)).unwrap();
-        let before = state(&paths, Some(&source), &sys);
+        let before = state(&paths, &sys);
         assert!(before.installed);
-        assert_eq!(before.up_to_date, Some(true));
+        assert_eq!(before.compat, Some(Compat::Current));
+        assert_eq!(before.protocol, Some(HelperProtocol::ours()));
         assert!(before.udev_rule_installed);
+        // The program is rebuilt (other bytes, newer time): the installed copy still reports the same
+        // protocol, so it is still current. This is the whole point of the protocol number.
         std::fs::write(&source, b"a newer program build").unwrap();
-        assert_eq!(state(&paths, Some(&source), &sys).up_to_date, Some(false));
+        assert_eq!(state(&paths, &sys).compat, Some(Compat::Current));
+        // A reinstall still replaces the copy with the running program.
         install(&paths, &sys, &options(&source)).unwrap();
         assert_eq!(
             std::fs::read(paths.binary()).unwrap(),
             b"a newer program build"
         );
-        assert_eq!(state(&paths, Some(&source), &sys).up_to_date, Some(true));
+        assert_eq!(state(&paths, &sys).compat, Some(Compat::Current));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn an_installed_copy_with_an_older_protocol_needs_a_reinstall_and_the_gate_refuses_it() {
+        let (root, paths, source) = sandbox("older");
+        let mut sys = Fake::good();
+        install(&paths, &sys, &options(&source)).unwrap();
+        let mut older = HelperProtocol::ours();
+        older.protocol = helperproto::MIN_HELPER_PROTOCOL.saturating_sub(1);
+        sys.protocol = Ok(older);
+        let s = state(&paths, &sys);
+        assert!(matches!(s.compat, Some(Compat::NeedsReinstall(_))), "{s:?}");
+        assert!(gate(&paths, &sys).unwrap_err().contains("protocol"));
+        // A copy made before protocol numbers existed cannot say, so it is refused too.
+        sys.protocol = Err(AskError::NotReported);
+        assert!(gate(&paths, &sys).unwrap_err().contains("older version"));
+        // A copy that lacks the entry point the program calls is refused by name.
+        let mut no_verb = HelperProtocol::ours();
+        no_verb.verbs.clear();
+        sys.protocol = Ok(no_verb);
+        assert!(gate(&paths, &sys).unwrap_err().contains("elevated-apply"));
+        // A current copy passes.
+        sys.protocol = Ok(HelperProtocol::ours());
+        assert_eq!(gate(&paths, &sys), Ok(()));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn with_nothing_installed_the_gate_passes_and_nothing_is_asked() {
+        let (root, paths, _) = sandbox("gate-none");
+        let sys = Fake::good();
+        assert_eq!(gate(&paths, &sys), Ok(()));
+        assert!(!sys.calls.borrow().iter().any(|c| c == "ask-protocol"));
         let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]
     fn status_of_nothing_installed_is_quiet() {
         let (root, paths, _) = sandbox("none");
-        let s = state(&paths, None, &Fake::good());
+        let s = state(&paths, &Fake::good());
         assert!(!s.installed && !s.udev_rule_installed);
-        assert_eq!(s.up_to_date, None);
+        assert_eq!(s.compat, None);
+        assert_eq!(s.protocol, None);
         assert_eq!(s.passwordless, None);
         let _ = std::fs::remove_dir_all(root);
     }

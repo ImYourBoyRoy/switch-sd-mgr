@@ -162,7 +162,7 @@ export function ErrorPanel({ error, onRetry, onAction }: { error: UiError; onRet
           </Button>
         ) : null}
       </div>
-      {error.kind === "helper_missing" && error.hint ? (
+      {(error.kind === "helper_missing" || error.kind === "helper_outdated") && error.hint ? (
         <p className="job-note">
           {t("error.helper_missing.command")} <code>{error.hint}</code>
         </p>

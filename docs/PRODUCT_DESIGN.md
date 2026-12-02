@@ -539,10 +539,15 @@ Found while reading the code and writing this file. Each needs a decision or wor
    signature keyed by a secret the program keeps), at the cost of complexity. Decision needed.
 3. **Whole-disk operations (clone) must not ride on the delta rule.** The sudo rule names `elevated-apply` only; a clone needs a
    second entry that is never passwordless (9.2). Decide that, and decide whether `helper-install` should ever grow a second rule.
-4. **The installed helper is a copy and goes stale.** After the program updates, the root-owned copy keeps the old gates until
-   `helper-install` runs again. `helper-status` reports `helper_up_to_date`; the GUI should show it, and `self-update` should offer
-   the one command. A copy that is older than the program still works with the same arguments, which is a protocol the two sides
-   must keep stable (a version field in the entry point is the clean fix).
+4. **The installed helper is a copy, so it carries a protocol number (done).** The root-owned copy keeps its gates until
+   `helper-install` runs again, so a rebuild must not nag. The copy reports a small integer protocol and the exact entry points it
+   offers through the read-only `helper-protocol` command (`platform/helperproto.rs`); the program asks it and says "current" or
+   "needs reinstall" (with the reason in plain words) only when the copy speaks an older protocol than the program needs, was made
+   by a newer program that no longer serves this one, lacks an entry point the program calls, was made before protocol numbers
+   existed, or cannot be asked. A copy in that state is never asked to write (the write is refused in three parts with the one
+   command). Raise `PROTOCOL_VERSION` when the elevated entry point changes in a way another build could notice, and
+   `MIN_HELPER_PROTOCOL` when the program needs the new behaviour. `self-update` offering the one command after an update that
+   raised it is not built.
 5. **A time-of-check gap on the delta file.** The elevated step hashes the delta's data, then reads it again to write; a file
    swapped in between writes wrong bytes (caught by the read-back, with the undo file written first) but only inside the emuMMC
    window the caller could write anyway. Copying the data into the elevated process's own memory or a root-owned temporary file

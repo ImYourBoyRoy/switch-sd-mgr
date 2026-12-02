@@ -123,6 +123,8 @@ export function mapRustError(raw: unknown): UiError {
   // A combined update that put the card's files on and then stopped before the system software went into the emuMMC says so in its first words
   // (`FILES_UPDATED_PREFIX` in the engine): the card changed, so the screen plans the system software again instead of repeating the same plan.
   if (lower.startsWith("the card's files were updated")) kind = "partly_updated";
+  // An installed card helper whose protocol is too old (the engine's `HELPER_OUTDATED_PREFIX`) is the same code as a missing one, but the screen says "out of date" and shows the one command to refresh it.
+  if (error.code === "helper_missing" && lower.startsWith("the card helper needs a one-time refresh")) kind = "helper_outdated";
   return error.still_safe ? { kind, detail, hint, stillSafe: error.still_safe } : { kind, detail, hint };
 }
 

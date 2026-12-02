@@ -831,7 +831,7 @@ pub fn all_tools() -> Vec<Tool> {
         Tool {
             name: "helper_status",
             title: "Card-write helper status",
-            description: "Reports how a card write is authorised on this computer: the root-owned passwordless helper (Linux, installed once with `sudo switch-sd-mgr helper-install`) or the operating system's own prompt, and whether the helper is installed, up to date and working. Read-only.",
+            description: "Reports how a card write is authorised on this computer: the root-owned passwordless helper (Linux, installed once with `sudo switch-sd-mgr helper-install`) or the operating system's own prompt, and whether the helper is installed, current and working. `helper_state` is `current`, `needs_reinstall` (with `reinstall_reason` in plain words) or `not_installed`, decided only by the protocol number the installed copy reports (`helper_protocol`, `helper_verbs`) against the one this program needs (`protocol_needed`): a rebuild alone never makes it stale. A copy that needs a reinstall is never asked to write; `setup_command` is the one command to run. Read-only.",
             schema: schema(&[], &[], false),
             write: false,
         },
@@ -2660,10 +2660,11 @@ impl McpServer {
             "helper_status" => {
                 let status = api::helper_status();
                 let text = format!(
-                    "{} (authorised by {:?}; helper installed: {}, passwordless: {:?}){}",
+                    "{} (authorised by {:?}; helper installed: {}, helper state: {:?}, passwordless: {:?}){}",
                     status.note,
                     status.method,
                     status.helper_installed,
+                    status.helper_state,
                     status.passwordless,
                     if status.setup_command.is_empty() {
                         String::new()

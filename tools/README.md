@@ -23,7 +23,7 @@ written and verified first, read-back verification afterwards) lives in the Rust
 | `hash-device.py` | `device-hash` (`--consistency N` for the direct-I/O re-read check on Linux) | Fails loudly on a short or empty read. |
 | `copy-image-verified.sh` | `image-copy SOURCE COPY` (`core/imagetools.rs`) | Never overwrites, owner-only, keeps zero runs sparse, checks free space, proves the copy by hashing. |
 | `verify-image-on-card.sh` | `image-verify IMAGE --card LABEL` (`core/imagetools.rs`) | Read-only byte-for-byte comparison with the card's emuMMC partition. |
-| `install-sudo-helpers.sh` | `sudo switch-sd-mgr helper-install`, `helper-uninstall`, `helper-status` (`platform/helper.rs`) | One-time, Linux only. Installs a root-owned copy of the program and a validated sudo rule for exactly its `elevated-apply` entry point. Windows and macOS use the operating system's own prompt and need no setup. |
+| `install-sudo-helpers.sh` | `sudo switch-sd-mgr helper-install`, `helper-uninstall`, `helper-status`, `helper-protocol` (`platform/helper.rs`, `platform/helperproto.rs`) | One-time, Linux only. Installs a root-owned copy of the program and a validated sudo rule for exactly its `elevated-apply` entry point. Windows and macOS use the operating system's own prompt and need no setup. |
 | `99-switch-sd-mgr-read.rules` | Installed by `helper-install` (skip with `--no-udev-rule`), removed by `helper-uninstall` | Read-only access to USB disks for one account, so reading a card needs no rights. |
 | `lib/cards.sh` | `platform/` (`enumerate_disks`, `select_card_target`) and `core/cards.rs` | Label lookup, USB and main-card checks, mount table: now Rust, no `lsblk`. |
 | `patch-card-boot-regions.sh` | Obsolete as a tool | BOOT0 and BOOT1 are ordinary ranges inside the emuMMC window of a delta, so `delta-apply` writes them like any other. The offline firmware install on the delta writer (planned, see `docs/PRODUCT_DESIGN.md`) will emit them in its delta. |
@@ -110,7 +110,7 @@ the undo file first, writes only inside the emuMMC partition and reads everythin
 invoking user and refuses a result path that is not a regular file that user owns. What the rule still allows, honestly:
 anyone who can run commands as your account can write a prepared delta to an attached USB test card without a prompt,
 which is exactly what you asked for. Remove it all with `sudo switch-sd-mgr helper-uninstall`; run `helper-install`
-again after updating the program to refresh the copy (`helper-status` says when it is out of date). If the removed shell helper is still installed (its sudo rule, `switch-sd-mgr-*` scripts and Python files under `/usr/local`), `helper-install` replaces its rule and deletes those files; a sudo or udev file of the same name that this program did not write is never overwritten, and `helper-uninstall` cleans up the old helper too.
+again to replace the copy when `helper-status` says it needs a one-time refresh. That is decided by a protocol number, not by builds: the copy reports it with the read-only `helper-protocol` command, the program compares it with the protocol it needs, and a copy that is older than that, lacks the `elevated-apply` entry point or cannot say is never asked to write (the write is refused in three parts with this one command). A new build of the program alone never makes the copy stale. If the removed shell helper is still installed (its sudo rule, `switch-sd-mgr-*` scripts and Python files under `/usr/local`), `helper-install` replaces its rule and deletes those files; a sudo or udev file of the same name that this program did not write is never overwritten, and `helper-uninstall` cleans up the old helper too.
 
 ## Catalog health
 
@@ -128,7 +128,7 @@ Rules for changing a source: for an overlay or homebrew `.nro`, download the can
 - **save-\*** - save containers: `save-verify`, `save-ls`, `save-read`, `save-diff`, `save-replace`, `save-edit`.
 - **firmware-\*** and `firmware ...` - catalog and download, plus the offline install: `firmware-db`, `firmware-boot`, `firmware-install`.
 - **delta-\***, **device-hash**, **image-\*** - the card writer and its helpers: `delta-info`, `delta-verify`, `delta-apply`, `delta-undo`, `device-hash`, `image-copy`, `image-verify`.
-- **helper-\*** - the one-time passwordless card write on Linux: `helper-install`, `helper-uninstall`, `helper-status`.
+- **helper-\*** - the one-time passwordless card write on Linux: `helper-install`, `helper-uninstall`, `helper-status`, `helper-protocol`.
 - **backup**, **preflight**, **contents**, **plan**, **check**, **update** - the card maintenance core.
 
 ## Adding a tool

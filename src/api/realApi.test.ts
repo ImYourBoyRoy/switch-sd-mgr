@@ -467,6 +467,16 @@ describe("add, remove: plan, build, apply, check", () => {
     expect((await api.helperStatus()).installed).toBe(false);
   });
 
+  it("will not build anything when the installed permission helper is out of date, and shows the one command", async () => {
+    const api = createRealApi();
+    const [game] = await scanned(api);
+    handlers.cmd_games_install_plan = () => installView("hash-2");
+    const plan = await api.planAdd("card:SWITCHTEST", { foundIds: [game.id], storage: "card" });
+    handlers.cmd_games_helper_status = () => ({ platform_supported: true, helper_installed: true, passwordless: true, ready: false, method: "helper_needs_reinstall", helper_state: "needs_reinstall", reinstall_reason: "the installed copy speaks card helper protocol 0", setup_command: "sudo switch-sd-mgr helper-install" });
+    await expect(api.runPlan("card:SWITCHTEST", plan.id)).rejects.toMatchObject({ error: { kind: "helper_outdated", hint: "sudo switch-sd-mgr helper-install" } });
+    expect(names()).not.toContain("cmd_games_install_build");
+  });
+
   it("blocks the plan on a computer that cannot write to a card", async () => {
     const api = createRealApi();
     const [game] = await scanned(api);
@@ -997,6 +1007,11 @@ describe("card health, space and firmware", () => {
 });
 
 describe("misc", () => {
+  it("a helper that needs a refresh is reported, and blocks a write with the out-of-date kind and the one command", async () => {
+    handlers.cmd_games_helper_status = () => ({ platform_supported: true, helper_installed: true, passwordless: true, ready: false, method: "helper_needs_reinstall", helper_state: "needs_reinstall", reinstall_reason: "the installed copy speaks card helper protocol 0", setup_command: "sudo switch-sd-mgr helper-install" });
+    expect(await createRealApi().helperStatus()).toEqual({ platformSupported: true, installed: false, needsRefresh: true, setupCommand: "sudo switch-sd-mgr helper-install" });
+  });
+
   it("reports the helper in plain fields", async () => {
     expect(await createRealApi().helperStatus()).toEqual({ platformSupported: true, installed: true, setupCommand: "sudo bash setup.sh" });
   });

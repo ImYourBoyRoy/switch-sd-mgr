@@ -57,7 +57,7 @@ export interface MockOptions {
   /** Milliseconds each fake step takes; tests pass 0. */
   delayMs?: number;
   /** Fail the next run with this error kind (to test the error screens). */
-  failNextRun?: "card_removed" | "no_space" | "helper_missing" | "damaged";
+  failNextRun?: "card_removed" | "no_space" | "helper_missing" | "helper_outdated" | "damaged";
   /** The first combined update with the emuMMC route puts the card's files on and then stops before the system software goes in (the "partly updated" error). */
   careSystemStops?: boolean;
   /** Whether the console key file is found (default yes): without it the offline emuMMC route is refused in three parts before anything is downloaded. */

@@ -114,7 +114,7 @@ describe("ErrorPanel", () => {
   });
 
   it("has all three parts for every error kind", () => {
-    const kinds: UiError["kind"][] = ["card_removed", "no_space", "damaged", "needs_newer_system", "personal_ticket", "helper_missing", "busy", "cancelled", "protected", "unsupported", "card_changed", "move_back", "removal_final", "export_failed", "not_found", "keys_missing", "no_emummc", "emummc_unusable", "refused", "io", "path_not_allowed", "invalid", "update_offline", "update_refused", "update_stale", "update_failed", "clone_main_card", "clone_same_card", "sources_failed", "sources_invalid", "setup_failed", "unknown"];
+    const kinds: UiError["kind"][] = ["card_removed", "no_space", "damaged", "needs_newer_system", "personal_ticket", "helper_missing", "helper_outdated", "busy", "cancelled", "protected", "unsupported", "card_changed", "move_back", "removal_final", "export_failed", "not_found", "keys_missing", "no_emummc", "emummc_unusable", "refused", "io", "path_not_allowed", "invalid", "update_offline", "update_refused", "update_stale", "update_failed", "clone_main_card", "clone_same_card", "sources_failed", "sources_invalid", "setup_failed", "unknown"];
     for (const kind of kinds) {
       for (const part of ["what", "safe", "next"]) {
         const key = `error.${kind}.${part}` as Parameters<typeof t>[0];
@@ -222,6 +222,14 @@ describe("ErrorPanel permission step", () => {
   it("shows the one-time setup command for a missing permission", () => {
     render(<ErrorPanel error={{ kind: "helper_missing", hint: "sudo bash setup.sh" }} onRetry={() => undefined} />);
     expect(screen.getByText("sudo bash setup.sh", { selector: "code" })).toBeTruthy();
+  });
+});
+
+describe("ErrorPanel out-of-date permission step", () => {
+  it("says the permission is out of date and shows the one command to refresh it", () => {
+    render(<ErrorPanel error={{ kind: "helper_outdated", hint: "run once: sudo switch-sd-mgr helper-install" }} onRetry={() => undefined} />);
+    expect(screen.getByText(t("error.helper_outdated.what"))).toBeTruthy();
+    expect(screen.getByText("run once: sudo switch-sd-mgr helper-install", { selector: "code" })).toBeTruthy();
   });
 });
 

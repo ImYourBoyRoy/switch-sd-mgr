@@ -101,6 +101,7 @@ describe("mock engine", () => {
 describe("real adapter mapping", () => {
   it("maps Rust errors to friendly kinds", () => {
     expect(mapRustError({ code: "helper_missing", message: "x" }).kind).toBe("helper_missing");
+    expect(mapRustError({ code: "helper_missing", message: "The card helper needs a one-time refresh: the installed copy speaks card helper protocol 0", hint: "run once: sudo switch-sd-mgr helper-install" })).toMatchObject({ kind: "helper_outdated", hint: "run once: sudo switch-sd-mgr helper-install" });
     expect(mapRustError({ code: "busy", message: "x" }).kind).toBe("busy");
     expect(mapRustError({ code: "refused", message: "the main card is refused" }).kind).toBe("protected");
     expect(mapRustError({ code: "io", message: "No such device or address" }).kind).toBe("card_removed");

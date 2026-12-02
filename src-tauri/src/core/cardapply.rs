@@ -396,6 +396,11 @@ pub fn delta_apply(
     }
     let deps = real_deps();
     let (_manifest, _target, plan) = preflight(req, &deps)?;
+    // A real write that will go through the installed helper is refused up front when that helper is out
+    // of date, before the person is asked to confirm anything.
+    if !req.dry_run && !platform::elevate::is_privileged() {
+        refuse_outdated_helper(&installed_helper_check())?;
+    }
     // Dry runs and already-privileged runs need no prompt: try in place first.
     if req.dry_run || platform::elevate::is_privileged() {
         match apply_in_place(req, &deps) {
@@ -414,6 +419,7 @@ pub fn delta_apply(
     let inv = elevated_invocation(req, &result_file)
         .map_err(|e| GateError::new(GateCode::Io, e.to_string()))?;
     let helper = platform::helper::installed_copy();
+    refuse_outdated_helper(&installed_helper_check())?;
     let ran = platform::elevate::run_elevated(&inv, forced_method, helper.as_deref());
     let outcome = match ran {
         Ok((_method, code)) => read_result(&result_file).map_err(|e| {
@@ -433,6 +439,34 @@ pub fn delta_apply(
     };
     let _ = std::fs::remove_file(&result_file);
     outcome
+}
+
+/// The first words of the refusal for an installed helper that is out of date (the front end recognises them).
+pub const HELPER_OUTDATED_PREFIX: &str = "The card helper needs a one-time refresh";
+
+/// Whether the installed passwordless helper (Linux) may be handed the write: `Ok` when none is installed
+/// (the operating system's own prompt is used) or the installed copy's protocol is current; the plain
+/// reason otherwise. The helper is asked what it supports; a build or a changed file never matters.
+fn installed_helper_check() -> std::result::Result<(), String> {
+    if platform::helper::installed_copy().is_none() {
+        return Ok(());
+    }
+    platform::helper::gate(
+        &platform::helper::Paths::system(),
+        &platform::helper::RealSystem,
+    )
+}
+
+/// Turns the helper check into the refusal of a write: nothing was asked of the helper, nothing was written.
+fn refuse_outdated_helper(check: &std::result::Result<(), String>) -> Result<()> {
+    check.clone().map_err(|why| {
+        GateError::new(
+            GateCode::HelperOutdated,
+            format!(
+                "{HELPER_OUTDATED_PREFIX}: {why}. It will not be asked to write to the card until it is installed again"
+            ),
+        )
+    })
 }
 
 fn looks_like_permission(message: &str) -> bool {
@@ -901,6 +935,19 @@ mod tests {
             assert_ne!(EXIT_REFUSED, reserved);
             assert_ne!(EXIT_NO_RESULT, reserved);
         }
+    }
+
+    #[test]
+    fn an_out_of_date_helper_is_refused_before_it_is_asked_to_write_and_a_current_one_is_not() {
+        assert!(refuse_outdated_helper(&Ok(())).is_ok());
+        let refused = refuse_outdated_helper(&Err("it speaks protocol 0".to_string())).unwrap_err();
+        assert_eq!(refused.code, GateCode::HelperOutdated);
+        assert!(refused.message.starts_with(HELPER_OUTDATED_PREFIX));
+        assert!(
+            refused.message.contains("protocol 0"),
+            "{}",
+            refused.message
+        );
     }
 
     #[cfg(unix)]

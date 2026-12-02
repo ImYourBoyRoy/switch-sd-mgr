@@ -659,46 +659,6 @@ impl ConfigManager {
         Ok((changed, notes))
     }
 
-    pub fn validate_portable_workspace(&self, manifest_path: &Path) -> Result<WorkspaceValidation> {
-        let mut issues = Vec::new();
-        let manifest = super::manifest::ManifestManager::new(manifest_path.to_path_buf())?;
-        let mut missing_tracked_files = 0usize;
-
-        for entry in manifest.data.entries.values() {
-            for file in &entry.files {
-                match super::utils::resolve_manifest_path(file, &self.sd_root, Some(&self.rcm_root))
-                {
-                    Ok(resolved) if resolved.exists() => {}
-                    Ok(_) | Err(_) => missing_tracked_files += 1,
-                }
-            }
-        }
-
-        if missing_tracked_files > 0 {
-            issues.push(format!(
-                "Manifest tracks {} missing files.",
-                missing_tracked_files
-            ));
-        }
-
-        if self.data_root.join("configs").exists() {
-            issues.push(
-                "Nested configs/configs directory detected in portable workspace.".to_string(),
-            );
-        }
-        if self.custom_dir.join("Custom_stuff").exists() {
-            issues.push(
-                "Nested Custom_stuff/Custom_stuff directory detected in portable workspace."
-                    .to_string(),
-            );
-        }
-
-        Ok(WorkspaceValidation {
-            missing_tracked_files,
-            issues,
-        })
-    }
-
     pub fn backup_file(&self, path: &Path, label: &str) -> Result<Option<PathBuf>> {
         if !path.exists() {
             return Ok(None);
@@ -828,12 +788,6 @@ fn apply_section_defaults(
         changed |= ini.set_value(section, key, &value, setting.switch_type.as_deref(), true);
     }
     changed
-}
-
-#[derive(Debug, Serialize, Deserialize, Clone, Default)]
-pub struct WorkspaceValidation {
-    pub missing_tracked_files: usize,
-    pub issues: Vec<String>,
 }
 
 #[cfg(test)]

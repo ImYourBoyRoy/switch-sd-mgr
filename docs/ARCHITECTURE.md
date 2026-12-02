@@ -182,19 +182,17 @@ external tool is required to use any feature; shell scripts exist only for build
 | `src-tauri/src/commands/paths.rs` | Tauri commands for paths. |
 | `src-tauri/src/commands/setup.rs` | Tauri commands of the first-run setup: `cmd_setup_status` (what is already set up, read-only, counts only) and `cmd_setup_keys_folder` (the empty private keys folder); thin wrappers over `core::api`. |
 | `src-tauri/src/commands/sources.rs` | Tauri commands for sources, including the starter set (`cmd_restore_default_sources`, built in as a fallback) and the file import, with errors as `ApiError` objects. |
-| `src-tauri/src/commands/ssh.rs` | Tauri commands for ssh. |
 | `src-tauri/src/commands/sysmodules.rs` | Tauri command boundary for sysmodule operations. |
 | `src-tauri/src/commands/ui.rs` | Tauri commands for ui. |
 | `src-tauri/src/commands/updates.rs` | Tauri commands for updates. |
 | `src-tauri/src/commands/utilities.rs` | Tauri commands for utilities. |
-| `src-tauri/src/commands/workspace.rs` | Tauri commands for workspace. |
 
 ### `src-tauri/src/core`
 
 | File | What it does |
 | --- | --- |
 | `src-tauri/src/core/api.rs` | One service layer over the console-content features (cards, titles, plans, builds, the card write through `CardWriter`, export, helper status), its error type with the three-part plain messages, and the gate-to-error mapping of a refused write. |
-| `src-tauri/src/core/archive.rs` | Safe archive extraction, single-file installation, and surgical wipe helpers. |
+| `src-tauri/src/core/archive.rs` | Safe archive extraction and single-file installation. |
 | `src-tauri/src/core/backup.rs` | Transactional core SD backup/restore with bounded, traversal-safe ZIP handling. |
 | `src-tauri/src/core/bootimages.rs` | Boot image packages (BCPKG2 partitions) implied by a firmware package. |
 | `src-tauri/src/core/bootini.rs` | A line-preserving reader and editor for Hekate's boot menu files: every line keeps its exact text and ending (CRLF, LF, mixed, none on the last line, a BOM), a `[Name]` block is a view over its own lines (captions directly above it move with it), and an edit changes or inserts only the lines it is about (a key's value, a name, a caption, a move, an appended entry, a settings section); `line_diff` counts which lines stay byte for byte. Property-style tests round-trip thousands of awkward files byte for byte. |
@@ -269,7 +267,7 @@ external tool is required to use any feature; shell scripts exist only for build
 | `src-tauri/src/core/setup.rs` | The read-only report behind the first-run setup (cards by label with the main card read-only, key files found with counts only, folders, sources, which steps are already satisfied) and the one thing setup creates: an empty owner-only keys folder. |
 | `src-tauri/src/core/sdstorage.rs` | The SD-card side of an installed title: the console-specific NAX0 encryption of the files under |
 | `src-tauri/src/core/ssh_tests.rs` | Offline SSH boundary tests; run `cargo test --lib core::ssh`. |
-| `src-tauri/src/core/ssh.rs` | SSH/SFTP transport used by controllers and update orchestration. |
+| `src-tauri/src/core/ssh.rs` | SSH/SFTP transport. It has no caller since the SSH commands and the SSH remote update were removed (2026-12-02); it stays until the `ssh2` dependency is dropped with a lockfile change (the Switch remote will be FTP). |
 | `src-tauri/src/core/storage.rs` | Cross-platform removable-storage discovery and safe OS integration helpers. |
 | `src-tauri/src/core/sysmodules.rs` | Sysmodule installation and toggle helpers. |
 | `src-tauri/src/core/titleinfo.rs` | Names, publishers, display versions and icons of installed titles and packages (read-only); an archived game's name and icon come from the console's own view cache (save `8000000000000041`). |
@@ -313,7 +311,8 @@ external tool is required to use any feature; shell scripts exist only for build
 | File | What it does |
 | --- | --- |
 | `src-tauri/src/platform/elevate.rs` | Asking the operating system for administrator rights for the one card-write step: method choice, quoting, the root-owned helper route, files created as the invoking user. |
-| `src-tauri/src/platform/helper.rs` | The one-time passwordless card-write helper for Linux: `helper-install`, `helper-uninstall`, `helper-status` (root-owned copy of the program, validated sudoers drop-in, udev read rule). |
+| `src-tauri/src/platform/helper.rs` | The one-time passwordless card-write helper for Linux: `helper-install`, `helper-uninstall`, `helper-status` (root-owned copy of the program, validated sudoers drop-in, udev read rule); whether the installed copy is current is decided by the protocol it reports (`helperproto`), never by comparing builds or file times. |
+| `src-tauri/src/platform/helperproto.rs` | The card helper protocol: `PROTOCOL_VERSION`, the oldest helper protocol this program needs, the exact entry points (`VERBS`), what a copy reports through `helper-protocol`, the one `judge` rule (current, or needs reinstall with a plain reason) and the timed question put to the installed copy. |
 | `src-tauri/src/platform/linux.rs` | Linux disk enumeration without `lsblk`: topology from sysfs, labels / filesystem / partition type |
 | `src-tauri/src/platform/macos.rs` | macOS disk enumeration through `diskutil ... -plist` (a system tool, always present), with a small |
 | `src-tauri/src/platform/mod.rs` | The one platform boundary of the project: finding cards and writing to them, on Linux, Windows and |

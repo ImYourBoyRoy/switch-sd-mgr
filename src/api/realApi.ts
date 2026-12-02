@@ -280,7 +280,11 @@ interface HelperRaw {
   setup_command?: string | null;
   /** Writing is possible now: through the passwordless helper or the system's own prompt. */
   ready?: boolean;
-  method?: "passwordless_helper" | "os_prompt" | "none";
+  method?: "passwordless_helper" | "os_prompt" | "none" | "helper_needs_reinstall";
+  /** The installed helper's state, decided by its protocol number: `current`, `needs_reinstall`, `not_installed` or `not_applicable`. */
+  helper_state?: "current" | "needs_reinstall" | "not_installed" | "not_applicable";
+  /** In plain words, why an installed helper must be installed again. */
+  reinstall_reason?: string | null;
 }
 
 const toNand = (to: StorageKind): "nand" | "sd" => (to === "card" ? "sd" : "nand");
@@ -322,6 +326,7 @@ export function createRealApi(): GamesApi & { setKeysPath: (path: string) => voi
   async function requireHelper() {
     const h = await helperRaw();
     if (h.platform_supported === false) fail("unsupported", "raw card writing needs Linux");
+    if (h.helper_state === "needs_reinstall") fail("helper_outdated", h.reinstall_reason ?? "the card-write helper is out of date", h.setup_command ?? undefined);
     if (!helperReady(h)) fail("helper_missing", "the card-write helper is not installed", h.setup_command ?? undefined);
   }
 
@@ -1179,7 +1184,8 @@ export function createRealApi(): GamesApi & { setKeysPath: (path: string) => voi
 
     async helperStatus(): Promise<HelperStatus> {
       const s = await helperRaw();
-      return { platformSupported: s.platform_supported ?? true, installed: helperReady(s), setupCommand: s.setup_command ?? undefined };
+      const status: HelperStatus = { platformSupported: s.platform_supported ?? true, installed: helperReady(s), setupCommand: s.setup_command ?? undefined };
+      return s.helper_state === "needs_reinstall" ? { ...status, needsRefresh: true } : status;
     },
 
     appVersion,

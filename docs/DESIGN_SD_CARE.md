@@ -1152,7 +1152,7 @@ SWITCHTEST (vfat through the OS mount): Tegra Explorer was added, verified and u
 
 ## 27. Owner decisions, round 2 (2026-11-30)
 
-1. **Switch remote = FTP only.** No SSH for the Switch. The legacy SSH screen (`RemoteView.tsx`, `commands/ssh.rs`, `hooks/useSsh.ts`) is removed with the legacy screens; the FTP remote page replaces it.
+1. **Switch remote = FTP only.** No SSH for the Switch. The legacy SSH screen (`RemoteView.tsx`, `hooks/useSsh.ts`) and its Tauri commands (`commands/ssh.rs`, removed 2026-12-02) are gone; the FTP remote page replaces it.
 2. **Firmware is dynamic and safe.** Use the firmware source the old utility used (the git repository referenced in `core/firmware.rs`), never key files, and recommend the newest official version that the latest Atmosphere and the latest Hekate both support (already computed by `care_status`). Download, verify and place it in the selected card's `firmware/` folder. No emuMMC is assumed: not every card has one.
 3. **Blank card setup and updating cards are important** (phase 5): prepare a naked card, then update every writable card from one review.
 4. **Install targets:** firmware and games can go to an SD card or to a connected Switch (files over FTP; installing into the console over USB or network needs a server on the console such as DBI or Sphaira, to be assessed after FTP works).
