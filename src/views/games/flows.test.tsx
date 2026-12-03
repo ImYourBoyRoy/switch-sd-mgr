@@ -232,7 +232,7 @@ describe("My Games", () => {
     expect(review.className).toContain("btn-danger");
     fireEvent.click(review);
     const confirm = await screen.findByRole("alertdialog");
-    expect(confirm.textContent).toContain("You are about to delete Pocket Quest Heroes. Are you sure?");
+    expect(confirm.textContent).toContain("You are about to delete Pocket Quest Heroes.");
     const danger = within(confirm).getByRole("button", { name: REMOVE_CONFIRM }) as HTMLButtonElement;
     expect(danger.className).toContain("btn-danger");
     expect(danger.className).not.toContain("btn-primary");
@@ -278,7 +278,7 @@ describe("My Games", () => {
     await within(flow).findByText(/removes 2 games|removes Garden Friends and Magic Library|removes Magic Library and Garden Friends/);
     fireEvent.click(within(flow).getByRole("button", { name: REMOVE_REVIEW }));
     const confirm = await screen.findByRole("alertdialog");
-    expect(confirm.textContent).toMatch(/You are about to delete (Garden Friends, Magic Library|Magic Library, Garden Friends)\. Are you sure\?/);
+    expect(confirm.textContent).toMatch(/You are about to delete (Garden Friends, Magic Library|Magic Library, Garden Friends)\./);
     expect(within(confirm).getAllByRole("listitem")).toHaveLength(2);
     fireEvent.click(within(confirm).getByRole("button", { name: REMOVE_CONFIRM }));
     await within(await screen.findByRole("dialog", { name: t("remove.flow.many", { count: 2 }) })).findByText(/Removed .*Garden Friends/, undefined, { timeout: 3000 });

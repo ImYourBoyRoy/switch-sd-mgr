@@ -922,7 +922,7 @@ export interface CloneCategory {
   items: CloneItem[];
   moreCount: number;
   moreBytes: number;
-  /** Per-category facts: for the emuMMC the system software, the games on console storage and the saves. */
+  /** Per-category facts: for the emuMMC the firmware, the games on console storage and the saves. */
   details: Record<string, unknown>;
 }
 

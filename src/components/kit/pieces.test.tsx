@@ -98,8 +98,8 @@ describe("SummaryPanel", () => {
 
 describe("StatTile", () => {
   it("has a name, a status, one line and one action", () => {
-    render(<StatTile icon={Cpu} title="System software" status={<StatusPill>Not read yet</StatusPill>} line="Not read from this card yet." action={<Button>Read it</Button>} />);
-    const tile = screen.getByRole("article", { name: "System software" });
+    render(<StatTile icon={Cpu} title="Firmware" status={<StatusPill>Not read yet</StatusPill>} line="Not read from this card yet." action={<Button>Read it</Button>} />);
+    const tile = screen.getByRole("article", { name: "Firmware" });
     expect(within(tile).getByRole("heading", { level: 3 })).toBeTruthy();
     expect(within(tile).getByText("Not read yet")).toBeTruthy();
     expect(within(tile).getByText("Not read from this card yet.")).toBeTruthy();

@@ -22,6 +22,7 @@ body,
 body {
   font-size: var(--text-body);
   line-height: var(--leading-body);
+  font-variant-numeric: tabular-nums; /* sizes, versions and counts line up in every column */
   overflow: hidden;
 }
 

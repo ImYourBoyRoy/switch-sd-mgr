@@ -1,6 +1,6 @@
 // ./src-tauri/src/core/careonline.rs
 //! The online facts the care status compares a card with, fetched politely and cached (docs/DESIGN_SD_CARE.md sections 8.4, 9.1 and 9.4).
-//! Operational Notes: the newest official system software (the NinUpdates feed), what the latest Atmosphere release supports
+//! Operational Notes: the newest official firmware (the NinUpdates feed), what the latest Atmosphere release supports
 //! (`ams_api_version.h` and `ams_target_firmware.h` at the release's tag, the release notes only as a fallback), what the latest Hekate
 //! releases support (the "Latest HOS supported" line of their notes) and the firmware source's catalogue (the project's earlier firmware
 //! repository, key files filtered out). Every request goes through the approved-host downloader (HTTPS, a fixed host list), is a
@@ -576,7 +576,7 @@ impl<'a> Gate<'a> {
 // ---------------------------------------------------------------------------------------------
 // Parsers (pure)
 
-/// The newest official Switch system software the feed names.
+/// The newest official Switch firmware the feed names.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct OfficialFirmware {
     pub version: Hos,
@@ -638,7 +638,7 @@ fn define_number(text: &str, name: &str) -> Option<u32> {
     define_value(text, name)?.parse().ok()
 }
 
-/// What `ams_api_version.h` says: the release number and the newest system software this build supports.
+/// What `ams_api_version.h` says: the release number and the newest firmware this build supports.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AmsApiVersion {
     pub release: Hos,
@@ -662,7 +662,7 @@ pub fn parse_ams_api_version(text: &str) -> Option<AmsApiVersion> {
     })
 }
 
-/// `ATMOSPHERE_TARGET_FIRMWARE_CURRENT` of `ams_target_firmware.h`, the cross-check of the supported system software.
+/// `ATMOSPHERE_TARGET_FIRMWARE_CURRENT` of `ams_target_firmware.h`, the cross-check of the supported firmware.
 pub fn parse_ams_target_firmware_current(text: &str) -> Option<Hos> {
     let value = define_value(text, "ATMOSPHERE_TARGET_FIRMWARE_CURRENT")?;
     let digits = value.strip_prefix("ATMOSPHERE_TARGET_FIRMWARE_")?;
@@ -853,7 +853,7 @@ pub fn parse_hekate_support(body: &str) -> Option<Hos> {
 pub struct AtmosphereLatest {
     pub release: Hos,
     pub published: Option<String>,
-    /// The newest system software it supports.
+    /// The newest firmware it supports.
     pub supports_up_to: Hos,
     /// Where `supports_up_to` was read: `ams_api_version.h@<tag>` or `release_notes` (the fallback).
     pub read_from: String,
@@ -919,7 +919,7 @@ pub struct Latest {
 /// Which repositories have their latest release asked for, given the catalogue once it is known.
 pub type RepoChooser<'a> = &'a dyn Fn(Option<&Catalogue>) -> Vec<String>;
 
-/// What a look should also fetch besides the start-up files and the system software.
+/// What a look should also fetch besides the start-up files and the firmware.
 #[derive(Default)]
 pub struct Wants<'a> {
     /// The Homebrew App Store catalogue.
@@ -1142,7 +1142,7 @@ pub fn collect_with(
         });
     };
 
-    // 1. The newest official system software.
+    // 1. The newest official firmware.
     let official = gate
         .text(
             NINUPDATES_FEED,

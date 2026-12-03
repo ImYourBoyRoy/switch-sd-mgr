@@ -81,7 +81,6 @@ const TEXT: Record<string, string[]> = {
   "good-on": ["good"],
   "warn-on": ["warn"],
   "danger-on": ["danger", "danger-hover"],
-  ...Object.fromEntries(Array.from({ length: 6 }, (_, i) => [`mono-${i + 1}-fg`, [`mono-${i + 1}-bg`]])),
 };
 
 /** Non-text things (edges of controls, icons, the focus ring, the colours that tell games apart in the space bar): 3:1. */

@@ -19,7 +19,7 @@ export function MoodIcon({ mood, icon: Icon, size = "md" }: { mood: Mood; icon?:
   const Glyph = Icon ?? MOOD_ICON[mood];
   return (
     <span className="mood-icon" data-mood={mood} data-size={size} aria-hidden="true">
-      <Glyph size={size === "lg" ? 28 : 20} strokeWidth={2} />
+      <Glyph size={size === "lg" ? 24 : 20} strokeWidth={1.75} />
     </span>
   );
 }
@@ -82,7 +82,7 @@ export function StatTile({ icon: Icon, title, status, line, value, action, tone 
     <article className="stat-tile" data-tone={tone} aria-labelledby={id}>
       <header className="stat-head">
         <span className="tile-icon" aria-hidden="true">
-          <Icon size={20} strokeWidth={2} />
+          <Icon size={16} strokeWidth={1.75} />
         </span>
         <h3 id={id}>{title}</h3>
         {status ? <span className="stat-status">{status}</span> : null}
@@ -107,15 +107,15 @@ export interface Step {
 }
 
 /** Where a thing stands, in boxes joined by arrows: the card now, the newest it can use, the newest there is. */
-export function StepTrack({ steps, label }: { steps: Step[]; label: string }) {
+export function StepTrack({ steps, label, quiet }: { steps: Step[]; label: string; /** Plain facts side by side: no boxes, no arrows. */ quiet?: boolean }) {
   return (
-    <ol className="step-track" aria-label={label}>
+    <ol className="step-track" data-quiet={quiet ? "true" : undefined} aria-label={label}>
       {steps.map((step, index) => (
         <li key={step.id} className="step-cell" data-state={step.state}>
           <span className="step-label">{step.label}</span>
           <span className="step-value num">{step.value}</span>
           {step.sub ? <span className="step-sub">{step.sub}</span> : null}
-          {index < steps.length - 1 ? <ArrowRight className="step-arrow" size={18} aria-hidden="true" /> : null}
+          {!quiet && index < steps.length - 1 ? <ArrowRight className="step-arrow" size={18} aria-hidden="true" /> : null}
         </li>
       ))}
     </ol>

@@ -1,6 +1,6 @@
 // ./src/components/kit/StageStrip.tsx
 /**
- * The progress of a change with long steps (system software, an emuMMC): one slim strip that names the stage in words, shows the engine's real
+ * The progress of a change with long steps (firmware, an emuMMC): one slim strip that names the stage in words, shows the engine's real
  * numbers with one bar, lists the stages so the person always knows where they are, says how long it has been and, when the engine's counts allow
  * it, about how long is left, and says plainly whether this step can be stopped. The engine decides the stage and the numbers; this only draws
  * them. No motion of its own: the bar reuses the loading strip's, which is still under reduced motion.

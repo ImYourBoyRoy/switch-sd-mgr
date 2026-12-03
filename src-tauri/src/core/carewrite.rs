@@ -606,15 +606,15 @@ impl RunRecord {
     }
 }
 
-/// What a run did to the card's emuMMC (the system software, offline), saved beside the run's own record (`<backups>/<run>/emummc.json`).
+/// What a run did to the card's emuMMC (the firmware, offline), saved beside the run's own record (`<backups>/<run>/emummc.json`).
 /// The card's files and the emuMMC are two different writers, so this record is what lets ONE undo put both back, in the right order
-/// (the emuMMC first: an older system software with the new start-up files still starts, the reverse may not).
+/// (the emuMMC first: an older firmware with the new start-up files still starts, the reverse may not).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct EmummcRunRecord {
     /// `writing` (saved before the card writer starts: a stop here leaves the undo file, if the writer got that far), `applied` (written and
     /// read back), `not_changed` (the step failed before the writer wrote anything) or `undone` (put back).
     pub state: String,
-    /// The system software version the run put into the emuMMC.
+    /// The firmware version the run put into the emuMMC.
     pub target: String,
     /// The delta file that was applied.
     pub delta: String,
@@ -661,7 +661,7 @@ pub struct RunSummary {
     pub can_undo: bool,
     /// The run also updated the card's emuMMC: its state (`writing`, `applied`, `not_changed`, `undone`), or null for a run of files only.
     pub system_software: Option<String>,
-    /// The system software version that run put into the emuMMC (null for a run of files only).
+    /// The firmware version that run put into the emuMMC (null for a run of files only).
     pub system_software_target: Option<String>,
     pub steps: Vec<serde_json::Value>,
 }

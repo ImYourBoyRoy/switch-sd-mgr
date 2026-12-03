@@ -1,7 +1,7 @@
 // ./src-tauri/src/core/fwverdict.rs
-//! The system software version type and the plain verdict about it for one card (design 4.2, 8.4 and 9.4 of docs/DESIGN_SD_CARE.md).
+//! The firmware version type and the plain verdict about it for one card (design 4.2, 8.4 and 9.4 of docs/DESIGN_SD_CARE.md).
 //! Operational Notes: a pure function over facts, with no network, no file and no version list of its own. The facts come
-//! from the card (the version Atmosphere's `package3` says it supports, the installed system software when the
+//! from the card (the version Atmosphere's `package3` says it supports, the installed firmware when the
 //! emuMMC could be read, the firmware folder), from the latest official version (the NinUpdates feed), from what the
 //! latest Atmosphere and Hekate releases support (their own source and release notes) and from the firmware source's
 //! catalogue. `supported_max` is the lower of what the latest Atmosphere and the latest Hekate support (what is safe once the
@@ -11,7 +11,7 @@
 use serde::{Serialize, Serializer};
 use std::fmt;
 
-/// A system software (or Atmosphere, or Hekate) version: major, minor, micro.
+/// A firmware (or Atmosphere, or Hekate) version: major, minor, micro.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Hos(pub u32, pub u32, pub u32);
 
@@ -61,25 +61,25 @@ pub struct FolderFacts {
 /// Everything the verdict is computed from. `None` means "could not be found out", never "zero".
 #[derive(Debug, Clone, Default)]
 pub struct VerdictInput {
-    /// The system software of the card's emuMMC, when it could be read.
+    /// The firmware of the card's emuMMC, when it could be read.
     pub installed: Option<Hos>,
     pub folder: FolderFacts,
-    /// The newest official system software (NinUpdates).
+    /// The newest official firmware (NinUpdates).
     pub official_latest: Option<Hos>,
-    /// Whether the card has Atmosphere, and the newest system software its `package3` says it supports.
+    /// Whether the card has Atmosphere, and the newest firmware its `package3` says it supports.
     pub atmosphere_on_card: bool,
     pub atmosphere_card_supports: Option<Hos>,
-    /// The newest system software the latest Atmosphere release supports.
+    /// The newest firmware the latest Atmosphere release supports.
     pub atmosphere_latest_supports: Option<Hos>,
     /// What the Hekate release matching the card's Hekate supports (None: unknown).
     pub hekate_card_supports: Option<Hos>,
-    /// The newest system software the latest Hekate release supports.
+    /// The newest firmware the latest Hekate release supports.
     pub hekate_latest_supports: Option<Hos>,
     /// The firmware source's catalogue (None: not known, for example offline with nothing cached).
     pub catalog: Option<Vec<CatalogEntry>>,
 }
 
-/// Who limits the system software a card can use.
+/// Who limits the firmware a card can use.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Limit {
@@ -96,7 +96,7 @@ pub struct Verdict {
     pub message: String,
     /// The version to stay on (or use at most) when a newer official one is not supported yet.
     pub stay_on: Option<Hos>,
-    /// The newest official system software.
+    /// The newest official firmware.
     pub official_latest: Option<Hos>,
     /// The version the card has (the emuMMC's, else the firmware folder's).
     pub have: Option<Hos>,
@@ -113,7 +113,7 @@ pub struct Verdict {
     pub recommended: Option<Hos>,
     /// `recommended` is lower than `wanted`: the source is behind the official release.
     pub source_behind: bool,
-    /// The card's Atmosphere (or Hekate) must be updated before this system software is used.
+    /// The card's Atmosphere (or Hekate) must be updated before this firmware is used.
     pub start_up_update_first: bool,
     pub folder_missing: bool,
     /// Set when the version the card has is newer than what its own Atmosphere supports: CFW may not start.
@@ -171,7 +171,7 @@ pub fn verdict(input: &VerdictInput) -> Verdict {
     };
     let Some(official) = input.official_latest else {
         return Verdict {
-            message: "The newest official system software is not known yet: it has not been checked online, or the check could not finish. What this card has is shown as it is.".to_string(),
+            message: "The newest official firmware is not known yet: it has not been checked online, or the check could not finish. What this card has is shown as it is.".to_string(),
             ..base
         };
     };
@@ -179,7 +179,7 @@ pub fn verdict(input: &VerdictInput) -> Verdict {
         return Verdict {
             code: "unknown_support",
             message: format!(
-                "The newest official system software is {official}, but what the latest Atmosphere and Hekate support could not be read, so nothing is recommended yet."
+                "The newest official firmware is {official}, but what the latest Atmosphere and Hekate support could not be read, so nothing is recommended yet."
             ),
             ..base
         };
@@ -206,7 +206,7 @@ pub fn verdict(input: &VerdictInput) -> Verdict {
     };
     let stay_note = |stay: Hos| {
         format!(
-            " A newer system software ({official}) is out, but {who} does not support it yet. Stay on {stay} for now."
+            " A newer firmware ({official}) is out, but {who} does not support it yet. Stay on {stay} for now."
         )
     };
     let finish = |code: &'static str, message: String, stay_on: Option<Hos>| Verdict {
@@ -224,12 +224,12 @@ pub fn verdict(input: &VerdictInput) -> Verdict {
         Some(have) if have > wanted => finish(
             "ahead_of_support",
             format!(
-                "The system software on this card ({have}) is newer than the newest one Atmosphere and Hekate support ({wanted}). Do not start Atmosphere from this card until they support it; the console's own software is fine."
+                "The firmware on this card ({have}) is newer than the newest one Atmosphere and Hekate support ({wanted}). Do not start Atmosphere from this card until they support it; the console's own software is fine."
             ),
             Some(wanted),
         ),
         Some(have) if have == wanted => {
-            let mut message = format!("System software {have} is up to date.");
+            let mut message = format!("Firmware {have} is up to date.");
             if newer_not_supported {
                 message.push_str(&stay_note(have));
             }
@@ -258,13 +258,13 @@ pub fn verdict(input: &VerdictInput) -> Verdict {
         }
         None => {
             let mut message = if newer_not_supported {
-                format!("Use system software {wanted} at most.{}", stay_note(wanted))
+                format!("Use firmware {wanted} at most.{}", stay_note(wanted))
             } else {
-                format!("The newest system software Atmosphere and Hekate support is {wanted}.")
+                format!("The newest firmware Atmosphere and Hekate support is {wanted}.")
             };
             if folder_missing {
                 message.push_str(
-                    " This card has no firmware folder, which you only need to update the console's system software with Daybreak.",
+                    " This card has no firmware folder, which you only need to update the console's firmware with Daybreak.",
                 );
             }
             message.push_str(
@@ -348,7 +348,7 @@ mod tests {
         assert_eq!(verdict.stay_on, Some(v("23.5.0")));
         assert_eq!(verdict.limited_by, Some(Limit::Atmosphere));
         assert!(
-            verdict.message.contains("A newer system software (24.0.0) is out, but Atmosphere does not support it yet. Stay on 23.5.0"),
+            verdict.message.contains("A newer firmware (24.0.0) is out, but Atmosphere does not support it yet. Stay on 23.5.0"),
             "{}",
             verdict.message
         );

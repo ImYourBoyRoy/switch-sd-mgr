@@ -391,7 +391,7 @@ impl LabEngine for FakeEngine {
         let options = carecurrent::PlanOptions {
             items: (!items.is_empty()).then(|| items.to_vec()),
             replace_firmware_folder,
-            // The labs prove the card's files: the system software goes in the firmware folder, whatever the real card has besides.
+            // The labs prove the card's files: the firmware goes in the firmware folder, whatever the real card has besides.
             system_route: Some("folder".to_string()),
             ..Default::default()
         };

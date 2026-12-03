@@ -1,8 +1,8 @@
 /* ./src/styles/kit-panels.css */
 /*
  * The pieces a card screen is built from (src/components/kit): StatusPill, VersionChip, SummaryPanel, StatTile, StepTrack, Fold and FilterChips. The item row
- * is in item-rows.css. Cards are lifted by --shadow-card in light and by a lighter surface in dark. Mood colours are written out per mood (not through a
- * variable) so src/styles/contrast.test.ts can read every text colour and the background it sits on.
+ * is in item-rows.css. Nothing here casts a shadow: the summary panel is the one boxed thing on a page, everything else is a ruled list. The mood of a panel
+ * shows in its icon only. Colours are written out per variant (not through a variable) so src/styles/contrast.test.ts can read every pair.
  */
 
 /* ---- Status pill and version chip ---- */
@@ -10,33 +10,26 @@
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
-  padding: 2px var(--space-3) 2px var(--space-2);
-  border-radius: var(--radius-pill);
-  background: var(--sunken);
   color: var(--muted);
   font-size: var(--text-caption);
-  font-weight: var(--weight-strong);
+  font-weight: var(--weight-medium);
   line-height: 1.5;
   white-space: nowrap;
 }
 
 .pill[data-tone="good"] {
-  background: var(--good-tint);
   color: var(--good);
 }
 
 .pill[data-tone="accent"] {
-  background: var(--tint);
   color: var(--accent);
 }
 
 .pill[data-tone="warn"] {
-  background: var(--warn-tint);
   color: var(--warn);
 }
 
 .pill[data-tone="danger"] {
-  background: var(--danger-tint);
   color: var(--danger);
 }
 
@@ -44,17 +37,18 @@
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
-  padding: 2px var(--space-2);
-  border-radius: var(--radius-sm);
-  background: var(--tint);
-  color: var(--accent);
+  color: var(--muted);
   font-size: var(--text-caption);
-  font-weight: var(--weight-strong);
   line-height: 1.5;
   white-space: nowrap;
 }
 
-/* ---- The icon in its rounded square ---- */
+.version-chip > span:last-child {
+  color: var(--text);
+  font-weight: var(--weight-strong);
+}
+
+/* ---- The icon: the glyph alone, in the colour of what it says (no tile behind it) ---- */
 .tile-icon,
 .mood-icon {
   display: inline-grid;
@@ -62,72 +56,47 @@
   flex: none;
   width: var(--tile-icon);
   height: var(--tile-icon);
-  border-radius: var(--radius-lg);
-  background: var(--sunken);
   color: var(--muted);
 }
 
 .mood-icon[data-size="lg"] {
   width: var(--tile-icon-lg);
   height: var(--tile-icon-lg);
-  border-radius: var(--radius-xl);
 }
 
 .mood-icon[data-mood="behind"] {
-  background: var(--accent);
-  color: var(--accent-on);
+  color: var(--accent);
 }
 
 .mood-icon[data-mood="current"] {
-  background: var(--good);
-  color: var(--good-on);
+  color: var(--good);
 }
 
 .mood-icon[data-mood="attention"] {
-  background: var(--warn);
-  color: var(--warn-on);
+  color: var(--warn);
 }
 
 /* ---- The summary panel: the card's one sentence, what it means, the one button ---- */
 .summary-panel {
-  --mood-edge: var(--border);
-  --mood-wash: var(--surface);
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
-  gap: var(--space-4) var(--space-5);
-  padding: var(--space-5);
-  border: 1px solid var(--mood-edge);
-  border-radius: var(--radius-xl);
-  background: linear-gradient(150deg, var(--mood-wash) 0%, var(--surface) 80%);
-  box-shadow: var(--shadow-card);
+  gap: var(--space-3) var(--space-4);
+  padding: var(--space-4) var(--space-5);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
 }
 
-.summary-panel[data-mood="behind"] {
-  --mood-edge: var(--tint-border);
-  --mood-wash: var(--tint);
-}
-
-.summary-panel[data-mood="current"] {
-  --mood-edge: var(--good-tint);
-  --mood-wash: var(--good-tint);
-}
-
-.summary-panel[data-mood="attention"] {
-  --mood-edge: var(--warn-tint);
-  --mood-wash: var(--warn-tint);
-}
-
-/* The saved answers are shown and the online check has not run: the panel is quieter (no colour wash). */
-.summary-panel[data-stale="true"] {
-  --mood-edge: var(--border);
-  --mood-wash: var(--surface);
+/* The saved answers are shown and the online check has not run: the icon is quiet too. */
+.summary-panel[data-stale="true"] .mood-icon {
+  color: var(--muted);
 }
 
 .summary-copy {
   display: flex;
   flex-direction: column;
-  gap: var(--space-2);
+  gap: var(--space-1);
   min-width: 0;
 }
 
@@ -143,7 +112,7 @@
   gap: var(--space-2);
   max-width: 60ch;
   color: var(--muted);
-  font-size: var(--text-lead);
+  font-size: var(--text-body);
   line-height: var(--leading-body);
 }
 
@@ -173,7 +142,7 @@
 .stat-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--space-4);
+  gap: 0 var(--space-6);
   margin: 0;
   padding: 0;
   list-style: none;
@@ -182,13 +151,10 @@
 .stat-tile {
   display: flex;
   flex-direction: column;
-  gap: var(--space-3);
+  gap: var(--space-2);
   min-width: 0;
-  padding: var(--space-5);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  background: var(--surface);
-  box-shadow: var(--shadow-card);
+  padding: var(--space-4) 0 var(--space-5);
+  border-top: 1px solid var(--border);
 }
 
 .stat-head {
@@ -204,22 +170,24 @@
   line-height: var(--leading-heading);
 }
 
+.stat-head .tile-icon {
+  width: var(--tile-icon);
+  height: auto;
+}
+
 .stat-status {
   flex: none;
 }
 
 .stat-tile[data-tone="good"] .tile-icon {
-  background: var(--good-tint);
   color: var(--good);
 }
 
 .stat-tile[data-tone="accent"] .tile-icon {
-  background: var(--tint);
   color: var(--accent);
 }
 
 .stat-tile[data-tone="warn"] .tile-icon {
-  background: var(--warn-tint);
   color: var(--warn);
 }
 
@@ -265,7 +233,6 @@
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
   background: var(--surface);
-  box-shadow: var(--shadow-card);
 }
 
 .step-label {
@@ -292,8 +259,7 @@
 }
 
 .step-cell[data-state="next"] {
-  border-color: var(--tint-border);
-  background: var(--tint);
+  border-color: var(--accent);
 }
 
 .step-cell[data-state="next"] .step-value {
@@ -312,6 +278,27 @@
   font-weight: var(--weight-strong);
 }
 
+/* Quiet: the same three facts as plain columns under a hairline (the Firmware page). */
+.step-track[data-quiet="true"] {
+  gap: 0 var(--space-6);
+}
+
+.step-track[data-quiet="true"] .step-cell {
+  padding: var(--space-3) 0 0;
+  border: 0;
+  border-top: 1px solid var(--border);
+  border-radius: 0;
+  background: transparent;
+}
+
+.step-track[data-quiet="true"] .step-value {
+  font-size: var(--text-lead);
+}
+
+.step-track[data-quiet="true"] .step-cell[data-state="next"] .step-value {
+  color: var(--accent);
+}
+
 .step-arrow {
   position: absolute;
   top: 50%;
@@ -328,9 +315,7 @@
 }
 
 .fold {
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  background: var(--surface);
+  border-top: 1px solid var(--border);
 }
 
 .fold-toggle {
@@ -339,12 +324,12 @@
   gap: var(--space-2);
   width: 100%;
   min-height: var(--target-min);
-  padding: 0 var(--space-4);
+  padding: 0 var(--space-2);
   border: 0;
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius);
   background: transparent;
   color: var(--text);
-  font-weight: var(--weight-strong);
+  font-weight: var(--weight-medium);
   text-align: left;
 }
 
@@ -360,7 +345,7 @@
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
-  padding: 0 var(--space-4) var(--space-4) calc(var(--space-4) + var(--space-5));
+  padding: 0 var(--space-2) var(--space-4) calc(var(--space-2) + var(--space-5));
   color: var(--muted);
 }
 
@@ -381,8 +366,8 @@
   gap: var(--space-2);
   min-height: 2.25rem;
   padding: 0 var(--space-3);
-  border: 1px solid var(--control-border);
-  border-radius: var(--radius-pill);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
   background: var(--surface);
   color: var(--text);
   font-weight: var(--weight-medium);
@@ -397,7 +382,7 @@
   border-color: var(--accent);
   background: var(--tint);
   color: var(--accent);
-  font-weight: var(--weight-strong);
+  font-weight: var(--weight-medium);
 }
 
 .chip-count {
@@ -430,7 +415,6 @@
   .summary-panel .mood-icon[data-size="lg"] {
     width: var(--tile-icon);
     height: var(--tile-icon);
-    border-radius: var(--radius-lg);
   }
 
   .summary-copy h2 {
@@ -455,7 +439,7 @@
   }
 
   .stat-tile {
-    padding: var(--space-4);
+    padding: var(--space-3) 0 var(--space-4);
   }
 
   .step-track {

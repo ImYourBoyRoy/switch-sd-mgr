@@ -602,8 +602,8 @@ pub fn locate_error(failure: &cards::LocateFailure) -> ApiError {
             .hint("open the card in your file manager so it is mounted, then try again")
             .safe("Nothing was read or changed."),
         F::NoEmummc(_) => ApiError::new(ErrorCode::NotFound, failure.to_string())
-            .hint("Homebrew and System software still work for this card; games need an emuMMC, which you make with Hekate on the console")
-            .safe("Nothing on the card was changed, and its homebrew and system software files are still there."),
+            .hint("Homebrew and Firmware still work for this card; games need an emuMMC, which you make with Hekate on the console")
+            .safe("Nothing on the card was changed, and its homebrew and firmware files are still there."),
         F::Unusable(_, error) => ApiError::refused(failure.to_string())
             .hint(match error.code {
                 "gap" | "wrong_size" | "part_size" | "part_names" | "boot_missing" | "boot_size" | "no_parts" => {
@@ -1631,7 +1631,7 @@ pub struct EmummcGamesView {
     /// The emuMMC's list was read.
     pub readable: bool,
     pub label: Option<String>,
-    /// The system software the emuMMC holds, when it could be read.
+    /// The firmware the emuMMC holds, when it could be read.
     pub firmware: Option<String>,
     /// The games with files in the emuMMC's own storage, in the same shape as `installed_titles` (`inventory`, `meta`, `parts`).
     pub inventory: titles::Inventory,
@@ -3522,14 +3522,14 @@ pub struct DeltaInfo {
     pub ranges: usize,
     pub bytes: u64,
     pub by_partition: BTreeMap<String, (usize, u64)>,
-    /// What the change was, when it is one of the emuMMC changes this app makes: `emummc_system_software` (the offline system software
+    /// What the change was, when it is one of the emuMMC changes this app makes: `emummc_system_software` (the offline firmware
     /// install) or `emummc_restore` (put back from a backup image). Null for any other change. An undo file keeps the purpose of its change.
     pub purpose: Option<&'static str>,
-    /// The system software version of an `emummc_system_software` change.
+    /// The firmware version of an `emummc_system_software` change.
     pub version: Option<String>,
 }
 
-/// The purpose (and system software version) of a change from its description, for the plain words in Backups and undo. The descriptions are
+/// The purpose (and firmware version) of a change from its description, for the plain words in Backups and undo. The descriptions are
 /// the ones this app writes (`emummc_firmware`, the care plan's emuMMC step, `emummc_restore`); an undo file's description starts "undo of: ".
 pub fn delta_purpose(description: &str) -> (Option<&'static str>, Option<String>) {
     let text = description.strip_prefix("undo of: ").unwrap_or(description);
@@ -4865,7 +4865,7 @@ pub struct CareStatusRequest {
     /// Look again: ask the online sources. Without it the network is never used and the last answers are shown with their age.
     #[serde(default)]
     pub refresh: bool,
-    /// Also read the system software of the card's emuMMC and its firmware folder (needs the console keys).
+    /// Also read the firmware of the card's emuMMC and its firmware folder (needs the console keys).
     #[serde(default)]
     pub deep: bool,
     /// prod.keys for `deep` (found automatically when empty).
@@ -4941,7 +4941,7 @@ fn care_latest_with(
     })
 }
 
-/// The online facts for the system software only (no catalogue, no apps).
+/// The online facts for the firmware only (no catalogue, no apps).
 fn care_latest(refresh: bool, firmware_repo: Option<&str>) -> ApiResult<careonline::Latest> {
     care_latest_with(
         refresh,
@@ -4962,11 +4962,11 @@ fn care_starters() -> Vec<catalog::Starter> {
 /// The words a screen shows for one online lookup.
 fn lookup_label(what: &str) -> String {
     match what {
-        "official" => "Newest system software".to_string(),
+        "official" => "Newest firmware".to_string(),
         "catalogue" => "App catalogue".to_string(),
         "atmosphere" => "Atmosphere".to_string(),
         "hekate" => "Hekate".to_string(),
-        "firmware" => "System software sources".to_string(),
+        "firmware" => "Firmware sources".to_string(),
         other => other
             .strip_prefix("app:")
             .and_then(|repo| repo.split('/').next_back())
@@ -4975,7 +4975,7 @@ fn lookup_label(what: &str) -> String {
     }
 }
 
-/// The deeper read of one card: the system software of its emuMMC and of its firmware folder. Needs the console
+/// The deeper read of one card: the firmware of its emuMMC and of its firmware folder. Needs the console
 /// keys and read access to the card; each thing that cannot be read says why instead of failing the whole status.
 fn care_deep_read(card: &cards::Card, keys: Option<&str>) -> care::DeepRead {
     use super::fwverdict::Hos;
@@ -5060,7 +5060,7 @@ fn care_deep_read(card: &cards::Card, keys: Option<&str>) -> care::DeepRead {
 }
 
 /// The truth about one card (or every card): its kind, the versions of Atmosphere and Hekate read from its own files, the
-/// system software verdict against what the online sources say, the themes and background modules, the card's install
+/// firmware verdict against what the online sources say, the themes and background modules, the card's install
 /// records, and the list of things that are missing or out of date, each with plain reasons. Read-only.
 /// The network is used only with `refresh`; offline the last cached answers are used and the result says so.
 pub fn care_status(
@@ -5231,7 +5231,7 @@ pub fn care_status(
     })
 }
 
-/// What the online sources say about system software, with no card: the newest official version, what the latest
+/// What the online sources say about firmware, with no card: the newest official version, what the latest
 /// Atmosphere and Hekate support, the most a current card can use, and the newest verified copy the firmware source offers.
 pub fn firmware_latest(request: &FirmwareLatestRequest) -> ApiResult<care::FirmwareLatestView> {
     let latest = care_latest(request.refresh, request.firmware_repo.as_deref())?;
@@ -5742,7 +5742,7 @@ fn care_time() -> String {
     chrono::Utc::now().to_rfc3339()
 }
 
-/// The release of the system software that the card's status recommends (the newest version that Atmosphere and Hekate both support and that
+/// The release of the firmware that the card's status recommends (the newest version that Atmosphere and Hekate both support and that
 /// has a published SHA-256), found in the firmware source's catalogue. None when nothing is recommended or the catalogue lacks it.
 fn firmware_offer(
     latest: &careonline::Latest,
@@ -5772,7 +5772,7 @@ pub fn care_plan(
     care_plan_with(request, main_label, progress, &care_dirs())
 }
 
-/// For a card with an emuMMC partition: read the installed system software too (it decides whether the system software is behind, and with it
+/// For a card with an emuMMC partition: read the installed firmware too (it decides whether the firmware is behind, and with it
 /// whether "make this card current" includes the offline emuMMC update) when the keys are found; the keys path is never printed.
 fn care_deep_keys(card_ref: &str, main_label: &str) -> (bool, Option<String>) {
     let Ok((card, label)) = care_find(main_label, card_ref) else {
@@ -5843,7 +5843,7 @@ pub fn care_plan_with(
     let root = PathBuf::from(status.card.mount.clone().unwrap_or_default());
     let packages_path = care_packages_path();
     let now = care_time();
-    // The system software on offer: what the card's status recommends, from the catalogue the status just looked at (the saved answers).
+    // The firmware on offer: what the card's status recommends, from the catalogue the status just looked at (the saved answers).
     let offer = care_latest(false, None)
         .ok()
         .and_then(|latest| firmware_offer(&latest, status));
@@ -5900,11 +5900,11 @@ pub struct CareBuildView {
     pub ops: Vec<CareStagedOp>,
     /// How many of the downloads were already on this computer, proven.
     pub downloads_reused: usize,
-    /// The emuMMC route of the system software: the change prepared for the card's emuMMC (a delta file on this computer; nothing written to the card).
+    /// The emuMMC route of the firmware: the change prepared for the card's emuMMC (a delta file on this computer; nothing written to the card).
     pub emummc: Option<EmummcBuilt>,
 }
 
-/// What the build prepared for the card's emuMMC (the system software, offline).
+/// What the build prepared for the card's emuMMC (the firmware, offline).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EmummcBuilt {
     pub installed: Option<String>,
@@ -6094,7 +6094,7 @@ pub fn care_build_with(
             },
         })
         .collect();
-    // The emuMMC route of the system software: the change is prepared here, after the proven download, so a card whose emuMMC cannot be proven
+    // The emuMMC route of the firmware: the change is prepared here, after the proven download, so a card whose emuMMC cannot be proven
     // is refused before anything is applied.
     let emummc = match saved
         .items
@@ -6294,14 +6294,14 @@ fn emummc_prepare(
     })
 }
 
-/// The words every stopped combined update starts with: the card's files WERE updated, the system software was not completed. The front end
+/// The words every stopped combined update starts with: the card's files WERE updated, the firmware was not completed. The front end
 /// recognises a partly finished update by them (`docs/DESIGN_SD_CARE.md` section 33), so they are one constant.
 pub const FILES_UPDATED_PREFIX: &str = "The card's files were updated";
 
 /// The emuMMC half of a combined run, behind a seam so that its ORDER and its failure handling are tested without a card or keys
 /// (`care_apply_with` and `care_undo_with` use the real one, `SystemEmummc`).
 trait EmummcStep {
-    /// Writes the prepared system software into the card's emuMMC (the one card writer) and reads it back.
+    /// Writes the prepared firmware into the card's emuMMC (the one card writer) and reads it back.
     /// `undo_file` is where the writer saves the original bytes: named BEFORE the write, so a record saved first always knows it.
     fn apply(
         &self,
@@ -6355,12 +6355,12 @@ fn emummc_apply_saved(
         ApiError::new(
             error.code,
             format!(
-                "{FILES_UPDATED_PREFIX} (run {run}), but the system software could not be put into the emuMMC: {}",
+                "{FILES_UPDATED_PREFIX} (run {run}), but the firmware could not be put into the emuMMC: {}",
                 plain.what_happened
             ),
         )
         .hint(format!(
-            "{} The card still starts on its old system software with the new files. Plan again to try the system software once more, or put the files back with Undo (care_undo for run {run}).",
+            "{} The card still starts on its old firmware with the new files. Plan again to try the firmware once more, or put the files back with Undo (care_undo for run {run}).",
             plain.what_to_do
         ))
         .safe(match error.still_safe {
@@ -6368,13 +6368,13 @@ fn emummc_apply_saved(
             None => "The emuMMC is exactly as it was (the writer checks the old bytes of every area and saves them before it writes).".to_string(),
         })
     };
-    // After the writer began: the emuMMC may hold the new system software; the original bytes are in the undo file.
+    // After the writer began: the emuMMC may hold the new firmware; the original bytes are in the undo file.
     let after = |error: ApiError| {
         let plain = error.plain();
         ApiError::new(
             error.code,
             format!(
-                "{FILES_UPDATED_PREFIX} (run {run}) and the system software was written into the emuMMC, but it could not be checked afterwards: {}",
+                "{FILES_UPDATED_PREFIX} (run {run}) and the firmware was written into the emuMMC, but it could not be checked afterwards: {}",
                 plain.what_happened
             ),
         )
@@ -6405,7 +6405,7 @@ fn emummc_apply_saved(
         progress,
         "care_apply",
         "emummc_write",
-        "Writing the system software into the emuMMC (every changed area is saved first)",
+        "Writing the firmware into the emuMMC (every changed area is saved first)",
     );
     let id = delta_id(&delta).map_err(before)?;
     let applied = apply_delta_with(&delta, &id, Some(undo_file), progress, &SystemWriter, true)
@@ -6447,7 +6447,7 @@ fn emummc_apply_saved(
         return Err(after(ApiError::new(
             ErrorCode::Io,
             format!(
-                "reading it back does not show system software {} everywhere",
+                "reading it back does not show firmware {} everywhere",
                 saved.target
             ),
         )));
@@ -6458,7 +6458,7 @@ fn emummc_apply_saved(
         undo_file: applied.undo_file.clone(),
         undo_confirm,
         summary: format!(
-            "The emuMMC now runs system software {} (checked: every changed area, the version and the boot packages).",
+            "The emuMMC now runs firmware {} (checked: every changed area, the version and the boot packages).",
             saved.target
         ),
         verified,
@@ -6468,7 +6468,7 @@ fn emummc_apply_saved(
 /// What a person is told when the emuMMC half of an Undo cannot be done: nothing was changed, the files are still the updated ones.
 fn emummc_undo_refusal(what: &str, plain: PlainError) -> ApiError {
     ApiError::refused(format!(
-        "The system software in the emuMMC could not be put back: {what}{}",
+        "The firmware in the emuMMC could not be put back: {what}{}",
         if plain.what_happened.is_empty() || what.contains(&plain.what_happened) {
             String::new()
         } else {
@@ -6497,11 +6497,11 @@ fn emummc_after_files(
         ApiError::new(
             ErrorCode::Internal,
             format!(
-                "{FILES_UPDATED_PREFIX} (run {run}), but the prepared system software change is not readable: {e}"
+                "{FILES_UPDATED_PREFIX} (run {run}), but the prepared firmware change is not readable: {e}"
             ),
         )
         .hint(format!(
-            "Plan again to try the system software once more, or put the files back with Undo (care_undo for run {run})."
+            "Plan again to try the firmware once more, or put the files back with Undo (care_undo for run {run})."
         ))
         .safe("The emuMMC was not changed.")
     })?;
@@ -6529,10 +6529,10 @@ fn emummc_after_files(
     record.save(dirs, run).map_err(|message| {
         ApiError::new(
             ErrorCode::Io,
-            format!("{FILES_UPDATED_PREFIX} (run {run}), but the system software step could not be started: {message}"),
+            format!("{FILES_UPDATED_PREFIX} (run {run}), but the firmware step could not be started: {message}"),
         )
         .hint(format!(
-            "Plan again to try the system software once more, or put the files back with Undo (care_undo for run {run})."
+            "Plan again to try the firmware once more, or put the files back with Undo (care_undo for run {run})."
         ))
         .safe("The emuMMC was not changed.")
     })?;
@@ -6555,10 +6555,10 @@ fn emummc_after_files(
     Ok(Some(applied))
 }
 
-/// Puts a run back in the right ORDER: the emuMMC first (an older system software with the new start-up files still starts, the reverse may
+/// Puts a run back in the right ORDER: the emuMMC first (an older firmware with the new start-up files still starts, the reverse may
 /// not), then the card's files (`files`). A run of files only goes straight to `files`. If the emuMMC cannot be put back (the console used the
 /// card since, the saved original bytes are gone) nothing is changed and the files stay as they are: a card with the OLD files and the NEW
-/// system software is the one state an Undo must never create. Returns whether the system software was put back.
+/// firmware is the one state an Undo must never create. Returns whether the firmware was put back.
 fn undo_in_order<T>(
     dirs: &carewrite::CareDirs,
     run: &str,
@@ -6582,7 +6582,7 @@ fn undo_in_order<T>(
                     progress,
                     "care_undo",
                     "restore",
-                    "Putting the system software in the emuMMC back first",
+                    "Putting the firmware in the emuMMC back first",
                 );
                 step.undo(&path, main_label, progress).map_err(|error| {
                     emummc_undo_refusal(
@@ -6601,7 +6601,7 @@ fn undo_in_order<T>(
             }
             (None, _) => {
                 return Err(ApiError::refused(
-                    "The system software in the emuMMC could not be put back: the file that holds its original bytes is gone from this computer.",
+                    "The firmware in the emuMMC could not be put back: the file that holds its original bytes is gone from this computer.",
                 )
                 .hint("Restore the emuMMC from your own backup image (Put my emuMMC back from a backup), then put the files back.")
                 .safe("Nothing was changed: the card's files and the emuMMC are both still as the update left them."));
@@ -6616,12 +6616,12 @@ fn undo_in_order<T>(
         ApiError::new(
             error.code,
             format!(
-                "The system software in the emuMMC is back on its older version, but the card's files could not be put back: {}",
+                "The firmware in the emuMMC is back on its older version, but the card's files could not be put back: {}",
                 plain.what_happened
             ),
         )
         .hint(plain.what_to_do)
-        .safe("The emuMMC is back as it was and still starts. The card's files are the updated ones, which an older system software supports.")
+        .safe("The emuMMC is back as it was and still starts. The card's files are the updated ones, which an older firmware supports.")
     })?;
     Ok((put_back, result))
 }
@@ -6707,7 +6707,7 @@ fn care_verify_run(
     let mut items = Vec::new();
     for (id, name, expected, kind) in care_steps_of(record) {
         let (found, state) = match (status, kind.as_str(), id.as_str()) {
-            // The system software is a set of files in the firmware folder: it is right when every one of them is as the run made it.
+            // The firmware is a set of files in the firmware folder: it is right when every one of them is as the run made it.
             (_, "system", _) => {
                 let bad = verify
                     .mismatches
@@ -6882,12 +6882,12 @@ pub struct CareApplyView {
     pub bytes_written: u64,
     /// The card re-read after the apply: every file compared, and every item's version.
     pub verify: CareVerifyView,
-    /// The emuMMC route of the system software, applied after the files (present only when the plan had it).
+    /// The emuMMC route of the firmware, applied after the files (present only when the plan had it).
     pub emummc: Option<EmummcApplied>,
     pub summary: String,
 }
 
-/// The system software written into the card's emuMMC by the delta writer, and what was read back.
+/// The firmware written into the card's emuMMC by the delta writer, and what was read back.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EmummcApplied {
     pub target: String,
@@ -7046,8 +7046,8 @@ fn care_apply_steps(
             .safe("The update was applied; check it with care_verify.")
     })?;
     let verify = care_verify_run(&record, &card, &label, main_label, progress)?;
-    // The system software for a card with an emuMMC goes in LAST, after the start-up files and apps, so a card whose Atmosphere must be updated
-    // first never gets the new system software without it.
+    // The firmware for a card with an emuMMC goes in LAST, after the start-up files and apps, so a card whose Atmosphere must be updated
+    // first never gets the new firmware without it.
     drop(_guard);
     let emummc = emummc_after_files(
         dirs,
@@ -7115,7 +7115,7 @@ pub struct CareUndoView {
     pub files_restored: usize,
     pub files_removed: usize,
     pub themes_switched_on: usize,
-    /// The run had updated the card's emuMMC and that was put back first (the emuMMC is on its older system software again).
+    /// The run had updated the card's emuMMC and that was put back first (the emuMMC is on its older firmware again).
     pub system_software_put_back: bool,
     pub summary: String,
 }
@@ -7192,7 +7192,7 @@ fn care_undo_steps(
             "s"
         },
         if system_put_back {
-            " The system software in the emuMMC is back on its older version."
+            " The firmware in the emuMMC is back on its older version."
         } else {
             ""
         },
@@ -7727,7 +7727,7 @@ pub fn boot_menu_undo_with(
 }
 
 // ---------------------------------------------------------------------------------------------
-// System software, one command: `firmware_place`
+// Firmware, one command: `firmware_place`
 
 /// What `firmware_place` is asked.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -7790,7 +7790,7 @@ fn firmware_plan_line(
         return plan.sentence.text.clone();
     };
     let mut line = format!(
-        "Put system software {} (verified, about {}) in the firmware folder of {card}",
+        "Put firmware {} (verified, about {}) in the firmware folder of {card}",
         firmware.version,
         firmware.bytes.map_or_else(
             || "its size is not known yet".to_string(),
@@ -7816,7 +7816,7 @@ fn firmware_plan_line(
     line
 }
 
-/// Puts the newest system software that the latest Atmosphere and Hekate both support in a card's `firmware/` folder (the folder Daybreak
+/// Puts the newest firmware that the latest Atmosphere and Hekate both support in a card's `firmware/` folder (the folder Daybreak
 /// installs from), as ONE command: it finds the version, plans, downloads and proves it, builds, applies through the journaled, undoable
 /// writer and re-reads the card. An empty or absent folder runs straight through; a folder that holds anything is refused unless
 /// `overwrite` approves emptying it (every file saved first, Undo restores them). `dry_run` only says what would happen. Never the main card.
@@ -7898,7 +7898,7 @@ pub fn firmware_place_with(
                     return Err(plan_note_error(refusal));
                 }
                 return Err(ApiError::refused(
-                    "There is no system software to put on this card right now.",
+                    "There is no firmware to put on this card right now.",
                 )
                 .hint(
                     "look again while this computer is online (leave out offline), then try again",
@@ -7969,7 +7969,7 @@ pub fn firmware_place_with(
 }
 
 // ---------------------------------------------------------------------------------------------
-// System software: fetch and prove (writes only on this computer)
+// Firmware: fetch and prove (writes only on this computer)
 
 /// What `firmware_fetch` is asked.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -8058,14 +8058,14 @@ pub fn firmware_fetch_with(
         Some(text) => Hos::parse(text).ok_or_else(|| {
             ApiError::new(
                 ErrorCode::InvalidArgument,
-                format!("\"{text}\" is not a system software version."),
+                format!("\"{text}\" is not a firmware version."),
             )
             .hint("use a version such as 23.5.0, or leave the version out for the newest one that fits")
             .safe("Nothing was downloaded.")
         })?,
         None => verdict.recommended.ok_or_else(|| {
             ApiError::refused(
-                "There is no verified copy of the system software that the latest Atmosphere and Hekate both support: it was not looked up yet, or the firmware source does not have it with a published checksum.",
+                "There is no verified copy of the firmware that the latest Atmosphere and Hekate both support: it was not looked up yet, or the firmware source does not have it with a published checksum.",
             )
             .hint("run it again with refresh while this computer is online")
             .safe("Nothing was downloaded.")
@@ -8075,7 +8075,7 @@ pub fn firmware_fetch_with(
         && chosen > wanted
     {
         return Err(ApiError::refused(format!(
-            "System software {chosen} is newer than the newest one Atmosphere and Hekate support ({wanted}), so it is not offered."
+            "Firmware {chosen} is newer than the newest one Atmosphere and Hekate support ({wanted}), so it is not offered."
         ))
         .hint(format!("use {wanted} or an older version, or wait for Atmosphere and Hekate to support {chosen}"))
         .safe("Nothing was downloaded."));
@@ -8091,14 +8091,14 @@ pub fn firmware_fetch_with(
         .ok_or_else(|| {
             ApiError::new(
                 ErrorCode::NotFound,
-                format!("The firmware source does not list system software {chosen}."),
+                format!("The firmware source does not list firmware {chosen}."),
             )
             .hint("run it again with refresh while this computer is online, or choose another version")
             .safe("Nothing was downloaded.")
         })?;
     let spec = carefirmware::spec_of(&release).map_err(|problem| {
         ApiError::refused(format!(
-            "System software {chosen} cannot be used: {}.",
+            "Firmware {chosen} cannot be used: {}.",
             problem.message
         ))
         .hint("choose a version that has a published checksum")
@@ -8108,7 +8108,7 @@ pub fn firmware_fetch_with(
         return Err(ApiError::new(
             ErrorCode::ConfirmationRequired,
             format!(
-                "This would download system software {chosen} ({}) from {} and keep it on this computer after checking it.",
+                "This would download firmware {chosen} ({}) from {} and keep it on this computer after checking it.",
                 release
                     .size
                     .map_or_else(|| "size not published".to_string(), |b| format!("{:.1} MB", b as f64 / 1_000_000.0)),
@@ -8152,7 +8152,7 @@ pub fn firmware_fetch_with(
     .map_err(care_stage_error)?;
     let layout = &fetched.layout;
     let summary = format!(
-        "System software {chosen} is on this computer and passed every check: {} files ({} bytes) from {}.",
+        "Firmware {chosen} is on this computer and passed every check: {} files ({} bytes) from {}.",
         layout.entries.len(),
         layout.total_bytes,
         spec.host()
@@ -8180,7 +8180,7 @@ pub fn firmware_fetch_with(
 }
 
 // ---------------------------------------------------------------------------------------------
-// System software into the card's emuMMC, offline, through the delta writer (`core::emmcfw`)
+// Firmware into the card's emuMMC, offline, through the delta writer (`core::emmcfw`)
 
 /// What `emummc_firmware` is asked.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -8242,7 +8242,7 @@ fn emmc_refusal(refusal: emmcfw::Refusal) -> ApiError {
         .safe(refusal.still_safe)
 }
 
-const EMUMMC_WARNING: &str = "This changes the card's emuMMC (its own copy of the system software), never the console's real system storage. Before anything is written, the original bytes of every area it changes are saved to an undo file, so a bad install can be put back exactly; applying that undo file restores the emuMMC. Keep your own backup image of the emuMMC as well.";
+const EMUMMC_WARNING: &str = "This changes the card's emuMMC (its own copy of the firmware), never the console's real system storage. Before anything is written, the original bytes of every area it changes are saved to an undo file, so a bad install can be put back exactly; applying that undo file restores the emuMMC. Keep your own backup image of the emuMMC as well.";
 
 /// The unpacked, proven system update the install works from: the folder given, or the newest version that Atmosphere and Hekate both support,
 /// downloaded and proven (the four checks) and unpacked on this computer. Returns (folder, the version asked for when it was looked up).
@@ -8259,7 +8259,7 @@ fn emmc_firmware_folder(
     let verdict = care::firmware_latest(&latest, &care_time());
     let version = verdict.recommended.ok_or_else(|| {
         ApiError::refused(
-            "There is no verified copy of the system software that the latest Atmosphere and Hekate both support: it was not looked up yet, or the firmware source does not have it with a published checksum.",
+            "There is no verified copy of the firmware that the latest Atmosphere and Hekate both support: it was not looked up yet, or the firmware source does not have it with a published checksum.",
         )
         .hint("run it again while this computer is online")
         .safe("Nothing was downloaded or changed.")
@@ -8268,9 +8268,7 @@ fn emmc_firmware_folder(
         progress,
         "emummc_firmware",
         "plan",
-        &format!(
-            "Getting system software {version} ready (downloaded and checked on this computer)"
-        ),
+        &format!("Getting firmware {version} ready (downloaded and checked on this computer)"),
     );
     let fetched = firmware_fetch_with(
         &FirmwareFetchRequest {
@@ -8303,7 +8301,7 @@ fn emmc_firmware_folder(
     Ok(stage.files_root().join(carefirmware::FOLDER))
 }
 
-/// Installs the newest system software that Atmosphere and Hekate both support into a card's emuMMC, offline, through the delta writer: the
+/// Installs the newest firmware that Atmosphere and Hekate both support into a card's emuMMC, offline, through the delta writer: the
 /// proven install writes (`firmware-install`) run on a copy-on-write overlay over the card, the changed pages become a delta file, and the one card
 /// writer (`delta-apply`: label and identity checks, every range's old bytes, an undo file first, read-back) applies it. The hardware generation is
 /// discovered from the emuMMC itself and refused when it cannot be proven. `dry_run` only says what would happen. A real run needs `confirm` (the
@@ -8545,7 +8543,7 @@ pub fn emummc_firmware_with(
         return Err(ApiError::new(
             ErrorCode::Io,
             format!(
-                "The emuMMC was written, but reading it back does not show system software {target_text} everywhere (ranges as expected: {}, version {}, boot packages {}).",
+                "The emuMMC was written, but reading it back does not show firmware {target_text} everywhere (ranges as expected: {}, version {}, boot packages {}).",
                 verified.ranges_hold_new_bytes,
                 verified.installed.as_deref().unwrap_or("unreadable"),
                 verified.boot_packages_ok
@@ -8559,7 +8557,7 @@ pub fn emummc_firmware_with(
     }
     view.outcome = "applied";
     view.summary = format!(
-        "The emuMMC of {card_ref} now runs system software {target_text} (checked: every changed area, the version and the boot packages). Put the card back in the console and start it through Hekate."
+        "The emuMMC of {card_ref} now runs firmware {target_text} (checked: every changed area, the version and the boot packages). Put the card back in the console and start it through Hekate."
     );
     view.next = "Put the card back in the console and start Atmosphere through Hekate. Undo: apply the undo file (delta-undo).".to_string();
     view.verified = Some(verified);
@@ -8579,7 +8577,7 @@ pub struct EmummcRestoreRequest {
     pub card: String,
     /// The backup image: the raw copy of the card's emuMMC partition (exactly its size).
     pub image: String,
-    /// prod.keys, used only to name the system software version of the card and of the image (found by itself when left out; never required).
+    /// prod.keys, used only to name the firmware version of the card and of the image (found by itself when left out; never required).
     #[serde(default)]
     pub keys: Option<String>,
     /// Say what would happen and write nothing.
@@ -8616,7 +8614,7 @@ pub struct EmummcRestoreView {
     /// The areas that differ: how many and how many bytes would be written.
     pub ranges_to_write: usize,
     pub bytes_to_write: u64,
-    /// The system software version of the card's emuMMC and of the image, when the keys were found (never required).
+    /// The firmware version of the card's emuMMC and of the image, when the keys were found (never required).
     pub card_version: Option<String>,
     pub image_version: Option<String>,
     pub versions_note: String,
@@ -8645,7 +8643,7 @@ pub struct EmummcRestoreView {
 
 const SAFETY_COPY_NOTE: &str = "Before the first byte is written, the app saves the old bytes of every place it will change to a safety copy on this computer, so the card can be put back exactly as it was.";
 
-const RESTORE_WARNING: &str = "This puts the card's emuMMC back to exactly what the image holds: anything done in the emuMMC since the backup was made (saves, installed games, system software updates) is replaced by the backup's. Only the areas that differ are written, and before the first byte the original bytes of every one of them are saved to an undo file, so the restore can be undone exactly. The console's own system storage is never touched.";
+const RESTORE_WARNING: &str = "This puts the card's emuMMC back to exactly what the image holds: anything done in the emuMMC since the backup was made (saves, installed games, firmware updates) is replaced by the backup's. Only the areas that differ are written, and before the first byte the original bytes of every one of them are saved to an undo file, so the restore can be undone exactly. The console's own system storage is never touched.";
 
 /// The card or the image file copy the restore works on.
 struct RestoreSide {
@@ -8917,7 +8915,7 @@ fn emummc_side(
     })
 }
 
-/// The system software version of the card's emuMMC and of the image, when the keys can be found (best effort: a missing key file or an
+/// The firmware version of the card's emuMMC and of the image, when the keys can be found (best effort: a missing key file or an
 /// unreadable system partition only means no version is shown). Never prints or keeps a key.
 fn restore_versions(
     request_keys: Option<&str>,
@@ -8934,14 +8932,14 @@ fn restore_versions(
         return (
             None,
             None,
-            "The system software versions are not shown: no keys file was found (they are not needed for the restore).".to_string(),
+            "The firmware versions are not shown: no keys file was found (they are not needed for the restore).".to_string(),
         );
     };
     let Ok(keys) = nand::Keys::load(&keys_path) else {
         return (
             None,
             None,
-            "The system software versions are not shown: the keys file could not be read (they are not needed for the restore).".to_string(),
+            "The firmware versions are not shown: the keys file could not be read (they are not needed for the restore).".to_string(),
         );
     };
     let read = |path: &Path, base: u64| -> Option<String> {
@@ -8955,7 +8953,7 @@ fn restore_versions(
     let image_version = read(image, side.image_skip + side.gpp_in_partition);
     let note = match (&card_version, &image_version) {
         (Some(_), Some(_)) => String::new(),
-        _ => "One of the system software versions could not be read, so it is not shown (the restore does not need it).".to_string(),
+        _ => "One of the firmware versions could not be read, so it is not shown (the restore does not need it).".to_string(),
     };
     (card_version, image_version, note)
 }
@@ -9068,7 +9066,7 @@ fn restore_plan(
         progress,
         "emummc_restore",
         "read",
-        "Reading the system software versions (read-only)",
+        "Reading the firmware versions (read-only)",
     );
     let (card_version, image_version, versions_note) =
         restore_versions(request.keys.as_deref(), &side, &image);
@@ -9136,9 +9134,9 @@ fn restore_plan(
     );
     let versions = match (&card_version, &image_version) {
         (Some(card), Some(back)) if card != back => {
-            format!(" (system software {card} on the card, {back} in the image)")
+            format!(" (firmware {card} on the card, {back} in the image)")
         }
-        (Some(card), Some(_)) => format!(" (both hold system software {card})"),
+        (Some(card), Some(_)) => format!(" (both hold firmware {card})"),
         _ => String::new(),
     };
     let plan_line = if compared.ranges.is_empty() {
@@ -9427,7 +9425,7 @@ pub fn emummc_restore_with(
         plan.side.card_ref,
         gib_text(verified.bytes_checked),
         match &view.image_version {
-            Some(version) => format!(" It runs system software {version}."),
+            Some(version) => format!(" It runs firmware {version}."),
             None => String::new(),
         }
     );
@@ -10682,7 +10680,7 @@ pub struct ClonePlanRequest {
 /// The wording of design section 9.2 for a clone that would write the main card.
 fn refuse_main_destination(main_label: &str) -> ApiError {
     ApiError::refused(format!(
-        "The main card ({main_label}) is never offered as a clone destination. It can be chosen only in an Advanced step that asks for the card's label and size and needs a verified saved copy of that card made in this session."
+        "The main card ({main_label}) is never offered as a clone destination. It can be chosen only in a separate step that asks for the card's label and size and needs a verified saved copy of that card made in this session."
     ))
     .hint("choose another card, an image file, or a size in bytes")
     .safe("Nothing was read from or written to either card.")
@@ -12841,7 +12839,7 @@ mod tests {
                     boot_packages_ok: true,
                     ok: true,
                 },
-                summary: "The emuMMC now runs the new system software.".to_string(),
+                summary: "The emuMMC now runs the new firmware.".to_string(),
             })
         }
 

@@ -1,8 +1,8 @@
 // ./src/views/system/SystemSoftwareView.tsx
 /**
- * System software: keep the console's firmware current from the chosen card. It shows three steps (what is on the card, the newest version the card may use,
+ * Firmware: keep the console's firmware current from the chosen card. It shows three steps (what is on the card, the newest version the card may use,
  * the newest released) and has one button. The way the update reaches the console is found from the card, not chosen: a card with an emuMMC partition is updated
- * offline, inside its emuMMC; any other card gets the files in its firmware folder for Daybreak. Two short folds say what happens and what is checked; the plan names the
+ * offline, inside its emuMMC; any other card gets the files in its firmware folder for Daybreak. One small "What this does" fold holds the explanation; the plan names the
  * checks and the undo before anything is written, and the result shows what was read back.
  */
 import { t } from "../../i18n";
@@ -22,20 +22,15 @@ function WhatHappens({ facts }: { facts: SystemFacts }) {
   const emummc = facts.route === "emummc";
   return (
     <>
-      <p>{t(emummc ? "system.route.emummc" : "system.route.folder")}.</p>
       <p>{t(emummc ? (facts.layout === "files" ? "system.route.emummc.files.sub" : "system.route.emummc.sub") : facts.emummcProblem ? "system.route.folder.broken.sub" : "system.route.folder.sub")}</p>
-      {emummc ? (
-        <p>{t("care.review.emummc.intro")}</p>
-      ) : (
-        <>
-          <p>{facts.placed !== null ? t("care.done.firmware.next") : t("care.review.firmware.intro")}</p>
-          <ol className="care-firmware-steps">
-            {FIRMWARE_STEPS.map((key) => (
-              <li key={key}>{t(key)}</li>
-            ))}
-          </ol>
-        </>
+      {emummc ? null : (
+        <ol className="care-firmware-steps">
+          {FIRMWARE_STEPS.map((key) => (
+            <li key={key}>{t(key)}</li>
+          ))}
+        </ol>
       )}
+      <p>{t("system.safe.short")}</p>
     </>
   );
 }
@@ -84,7 +79,6 @@ export function SystemSoftwareView({ openHomebrew }: { openHomebrew: () => void 
         <div className="care-body" data-busy={care.working ? "true" : undefined}>
           <SummaryPanel id="sys-hero-title" mood={hero.mood} title={hero.title} action={action}>
             <p>{hero.detail}</p>
-            {facts.getable && !(facts.canLookCloser && facts.placed === null) ? <p>{t(facts.route === "emummc" ? "system.panel.emummc" : "system.panel.folder")}</p> : null}
             {startUpFirst ? (
               <p>
                 <button type="button" className="care-fold" onClick={openHomebrew}>
@@ -93,14 +87,10 @@ export function SystemSoftwareView({ openHomebrew }: { openHomebrew: () => void 
               </p>
             ) : null}
           </SummaryPanel>
-          <StepTrack label={t("system.steps.label")} steps={systemSteps(status, facts)} />
+          <StepTrack quiet label={t("system.steps.label")} steps={systemSteps(status, facts)} />
           <div className="fold-group">
             <Fold title={t("system.fold.what")}>
               <WhatHappens facts={facts} />
-            </Fold>
-            <Fold title={t("system.safe.title")}>
-              <p>{t("care.review.firmware.checks")}</p>
-              <p>{t("care.review.undo")}</p>
             </Fold>
           </div>
         </div>

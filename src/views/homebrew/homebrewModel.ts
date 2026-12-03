@@ -70,7 +70,7 @@ export function filterCount(status: CardStatus, filter: AppFilter): number {
   return s.updates.length + s.leftAlone.length + s.look.length + s.installed.length + s.byHand.length + s.add.length;
 }
 
-/** The things "Update everything" changes: start-up files and apps that are proven behind (the system software has its own screen). */
+/** The things "Update everything" changes: start-up files and apps that are proven behind (the firmware has its own screen). */
 export function behindItems(status: CardStatus): string[] {
   const startUp = STARTUP.filter((id) => status.start_up[id].status === "behind" && !status.start_up[id].left_alone);
   return [...startUp, ...status.apps.items.filter((a) => a.status === "behind" && !a.left_alone).map((a) => a.id)];

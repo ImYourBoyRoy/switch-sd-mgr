@@ -249,10 +249,10 @@ export interface CardStatus {
     folder: { present: boolean; nca_files: number; other_files: number; bytes: number };
     folder_version: string | null;
     verdict: FirmwareVerdict;
-    /** The card's record says to leave the system software alone: it is not counted as behind. */
+    /** The card's record says to leave the firmware alone: it is not counted as behind. */
     left_alone: boolean;
   };
-  /** The card's own record of what this app put there (system software included, as `system_software`). */
+  /** The card's own record of what this app put there (firmware included, as `system_software`). */
   record: { state: string; items: CareRecordItem[] };
   contents: { themes: Array<{ title_id: string }>; themes_switched_off: number; theme_guard: boolean } | null;
   apps: CareApps;
@@ -301,8 +301,8 @@ export interface CarePlanTheme {
 }
 
 export type CarePlanStepKind = "startup" | "app" | "system" | "cleanup";
-/** `place`: system software put in the card's firmware folder (nothing on the console changes until the person runs Daybreak). */
-/** `place`: system software put in the firmware folder (Daybreak route); `emummc_update`: installed into the card's emuMMC offline. */
+/** `place`: firmware put in the card's firmware folder (nothing on the console changes until the person runs Daybreak). */
+/** `place`: firmware put in the firmware folder (Daybreak route); `emummc_update`: installed into the card's emuMMC offline. */
 export type CarePlanAction = "update" | "install" | "place" | "emummc_update" | "quarantine" | "none";
 
 export interface CarePlanStep {
@@ -326,7 +326,7 @@ export interface CarePlanStep {
   changes: CarePlanChange[];
   /** How many files change (`changes` may be shorter for a very large package). */
   changes_total: number;
-  /** The ids of the things that need this step (empty: it is a choice of its own). The Home Menu themes follow Atmosphere (or the system software). */
+  /** The ids of the things that need this step (empty: it is a choice of its own). The Home Menu themes follow Atmosphere (or the firmware). */
   required_by: string[];
   /** Why, in plain words, when `required_by` is not empty. */
   why: string | null;
@@ -368,7 +368,7 @@ export interface CarePlanNote {
   what_to_do: string;
 }
 
-/** The system software a plan puts in the card's firmware folder, and what happens next on the console. */
+/** The firmware a plan puts in the card's firmware folder, and what happens next on the console. */
 export interface CareFirmwarePlan {
   /** `emummc`: installed into the card's emuMMC offline (the card only has to go back in the console); `folder`: the files go in the firmware folder and Daybreak installs them. */
   route?: "emummc" | "folder";
@@ -396,7 +396,7 @@ export interface CarePlan {
   plan_hash: string;
   card: string;
   executable: boolean;
-  sentence: { updates: number; adds: number; bytes: number; themes_switched_off: number; /** The system software version the plan puts in the firmware folder. */ system: string | null; themes_because: "atmosphere" | "system_software"; text: string };
+  sentence: { updates: number; adds: number; bytes: number; themes_switched_off: number; /** The firmware version the plan puts in the firmware folder. */ system: string | null; themes_because: "atmosphere" | "system_software"; text: string };
   steps: CarePlanStep[];
   /** Everything that can be ticked or unticked for this card; plan again with `items` set to the ids that stay ticked. */
   choices: CarePlanChoice[];
@@ -407,7 +407,7 @@ export interface CarePlan {
   kept: { left_alone: number; current: number };
   refusals: CarePlanNote[];
   warnings: CarePlanNote[];
-  /** Present when the plan puts system software in the card's firmware folder. */
+  /** Present when the plan puts firmware in the card's firmware folder. */
   firmware: CareFirmwarePlan | null;
   games: { separate: boolean; note: string };
   undo: { kept_on: string; until: string };
@@ -485,7 +485,7 @@ export interface CareApplyView {
   themes_switched_off: number;
   bytes_written: number;
   verify: CareVerifyView;
-  /** The emuMMC route of the system software, applied after the card's files (absent when the plan had none). */
+  /** The emuMMC route of the firmware, applied after the card's files (absent when the plan had none). */
   emummc?: { target: string; delta: string; undo_file: string | null; undo_confirm: string | null; verified: { ok: boolean }; summary: string } | null;
   summary: string;
 }
@@ -497,7 +497,7 @@ export interface CareUndoView {
   files_restored: number;
   files_removed: number;
   themes_switched_on: number;
-  /** The run had also updated the card's emuMMC, and that was put back FIRST (the emuMMC is on its older system software again). */
+  /** The run had also updated the card's emuMMC, and that was put back FIRST (the emuMMC is on its older firmware again). */
   system_software_put_back?: boolean;
   summary: string;
 }
@@ -512,7 +512,7 @@ export interface CareRunSummary {
   files_changed: number;
   themes_switched_off: number;
   can_undo: boolean;
-  /** The run also put system software into the card's emuMMC: `writing` (the writer started, no result yet), `applied`, `not_changed` (the step stopped before anything was written) or `undone`. Null for a run of files only. */
+  /** The run also put firmware into the card's emuMMC: `writing` (the writer started, no result yet), `applied`, `not_changed` (the step stopped before anything was written) or `undone`. Null for a run of files only. */
   system_software?: "writing" | "applied" | "not_changed" | "undone" | null;
   system_software_target?: string | null;
 }

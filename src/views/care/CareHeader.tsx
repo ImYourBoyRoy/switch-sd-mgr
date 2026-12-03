@@ -1,5 +1,5 @@
 // ./src/views/care/CareHeader.tsx
-/** The head of a card screen (Homebrew, System software): the name, one line about the card, Look again, and how fresh the online answers are. */
+/** The head of a card screen (Homebrew, Firmware): the name, one line about the card, Look again, and how fresh the online answers are. */
 import type { ReactNode } from "react";
 import { RefreshCw } from "lucide-react";
 import { t } from "../../i18n";

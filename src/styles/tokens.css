@@ -7,30 +7,31 @@
  * The theme is always one of two complete palettes, light or dark, each designed on its own (not one inverted into the other).
  * src/theme.ts sets data-theme on <html> before the first paint (the person's choice, or the operating system's when they have not chosen).
  *
- * Identity: indigo. Neutrals lean toward the same hue, so the surfaces, the borders and the one accent belong together.
- * Elevation: in light a surface is lifted by a soft shadow; in dark by being lighter than what is behind it (--bg, --surface, --raised).
+ * Identity: warm stone and graphite neutrals with ONE restrained blue (primary action, selected, links, focus). Good, watch and problem are a moss
+ * green, an amber and a brick red: calm, and told apart by a mark and words as well as by colour.
+ * Elevation: a surface is told from the page by a hairline (light) or by being lighter than what is behind it (dark). Only floating things (menus, dialogs, toasts) cast a shadow.
  */
 
 /* ---- Shared by both themes: type, space, shape, size, motion ---- */
 :root {
   /* Type: the system UI font, so the app looks at home on every computer. */
-  --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI Variable Text", "Segoe UI", "SF Pro Text", Roboto, "Noto Sans", "Helvetica Neue", Arial, sans-serif;
   --font-mono: ui-monospace, "Cascadia Code", "SF Mono", Menlo, Consolas, monospace;
   --text-caption: 0.8125rem; /* 13px: metadata, column labels, hints */
   --text-body: 0.9375rem; /* 15px: everything you read */
-  --text-lead: 1.0625rem; /* 17px: dialog titles, lead sentences, item names */
-  --text-section: 1.25rem; /* 20px: section headings */
-  --text-headline: 1.5rem; /* 24px: the sentence at the top of a panel */
-  --text-title: 1.875rem; /* 30px: the page title */
+  --text-lead: 1rem; /* 16px: item names, dialog titles, the line under a panel title */
+  --text-section: 1.0625rem; /* 17px: section headings */
+  --text-headline: 1.25rem; /* 20px: the sentence at the top of a panel, a big value */
+  --text-title: 1.625rem; /* 26px: the page title */
   --leading-heading: 1.2;
-  --leading-tight: 1.25;
+  --leading-tight: 1.3;
   --leading-body: 1.5;
-  --tracking-title: -0.02em;
-  --tracking-heading: -0.01em;
+  --tracking-title: -0.015em;
+  --tracking-heading: -0.005em;
   --weight-regular: 400;
   --weight-medium: 500;
   --weight-strong: 600;
-  --weight-bold: 700;
+  --weight-bold: 600; /* headings stop at 600: nothing in the app is heavier */
 
   /* Space: a 4 px scale. */
   --space-1: 4px;
@@ -42,11 +43,11 @@
   --space-7: 48px;
   --space-8: 64px;
 
-  /* Shape: 6 px for tags, 8 px for controls, 12 px for cards and dialogs, 16 px for the panel at the top of a page. Nothing rounder except a pill and a true toggle. */
+  /* Shape: two radii. 6 px for everything small (controls, rows, tags, chips), 10 px for what holds them (cards, dialogs, panels). A pill is only for a toggle and a count. */
   --radius-sm: 6px;
-  --radius: 8px;
-  --radius-lg: 12px;
-  --radius-xl: 16px;
+  --radius: 6px;
+  --radius-lg: 10px;
+  --radius-xl: 10px;
   --radius-pill: 999px;
 
   /* Size: in rem, so everything grows with the person's text size setting (200% still fits). */
@@ -60,8 +61,8 @@
   --art-md: 3.5rem;
   --art-lg: 8rem; /* the big picture in a game's details */
   --game-row-h: 4rem; /* a game row: room for a real picture */
-  --tile-icon: 2.5rem; /* the rounded square that holds an icon */
-  --tile-icon-lg: 3.5rem;
+  --tile-icon: 1.5rem; /* an icon beside a heading: the glyph alone, no tile */
+  --tile-icon-lg: 2rem;
   --ring-size: 3.5rem; /* the capacity ring of the card tile */
   --measure: 46rem; /* reading width of a single-column flow */
   --page-max: 64rem; /* the widest a card screen grows */
@@ -73,122 +74,97 @@
   --ease: cubic-bezier(0.2, 0, 0, 1);
 }
 
-/* ---- Light (also inside a [data-theme-preview] element: the theme picker shows both palettes side by side): a cool white page, white cards lifted by a soft shadow, near-black ink, indigo ---- */
+/* ---- Light (also inside a [data-theme-preview] element: the theme picker shows both palettes side by side): warm paper, near-white cards on a hairline, graphite ink, one blue ---- */
 [data-theme-preview="light"],
 :root,
 :root[data-theme="light"] {
   color-scheme: light;
-  --bg: #f4f5fb; /* the page */
-  --sidebar: #ffffff;
-  --surface: #ffffff; /* cards, dialogs, inputs */
+  --bg: #f4f1ea; /* the page: warm paper */
+  --sidebar: #ebe7de;
+  --surface: #fdfcf9; /* cards, dialogs, inputs */
   --raised: #ffffff; /* menus and floating things (lifted by --elev) */
-  --sunken: #eceef8; /* row hover, table head, quiet fills, the track of a meter */
-  --tint: #e8e8fd; /* the accent's soft fill: selected row, the current nav item, a "behind" panel */
-  --tint-border: #cfd0f7;
-  --border: #dfe2ef; /* hairlines */
-  --control-border: #767b99; /* edge of a control: 3:1 against the page and every surface */
-  --text: #14152a;
-  --muted: #505470;
-  --accent: #4a42e0;
-  --accent-hover: #3b34c4;
+  --sunken: #ece8df; /* row hover, table head, quiet fills, the track of a meter */
+  --tint: #e1eaf6; /* the accent's soft fill: selected row, the current nav item */
+  --tint-border: #b9cbe6;
+  --border: #dcd7cb; /* hairlines */
+  --control-border: #857e70; /* edge of a control: 3:1 against the page and every surface */
+  --text: #201e1a;
+  --muted: #5a554b;
+  --accent: #1b5cab;
+  --accent-hover: #134a8e;
   --accent-on: #ffffff;
-  --good: #12693a;
-  --good-tint: #dcf3e4;
+  --good: #2b6a3f;
+  --good-tint: #e1eedd;
   --good-on: #ffffff;
-  --warn: #8a4a00;
-  --warn-tint: #fdeed0;
+  --warn: #7c5000;
+  --warn-tint: #f5e8c8;
   --warn-on: #ffffff;
-  --danger: #b3261e;
-  --danger-hover: #971f19;
+  --danger: #ad2f26;
+  --danger-hover: #8f2720;
   --danger-on: #ffffff;
-  --danger-tint: #fde7e5;
-  --scrim: rgba(20, 21, 42, 0.5);
-  --shadow-card: 0 1px 2px rgba(20, 21, 42, 0.06), 0 1px 3px rgba(20, 21, 42, 0.05);
-  --shadow-lift: 0 6px 18px rgba(20, 21, 42, 0.1), 0 1px 3px rgba(20, 21, 42, 0.06);
-  --elev: 0 12px 32px rgba(20, 21, 42, 0.18), 0 2px 6px rgba(20, 21, 42, 0.1);
-  --art-bg: #e3e5f3;
-  --card-gold: #e0a63a; /* the contacts of the memory card picture */
-  --skeleton: #e6e8f4; /* loading placeholders: a bar and the soft band that slides over it */
-  --skeleton-sheen: #f6f7fc;
-  --series-1: #4a6fe0;
-  --series-2: #8a5cd0;
-  --series-3: #c2528e;
-  --series-4: #d0752b;
-  --series-5: #3d9560;
-  --series-6: #2a9a9a;
-  --series-7: #a88a2a;
+  --danger-tint: #f8e0db;
+  --scrim: rgba(32, 30, 26, 0.5);
+  --shadow-card: none; /* a card is a hairline, not a shadow */
+  --shadow-lift: 0 4px 14px rgba(32, 30, 26, 0.1);
+  --elev: 0 10px 30px rgba(32, 30, 26, 0.16), 0 1px 4px rgba(32, 30, 26, 0.1);
+  --art-bg: #e6e2d8;
+  --card-gold: #d9a43a; /* the contacts of the memory card picture */
+  --skeleton: #e8e4da; /* loading placeholders: a bar and the soft band that slides over it */
+  --skeleton-sheen: #f7f5f0;
+  --series-1: #3b6fc2;
+  --series-2: #b27a1d;
+  --series-3: #b45a3c;
+  --series-4: #5b8a3c;
+  --series-5: #2c8585;
+  --series-6: #8a5a8f;
+  --series-7: #7a6e5c;
   --series-8: #6b7a8f;
-  /* Monogram tiles: the picture of a thing that has none (a coloured tile with its initials), six hues chosen by the name. */
-  --mono-1-bg: #e1e3ff;
-  --mono-1-fg: #2f2a9e;
-  --mono-2-bg: #d3f1ee;
-  --mono-2-fg: #0b5550;
-  --mono-3-bg: #fbdfea;
-  --mono-3-fg: #8a1f55;
-  --mono-4-bg: #fbe8c8;
-  --mono-4-fg: #7a4300;
-  --mono-5-bg: #d8f0df;
-  --mono-5-fg: #14612f;
-  --mono-6-bg: #eadcfb;
-  --mono-6-fg: #5a2a96;
 }
 
-/* ---- Dark: ink blue, each surface lighter than the one behind it, a light periwinkle accent ---- */
+/* ---- Dark: warm graphite, each surface lighter than the one behind it, a light blue accent ---- */
 [data-theme-preview="dark"],
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --bg: #0e0f17;
-  --sidebar: #0a0b11;
-  --surface: #171925;
-  --raised: #202335;
-  --sunken: #1d2030;
-  --tint: #262a5e;
-  --tint-border: #3b4190;
-  --border: #272a3d;
-  --control-border: #7f84a3;
-  --text: #eceefa;
-  --muted: #a4a8c4;
-  --accent: #a3abff;
-  --accent-hover: #bcc2ff;
-  --accent-on: #0c0e33;
-  --good: #6fd49a;
-  --good-tint: #14301f;
-  --good-on: #06210f;
-  --warn: #f0b95a;
-  --warn-tint: #33270f;
+  --bg: #171614; /* warm graphite */
+  --sidebar: #12110f;
+  --surface: #201f1c;
+  --raised: #2a2825;
+  --sunken: #25231f;
+  --tint: #1f3250;
+  --tint-border: #34507c;
+  --border: #302e2a;
+  --control-border: #8d877a;
+  --text: #efebe3;
+  --muted: #aaa498;
+  --accent: #8db6f2;
+  --accent-hover: #abc9f7;
+  --accent-on: #0b1d38;
+  --good: #7cc795;
+  --good-tint: #1b2f21;
+  --good-on: #07210f;
+  --warn: #e8b659;
+  --warn-tint: #34280f;
   --warn-on: #2a1b00;
-  --danger: #ff9a90;
-  --danger-hover: #ffb4ac;
+  --danger: #f4968b;
+  --danger-hover: #f8b2a9;
   --danger-on: #3a0b07;
-  --danger-tint: #3b1b1b;
+  --danger-tint: #3a1e1b;
   --scrim: rgba(0, 0, 0, 0.62);
   --shadow-card: none; /* a lighter surface is the elevation */
-  --shadow-lift: 0 8px 24px rgba(0, 0, 0, 0.45);
+  --shadow-lift: 0 6px 20px rgba(0, 0, 0, 0.45);
   --elev: 0 12px 32px rgba(0, 0, 0, 0.55), 0 2px 6px rgba(0, 0, 0, 0.4);
-  --art-bg: #262a3d;
-  --card-gold: #e8b64f;
-  --skeleton: #232639;
-  --skeleton-sheen: #32364d;
-  --series-1: #8aa4ff;
-  --series-2: #b39af0;
-  --series-3: #e285b3;
-  --series-4: #e8a05e;
-  --series-5: #6fc48f;
-  --series-6: #5fc7c7;
-  --series-7: #d4bb5e;
+  --art-bg: #2f2d29;
+  --card-gold: #e3b552;
+  --skeleton: #2a2824;
+  --skeleton-sheen: #38352f;
+  --series-1: #7fa7e6;
+  --series-2: #d9a84a;
+  --series-3: #e0866a;
+  --series-4: #8dbd6a;
+  --series-5: #5cbdb8;
+  --series-6: #c496c8;
+  --series-7: #b9ab92;
   --series-8: #9aa8bb;
-  --mono-1-bg: #2a2e6b;
-  --mono-1-fg: #c9ceff;
-  --mono-2-bg: #14403d;
-  --mono-2-fg: #a8ecdf;
-  --mono-3-bg: #4a1f37;
-  --mono-3-fg: #ffc4dd;
-  --mono-4-bg: #4a3410;
-  --mono-4-fg: #ffd998;
-  --mono-5-bg: #17391f;
-  --mono-5-fg: #b4eec5;
-  --mono-6-bg: #3b2563;
-  --mono-6-fg: #dcc6ff;
 }
 
 /* The focus ring: always visible, 3:1 against every surface in both themes. */

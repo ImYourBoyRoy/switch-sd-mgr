@@ -44,7 +44,7 @@ pub async fn cmd_care_cards() -> ApiResult<CareCardsView> {
 }
 
 /// The truth about one card (`request.card`, `card:LABEL`) or every card: versions read from the card's own files, the
-/// system software verdict, themes, install records and `issues` (what is missing or out of date, in three plain parts).
+/// firmware verdict, themes, install records and `issues` (what is missing or out of date, in three plain parts).
 /// `request.refresh` asks the online sources; without it the network is not used.
 #[tauri::command]
 pub async fn cmd_care_status(
@@ -61,7 +61,7 @@ pub async fn cmd_care_status(
     .await
 }
 
-/// The newest official system software, what the latest Atmosphere and Hekate support, the most a current card can use and the
+/// The newest official firmware, what the latest Atmosphere and Hekate support, the most a current card can use and the
 /// newest verified copy the firmware source offers. `request.refresh` asks the online sources; without it the cache is used.
 #[tauri::command]
 pub async fn cmd_firmware_latest(request: FirmwareLatestRequest) -> ApiResult<FirmwareLatestView> {
@@ -86,7 +86,7 @@ pub async fn cmd_firmware_fetch(
     .await
 }
 
-/// Puts the newest system software that Atmosphere and Hekate support in the card's firmware folder (Daybreak's folder) as ONE call: finds the
+/// Puts the newest firmware that Atmosphere and Hekate support in the card's firmware folder (Daybreak's folder) as ONE call: finds the
 /// version, plans, downloads and proves it, builds, applies through the journaled writer and re-reads the card. `request.dry_run` only says
 /// what would happen (and `needs_approval` when the folder is not empty); `request.overwrite` approves emptying a folder that holds something
 /// (every file saved first, Undo restores them). Never the main card. Progress on `games://progress` (`operation`: `firmware_place`,
@@ -105,7 +105,7 @@ pub async fn cmd_firmware_place(
     .await
 }
 
-/// Updates the card's emuMMC to the newest system software that Atmosphere and Hekate support, offline, through the delta writer: the install is
+/// Updates the card's emuMMC to the newest firmware that Atmosphere and Hekate support, offline, through the delta writer: the install is
 /// prepared on this computer (the card is only read), applied by the one card writer with an undo file saved first, and read back. The boot
 /// packages are discovered from the emuMMC and refused when not proven. `request.dry_run` writes nothing; a real run needs `request.confirm` (the
 /// version). Never the main card. Progress on `games://progress` (`operation`: `emummc_firmware`, `apply_delta`).
@@ -190,7 +190,7 @@ pub async fn cmd_emummc_backup_verify(
     .await
 }
 
-/// Makes the record of a backup image that has none (hashes it, reads its system software when the keys allow). `games://progress`: `emummc_backup_record`.
+/// Makes the record of a backup image that has none (hashes it, reads its firmware when the keys allow). `games://progress`: `emummc_backup_record`.
 #[tauri::command]
 pub async fn cmd_emummc_backup_record(
     app: tauri::AppHandle,

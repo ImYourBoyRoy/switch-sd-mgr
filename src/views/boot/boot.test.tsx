@@ -109,7 +109,7 @@ describe("the menu in plain words", () => {
     expect(screen.queryByRole("button", { name: /^Change / })).toBeNull();
     expect(screen.queryByRole("button", { name: /^Move / })).toBeNull();
     expect(screen.queryByRole("button", { name: /^Add CFW/ })).toBeNull();
-    expect(screen.queryByRole("button", { name: t("boot.settings.wait.button") })).toBeNull();
+    expect((screen.getByLabelText(t("boot.settings.wait")) as HTMLSelectElement).disabled).toBe(true);
   });
 });
 
@@ -242,12 +242,23 @@ describe("changing an entry", () => {
     await ready();
     const select = screen.getByLabelText(t("boot.settings.wait")) as HTMLSelectElement;
     expect([...select.options].map((o) => o.value)).toEqual(Array.from({ length: 20 }, (_, i) => String(i + 1)));
-    expect((screen.getByRole("button", { name: t("boot.settings.wait.button") }) as HTMLButtonElement).disabled).toBe(true);
     fireEvent.change(select, { target: { value: "4" } });
-    fireEvent.click(screen.getByRole("button", { name: t("boot.settings.wait.button") }));
     const plan = await screen.findByRole("dialog", { name: t("boot.title.wait") });
     expect(within(plan).getByText(/wait 4 seconds/)).toBeTruthy();
     expect(within(plan).getByRole("button", { name: t("boot.confirm.wait", { count: 4 }) })).toBeTruthy();
+  });
+
+  it("chooses what starts by itself from one small select, through the same plan, with no prose beside it", async () => {
+    choose("card-test");
+    view(mock());
+    await ready();
+    const select = screen.getByLabelText(t("boot.settings.default")) as HTMLSelectElement;
+    expect(select.selectedOptions[0]?.textContent).toBe("CFW - emuMMC");
+    expect([...select.options].map((o) => o.textContent)).toContain(t("boot.settings.default.none"));
+    expect(document.querySelector(".boot-timing p")).toBeNull();
+    fireEvent.change(select, { target: { value: "" } });
+    const plan = await screen.findByRole("dialog", { name: t("boot.title.default") });
+    expect(within(plan).getByRole("button", { name: t("boot.confirm.noDefault") })).toBeTruthy();
   });
 
   it("says in three parts when a change could not be written, and nothing was changed", async () => {

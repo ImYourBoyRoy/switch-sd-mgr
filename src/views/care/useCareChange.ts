@@ -107,7 +107,7 @@ export function useCareChange(cardRef: string | null, onChanged: () => void): Ca
       api.carePlan({ card: cardRef, refresh: true, items, ...(emptyFirmwareFolder ? { replace_firmware_folder: true } : {}) }, onProgress(mine)).then(
         (plan) => {
           if (!alive.current || mine !== ticket.current) return;
-          // More than one thing can be chosen: a checklist. One thing (or the system software with the folder approval) is shown as a plain review.
+          // More than one thing can be chosen: a checklist. One thing (or the firmware with the folder approval) is shown as a plain review.
           const choose = (items === undefined || items.length > 1) && plan.choices.length > 0;
           ticked.current = tickedIn(plan);
           put({ phase: "review", label, plan, choose: choose ? { selection: ticked.current, scope: items ?? null, busy: false, note: null } : null });
@@ -227,7 +227,7 @@ export function useCareChange(cardRef: string | null, onChanged: () => void): Ca
           if (!alive.current || mine !== ticket.current) return;
           const error = toUiError(raw);
           put({ phase: "error", label, error, where: "work", plan, applied: null });
-          // A partly finished update (the card's files went on, the system software did not) changed the card: the page reads it again.
+          // A partly finished update (the card's files went on, the firmware did not) changed the card: the page reads it again.
           if (error.kind === "partly_updated") onChanged();
         },
       );
@@ -273,8 +273,8 @@ export function useCareChange(cardRef: string | null, onChanged: () => void): Ca
     const current = shown.current;
     if (current.phase !== "error") return;
     if (current.where === "plan" && last.current) start(last.current.label, last.current.items, last.current.empty);
-    // The card's files were already updated and only the system software did not go in: running the same plan again would find the files changed,
-    // so it is planned again from what the card holds now (the files are current, so the plan is the system software alone), shown, and confirmed once more.
+    // The card's files were already updated and only the firmware did not go in: running the same plan again would find the files changed,
+    // so it is planned again from what the card holds now (the files are current, so the plan is the firmware alone), shown, and confirmed once more.
     else if (current.where === "work" && current.error.kind === "partly_updated") start(current.label, ["system_software"]);
     else if (current.where === "work" && current.plan) run(current.label, current.plan, current.plan.plan_hash);
     else if (current.where === "undo" && current.applied) undo(current.applied.undo_id, current.label, current.applied);

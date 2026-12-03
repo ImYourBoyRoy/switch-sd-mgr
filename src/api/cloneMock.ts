@@ -253,7 +253,7 @@ export function mockClonePlan(request: RustCloneRequest, cards: CardInfo[]): Rus
     const dest = cards.find((c) => c.id === request.to);
     if (!dest) throw new MockCloneRefusal("not_found", `No attached USB card has a partition labelled "${request.to}"`);
     if (dest.reason === "main") {
-      throw new MockCloneRefusal("refused", `The main card (${dest.label}) is never offered as a clone destination. It can be chosen only in an Advanced step that asks for the card's label and size and needs a verified saved copy of that card made in this session.`);
+      throw new MockCloneRefusal("refused", `The main card (${dest.label}) is never offered as a clone destination. It can be chosen only on a separate confirmation step that asks for the card's name and size and needs a verified saved copy of that card made in this session.`);
     }
     if (dest.id === source.id) throw new MockCloneRefusal("refused", "The destination is the same card as the source: a clone copies from one card to another.");
     capacity = dest.sizeBytes;
@@ -344,7 +344,7 @@ export function mockClonePlan(request: RustCloneRequest, cards: CardInfo[]): Rus
     const calc = calcs[id];
     const text = LAYOUT_TEXT[id];
     const available = id === "C" || scenario.emummc !== null;
-    const carries = [...calc.eff].map((c) => (c === "emummc" ? "The emuMMC: the system software, its games and saves" : LABEL[c]));
+    const carries = [...calc.eff].map((c) => (c === "emummc" ? "The emuMMC: the firmware, its games and saves" : LABEL[c]));
     const does: string[] = ["The console's own internal storage (it is never copied)"];
     for (const cat of ALL) {
       if (calc.eff.has(cat) || !present(scenario, cat)) continue;

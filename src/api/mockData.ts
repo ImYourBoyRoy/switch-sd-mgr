@@ -20,17 +20,17 @@ export function seeded(seed: number): () => number {
 }
 
 const PALETTES: Array<[string, string]> = [
-  ["#ff7a59", "#ffb347"],
-  ["#4f8cff", "#7ee0ff"],
-  ["#8e5bff", "#ff7ad9"],
-  ["#2fbf71", "#b6f36a"],
-  ["#ff5f8d", "#ffd166"],
-  ["#00b3a4", "#58e6c3"],
-  ["#f9844a", "#f94144"],
-  ["#577590", "#90be6d"],
+  ["#b8694c", "#d39a6e"],
+  ["#4f78ad", "#86a9cf"],
+  ["#7d6592", "#aa90bb"],
+  ["#5a8a68", "#97b887"],
+  ["#a96377", "#cf9a82"],
+  ["#437f7d", "#7fb0a6"],
+  ["#b87942", "#a9503f"],
+  ["#5f7487", "#8fa475"],
 ];
 
-/** A friendly generated cover: gradient and soft shapes, never letters (a game with no real picture gets the neutral tile, never initials). */
+/** A generated demo cover: a muted gradient and soft shapes, never letters (a game with no real picture gets the neutral tile, never initials). */
 export function artwork(name: string, seed: number): string {
   const [a, b] = PALETTES[seed % PALETTES.length];
   void name;

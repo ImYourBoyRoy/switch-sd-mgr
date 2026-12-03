@@ -62,7 +62,7 @@ afterEach(cleanup);
 
 describe("Clone to a new SD", () => {
   it("shows the engine's refusal of the main card as a destination in three parts and in its own words, with Clone still grey", async () => {
-    const refusal = "The main card (SWITCH SD) is never offered as a clone destination. It can be chosen only in an Advanced step.";
+    const refusal = "The main card (SWITCH SD) is never offered as a clone destination. It can be chosen only in a separate step.";
     const api: GamesApi = { ...createMockApi({ delayMs: 0 }), clonePlan: async () => { throw new UiErrorException(mapCloneError({ code: "refused", message: refusal, hint: "choose another card" })); } };
     lookAtMain();
     render(

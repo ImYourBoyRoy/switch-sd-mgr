@@ -47,7 +47,7 @@ pub struct PlanOptions {
     /// Things to leave alone this time.
     #[serde(default)]
     pub leave_alone: Vec<String>,
-    /// System software: `folder` always takes the Daybreak route (the files go in `firmware/`); left out, the route is discovered from the card
+    /// Firmware: `folder` always takes the Daybreak route (the files go in `firmware/`); left out, the route is discovered from the card
     /// (an emuMMC partition takes the offline emuMMC route).
     #[serde(default)]
     pub system_route: Option<String>,
@@ -57,8 +57,8 @@ pub struct PlanOptions {
     /// Accept a download that has no published checksum (it is still read to the end, but nothing proves it is the real file).
     #[serde(default)]
     pub allow_unproven: bool,
-    /// System software: the person approved emptying the card's `firmware/` folder first. Without it a folder that holds anything makes the
-    /// plan leave the system software out (`firmware_folder_not_empty`, in three parts); with it every file in the folder is saved and removed.
+    /// Firmware: the person approved emptying the card's `firmware/` folder first. Without it a folder that holds anything makes the
+    /// plan leave the firmware out (`firmware_folder_not_empty`, in three parts); with it every file in the folder is saved and removed.
     #[serde(default)]
     pub replace_firmware_folder: bool,
 }
@@ -137,7 +137,7 @@ pub struct PlanStep {
     pub name: String,
     /// `startup`, `app`, `system`, `cleanup`.
     pub kind: &'static str,
-    /// `update`, `install`, `place` (system software put in the card's firmware folder), `quarantine`, `none`.
+    /// `update`, `install`, `place` (firmware put in the card's firmware folder), `quarantine`, `none`.
     pub action: &'static str,
     pub from: Option<String>,
     pub to: Option<String>,
@@ -157,7 +157,7 @@ pub struct PlanStep {
     /// How many files the step changes (`changes` may be shorter).
     pub changes_total: usize,
     /// The ids of the things that need this step (empty: it is a choice of its own). The Home Menu themes follow `atmosphere` (or
-    /// `system_software` when only the system software changes); Atmosphere and Hekate follow `system_software` when the system software
+    /// `system_software` when only the firmware changes); Atmosphere and Hekate follow `system_software` when the firmware
     /// cannot start without them.
     pub required_by: Vec<String>,
     /// Why, in plain words, when `required_by` is not empty.
@@ -216,7 +216,7 @@ pub struct Sentence {
     pub adds: usize,
     pub bytes: u64,
     pub themes_switched_off: usize,
-    /// The system software version the plan puts in the card's firmware folder (None: not part of this plan).
+    /// The firmware version the plan puts in the card's firmware folder (None: not part of this plan).
     pub system: Option<String>,
     /// Why the themes are switched off: `atmosphere` or `system_software`.
     pub themes_because: &'static str,
@@ -246,7 +246,7 @@ pub struct Kept {
     pub current: usize,
 }
 
-/// How the system software reaches the console for a card: `Emummc` (installed offline into the card's own emuMMC, so the card only has to go back
+/// How the firmware reaches the console for a card: `Emummc` (installed offline into the card's own emuMMC, so the card only has to go back
 /// in the console) or `Folder` (the files go in the card's `firmware/` folder and Daybreak installs them on the console).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Route {
@@ -273,7 +273,7 @@ pub fn firmware_route(card: &CareCard, forced: Option<&str>) -> Route {
     }
 }
 
-/// What the plan says about the system software it will put in the card's firmware folder (present only when it is part of the plan).
+/// What the plan says about the firmware it will put in the card's firmware folder (present only when it is part of the plan).
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct FirmwarePlan {
     pub version: String,
@@ -322,7 +322,7 @@ pub struct CarePlan {
     pub kept: Kept,
     pub refusals: Vec<PlanNote>,
     pub warnings: Vec<PlanNote>,
-    /// Present when the plan puts system software in the card's firmware folder.
+    /// Present when the plan puts firmware in the card's firmware folder.
     pub firmware: Option<FirmwarePlan>,
     pub games: GamesLine,
     pub undo: UndoNote,
@@ -484,7 +484,7 @@ struct Want {
     force: bool,
 }
 
-/// The system software the firmware source offers for this card: the newest version that Atmosphere and Hekate both support and that has a
+/// The firmware the firmware source offers for this card: the newest version that Atmosphere and Hekate both support and that has a
 /// published SHA-256 (the care status's `recommended`), with the release it is downloaded from.
 #[derive(Debug, Clone)]
 pub struct FirmwareOffer {
@@ -496,7 +496,7 @@ pub struct FirmwareOffer {
 /// Everything the plan reads, besides the card's own folder.
 pub struct PlanContext<'a> {
     pub status: &'a CardStatus,
-    /// The system software that can be put on the card (None: the source has no verified copy that fits, or it was not looked up).
+    /// The firmware that can be put on the card (None: the source has no verified copy that fits, or it was not looked up).
     pub firmware: Option<&'a FirmwareOffer>,
     /// The reviewed starter apps (for the merge with the catalogue).
     pub starters: &'a [catalog::Starter],
@@ -805,7 +805,7 @@ pub fn card_digest(
     let mut ids: Vec<&String> = item_ids.iter().collect();
     ids.sort();
     for id in ids {
-        // The system software's files are hashed by the build and the apply; the plan relies on a fingerprint of the folder (names and sizes).
+        // The firmware's files are hashed by the build and the apply; the plan relies on a fingerprint of the folder (names and sizes).
         if id == carefirmware::ITEM_ID {
             parts.push(serde_json::json!([
                 "firmware",
@@ -870,9 +870,9 @@ fn sentence_text(
     }
     if let Some((version, to_emummc)) = system {
         parts.push(if to_emummc {
-            format!("updates this card's emuMMC to system software {version}, offline")
+            format!("updates this card's emuMMC to firmware {version}, offline")
         } else {
-            format!("puts system software {version} in the card's firmware folder")
+            format!("puts firmware {version} in the card's firmware folder")
         });
     }
     if parts.is_empty() {
@@ -881,7 +881,7 @@ fn sentence_text(
     let mut text = format!("This {} ({}).", parts.join(" and "), human_bytes(bytes));
     match system {
         Some((_, true)) => text.push_str(
-            " Put the card back in your console and start it afterwards. The system software goes in last, and every change can be undone.",
+            " Put the card back in your console and start it afterwards. The firmware goes in last, and every change can be undone.",
         ),
         Some((_, false)) => text.push_str(
             " Nothing on your console changes until you run Daybreak on it; this only gets the files ready on the card.",
@@ -926,7 +926,7 @@ fn contents_of(status: &CardStatus) -> Option<&ContentsFacts> {
     status.contents.as_ref()
 }
 
-/// The system software as one item to stage: the offered release, or the plain reason there is none to put on the card.
+/// The firmware as one item to stage: the offered release, or the plain reason there is none to put on the card.
 fn system_item(
     ctx: &PlanContext<'_>,
     status: &CardStatus,
@@ -940,7 +940,7 @@ fn system_item(
     let Some(offer) = ctx.firmware else {
         return Err(left(
             "system_software_unavailable",
-            "There is no verified copy of the system software that Atmosphere and Hekate both support to put on the card right now: it was not looked up yet, or the firmware source does not have it with a published checksum.".to_string(),
+            "There is no verified copy of the firmware that Atmosphere and Hekate both support to put on the card right now: it was not looked up yet, or the firmware source does not have it with a published checksum.".to_string(),
             "Nothing was changed.",
             "Look again while this computer is online, then make a plan again.",
         ));
@@ -949,15 +949,15 @@ fn system_item(
     let spec = carefirmware::spec_of(&offer.release).map_err(|problem| {
         left(
             "system_software_unproven",
-            format!("System software {version} cannot be offered: {}.", problem.message),
+            format!("Firmware {version} cannot be offered: {}.", problem.message),
             "Nothing was changed.",
-            "Leave it out. A download with no published checksum is never used for system software.",
+            "Leave it out. A download with no published checksum is never used for firmware.",
         )
     })?;
     if status.firmware.installed.map(|v| v.to_string()).as_deref() == Some(version.as_str()) {
         return Err(left(
             "already_current",
-            format!("System software {version} is already installed on this card's emuMMC."),
+            format!("Firmware {version} is already installed on this card's emuMMC."),
             "Nothing was changed.",
             "Nothing to do.",
         ));
@@ -969,13 +969,13 @@ fn system_item(
             return Err(left(
                 "keys_missing",
                 format!(
-                    "To put system software {version} into this card's emuMMC offline, the app needs your console's key file (prod.keys), and it could not find it."
+                    "To put firmware {version} into this card's emuMMC offline, the app needs your console's key file (prod.keys), and it could not find it."
                 ),
                 "Nothing was changed, and nothing was downloaded. The key file is never shown, copied or sent anywhere.",
                 "Put your prod.keys in the keys folder next to the app (or in the switch folder on the card, or in ~/.switch). The app finds it by itself; then plan again. To get the files only, choose the firmware folder route instead.",
             ));
         }
-        // The card has an emuMMC: the system software is installed into it offline (the download is proven in the build; the emuMMC itself is read
+        // The card has an emuMMC: the firmware is installed into it offline (the download is proven in the build; the emuMMC itself is read
         // and the change prepared by `api::care_build`). Nothing goes in the card's firmware folder, so its contents do not matter here.
         return Ok(StageItem {
             id: id.to_string(),
@@ -1008,9 +1008,7 @@ fn system_item(
     {
         return Err(left(
             "already_placed",
-            format!(
-                "System software {version} is already in the card's firmware folder, file for file."
-            ),
+            format!("Firmware {version} is already in the card's firmware folder, file for file."),
             "Nothing was changed.",
             "Nothing to do: open Daybreak on your console to install it.",
         ));
@@ -1020,7 +1018,7 @@ fn system_item(
         return Err(left(
             "firmware_folder_not_empty",
             format!(
-                "The card's firmware folder is not empty: it holds {} file{} ({}), and putting system software {version} there means emptying it first.",
+                "The card's firmware folder is not empty: it holds {} file{} ({}), and putting firmware {version} there means emptying it first.",
                 folder.all_files,
                 if folder.all_files == 1 { "" } else { "s" },
                 human_bytes(folder.all_bytes)
@@ -1335,8 +1333,8 @@ pub fn make_plan(
         }
     }
 
-    // The system software: only when it is asked for by name (it is a download of hundreds of megabytes, so it is never a surprise).
-    // On a card with an emuMMC, "make this card current" includes the system software when it is behind and the card says it can take it (the
+    // The firmware: only when it is asked for by name (it is a download of hundreds of megabytes, so it is never a surprise).
+    // On a card with an emuMMC, "make this card current" includes the firmware when it is behind and the card says it can take it (the
     // emuMMC route: nothing is left for the person to do on the console); on any other card it stays something the person asks for by name.
     let asked_by_name = chosen
         .as_ref()
@@ -1345,7 +1343,7 @@ pub fn make_plan(
         && firmware_route(&status.card, options.system_route.as_deref()) == Route::Emummc
         && status.firmware.verdict.code == "update_ready";
     let asked_system = asked_by_name || asked_by_route;
-    // Inside "make this card current" on a card with an emuMMC, without the key file the system software cannot even be read, so it is neither checked
+    // Inside "make this card current" on a card with an emuMMC, without the key file the firmware cannot even be read, so it is neither checked
     // nor updated: said, so the person knows why only the files were updated.
     if chosen.is_none()
         && !ctx.keys_found
@@ -1355,7 +1353,7 @@ pub fn make_plan(
             "keys_missing",
             Some(carefirmware::ITEM_ID),
             Some(carefirmware::ITEM_NAME),
-            "This card has an emuMMC, but the app needs your console's key file (prod.keys) to read its system software, and it could not find it, so the system software was not checked or updated.",
+            "This card has an emuMMC, but the app needs your console's key file (prod.keys) to read its firmware, and it could not find it, so the firmware was not checked or updated.",
             "Nothing was changed, and the rest of this update goes ahead. The key file is never shown, copied or sent anywhere.",
             "Put your prod.keys in the keys folder next to the app (or in the switch folder on the card, or in ~/.switch). The app finds it by itself; then plan again.",
         ));
@@ -1371,7 +1369,7 @@ pub fn make_plan(
             Err(n) => left_out.push(*n),
         }
     }
-    // The system software is a choice too: on a card with an emuMMC when the key file is found and it is behind, or whenever it was named.
+    // The firmware is a choice too: on a card with an emuMMC when the key file is found and it is behind, or whenever it was named.
     let system_route = firmware_route(&status.card, options.system_route.as_deref());
     if status.firmware.verdict.code == "update_ready"
         && ((system_route == Route::Emummc && ctx.keys_found) || asked_by_name)
@@ -1396,7 +1394,7 @@ pub fn make_plan(
             unordered: false,
         });
     }
-    // THE DEPENDENCY RULE of the system software. Into the card's emuMMC the system software is written by this app, so a card whose Atmosphere
+    // THE DEPENDENCY RULE of the firmware. Into the card's emuMMC the firmware is written by this app, so a card whose Atmosphere
     // or Hekate cannot start it afterwards is never left that way: the start-up files that are too old for it go in first, in the same plan,
     // and the plan says so. (The Daybreak route only gets files ready on the card, so it keeps its warning.) A start-up file that is left
     // alone, or cannot be planned, leaves the plan refused further down (`update_startup_first`), in three parts.
@@ -1418,7 +1416,7 @@ pub fn make_plan(
             if !too_old || !behind || is_left_alone(id) {
                 continue;
             }
-            // Already in the plan (ticked, or the default): it is only locked to the system software. Not in it: it is added, and said.
+            // Already in the plan (ticked, or the default): it is only locked to the firmware. Not in it: it is added, and said.
             if wants.iter().any(|w| w.id == id) {
                 pulled_in.push(id);
                 continue;
@@ -1439,10 +1437,10 @@ pub fn make_plan(
                 Some(id),
                 Some(name),
                 format!(
-                    "{name} goes in first, because the {name} on this card is too old to start system software {target} and the system software step needs it."
+                    "{name} goes in first, because the {name} on this card is too old to start firmware {target} and the firmware step needs it."
                 ),
-                "Nothing was changed. If the system software step stops, the card still starts on the old system software with the new start-up files.",
-                &format!("Nothing to do. To keep this version of {name}, leave the system software out of this update too."),
+                "Nothing was changed. If the firmware step stops, the card still starts on the old firmware with the new start-up files.",
+                &format!("Nothing to do. To keep this version of {name}, leave the firmware out of this update too."),
             ));
         }
     }
@@ -1687,7 +1685,7 @@ pub fn make_plan(
     let atmosphere_changes = items
         .iter()
         .any(|i| i.id == "atmosphere" && i.action == "update");
-    // The system software changes what the console runs once Daybreak has installed it, so the themes go off first for it too.
+    // The firmware changes what the console runs once Daybreak has installed it, so the themes go off first for it too.
     let system_in_plan = items.iter().any(|i| i.kind == carefirmware::KIND);
     let want_themes = options
         .switch_off_themes
@@ -1730,7 +1728,7 @@ pub fn make_plan(
                     "theme_guard_on",
                     Some("themes"),
                     None,
-                    "The theme guard module is installed, which switches themes off by itself when the system software changes.",
+                    "The theme guard module is installed, which switches themes off by itself when the firmware changes.",
                     "Your themes are saved, not deleted.",
                     "Nothing to do: this app switches them off now so the Home Menu is safe either way.",
                 ));
@@ -1750,7 +1748,7 @@ pub fn make_plan(
             "themes_stay_on",
             Some("themes"),
             None,
-            "Your Home Menu themes stay on, because Atmosphere is not part of this update. They are switched off first only when Atmosphere or the system software changes.",
+            "Your Home Menu themes stay on, because Atmosphere is not part of this update. They are switched off first only when Atmosphere or the firmware changes.",
             "Nothing was changed.",
             "Tick Atmosphere again if you want it updated: its themes are then switched off first and kept on the card.",
         ));
@@ -1810,7 +1808,7 @@ pub fn make_plan(
             },
             why: is_pulled(&item.id).then(|| {
                 format!(
-                    "It goes in first because the system software in this update needs a newer {} than the one on the card.",
+                    "It goes in first because the firmware in this update needs a newer {} than the one on the card.",
                     item.name
                 )
             }),
@@ -1846,13 +1844,13 @@ pub fn make_plan(
             asset: Some(item.main.name.clone()),
             note: Some(if to_emummc {
                 format!(
-                    "Updates this card's emuMMC to system software {} offline (about {} to download and check here). It runs after the start-up files and apps are in place, and the original bytes of every area it changes are saved first so it can be undone. Nothing on the console's own storage changes: put the card back in the console and start it.",
+                    "Updates this card's emuMMC to firmware {} offline (about {} to download and check here). It runs after the start-up files and apps are in place, and the original bytes of every area it changes are saved first so it can be undone. Nothing on the console's own storage changes: put the card back in the console and start it.",
                     item.to,
                     bytes.map_or_else(|| "its size is not known yet".to_string(), human_bytes)
                 )
             } else {
                 format!(
-                    "Puts system software {} in the card's firmware folder (about {}). Nothing on your console changes until you run Daybreak: it installs from that folder.",
+                    "Puts firmware {} in the card's firmware folder (about {}). Nothing on your console changes until you run Daybreak: it installs from that folder.",
                     item.to,
                     bytes.map_or_else(|| "its size is not known yet".to_string(), human_bytes)
                 )
@@ -1870,7 +1868,7 @@ pub fn make_plan(
                 Some(item.id.as_str()),
                 Some(item.name.as_str()),
                 format!(
-                    "System software {} is installed into this card's emuMMC after everything else in this update. If it stops, the card still starts on the old system software with the new start-up files.",
+                    "Firmware {} is installed into this card's emuMMC after everything else in this update. If it stops, the card still starts on the old firmware with the new start-up files.",
                     item.to
                 ),
                 "The emuMMC's original bytes are saved before anything is written, and applying that undo file puts the emuMMC back exactly. The console's own system storage is never touched.",
@@ -1915,21 +1913,21 @@ pub fn make_plan(
                 Some(item.id.as_str()),
                 Some(item.name.as_str()),
                 format!(
-                    "The Atmosphere and Hekate on this card do not support system software {} yet.",
+                    "The Atmosphere and Hekate on this card do not support firmware {} yet.",
                     item.to
                 ),
                 if to_emummc {
-                    "Nothing was changed: the emuMMC stays on its old system software."
+                    "Nothing was changed: the emuMMC stays on its old firmware."
                 } else {
                     "Putting the files on the card changes nothing on the console."
                 },
                 if to_emummc {
-                    "Include Atmosphere and Hekate in this update (they go in first), then the system software."
+                    "Include Atmosphere and Hekate in this update (they go in first), then the firmware."
                 } else {
                     "Update Atmosphere and Hekate (Make this card current) before you run Daybreak, or the card may not start Atmosphere afterwards."
                 },
             );
-            // Into the emuMMC the system software is written by this app, so a card that could not start it afterwards is refused, not warned about.
+            // Into the emuMMC the firmware is written by this app, so a card that could not start it afterwards is refused, not warned about.
             if to_emummc {
                 refusals.push(finding);
             } else {
@@ -1975,7 +1973,7 @@ pub fn make_plan(
         steps.push(PlanStep {
             order: 0,
             id: "system_software".to_string(),
-            name: "System software".to_string(),
+            name: "Firmware".to_string(),
             kind: "system",
             action: "none",
             from: status.firmware.installed.map(|v| v.to_string()),
@@ -1984,7 +1982,7 @@ pub fn make_plan(
             origin: None,
             proof: None,
             asset: None,
-            note: Some("Not part of this update. Ask for \"system software\" on its own to put the verified files in the card's firmware folder; the console is updated with Daybreak.".to_string()),
+            note: Some("Not part of this update. Ask for \"firmware\" on its own to put the verified files in the card's firmware folder; the console is updated with Daybreak.".to_string()),
             themes: Vec::new(),
             recorded_files: 0,
             changes: Vec::new(),
@@ -2012,7 +2010,7 @@ pub fn make_plan(
             recorded_files: 0,
             changes: Vec::new(),
             changes_total: 0,
-            // Never a choice of its own: it follows Atmosphere (or, when only the system software changes, the system software).
+            // Never a choice of its own: it follows Atmosphere (or, when only the firmware changes, the firmware).
             required_by: if options.switch_off_themes == Some(true) && !atmosphere_changes && !system_in_plan {
                 Vec::new()
             } else if atmosphere_changes {
@@ -2025,13 +2023,13 @@ pub fn make_plan(
             } else if atmosphere_changes {
                 "It is not a choice of its own: the themes are switched off first whenever Atmosphere is updated, and kept on the card.".to_string()
             } else {
-                "It is not a choice of its own: the themes are switched off first whenever the system software changes, and kept on the card.".to_string()
+                "It is not a choice of its own: the themes are switched off first whenever the firmware changes, and kept on the card.".to_string()
             }),
         });
     }
     // Order: themes go first (before anything that changes the version), then the rest in order.
-    // The system software that goes into the card's emuMMC is applied LAST (after every file of the card, so a card whose Atmosphere must be
-    // updated first never gets the new system software without it), and the list says so; the one placed in the firmware folder is a file like the others.
+    // The firmware that goes into the card's emuMMC is applied LAST (after every file of the card, so a card whose Atmosphere must be
+    // updated first never gets the new firmware without it), and the list says so; the one placed in the firmware folder is a file like the others.
     steps.sort_by_key(|s| match (s.kind, s.action) {
         ("cleanup", _) => 0,
         ("startup", _) => 1,
@@ -2110,7 +2108,7 @@ pub fn make_plan(
             if atmosphere_changes {
                 "Atmosphere"
             } else {
-                "the system software"
+                "the firmware"
             },
             left_out
                 .iter()
@@ -2160,14 +2158,14 @@ pub fn make_plan(
     let executable = !steps.iter().all(|s| s.action == "none")
         && refusals.is_empty()
         && (!items.is_empty() || !theme_steps.is_empty());
-    // The start-up files that go in first for the system software are ticked and locked while it is in the plan.
+    // The start-up files that go in first for the firmware are ticked and locked while it is in the plan.
     for choice in choices.iter_mut() {
         if is_pulled(&choice.id) && items.iter().any(|i| i.id == choice.id) {
             choice.selected = true;
             choice.locked = true;
             choice.required_by = vec![carefirmware::ITEM_ID.to_string()];
             choice.why = Some(format!(
-                "It goes in first because the system software needs a newer {} than the one on this card.",
+                "It goes in first because the firmware needs a newer {} than the one on this card.",
                 choice.name
             ));
         }
@@ -2555,7 +2553,7 @@ mod tests {
         assert_ne!(plan.plan_hash, one.plan_hash);
         assert_eq!(
             one.sentence.themes_switched_off, 0,
-            "Hekate alone does not change the system software support"
+            "Hekate alone does not change the firmware support"
         );
         put(&root, "bootloader/update.bin", &hekate_payload(6, 5, 3));
         let (changed, _) = plan_for(&root, &card, &sources, &PlanOptions::default()).unwrap();
@@ -3800,7 +3798,7 @@ mod tests {
         let _ = fs::remove_dir_all(base);
     }
 
-    // ---- system software (phase 6): the plan, the refusals of the build, the exact placement and its undo ----
+    // ---- firmware (phase 6): the plan, the refusals of the build, the exact placement and its undo ----
 
     const FW_URL: &str = "https://github.com/lab/Firmware.23.5.0.zip";
 
@@ -3983,11 +3981,7 @@ mod tests {
             plan.sentence.text.contains("firmware folder")
                 && plan.sentence.text.contains("Daybreak")
         );
-        assert!(
-            plan.sentence
-                .text
-                .contains("because the system software changes")
-        );
+        assert!(plan.sentence.text.contains("because the firmware changes"));
         assert!(plan.warnings.iter().any(|n| n.code == "firmware_emptied"));
         assert_eq!(plan.downloads.len(), 1);
         assert!(plan.space.fits);
@@ -4318,7 +4312,7 @@ mod tests {
         let zip = labfake::firmware_zip(&labfake::firmware_files(30, 1));
         let offer = fw_offer(&zip, Some(sha256_hex(&zip)));
         let (plan, _) = emummc_plan(&root, &card, &offer, false).unwrap();
-        // Asked for by name (the System software button): a refusal, nothing to confirm, nothing staged.
+        // Asked for by name (the Firmware button): a refusal, nothing to confirm, nothing staged.
         assert!(!plan.executable && plan.firmware.is_none() && plan.downloads.is_empty());
         let note = plan
             .refusals
@@ -4353,7 +4347,7 @@ mod tests {
                 .warnings
                 .iter()
                 .any(|n| n.code == "emummc_update_order"),
-            "the plan says what happens if the system software step stops"
+            "the plan says what happens if the firmware step stops"
         );
         assert_eq!(
             saved.items.last().map(|i| i.route.as_str()),
@@ -4385,7 +4379,7 @@ mod tests {
         assert!(plan.steps.iter().any(|s| s.id == "atmosphere"), "{ids:?}");
         assert!(plan.refusals.is_empty(), "{:#?}", plan.refusals);
         assert!(plan.executable);
-        // What is saved for the build keeps the files and the system software as separate items, so the apply can put the files on first.
+        // What is saved for the build keeps the files and the firmware as separate items, so the apply can put the files on first.
         assert!(saved.items.iter().any(|i| i.kind == "startup"));
         let _ = fs::remove_dir_all(base);
     }
@@ -4572,7 +4566,7 @@ mod tests {
         let zip = labfake::firmware_zip(&labfake::firmware_files(30, 1));
         let offer = fw_offer(&zip, Some(sha256_hex(&zip)));
         let sources = sources_with_releases(&ams_zip(), &hekate_zip());
-        // The default plan has all three ticked: Atmosphere is locked to the system software, Hekate is a choice of its own.
+        // The default plan has all three ticked: Atmosphere is locked to the firmware, Hekate is a choice of its own.
         let (plan, _) =
             emummc_plan_with(&root, &card, &offer, &sources, &PlanOptions::default()).unwrap();
         assert!(plan.refusals.is_empty(), "{:#?}", plan.refusals);
@@ -4582,7 +4576,7 @@ mod tests {
         assert!(!choice(&plan, "hekate").locked);
         assert!(!choice(&plan, "system_software").locked);
         assert_eq!(step_ids(&plan).last(), Some(&"system_software"));
-        // Only the system software asked for: Atmosphere goes in FIRST with it, said in words, not silently.
+        // Only the firmware asked for: Atmosphere goes in FIRST with it, said in words, not silently.
         let named = PlanOptions {
             items: Some(vec![carefirmware::ITEM_ID.to_string()]),
             ..Default::default()
@@ -4623,7 +4617,7 @@ mod tests {
                 && !note.what_to_do.is_empty()
         );
         assert!(choice(&refused, "atmosphere").left_alone);
-        // The system software unticked: Atmosphere is free again.
+        // The firmware unticked: Atmosphere is free again.
         let free = PlanOptions {
             items: Some(vec!["atmosphere".into()]),
             ..Default::default()

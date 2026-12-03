@@ -1,7 +1,7 @@
 // ./src/views/care/CareTiles.tsx
 /**
- * The four tiles of My SD (start-up files, system software, homebrew, games), the card checks strip, the look-only banner and the starter set of an empty card.
- * Each tile has the same parts: an icon, a status pill, one plain line and one action. The long lists live on their own screens (Homebrew, System software);
+ * The four tiles of My SD (start-up files, firmware, homebrew, games), the card checks strip, the look-only banner and the starter set of an empty card.
+ * Each tile has the same parts: an icon, a status pill, one plain line and one action. The long lists live on their own screens (Homebrew, Firmware);
  * a tile only says where the card stands and offers the one thing to do. A look-only card gets a banner once and no button that cannot work.
  */
 import { Boxes, CircleHelp, Cpu, Lock, Rocket, ShieldCheck, TriangleAlert } from "lucide-react";

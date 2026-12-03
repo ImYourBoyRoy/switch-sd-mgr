@@ -34,7 +34,7 @@ export function reviewSentence(plan: CarePlan): string {
 
 /**
  * The confirm button names what it will do and how many things: "Update 3 things", "Add 2 things", "Apply 4 changes". A single named thing ("Update sys-patch")
- * and the system software (its own sentence) keep the label they were opened with.
+ * and the firmware (its own sentence) keep the label they were opened with.
  */
 export function confirmWords(plan: CarePlan, label: string, choosing = false): string {
   if ((label !== t("care.action.makeCurrent") && !choosing) || plan.sentence.system || plan.firmware) return label;

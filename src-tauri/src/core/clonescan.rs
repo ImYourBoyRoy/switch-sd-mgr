@@ -1042,9 +1042,9 @@ fn read_insight(
         .and_then(|source| nand::read_firmware(source, base, &keys, "clone plan"))
     {
         Ok(report) => out.firmware = report.version.map(|v| v.as_triplet()),
-        Err(error) => out.notes.push(format!(
-            "The system software version could not be read: {error:#}"
-        )),
+        Err(error) => out
+            .notes
+            .push(format!("The firmware version could not be read: {error:#}")),
     }
     let options = titleinfo::InstalledOptions {
         image: &image,

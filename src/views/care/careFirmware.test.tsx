@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // ./src/views/care/careFirmware.test.tsx
 /**
- * Getting the system software ready on a card from My SD, against the mock engine: one button on the System software row, a plan that says what it
+ * Getting the firmware ready on a card from My SD, against the mock engine: one button on the Firmware row, a plan that says what it
  * will put where and that nothing on the console changes until Daybreak, the stage strip that names Downloading, Checking and Placing with the
  * engine's own numbers, the result with the steps to take on the console, and a row that says "ready" afterwards. The engine's real checks are
  * proven in Rust (`core/carefirmware.rs`, the `care-firmware` lab scenario); this proves what the person sees.
@@ -31,9 +31,9 @@ function Providers({ api, children }: { api: GamesApi; children: ReactNode }) {
   );
 }
 
-/** A card without an emuMMC: the system software goes in the firmware folder for Daybreak. */
+/** A card without an emuMMC: the firmware goes in the firmware folder for Daybreak. */
 const mock = () => createMockApi({ delayMs: 0, extraCards: true, careEmummc: false });
-/** A card with an emuMMC partition (the default): the system software is installed into it offline. */
+/** A card with an emuMMC partition (the default): the firmware is installed into it offline. */
 const mockEmummc = () => createMockApi({ delayMs: 0, extraCards: true });
 const view = (api: GamesApi) =>
   render(
@@ -42,7 +42,7 @@ const view = (api: GamesApi) =>
     </Providers>,
   );
 const choose = (cardId: string) => window.localStorage.setItem("ssm.selectedCard", cardId);
-/** The System software tile of My SD, and its Update button (the card has to be readable: a card with an emuMMC is read first with "Read it"). */
+/** The Firmware tile of My SD, and its Update button (the card has to be readable: a card with an emuMMC is read first with "Read it"). */
 const systemTile = () => screen.getByRole("heading", { level: 3, name: t("care.group.system") }).closest("article") as HTMLElement;
 const systemUpdate = async () => {
   await screen.findByRole("heading", { level: 3, name: t("care.group.system") });
@@ -57,8 +57,8 @@ const TITLE = t("care.change.firmware", { version: "23.5.0" });
 beforeEach(() => window.localStorage.clear());
 afterEach(cleanup);
 
-describe("the System software row", () => {
-  it("has one button that plans exactly the system software, and the review says where the files go and that the console does not change yet", async () => {
+describe("the Firmware row", () => {
+  it("has one button that plans exactly the firmware, and the review says where the files go and that the console does not change yet", async () => {
     choose("card-test");
     const api = mock();
     const asked: CarePlanRequest[] = [];
@@ -184,7 +184,7 @@ describe("the System software row", () => {
   });
 });
 
-describe("the System software row on a card with an emuMMC", () => {
+describe("the Firmware row on a card with an emuMMC", () => {
   it("says what will happen in plain words, plans the emuMMC route with one confirm, and the result says the card only has to go back in the console", async () => {
     choose("card-test");
     const api = mockEmummc();
@@ -195,7 +195,7 @@ describe("the System software row on a card with an emuMMC", () => {
     fireEvent.click(within(systemTile()).getByRole("button", { name: t("care.action.readSystem") }));
     fireEvent.click(await systemUpdate());
     const dialog = await screen.findByRole("dialog", { name: title });
-    // The card's Atmosphere is too old to start the new system software, so it goes in FIRST with it (the engine's dependency rule): the sentence counts both.
+    // The card's Atmosphere is too old to start the new firmware, so it goes in FIRST with it (the engine's dependency rule): the sentence counts both.
     expect(await within(dialog).findByRole("heading", { name: t("care.review.sentence", { what: [t("care.review.part.updates", { count: 1 }), t("care.review.part.systemEmummc", { version: "23.5.0" })].join(` ${t("common.and")} `), size: formatBytes(340_474_472 + 38_000_000) }) })).toBeTruthy();
     const steps = within(dialog).getAllByRole("listitem").filter((li) => li.classList.contains("care-step"));
     expect(steps.map((li) => [li.getAttribute("data-kind"), li.getAttribute("data-action")])).toContainEqual(["system", "emummc_update"]);
@@ -223,7 +223,7 @@ describe("the stage strip", () => {
   });
 
   it("shows bytes while downloading and checking, files while placing, and says it is getting started when it knows nothing", () => {
-    const half = { stage: "download", message: "Downloading System software", found: { bytes: 170_237_236, bytes_total: 340_474_472 } };
+    const half = { stage: "download", message: "Downloading Firmware", found: { bytes: 170_237_236, bytes_total: 340_474_472 } };
     expect(stageProgress("download", half)).toEqual({ fraction: 0.5, text: t("care.stage.bytes", { done: formatBytes(170_237_236), total: formatBytes(340_474_472) }) });
     expect(stageProgress("check", { stage: "prove", message: "", found: { bytes: 400, bytes_total: 100 } }).fraction).toBe(1);
     expect(stageProgress("place", { stage: "write", message: "", found: { files: 60, files_total: 240 } })).toEqual({ fraction: 0.25, text: t("care.stage.files", { done: 60, total: 240 }) });
@@ -231,16 +231,16 @@ describe("the stage strip", () => {
   });
 
   it("names the stage, fills the bar from the real numbers, lists the three stages and never goes back", () => {
-    const { rerender } = render(<CareStageStrip title="Getting the system software ready" progress={{ stage: "download", message: "Downloading System software", found: { bytes: 85_118_618, bytes_total: 340_474_472 } }} onCancel={() => undefined} />);
+    const { rerender } = render(<CareStageStrip title="Getting the firmware ready" progress={{ stage: "download", message: "Downloading Firmware", found: { bytes: 85_118_618, bytes_total: 340_474_472 } }} onCancel={() => undefined} />);
     expect(screen.getByText(t("care.stage.title", { stage: t("care.stage.download") }))).toBeTruthy();
     expect(screen.getByRole("progressbar").getAttribute("aria-valuenow")).toBe("25");
     const current = () => screen.getAllByRole("listitem").filter((li) => li.getAttribute("aria-current") === "step").map((li) => li.textContent);
     expect(current()).toEqual([t("care.stage.download")]);
     expect(screen.getByRole("button", { name: t("progress.cancel") })).toBeTruthy();
-    rerender(<CareStageStrip title="x" progress={{ stage: "prove", message: "Checking System software", found: { bytes: 100, bytes_total: 200 } }} />);
+    rerender(<CareStageStrip title="x" progress={{ stage: "prove", message: "Checking Firmware", found: { bytes: 100, bytes_total: 200 } }} />);
     expect(current()).toEqual([t("care.stage.check")]);
     expect(screen.getByRole("progressbar").getAttribute("aria-valuenow")).toBe("50");
-    rerender(<CareStageStrip title="x" progress={{ stage: "write", message: "Putting System software on the card", found: { files: 120, files_total: 240 } }} />);
+    rerender(<CareStageStrip title="x" progress={{ stage: "write", message: "Putting Firmware on the card", found: { files: 120, files_total: 240 } }} />);
     expect(current()).toEqual([t("care.stage.place")]);
     expect(screen.getByText(t("care.stage.files", { done: 120, total: 240 }))).toBeTruthy();
     // An event that names no stage does not send the strip back to the start.

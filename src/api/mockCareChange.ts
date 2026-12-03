@@ -58,7 +58,7 @@ function startUpStep(id: string, name: string, item: { installed: string | null;
 /**
  * What a plan for this card would be, from the card's own made-up status. It follows the real engine's selection rules (`carecurrent.rs`): `items` ticks
  * exactly those things; a thing that is left alone (the card's record, or `leave_alone` for this plan) is never planned; the Home Menu themes follow Atmosphere;
- * on the emuMMC route the system software pulls in the start-up files that are too old for it, or is refused when they are left alone.
+ * on the emuMMC route the firmware pulls in the start-up files that are too old for it, or is refused when they are left alone.
  */
 export function mockCarePlan(status: CardStatus, request: CarePlanRequest, now: string, placedFirmware: string | null = null, folderFiles = 0, keysFound = true): CarePlan {
   const chosen = request.items?.map((i) => i.toLowerCase());
@@ -93,72 +93,72 @@ export function mockCarePlan(status: CardStatus, request: CarePlanRequest, now: 
   const version = status.firmware.verdict.recommended;
   // The route is found from the card: an emuMMC partition takes the offline emuMMC route, anything else the firmware folder.
   const toEmummc = request.system_route !== "folder" && status.card.facts?.emummc?.kind === "partition" && status.card.facts.emummc.enabled !== false;
-  // The system software is planned when it is asked for by name (a download of hundreds of megabytes), and, on a card with an emuMMC, inside "make this
+  // The firmware is planned when it is asked for by name (a download of hundreds of megabytes), and, on a card with an emuMMC, inside "make this
   // card current" when it is behind: nothing is left for the person to do on the console.
   const asked = (byName || (chosen === undefined && toEmummc && status.firmware.verdict.code === "update_ready")) && !isLeft("system_software");
-  // The system software is a choice too: on a card with an emuMMC when the key file is found and it is behind, or whenever it was named.
-  if (status.firmware.verdict.code === "update_ready" && version && ((toEmummc && keysFound) || byName)) addChoice({ id: "system_software", name: "System software", kind: "system", from: status.firmware.installed, to: version }, byName || (chosen === undefined && toEmummc));
+  // The firmware is a choice too: on a card with an emuMMC when the key file is found and it is behind, or whenever it was named.
+  if (status.firmware.verdict.code === "update_ready" && version && ((toEmummc && keysFound) || byName)) addChoice({ id: "system_software", name: "Firmware", kind: "system", from: status.firmware.installed, to: version }, byName || (chosen === undefined && toEmummc));
   const leftOut: CarePlanNote[] = [];
   const warnings: CarePlanNote[] = [];
   const refusals: CarePlanNote[] = [];
   let firmware: CareFirmwarePlan | null = null;
   if (chosen === undefined && toEmummc && !keysFound) {
-    leftOut.push({ code: "keys_missing", item: "system_software", name: "System software", what_happened: "This card has an emuMMC, but the app needs your console's key file (prod.keys) to read its system software, and it could not find it, so the system software was not checked or updated.", still_safe: "Nothing was changed, and the rest of this update goes ahead. The key file is never shown, copied or sent anywhere.", what_to_do: "Put your prod.keys in the keys folder next to the app (or in the switch folder on the card, or in ~/.switch). The app finds it by itself; then plan again." });
+    leftOut.push({ code: "keys_missing", item: "system_software", name: "Firmware", what_happened: "This card has an emuMMC, but the app needs your console's key file (prod.keys) to read its firmware, and it could not find it, so the firmware was not checked or updated.", still_safe: "Nothing was changed, and the rest of this update goes ahead. The key file is never shown, copied or sent anywhere.", what_to_do: "Put your prod.keys in the keys folder next to the app (or in the switch folder on the card, or in ~/.switch). The app finds it by itself; then plan again." });
   }
   if (asked && version && toEmummc && !keysFound && placedFirmware !== version) {
     // The key file is looked for before anything is downloaded: said now, in three parts, and never shown.
-    const note: CarePlanNote = { code: "keys_missing", item: "system_software", name: "System software", what_happened: `To put system software ${version} into this card's emuMMC offline, the app needs your console's key file (prod.keys), and it could not find it.`, still_safe: "Nothing was changed, and nothing was downloaded. The key file is never shown, copied or sent anywhere.", what_to_do: "Put your prod.keys in the keys folder next to the app (or in the switch folder on the card, or in ~/.switch). The app finds it by itself; then plan again." };
+    const note: CarePlanNote = { code: "keys_missing", item: "system_software", name: "Firmware", what_happened: `To put firmware ${version} into this card's emuMMC offline, the app needs your console's key file (prod.keys), and it could not find it.`, still_safe: "Nothing was changed, and nothing was downloaded. The key file is never shown, copied or sent anywhere.", what_to_do: "Put your prod.keys in the keys folder next to the app (or in the switch folder on the card, or in ~/.switch). The app finds it by itself; then plan again." };
     (byName ? refusals : leftOut).push(note);
   } else if (asked && version && toEmummc && placedFirmware === version) {
-    leftOut.push({ code: "already_current", item: "system_software", name: "System software", what_happened: `System software ${version} is already installed on this card's emuMMC.`, still_safe: "Nothing was changed.", what_to_do: "Nothing to do." });
+    leftOut.push({ code: "already_current", item: "system_software", name: "Firmware", what_happened: `Firmware ${version} is already installed on this card's emuMMC.`, still_safe: "Nothing was changed.", what_to_do: "Nothing to do." });
   } else if (asked && version && toEmummc) {
     const bytes = sizeOf("system_software");
-    steps.push({ order: 0, id: "system_software", name: "System software", kind: "system", action: "emummc_update", from: status.firmware.installed, to: version, bytes, origin: { kind: "github", repo: "THZoria/NX_Firmware", name: `Firmware.${version}.zip`, host: "github.com" }, proof: "sha256", asset: `Firmware.${version}.zip`, note: null, themes: [], recorded_files: 0, changes: [], changes_total: 0, required_by: [], why: null });
+    steps.push({ order: 0, id: "system_software", name: "Firmware", kind: "system", action: "emummc_update", from: status.firmware.installed, to: version, bytes, origin: { kind: "github", repo: "THZoria/NX_Firmware", name: `Firmware.${version}.zip`, host: "github.com" }, proof: "sha256", asset: `Firmware.${version}.zip`, note: null, themes: [], recorded_files: 0, changes: [], changes_total: 0, required_by: [], why: null });
     firmware = { route: "emummc", version, asset: `Firmware.${version}.zip`, bytes, host: "github.com", repo: "THZoria/NX_Firmware", folder: "emuMMC", replaces_files: 0, empties_folder: false, left_alone: 0, checks: ["checksum", "archive", "contents", "space"], console_changes: false, daybreak: [] };
-    // THE DEPENDENCY RULE: into the emuMMC the start-up files that are too old for this system software go in first, in the same plan, and the plan says so.
+    // THE DEPENDENCY RULE: into the emuMMC the start-up files that are too old for this firmware go in first, in the same plan, and the plan says so.
     const ams = status.start_up.atmosphere;
     if (status.firmware.verdict.start_up_update_first && ams.status === "behind" && ams.supports_up_to !== null && versionBefore(ams.supports_up_to, version)) {
       if (isLeft("atmosphere")) {
-        refusals.push({ code: "update_startup_first", item: "system_software", name: "System software", what_happened: `The Atmosphere and Hekate on this card do not support system software ${version} yet.`, still_safe: "Nothing was changed: the emuMMC stays on its old system software.", what_to_do: "Include Atmosphere and Hekate in this update (they go in first), then the system software." });
+        refusals.push({ code: "update_startup_first", item: "system_software", name: "Firmware", what_happened: `The Atmosphere and Hekate on this card do not support firmware ${version} yet.`, still_safe: "Nothing was changed: the emuMMC stays on its old firmware.", what_to_do: "Include Atmosphere and Hekate in this update (they go in first), then the firmware." });
       } else {
         const existing = steps.find((s) => s.id === "atmosphere");
         const atmosphere = existing ?? startUpStep("atmosphere", "Atmosphere", { installed: ams.installed, latest: ams.latest });
         atmosphere.required_by = ["system_software"];
-        atmosphere.why = "It goes in first because the system software in this update needs a newer Atmosphere than the one on the card.";
+        atmosphere.why = "It goes in first because the firmware in this update needs a newer Atmosphere than the one on the card.";
         if (!existing) {
           steps.push(atmosphere);
-          warnings.push({ code: "startup_first", item: "atmosphere", name: "Atmosphere", what_happened: `Atmosphere goes in first, because the Atmosphere on this card is too old to start system software ${version} and the system software step needs it.`, still_safe: "Nothing was changed. If the system software step stops, the card still starts on the old system software with the new start-up files.", what_to_do: "Nothing to do. To keep this version of Atmosphere, leave the system software out of this update too." });
+          warnings.push({ code: "startup_first", item: "atmosphere", name: "Atmosphere", what_happened: `Atmosphere goes in first, because the Atmosphere on this card is too old to start firmware ${version} and the firmware step needs it.`, still_safe: "Nothing was changed. If the firmware step stops, the card still starts on the old firmware with the new start-up files.", what_to_do: "Nothing to do. To keep this version of Atmosphere, leave the firmware out of this update too." });
         }
         const pulled = choices.find((c) => c.id === "atmosphere");
         if (pulled) Object.assign(pulled, { selected: true, locked: true, required_by: ["system_software"], why: atmosphere.why });
       }
     }
-    warnings.push({ code: "emummc_update_order", item: "system_software", name: "System software", what_happened: `System software ${version} is installed into this card's emuMMC after everything else in this update. If it stops, the card still starts on the old system software with the new start-up files.`, still_safe: "The emuMMC's original bytes are saved before anything is written, and applying that undo file puts the emuMMC back exactly. The console's own system storage is never touched.", what_to_do: "Nothing to do. Keep your own backup image of the emuMMC as well." });
+    warnings.push({ code: "emummc_update_order", item: "system_software", name: "Firmware", what_happened: `Firmware ${version} is installed into this card's emuMMC after everything else in this update. If it stops, the card still starts on the old firmware with the new start-up files.`, still_safe: "The emuMMC's original bytes are saved before anything is written, and applying that undo file puts the emuMMC back exactly. The console's own system storage is never touched.", what_to_do: "Nothing to do. Keep your own backup image of the emuMMC as well." });
   } else if (asked && version && placedFirmware === version) {
-    leftOut.push({ code: "already_placed", item: "system_software", name: "System software", what_happened: `System software ${version} is already in the card's firmware folder, file for file.`, still_safe: "Nothing was changed.", what_to_do: "Nothing to do: open Daybreak on your console to install it." });
+    leftOut.push({ code: "already_placed", item: "system_software", name: "Firmware", what_happened: `Firmware ${version} is already in the card's firmware folder, file for file.`, still_safe: "Nothing was changed.", what_to_do: "Nothing to do: open Daybreak on your console to install it." });
   } else if (asked && version && folderFiles > 0 && request.replace_firmware_folder !== true) {
-    leftOut.push({ code: "firmware_folder_not_empty", item: "system_software", name: "System software", what_happened: `The card's firmware folder is not empty: it holds ${folderFiles} files, and putting system software ${version} there means emptying it first.`, still_safe: "Nothing was changed, and nothing in that folder was touched.", what_to_do: "Approve emptying the folder to go on: every file in it is saved first and Undo puts each one back exactly." });
+    leftOut.push({ code: "firmware_folder_not_empty", item: "system_software", name: "Firmware", what_happened: `The card's firmware folder is not empty: it holds ${folderFiles} files, and putting firmware ${version} there means emptying it first.`, still_safe: "Nothing was changed, and nothing in that folder was touched.", what_to_do: "Approve emptying the folder to go on: every file in it is saved first and Undo puts each one back exactly." });
   } else if (asked && version) {
     const bytes = sizeOf("system_software");
-    steps.push({ order: 0, id: "system_software", name: "System software", kind: "system", action: "place", from: status.firmware.installed, to: version, bytes, origin: { kind: "github", repo: "THZoria/NX_Firmware", name: `Firmware.${version}.zip`, host: "github.com" }, proof: "sha256", asset: `Firmware.${version}.zip`, note: null, themes: [], recorded_files: 0, changes: [], changes_total: 0, required_by: [], why: null });
+    steps.push({ order: 0, id: "system_software", name: "Firmware", kind: "system", action: "place", from: status.firmware.installed, to: version, bytes, origin: { kind: "github", repo: "THZoria/NX_Firmware", name: `Firmware.${version}.zip`, host: "github.com" }, proof: "sha256", asset: `Firmware.${version}.zip`, note: null, themes: [], recorded_files: 0, changes: [], changes_total: 0, required_by: [], why: null });
     firmware = { route: "folder", version, asset: `Firmware.${version}.zip`, bytes, host: "github.com", repo: "THZoria/NX_Firmware", folder: "firmware", replaces_files: folderFiles, empties_folder: folderFiles > 0, left_alone: 0, checks: ["checksum", "archive", "contents", "space"], console_changes: false, daybreak: DAYBREAK };
     if (status.firmware.verdict.start_up_update_first && !steps.some((s) => s.kind === "startup")) {
-      warnings.push({ code: "update_startup_first", item: "system_software", name: "System software", what_happened: `The Atmosphere and Hekate on this card do not support system software ${version} yet.`, still_safe: "Putting the files on the card changes nothing on the console.", what_to_do: "Update Atmosphere and Hekate before you run Daybreak, or the card may not start Atmosphere afterwards." });
+      warnings.push({ code: "update_startup_first", item: "system_software", name: "Firmware", what_happened: `The Atmosphere and Hekate on this card do not support firmware ${version} yet.`, still_safe: "Putting the files on the card changes nothing on the console.", what_to_do: "Update Atmosphere and Hekate before you run Daybreak, or the card may not start Atmosphere afterwards." });
     }
   } else if (status.firmware.verdict.code === "update_ready" && !isLeft("system_software") && chosen === undefined) {
-    steps.push({ order: 0, id: "system_software", name: "System software", kind: "system", action: "none", from: status.firmware.installed, to: status.firmware.verdict.wanted, bytes: null, origin: null, proof: null, asset: null, note: "The console's system software is updated separately (with Daybreak); this app does not download it in this version.", themes: [], recorded_files: 0, changes: [], changes_total: 0, required_by: [], why: null });
+    steps.push({ order: 0, id: "system_software", name: "Firmware", kind: "system", action: "none", from: status.firmware.installed, to: status.firmware.verdict.wanted, bytes: null, origin: null, proof: null, asset: null, note: "The console's firmware is updated separately (with Daybreak); this app does not download it in this version.", themes: [], recorded_files: 0, changes: [], changes_total: 0, required_by: [], why: null });
   }
-  // The Home Menu themes follow Atmosphere (or the system software when only that changes): never a choice of their own.
+  // The Home Menu themes follow Atmosphere (or the firmware when only that changes): never a choice of their own.
   const atmosphereChanges = steps.some((s) => s.id === "atmosphere" && s.action === "update");
   const systemChanges = steps.some((s) => s.kind === "system" && s.action !== "none");
   const forced = request.switch_off_themes === true && !atmosphereChanges && !systemChanges;
   const themes = themesOf(status, (request.switch_off_themes ?? (atmosphereChanges || systemChanges)) && (steps.some((s) => s.action !== "none") || systemChanges));
   if (themes.length > 0) {
-    steps.push({ order: 0, id: "themes", name: "Home Menu themes", kind: "cleanup", action: "quarantine", from: null, to: null, bytes: null, origin: null, proof: null, asset: null, note: null, themes, recorded_files: 0, changes: [], changes_total: 0, required_by: forced ? [] : [atmosphereChanges ? "atmosphere" : "system_software"], why: forced ? "You asked for the themes to be switched off." : `It is not a choice of its own: the themes are switched off first whenever ${atmosphereChanges ? "Atmosphere is updated" : "the system software changes"}, and kept on the card.` });
+    steps.push({ order: 0, id: "themes", name: "Home Menu themes", kind: "cleanup", action: "quarantine", from: null, to: null, bytes: null, origin: null, proof: null, asset: null, note: null, themes, recorded_files: 0, changes: [], changes_total: 0, required_by: forced ? [] : [atmosphereChanges ? "atmosphere" : "system_software"], why: forced ? "You asked for the themes to be switched off." : `It is not a choice of its own: the themes are switched off first whenever ${atmosphereChanges ? "Atmosphere is updated" : "the firmware changes"}, and kept on the card.` });
   } else if (chosen !== undefined && !atmosphereChanges && !systemChanges && status.start_up.atmosphere.status === "behind" && !wants("atmosphere") && (status.contents?.themes.length ?? 0) > 0 && request.switch_off_themes !== true) {
-    warnings.push({ code: "themes_stay_on", item: "themes", name: null, what_happened: "Your Home Menu themes stay on, because Atmosphere is not part of this update. They are switched off first only when Atmosphere or the system software changes.", still_safe: "Nothing was changed.", what_to_do: "Tick Atmosphere again if you want it updated: its themes are then switched off first and kept on the card." });
+    warnings.push({ code: "themes_stay_on", item: "themes", name: null, what_happened: "Your Home Menu themes stay on, because Atmosphere is not part of this update. They are switched off first only when Atmosphere or the firmware changes.", still_safe: "Nothing was changed.", what_to_do: "Tick Atmosphere again if you want it updated: its themes are then switched off first and kept on the card." });
   }
-  // The system software that goes into the emuMMC is applied last, after every file of the card (the engine orders the list the same way).
+  // The firmware that goes into the emuMMC is applied last, after every file of the card (the engine orders the list the same way).
   const rank = (s: CarePlanStep) => (s.kind === "cleanup" ? 0 : s.kind === "startup" ? 1 : s.kind === "system" && s.action === "emummc_update" ? 4 : s.kind === "system" ? 2 : 3);
   steps.sort((a, b) => rank(a) - rank(b));
   steps.forEach((s, i) => (s.order = i + 1));
@@ -196,7 +196,7 @@ export function mockCarePlan(status: CardStatus, request: CarePlanRequest, now: 
 
 /**
  * The staged progress of getting the files and putting them on the card, with the engine's own kinds of counts and stage names. A plan with the
- * emuMMC route has a fourth group after the card's files: the system software going into the emuMMC (written, then read back), and its get group
+ * emuMMC route has a fourth group after the card's files: the firmware going into the emuMMC (written, then read back), and its get group
  * has the two read-only emuMMC steps (reading the emuMMC, preparing the change) after the download and the checks.
  */
 export function mockCareWorkBeats(plan: CarePlan, labels: { get: string; write: string; checked: string }): JobProgress[][] {
@@ -208,8 +208,8 @@ export function mockCareWorkBeats(plan: CarePlan, labels: { get: string; write: 
   if (system) {
     // A big download: the engine's own bytes (found.bytes / found.bytes_total) while it downloads and then while it checks every file.
     const total = system.bytes ?? 340_474_472;
-    for (const f of [0, 0.2, 0.55, 0.9, 1]) get.push({ stage: "download", message: "Downloading System software", found: { bytes: Math.round(total * f), bytes_total: total } });
-    for (const f of [0.3, 0.7, 1]) get.push({ stage: "prove", message: "Checking System software", found: { bytes: Math.round(MOCK_FIRMWARE.bytes * f), bytes_total: MOCK_FIRMWARE.bytes } });
+    for (const f of [0, 0.2, 0.55, 0.9, 1]) get.push({ stage: "download", message: "Downloading Firmware", found: { bytes: Math.round(total * f), bytes_total: total } });
+    for (const f of [0.3, 0.7, 1]) get.push({ stage: "prove", message: "Checking Firmware", found: { bytes: Math.round(MOCK_FIRMWARE.bytes * f), bytes_total: MOCK_FIRMWARE.bytes } });
   }
   if (emummc) {
     // Read-only: the engine reads the card's emuMMC and prepares the change on this computer, with no counts (it says so in words).
@@ -218,8 +218,8 @@ export function mockCareWorkBeats(plan: CarePlan, labels: { get: string; write: 
   const write: JobProgress[] = placed
     ? [
         { stage: "save", message: "Saving the old files first", found: { files: 0, files_total: MOCK_FIRMWARE.files } },
-        { stage: "write", message: "Putting System software on the card", found: { files: 60, files_total: MOCK_FIRMWARE.files } },
-        { stage: "write", message: "Putting System software on the card", found: { files: 180, files_total: MOCK_FIRMWARE.files } },
+        { stage: "write", message: "Putting Firmware on the card", found: { files: 60, files_total: MOCK_FIRMWARE.files } },
+        { stage: "write", message: "Putting Firmware on the card", found: { files: 180, files_total: MOCK_FIRMWARE.files } },
         { stage: "finish", message: "Finishing and writing the card's record", found: { files: MOCK_FIRMWARE.files, files_total: MOCK_FIRMWARE.files } },
       ]
     : [
@@ -228,7 +228,7 @@ export function mockCareWorkBeats(plan: CarePlan, labels: { get: string; write: 
         { stage: "finish", message: "Finishing and writing the card's record", done: 6, total: 6, found: { files: 6, files_total: 6 } },
       ];
   const groups = [get, write];
-  if (emummc) groups.push([{ stage: "emummc_write", message: "Writing the system software into the emuMMC (every changed area is saved first)" }, { stage: "emummc_verify", message: "Reading the emuMMC back to check it" }]);
+  if (emummc) groups.push([{ stage: "emummc_write", message: "Writing the firmware into the emuMMC (every changed area is saved first)" }, { stage: "emummc_verify", message: "Reading the emuMMC back to check it" }]);
   groups.push([{ stage: "verify", message: labels.checked }]);
   return groups;
 }
@@ -240,7 +240,7 @@ export function mockCareApplied(plan: CarePlan, run: string): CareApplyView {
     .map((s) => ({ id: s.id, name: s.name, expected: s.to, found: s.to, state: "current" }));
   const files = items.filter((i) => i.id !== "system_software").length * 24 + 1 + (plan.firmware && plan.firmware.route !== "emummc" ? MOCK_FIRMWARE.files : 0);
   const verify = { run, state: "applied", card: plan.card, verify: { checked: files + plan.themes.length, ok: files + plan.themes.length, mismatches: [] }, items, now_current: true, summary: "Your card is now current: every file is as the update made it." };
-  return { plan_hash: plan.plan_hash, card: plan.card, undo_id: run, run, resumed: false, files_written: files, files_removed: items.length > 1 ? 3 : 0, themes_switched_off: plan.themes.length, bytes_written: plan.sentence.bytes, verify, emummc: plan.firmware?.route === "emummc" ? { target: plan.firmware.version, delta: "emummc-firmware.delta", undo_file: "undo-emummc-firmware.delta", undo_confirm: "0123456789abcdef", verified: { ok: true }, summary: `The emuMMC now runs system software ${plan.firmware.version} (checked: every changed area, the version and the boot packages).` } : null, summary: verify.summary };
+  return { plan_hash: plan.plan_hash, card: plan.card, undo_id: run, run, resumed: false, files_written: files, files_removed: items.length > 1 ? 3 : 0, themes_switched_off: plan.themes.length, bytes_written: plan.sentence.bytes, verify, emummc: plan.firmware?.route === "emummc" ? { target: plan.firmware.version, delta: "emummc-firmware.delta", undo_file: "undo-emummc-firmware.delta", undo_confirm: "0123456789abcdef", verified: { ok: true }, summary: `The emuMMC now runs firmware ${plan.firmware.version} (checked: every changed area, the version and the boot packages).` } : null, summary: verify.summary };
 }
 
 export function mockCareUndone(card: string, run: string, plan: CarePlan | undefined): CareUndoView {

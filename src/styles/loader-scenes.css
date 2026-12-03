@@ -273,7 +273,7 @@
 }
 
 .ll-glow {
-  fill: color-mix(in srgb, var(--accent) 28%, transparent);
+  fill: color-mix(in srgb, var(--accent) 16%, transparent);
 }
 
 .ll-ring {

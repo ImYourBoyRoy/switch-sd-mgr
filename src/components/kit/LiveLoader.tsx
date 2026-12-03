@@ -137,7 +137,6 @@ export function LiveLoader({ scene, snapshot, title, note, size = "md", stages, 
   }
   return (
     <section className={className ? `live-loader ${className}` : "live-loader"} data-scene={scene} data-size={size} data-state={state} data-badge={attrs["data-motion"]} aria-busy={!settled} aria-labelledby={titleId} {...attrs} data-motion={settled ? "still" : attrs["data-motion"]}>
-      <div className="ll-aurora" aria-hidden="true" />
       <header className="ll-head">
         <h3 className="ll-title" id={titleId}>
           {settled ? (

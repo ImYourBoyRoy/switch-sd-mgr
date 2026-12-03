@@ -61,7 +61,7 @@ describe("a card with things to update (state A)", () => {
     // The page opens with the answer, not with 15 rows: the lists live on Homebrew.
     expect(screen.queryByText("sys-patch")).toBeNull();
     expect(document.querySelectorAll(".item-row")).toHaveLength(0);
-    // The system software has not been read: it says so in plain words with one clear action, not "Not read" and a stray "Look closer".
+    // The firmware has not been read: it says so in plain words with one clear action, not "Not read" and a stray "Look closer".
     const system = tile(t("care.group.system"));
     expect(within(system).getByText(t("care.pill.unread"))).toBeTruthy();
     expect(within(system).getByText(t("care.tile.system.unread"))).toBeTruthy();
@@ -90,7 +90,7 @@ describe("a card with things to update (state A)", () => {
     view(api);
     await screen.findByRole("heading", { name: t("care.hero.behind", { count: 3 }) });
     expect(asked.map((r) => r.refresh)).toEqual([false]);
-    expect(screen.getByText(/Last checked online/)).toBeTruthy();
+    expect(screen.getByText(/Checked online/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: new RegExp(t("care.lookAgain")) }));
     await waitFor(() => expect(asked.map((r) => r.refresh)).toEqual([false, true]));
     expect(await screen.findByText(/Checked online just now/)).toBeTruthy();
@@ -102,7 +102,7 @@ describe("a card with things to update (state A)", () => {
   it("says plainly when GitHub is limiting requests, with the time to try again and the age of what is shown", async () => {
     choose("card-test");
     view(mock({ careOnline: "limited" }));
-    const line = await screen.findByText(/GitHub is limiting requests/);
+    const line = await screen.findByText(/GitHub is limiting this computer/);
     expect(line.textContent).toMatch(/Try again at \d/);
     expect(line.textContent).toContain("3 hours ago");
     // The verdict still works from the last answers.
@@ -312,7 +312,7 @@ describe("the model", () => {
     expect(startUpLine(blank)).toBe("Atmosphere is not on this card, Hekate is not on this card");
   });
 
-  it("says the system software's verdict in a sentence, with who does the update and no button", () => {
+  it("says the firmware's verdict in a sentence, with who does the update and no button", () => {
     const closer = systemFacts(status("updates"));
     expect(closer.verdict).toEqual({ tone: "info", word: t("care.state.cantSee") });
     expect(closer.canLookCloser).toBe(true);

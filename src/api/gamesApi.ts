@@ -167,7 +167,7 @@ export interface GamesApi {
    */
   clonePlan(request: CloneRequest, onProgress?: ProgressListener): Promise<ClonePlan>;
 
-  /** The system software on the card (read-only). */
+  /** The firmware on the card (read-only). */
   firmwareStatus(cardId: string): Promise<FirmwareInfo>;
   /** What installing a firmware folder would do (read-only; writing it to a card is not offered). */
   planFirmware(cardId: string, folder: string, hardware: "mariko" | "erista"): Promise<FirmwarePlanSummary>;
@@ -175,7 +175,7 @@ export interface GamesApi {
   /** Every attached card, classified by what is ON it (Switch card, empty card, card to format, ...). Read-only and quick. */
   careCards(): Promise<CareCardsView>;
   /**
-   * What is on one card and what is out of date: the start-up files, the system software verdict, every app (installed, not installed, out
+   * What is on one card and what is out of date: the start-up files, the firmware verdict, every app (installed, not installed, out
    * of date) and plain findings. Read-only. Streams progress (`cards`, `online` and `card` stages with counts and what was checked). The
    * network is used only with `refresh` ("Look again"); `deep` also reads the console software inside the card's emuMMC (needs the keys).
    */
@@ -194,7 +194,7 @@ export interface GamesApi {
    */
   careMakeCurrent(card: string, planHash: string, onProgress?: ProgressListener): Promise<CareApplyView>;
   /**
-   * "Leave this one alone" for one thing on a card (Atmosphere, Hekate, the system software or an app), remembered in the card's own record: it is no longer
+   * "Leave this one alone" for one thing on a card (Atmosphere, Hekate, the firmware or an app), remembered in the card's own record: it is no longer
    * counted as behind and no plan includes it until `stop`. Writes only that one small file, through the journaled writer, with Undo. Never the main card.
    */
   careLeaveAlone(request: CareLeaveAloneRequest, onProgress?: ProgressListener): Promise<CareLeaveAloneView>;
@@ -219,7 +219,7 @@ export interface GamesApi {
   emummcBackup(card: string, planHash: string, reason: BackupReason, onProgress?: ProgressListener): Promise<EmummcBackup>;
   /** Reads a backup again and compares it with its record; writes only the record's check date. */
   emummcBackupVerify(image: string, onProgress?: ProgressListener): Promise<EmummcBackupVerify>;
-  /** Makes the record of a backup that has none (hashes it, reads its system software when the keys allow). */
+  /** Makes the record of a backup that has none (hashes it, reads its firmware when the keys allow). */
   emummcBackupRecord(image: string, onProgress?: ProgressListener): Promise<EmummcBackupRecord>;
   /**
    * "Put my emuMMC back from a backup", step one (read-only, minutes): compares the card's emuMMC partition with the image in full and says how many
@@ -287,7 +287,7 @@ export function createDefaultApi(): GamesApi {
   // `&care=current` shows a card with nothing to do; `&care=mixed` shows the state the owner's real card was in (Hekate's payload copies new, its menu and an old copy not).
   const care = /[?&]care=current\b/.test(search) ? "current" : /[?&]care=mixed\b/.test(search) ? "mixed" : "updates";
   const online = /[?&]online=limited\b/.test(search) ? "limited" : /[?&]online=offline\b/.test(search) ? "offline" : "ok";
-  // `&keys=missing` (the console key file is not found), `&stops=system` (the system software step stops after the files went on) and `&backups=none|nofit` show the calm and the refused states of plug in and go.
+  // `&keys=missing` (the console key file is not found), `&stops=system` (the firmware step stops after the files went on) and `&backups=none|nofit` show the calm and the refused states of plug in and go.
   const backups = /[?&]backups=none\b/.test(search) ? "none" : /[?&]backups=nofit\b/.test(search) ? "nofit" : /[?&]backups=verified\b/.test(search) ? "verified" : /[?&]backups=unchecked\b/.test(search) ? "unchecked" : undefined;
   // The Backups screen: `&emummc=none` (the card has no emuMMC partition: a restore is refused) and `&backupfree=low` (the computer is short of room for a backup).
   const noEmummc = /[?&]emummc=none\b/.test(search);

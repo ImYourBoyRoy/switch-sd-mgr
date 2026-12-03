@@ -106,7 +106,7 @@ describe("clone request", () => {
 
 describe("clone errors", () => {
   it("gives the main card as a destination and the same card twice their own three-part sentences", () => {
-    const main = mapCloneError({ code: "refused", message: "The main card (SWITCH SD) is never offered as a clone destination. It can be chosen only in an Advanced step.", hint: "choose another card" });
+    const main = mapCloneError({ code: "refused", message: "The main card (SWITCH SD) is never offered as a clone destination. It can be chosen only in a separate step.", hint: "choose another card" });
     expect(main.kind).toBe("clone_main_card");
     expect(main.detail).toContain("never offered as a clone destination");
     expect(mapCloneError({ code: "refused", message: "The destination is the same card as the source: a clone copies from one card to another." }).kind).toBe("clone_same_card");

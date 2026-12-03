@@ -19,7 +19,7 @@
   border-radius: var(--radius);
   background: transparent;
   color: var(--text);
-  font-weight: var(--weight-strong);
+  font-weight: var(--weight-medium);
   line-height: 1.2;
   text-align: center;
   text-decoration: none;
@@ -43,7 +43,7 @@
   background: var(--accent);
   border-color: var(--accent);
   color: var(--accent-on);
-  box-shadow: var(--shadow-card);
+  font-weight: var(--weight-strong);
 }
 
 .btn-primary:hover:not(:disabled),

@@ -1,6 +1,6 @@
 // ./src/views/backups/BackupFirstNotice.tsx
 /**
- * The calm notice in the review of a change to the emuMMC (the system software update, a restore): does the repository hold a backup of THIS emuMMC (the
+ * The calm notice in the review of a change to the emuMMC (the firmware update, a restore): does the repository hold a backup of THIS emuMMC (the
  * same card and the same console)? Not blocking: the owner decides. With none it says so and offers "Back up first", which goes to the Backups screen;
  * with one it says when it was made and whether it was read back. The engine decides what counts as a backup of this emuMMC (`for_card`).
  */

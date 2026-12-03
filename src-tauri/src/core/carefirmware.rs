@@ -1,5 +1,5 @@
 // ./src-tauri/src/core/carefirmware.rs
-//! System software ("firmware") for "make this card current": proving a downloaded system update and placing it in the card's `firmware/` folder.
+//! Firmware ("firmware") for "make this card current": proving a downloaded system update and placing it in the card's `firmware/` folder.
 //! Operational Notes: phase 6 of docs/DESIGN_SD_CARE.md (8.4 and 9.4). The firmware source is the stable GitHub releases of `THZoria/NX_Firmware`
 //! (`firmware::DEFAULT_FIRMWARE_REPO`); each release has one `Firmware.<version>.zip` and GitHub's own `sha256:` digest for it. Nothing here
 //! touches a card except `place`, which only READS the card to decide the operations (the one writer is `carewrite`, behind `WritableCard`).
@@ -29,13 +29,13 @@ use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::path::Path;
 
-/// The route of a system software item that is installed into the card's emuMMC offline (`api::emummc_firmware`); any other route puts the files in
+/// The route of a firmware item that is installed into the card's emuMMC offline (`api::emummc_firmware`); any other route puts the files in
 /// the card's `firmware/` folder for Daybreak.
 pub const ROUTE_EMUMMC: &str = "emummc";
-/// The item id of the system software in a plan, a step and the card's record.
+/// The item id of the firmware in a plan, a step and the card's record.
 pub const ITEM_ID: &str = "system_software";
 /// The words a plan uses for it.
-pub const ITEM_NAME: &str = "System software";
+pub const ITEM_NAME: &str = "Firmware";
 /// The `kind` of a staged item that is placed by this module.
 pub const KIND: &str = "system";
 /// The folder Daybreak installs from, below the card root.
@@ -992,7 +992,7 @@ pub struct Built {
     pub placement: Placement,
 }
 
-/// The build's part for the system software: fetch and prove (checksum, archive), read the layout (contents), check the room before unpacking,
+/// The build's part for the firmware: fetch and prove (checksum, archive), read the layout (contents), check the room before unpacking,
 /// unpack into the staging folder checking every file's own hash, and decide the operations from the card's folder.
 #[allow(clippy::too_many_arguments)]
 pub fn build_item(
@@ -1006,7 +1006,7 @@ pub fn build_item(
     cancel: &dyn Fn() -> bool,
     progress: &mut dyn FnMut(Event),
 ) -> Result<Built, StageError> {
-    // The system software is never accepted without the host's published SHA-256, whatever `allow_unproven` says.
+    // The firmware is never accepted without the host's published SHA-256, whatever `allow_unproven` says.
     if !matches!(item.main.proof, Proof::Sha256 { .. }) {
         return Err(StageError {
             code: "unproven",

@@ -63,7 +63,7 @@ const CONFIRM = /^(Update \d+ things?|Add \d+ things?|Apply \d+ changes?|Make th
 describe("the plan (say before)", () => {
   it("says what it will do in one sentence, names the themes in advance, lists the steps in order and writes nothing until it is confirmed", async () => {
     choose("card-test");
-    // A card with no emuMMC: the system software is not part of this plan (the combined plan for a card with one is in combinedUpdate.test.tsx).
+    // A card with no emuMMC: the firmware is not part of this plan (the combined plan for a card with one is in combinedUpdate.test.tsx).
     const api = mock({ careEmummc: false });
     const asked: CarePlanRequest[] = [];
     const original = api.carePlan.bind(api);
@@ -363,7 +363,7 @@ describe("a fresh install from a row", () => {
 describe("the confirm button names what it will do", () => {
   const plan = (sentence: Partial<CarePlan["sentence"]>, firmware: CarePlan["firmware"] = null) => ({ sentence: { updates: 0, adds: 0, bytes: 1, system: null, ...sentence }, firmware }) as unknown as CarePlan;
 
-  it("says how many things are updated, added or both, and keeps a named single thing or the system software as it was opened", () => {
+  it("says how many things are updated, added or both, and keeps a named single thing or the firmware as it was opened", () => {
     const generic = t("care.action.makeCurrent");
     expect(confirmWords(plan({ updates: 3 }), generic)).toBe("Update 3 things");
     expect(confirmWords(plan({ updates: 1 }), generic)).toBe("Update 1 thing");

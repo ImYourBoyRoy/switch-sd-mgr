@@ -1,14 +1,15 @@
 // ./src/views/care/CareIcon.tsx
 /**
  * The small picture of an app. Order: the picture inside the app's own file on the card (read-only, cached by the engine), then the store's
- * picture (downloaded only after a "Look again", so nothing is fetched behind the person's back), then a coloured monogram tile (the initials of its name on one of six colours chosen by the name). Pictures load for visible rows only, a few at a time, and a missing picture
- * becomes the letter at once, so a row never waits for its icon and never changes height.
+ * picture (downloaded only after a "Look again", so nothing is fetched behind the person's back), then a plain glyph on a hairline tile (never initials). Pictures load for visible rows only, a few at a time, and a missing picture
+ * becomes the glyph at once, so a row never waits for its icon and never changes height.
  */
 import { useEffect, useRef, useState } from "react";
 import { useGamesApi } from "../../api/gamesApi";
 import type { GamesApi } from "../../api/gamesApi";
 import type { AppIconRef } from "../../api/careTypes";
-import { initials, monoIndex } from "../../components/kit/monogram";
+import { Package } from "lucide-react";
+import type { LucideIcon } from "lucide-react";
 
 /** Pictures already asked for, by what they stand for (a data URL, or null when there is none): kept for the life of the page. */
 const known = new Map<string, string | null>();
@@ -43,12 +44,12 @@ async function fetchIcon(api: GamesApi, icon: AppIconRef, card: string, network:
       if (store.found && store.data_url) return store.data_url;
     }
   } catch {
-    /* no picture: the letter is shown */
+    /* no picture: the glyph is shown */
   }
   return null;
 }
 
-export function CareIcon({ icon, card, network, name }: { icon: AppIconRef; card: string; network: boolean; /** The app's name: it picks the colour and the initials of the tile shown when there is no picture. */ name?: string }) {
+export function CareIcon({ icon, card, network }: { icon: AppIconRef; card: string; network: boolean; /** Kept for callers: the tile shown without a picture is the same for every app. */ name?: string }) {
   const api = useGamesApi();
   const key = keyOf(icon, card, network);
   const [url, setUrl] = useState<string | null>(known.get(key) ?? null);
@@ -74,17 +75,17 @@ export function CareIcon({ icon, card, network, name }: { icon: AppIconRef; card
     };
   }, [api, icon, card, network, key, visible]);
   return (
-    <span className="care-icon" ref={box} data-picture={url ? "true" : "false"} data-mono={url || !name ? undefined : monoIndex(name)} aria-hidden="true">
-      {url ? <img src={url} alt="" loading="lazy" draggable={false} /> : <span className="care-mono">{name ? initials(name) : icon.letter}</span>}
+    <span className="care-icon" ref={box} data-picture={url ? "true" : "false"} aria-hidden="true">
+      {url ? <img src={url} alt="" loading="lazy" draggable={false} /> : <Package size={18} strokeWidth={1.5} />}
     </span>
   );
 }
 
-/** The plain tile for something that is not an app (Atmosphere, Hekate, the system software): one letter, the same size as a picture. */
-export function PlainIcon({ letter, name }: { letter: string; name?: string }) {
+/** The plain tile for something that is not an app (Atmosphere, Hekate, the firmware): a glyph, the same size as a picture. */
+export function PlainIcon({ glyph: Glyph = Package }: { glyph?: LucideIcon; /** Kept for callers; no letter is drawn any more. */ letter?: string; name?: string }) {
   return (
-    <span className="care-icon" data-picture="false" data-mono={name ? monoIndex(name) : undefined} aria-hidden="true">
-      <span className="care-mono">{name ? initials(name) : letter}</span>
+    <span className="care-icon" data-picture="false" aria-hidden="true">
+      <Glyph size={18} strokeWidth={1.5} />
     </span>
   );
 }

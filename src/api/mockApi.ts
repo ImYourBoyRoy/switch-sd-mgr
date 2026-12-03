@@ -61,7 +61,7 @@ export interface MockOptions {
   delayMs?: number;
   /** Fail the next run with this error kind (to test the error screens). */
   failNextRun?: "card_removed" | "no_space" | "helper_missing" | "helper_outdated" | "damaged";
-  /** The first combined update with the emuMMC route puts the card's files on and then stops before the system software goes in (the "partly updated" error). */
+  /** The first combined update with the emuMMC route puts the card's files on and then stops before the firmware goes in (the "partly updated" error). */
   careSystemStops?: boolean;
   /** Whether the console key file is found (default yes): without it the offline emuMMC route is refused in three parts before anything is downloaded. */
   careKeys?: boolean;
@@ -90,9 +90,9 @@ export interface MockOptions {
   namesOffline?: boolean;
   /** What My SD shows for the test card: things to update (default) or nothing to do. */
   careScenario?: CareScenario;
-  /** How many files the demo test card's firmware folder already holds (default none): a plan for the system software then needs the person's approval to empty it. */
+  /** How many files the demo test card's firmware folder already holds (default none): a plan for the firmware then needs the person's approval to empty it. */
   firmwareFolderFiles?: number;
-  /** Whether the demo cards have an emuMMC partition (default yes): the system software then goes into the emuMMC offline; without one it goes in the firmware folder for Daybreak. */
+  /** Whether the demo cards have an emuMMC partition (default yes): the firmware then goes into the emuMMC offline; without one it goes in the firmware folder for Daybreak. */
   careEmummc?: boolean;
   /** How the online facts behave: fine (default), limited by GitHub, or offline. */
   careOnline?: CareOnline;
@@ -165,7 +165,7 @@ export function createMockApi(options: MockOptions = {}): GamesApi {
   const leftAloneRuns = new Map<string, { label: string; before: Set<string> }>();
   const leftSet = (label: string) => careLeftAlone.get(label) ?? new Set<string>();
   const boot = createBootMock(() => options.careEmummc !== false);
-  /** The system software a change put in a card's firmware folder (card label to version). */
+  /** The firmware a change put in a card's firmware folder (card label to version). */
   const firmwarePlaced = new Map<string, string>();
   const listeners = new Set<(c: CardInfo[]) => void>();
   let cancelled = false;
@@ -285,7 +285,7 @@ export function createMockApi(options: MockOptions = {}): GamesApi {
       narration.emit({ stage: "plan", message: t("care.plan.finding") });
       await sleep(options.paced ? 500 : delay);
       const now = new Date().toISOString();
-      // The engine reads the emuMMC's system software itself when the card has an emuMMC and the keys are found (it decides whether the system software is behind).
+      // The engine reads the emuMMC's firmware itself when the card has an emuMMC and the keys are found (it decides whether the firmware is behind).
       const deep = options.careEmummc !== false && options.careKeys !== false;
       const plan = mockCarePlan(mockCareStatus(found, careApplied.has(label) ? "current" : (options.careScenario ?? "updates"), deep, now, firmwarePlaced.get(label) ?? null, options.careEmummc !== false, leftSet(label)), request, now, firmwarePlaced.get(label) ?? null, options.firmwareFolderFiles ?? 0, options.careKeys !== false);
       carePlans.set(plan.plan_hash, plan);
@@ -313,9 +313,9 @@ export function createMockApi(options: MockOptions = {}): GamesApi {
           throw new UiErrorException({ kind, subject: found.label, detail: "the mock engine was told to fail here" });
         }
         if (stopSystem && step === 1 && plan.firmware?.route === "emummc") {
-          // The card's files went on; the system software step stopped before the writer began, so the emuMMC is exactly as it was.
+          // The card's files went on; the firmware step stopped before the writer began, so the emuMMC is exactly as it was.
           stopSystem = false;
-          throw new UiErrorException({ kind: "partly_updated", subject: found.label, detail: "The card's files were updated (run 20261201-180001), but the system software could not be put into the emuMMC: the card no longer matches the delta (it was used or changed since the delta was built).", stillSafe: "The emuMMC is exactly as it was (the writer checks the old bytes of every area and saves them before it writes).", hint: "The card still starts on its old system software with the new files. Plan again to try the system software once more, or put the files back with Undo." });
+          throw new UiErrorException({ kind: "partly_updated", subject: found.label, detail: "The card's files were updated (run 20261201-180001), but the firmware could not be put into the emuMMC: the card no longer matches the delta (it was used or changed since the delta was built).", stillSafe: "The emuMMC is exactly as it was (the writer checks the old bytes of every area and saves them before it writes).", hint: "The card still starts on its old firmware with the new files. Plan again to try the firmware once more, or put the files back with Undo." });
         }
       }
       const run = `20261128-1800${carePlans.size}-${planHash.slice(0, 8)}`;
@@ -330,7 +330,7 @@ export function createMockApi(options: MockOptions = {}): GamesApi {
       if (!found.writable) throw new UiErrorException({ kind: "protected", subject: label, detail: `${label} is the main card, and this app does not change it while it is being tested.` });
       await sleep(options.paced ? 300 : delay / 2);
       const status = mockCareStatus(found, careApplied.has(label) ? "current" : (options.careScenario ?? "updates"), options.careEmummc !== false && options.careKeys !== false, new Date().toISOString(), firmwarePlaced.get(label) ?? null, options.careEmummc !== false, leftSet(label));
-      const name = request.item === "atmosphere" ? "Atmosphere" : request.item === "hekate" ? "Hekate" : request.item === "system_software" ? "System software" : (status.apps.items.find((a) => a.id === request.item)?.name ?? "");
+      const name = request.item === "atmosphere" ? "Atmosphere" : request.item === "hekate" ? "Hekate" : request.item === "system_software" ? "Firmware" : (status.apps.items.find((a) => a.id === request.item)?.name ?? "");
       const present = request.item === "atmosphere" || request.item === "hekate" || request.item === "system_software" || status.apps.items.some((a) => a.id === request.item && a.installed);
       if (!present) throw new UiErrorException({ kind: "refused", subject: label, detail: `${name || request.item} is not on this card, so there is nothing to leave alone.`, stillSafe: "Nothing was changed.", hint: "Leave alone only what is on the card." });
       const leave = request.stop !== true;

@@ -3,7 +3,7 @@
 /**
  * Choosing what "Make this card current" does: every step is a real checkbox, ticked by default; unticking plans again (read-only, the same plan call with the
  * ticked ids) and the sentence, the label, the steps and the hash follow; confirming sends the hash of the plan that is shown; nothing ticked cannot be
- * confirmed and says why; the Home Menu themes follow Atmosphere; the start-up files that go in first for the system software are locked and say why; and
+ * confirmed and says why; the Home Menu themes follow Atmosphere; the start-up files that go in first for the firmware are locked and say why; and
  * "Leave this one alone" is remembered on the card (and Undo takes it back). Against the mock engine, which follows the real engine's rules.
  */
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -178,7 +178,7 @@ describe("what follows what, in plain words", () => {
     expect(within(dialog).getByText(/Your Home Menu themes stay on/)).toBeTruthy();
   });
 
-  it("locks Atmosphere to the system software that needs it, says why, and frees it when the system software is unticked", async () => {
+  it("locks Atmosphere to the firmware that needs it, says why, and frees it when the firmware is unticked", async () => {
     choose("card-test");
     const api = mock();
     const seen = spy(api);
@@ -189,7 +189,7 @@ describe("what follows what, in plain words", () => {
     expect(atmosphere.checked).toBe(true);
     expect(within(dialog).getByText(t("care.choose.locked.system"))).toBeTruthy();
     expect(seen.plans[0].choices.find((c) => c.id === "atmosphere")).toMatchObject({ locked: true, required_by: ["system_software"] });
-    // Hekate is not needed by it; the system software has a box of its own.
+    // Hekate is not needed by it; the firmware has a box of its own.
     const system = box(dialog, t("care.review.step.system.emummc", { version: "23.5.0" }));
     expect(system.checked).toBe(true);
     fireEvent.click(system);

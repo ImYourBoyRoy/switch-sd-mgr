@@ -129,7 +129,7 @@ describe("the repository", () => {
     expect(within(other).getByText(t("backups.pill.otherConsole"))).toBeTruthy();
     expect(other.textContent).toContain(CODE_OTHER);
     // A backup with no record says so and offers to make one; the others offer Verify.
-    const bare = rowNamed(/BEFORE-firmware|Where it came from is not written down/);
+    const bare = rowNamed(/BEFORE-firmware|Origin not written down/);
     expect(within(bare).getByText(t("backups.pill.noRecord"))).toBeTruthy();
     expect(within(bare).getByText(t("backups.pill.unknown"))).toBeTruthy();
     expect(within(bare).getByRole("button", { name: t("backups.row.addRecord") })).toBeTruthy();
@@ -159,7 +159,7 @@ describe("the repository", () => {
     expect(await screen.findByText(t("backups.verify.match"))).toBeTruthy();
     await waitFor(() => expect(within(rowNamed(t("backups.row.firmware", { version: "21.2.0" }))).getByText(t("backups.pill.verified"))).toBeTruthy());
     fireEvent.click(screen.getByRole("button", { name: t("backups.result.dismiss") }));
-    const bare = rowNamed(/BEFORE-firmware|Where it came from is not written down/);
+    const bare = rowNamed(/BEFORE-firmware|Origin not written down/);
     fireEvent.click(within(bare).getByRole("button", { name: t("backups.row.addRecord") }));
     expect(await screen.findByText(t("backups.record.done"))).toBeTruthy();
     await waitFor(() => expect(screen.queryByText(t("backups.pill.noRecord"))).toBeNull());
@@ -303,7 +303,7 @@ describe("putting a backup back", () => {
   it("a backup with no record is `unknown`: the same stronger confirmation, and the reason says why", async () => {
     choose("card-test");
     view(mock());
-    const dialog = await restoreOn(await waitFor(() => rowNamed(/Where it came from is not written down/)));
+    const dialog = await restoreOn(await waitFor(() => rowNamed(/Origin not written down/)));
     expect(await within(dialog).findByText(t("restore.guard.noRecord", { to: t("restore.guard.to", { card: "SWITCHTEST", console: t("restore.guard.console", { code: CODE_TEST }) }) }))).toBeTruthy();
     expect(within(dialog).getByText(t("restore.guard.reason.noRecord"))).toBeTruthy();
     fireEvent.click(within(dialog).getByRole("button", { name: t("restore.review.confirm") }));
@@ -372,7 +372,7 @@ describe("the notice in a review: is there a backup of THIS emuMMC?", () => {
     expect(await screen.findByText(t("backups.notice.have.unchecked"))).toBeTruthy();
   });
 
-  it("is in the review of the system software update into the emuMMC", async () => {
+  it("is in the review of the firmware update into the emuMMC", async () => {
     const api = mock({ backups: "none" });
     const plan = await api.carePlan({ card: "card:SWITCHTEST", refresh: true, items: ["system_software"] });
     render(
@@ -419,7 +419,7 @@ describe("Saved copies", () => {
     expect(opened).toBe(true);
   });
 
-  it("puts the old undo list into words: added, updated, tidied, the emuMMC put back, system software", () => {
+  it("puts the old undo list into words: added, updated, tidied, the emuMMC put back, firmware", () => {
     const when = "1 Dec 2026";
     expect(savedTitle(t("undo.entry.add", { games: "Garden Friends" }), when)).toBe(t("saved.before.add", { what: "Garden Friends", when }));
     expect(savedTitle(t("undo.entry.update", { games: "Pet Parade" }), when)).toBe(t("saved.before.update", { what: "Pet Parade", when }));

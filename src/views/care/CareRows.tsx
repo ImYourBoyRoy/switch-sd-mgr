@@ -3,6 +3,7 @@
  * the change "1.12.1 -> 1.12.2"), one status pill (never colour alone: a mark and words) and one action. On a card this app may change the action opens the
  * plan for that one thing; on a look-only card (the main card) there is no action at all: the banner at the top of the page says why, once.
  */
+import { Layers, Power } from "lucide-react";
 import { t } from "../../i18n";
 import type { AppState, CareApp, StartUpItem } from "../../api/careTypes";
 import { Button, ItemRow, StatusPill } from "../../components/kit";
@@ -93,7 +94,7 @@ export function StartUpRow({ kind, item, ctx }: { kind: "atmosphere" | "hekate";
   const name = t(kind === "atmosphere" ? "care.row.atmosphere" : "care.row.hekate");
   return (
     <ItemRow
-      art={<PlainIcon letter={kind === "atmosphere" ? "A" : "H"} name={name} />}
+      art={<PlainIcon glyph={kind === "atmosphere" ? Layers : Power} />}
       name={name}
       sub={startUpSub(kind, item, ctx)}
       change={behind && item.installed && item.latest && !hekateFilesOnly(item) ? { from: item.installed, to: item.latest } : null}

@@ -1,4 +1,4 @@
-/** The pure side of the System software screen: the one statement at the top (what is true and what it means), from the engine's own verdict code, and the three steps. */
+/** The pure side of the Firmware screen: the one statement at the top (what is true and what it means), from the engine's own verdict code, and the three steps. */
 import { t } from "../../i18n";
 import type { CardStatus } from "../../api/careTypes";
 import type { Mood, Step } from "../../components/kit";
@@ -16,10 +16,10 @@ export function systemHero(status: CardStatus, facts: SystemFacts, fresh: boolea
   if (facts.placed !== null && facts.route === "folder") return { mood: "current", title: t("system.hero.placed", { version: facts.placed }), detail: facts.summary };
   // Not read yet comes before everything else that needs the card's version: the one clear step is to read it (reading changes nothing), and then the page can say exactly what an update would do.
   if (facts.canLookCloser) return { mood: "neutral", title: t("system.hero.unknown"), detail: t("system.unread.detail") };
-  if (v.code === "update_ready") return { mood: "behind", title: t("system.hero.ready", { version: v.wanted ?? v.recommended ?? "" }), detail: facts.summary };
-  if (v.code === "up_to_date") return { mood: fresh ? "current" : "neutral", title: t(fresh ? "system.hero.current" : "system.hero.current.saved"), detail: facts.summary };
-  if (facts.getable) return { mood: "behind", title: t("system.hero.newest", { version: facts.getable }), detail: facts.summary };
-  return { mood: "neutral", title: t("system.hero.unknown"), detail: facts.canLookCloser ? t("system.unread.detail") : facts.summary };
+  if (v.code === "update_ready") return { mood: "behind", title: t("system.hero.ready", { version: v.wanted ?? v.recommended ?? "" }), detail: facts.line };
+  if (v.code === "up_to_date") return { mood: fresh ? "current" : "neutral", title: t(fresh ? "system.hero.current" : "system.hero.current.saved"), detail: facts.line };
+  if (facts.getable) return { mood: "behind", title: t("system.hero.newest", { version: facts.getable }), detail: facts.line };
+  return { mood: "neutral", title: t("system.hero.unknown"), detail: facts.canLookCloser ? t("system.unread.detail") : facts.line };
 }
 
 /** On the card, then the newest this card may use, then the newest released: each with its value and one quiet line, or a plain "not read yet". */
@@ -33,14 +33,12 @@ export function systemSteps(status: CardStatus, facts: SystemFacts): Step[] {
       id: "card",
       label: t("system.fact.card"),
       value: onCard ?? t("system.step.unread"),
-      sub: have ? t(facts.route === "emummc" ? (facts.layout === "files" ? "system.fact.card.emummc.files" : "system.fact.card.emummc") : "system.fact.card.read") : undefined,
       state: onCard ? "current" : "unknown",
     },
     {
       id: "usable",
       label: t("system.fact.newest"),
       value: usable ?? t("system.step.unknown"),
-      sub: v.supported_max ? t("system.fact.newest.sub", { version: v.supported_max }) : t("system.fact.newest.unknown"),
       state: usable ? "next" : "unknown",
     },
     {

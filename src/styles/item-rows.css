@@ -1,13 +1,13 @@
 /* ./src/styles/item-rows.css */
 /*
- * The item row (src/components/kit/ItemRow.tsx): a thing you can look after, as a card. One column of cards, or two for the long lists; the picture, the name and the
+ * The item row (src/components/kit/ItemRow.tsx): a thing you can look after, as a ruled row (a hairline above it, no box, no shadow). One column, or two for the long lists; the picture, the name and the
  * action stay on top and the version and the status move under the name when the row is narrow. Tokens only.
  */
-/* ---- Item row: a thing you can look after, as a card ---- */
+/* ---- Item row: a thing you can look after, as a ruled row ---- */
 .item-list {
   display: flex;
   flex-direction: column;
-  gap: var(--space-2);
+  gap: 0;
   margin: 0;
   padding: 0;
   list-style: none;
@@ -16,6 +16,7 @@
 .item-list[data-columns="2"] {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: var(--space-6);
 }
 
 .item-row {
@@ -25,16 +26,10 @@
   align-items: center;
   gap: var(--space-2) var(--space-4);
   min-height: var(--art-md);
-  padding: var(--space-3) var(--space-4);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  background: var(--surface);
-  box-shadow: var(--shadow-card);
+  padding: var(--space-3) var(--space-2);
+  border-top: 1px solid var(--border);
 }
 
-.item-row[data-lean="update"] {
-  border-color: var(--tint-border);
-}
 
 .item-row > .care-icon {
   grid-area: art;

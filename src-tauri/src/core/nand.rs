@@ -1124,7 +1124,7 @@ pub struct FirmwareReport {
     pub note: String,
 }
 
-/// The system software version the console's own content database names: the newest SystemUpdate meta (title `0100000000000816`, meta type 0x03) in
+/// The firmware version the console's own content database names: the newest SystemUpdate meta (title `0100000000000816`, meta type 0x03) in
 /// the SYSTEM save `8000000000000120`. Unlike the SystemVersion archive, this needs only the BIS keys, so it works when the key file is older than the
 /// firmware. `None` when the database lists no system update. Read-only.
 pub fn read_system_update_version<R: Read + Seek>(
@@ -1153,7 +1153,7 @@ pub fn read_system_update_version<R: Read + Seek>(
     Ok(newest.map(system_version_of_meta))
 }
 
-/// The system software version a SystemUpdate meta's version number says (`major << 26 | minor << 20 | micro << 16 | revision`).
+/// The firmware version a SystemUpdate meta's version number says (`major << 26 | minor << 20 | micro << 16 | revision`).
 fn system_version_of_meta(version: u32) -> SystemVersion {
     let (major, minor, micro) = (
         (version >> 26) as u8,

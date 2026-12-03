@@ -53,13 +53,13 @@ describe("the Game names panel", () => {
     );
     const panel = await screen.findByRole("region", { name: t("namesdb.title") });
     expect(within(panel).getByText(t("namesdb.what"))).toBeTruthy();
-    expect(panel.textContent).toContain("A public list of game names and pictures. The app downloads it as one file and nothing about you or your card is sent.");
+    expect(panel.textContent).toContain("A public list of game names and pictures. One download; nothing about you or your card is sent.");
     expect(panel.textContent).toContain("29,774 games and extras");
     expect(within(panel).getByRole("button", { name: t("namesdb.action.update") })).toBeTruthy();
     // "Keep it up to date" is on, "Also fetch pictures" is off: the owner's decision, and why the second is off is said next to it.
     expect((within(panel).getByRole("checkbox", { name: t("namesdb.keep") }) as HTMLInputElement).checked).toBe(true);
     expect((within(panel).getByRole("checkbox", { name: t("namesdb.pictures") }) as HTMLInputElement).checked).toBe(false);
-    expect(panel.textContent).toContain("tells the picture website which game you are looking at");
+    expect(panel.textContent).toContain("tells the picture website which game you view");
   });
 
   it("offers 'Get the list' when nothing is downloaded, and says what happened afterwards", async () => {
@@ -72,9 +72,9 @@ describe("the Game names panel", () => {
       </Providers>,
     );
     const get = await screen.findByRole("button", { name: t("namesdb.action.get") });
-    expect(screen.getByText(/Not downloaded yet. It is one download of about 26 MB./)).toBeTruthy();
+    expect(screen.getByText(/Not downloaded. One download of about 26 MB./)).toBeTruthy();
     fireEvent.click(get);
-    expect(await screen.findByText(/Done. The app now knows 29,774 games and extras by name./)).toBeTruthy();
+    expect(await screen.findByText(/Done. 29,774 games and extras are named./)).toBeTruthy();
     expect(screen.getByRole("button", { name: t("namesdb.action.update") })).toBeTruthy();
   });
 
@@ -140,7 +140,7 @@ describe("the Games screen of a card whose games live in the console's own stora
     expect(await screen.findByText("Harbor Lights")).toBeTruthy();
     expect(await screen.findByText(/Game names list: 29,774 names, checked/)).toBeTruthy();
     const section = await screen.findByRole("region", { name: t("emummc.title") });
-    expect(section.textContent).toContain("The console does not use these games unless it is started from the emuMMC entry.");
+    expect(section.textContent).toContain("The console does not use these games unless it starts from the emuMMC entry.");
     expect(within(section).getByText("Lantern Lake")).toBeTruthy();
     expect(within(section).getByText("Package Shelf")).toBeTruthy();
     expect(within(section).getAllByRole("button", { name: /^Open / })).toHaveLength(7);

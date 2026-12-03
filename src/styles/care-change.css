@@ -168,7 +168,7 @@
   margin: 0;
 }
 
-/* ---- System software: what happens on the console, and the staged progress of a big download ---- */
+/* ---- Firmware: what happens on the console, and the staged progress of a big download ---- */
 .care-firmware {
   display: flex;
   flex-direction: column;

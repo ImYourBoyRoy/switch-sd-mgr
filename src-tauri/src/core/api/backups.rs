@@ -5,7 +5,7 @@
 //! (`confirm` = the plan hash) reads the emuMMC without ever writing a card, copies it to `<repository>/<name>.img.part`, hashes it in the same pass,
 //! renames it, writes `<name>.img.sha256` and `<name>.img.manifest.json`, then reads the finished image back and compares it with the hash before the
 //! record says it was checked; a stop deletes what was made. `emummc_backup_verify` reads an image again and compares it with its record;
-//! `emummc_backup_record` makes the record of an image that has none (it hashes the image, reads the system software when the keys allow, claims no
+//! `emummc_backup_record` makes the record of an image that has none (it hashes the image, reads the firmware when the keys allow, claims no
 //! card and no console). `emummc_backups` lists the repository with each backup's record, its checked state and, for a named card, whether the
 //! backup is of that very emuMMC. `restore_guard` is what `emummc_restore` shows and enforces: who the backup came from, and what a write needs.
 //! The pure decisions are in `core::emmcbackup`; this file finds the card, reads its identity (the disk signature and the volume serial, never a
@@ -92,7 +92,7 @@ pub(super) fn target_facts(side: &RestoreSide, keys: Option<&str>) -> TargetFact
     }
 }
 
-/// The system software version of the emuMMC at `base` of `path`, when the keys can be found and read it (best effort; never prints a key).
+/// The firmware version of the emuMMC at `base` of `path`, when the keys can be found and read it (best effort; never prints a key).
 fn version_of(
     keys: Option<&str>,
     sd_root: Option<&Path>,
@@ -565,7 +565,7 @@ pub struct EmummcBackupPlanRequest {
     /// The folder to keep the backup in instead of `~/switch-sd-backups` (never on a card).
     #[serde(default)]
     pub folder: Option<String>,
-    /// prod.keys, only used to name the console and the system software (found by itself when left out; never printed).
+    /// prod.keys, only used to name the console and the firmware (found by itself when left out; never printed).
     #[serde(default)]
     pub keys: Option<String>,
     /// Why: `manual` (default), `before firmware update` or `before restore`.
@@ -1077,7 +1077,7 @@ pub fn emummc_backup_with(
 pub struct EmummcBackupImageRequest {
     /// The backup image in the repository.
     pub image: String,
-    /// prod.keys, only used to read the system software of a backup that has no record (found by itself when left out; never printed).
+    /// prod.keys, only used to read the firmware of a backup that has no record (found by itself when left out; never printed).
     #[serde(default)]
     pub keys: Option<String>,
 }
@@ -1256,7 +1256,7 @@ pub struct EmummcBackupRecordView {
 }
 
 /// Makes the record of an image that has none: hashes the whole image (a `.sha256` file next to it is checked and a mismatch refuses), reads the
-/// system software when the keys can, and writes `<image>.manifest.json` and, when it was missing, `<image>.sha256`. The record claims no card and no
+/// firmware when the keys can, and writes `<image>.manifest.json` and, when it was missing, `<image>.sha256`. The record claims no card and no
 /// console: a backup without one is `unknown` to every restore guard. Writes only files next to the image.
 pub fn emummc_backup_record(
     request: &EmummcBackupImageRequest,
@@ -1366,7 +1366,7 @@ pub fn emummc_backup_record(
             "A record was added for {}: its checksum is kept{}. It says nothing about which card or console the backup came from, so a restore of it always asks for the stronger confirmation.",
             image.display(),
             if manifest.firmware_version.is_some() {
-                " and its system software was read"
+                " and its firmware was read"
             } else {
                 ""
             }

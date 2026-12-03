@@ -6,7 +6,6 @@ import { Gamepad2, HardDrive, Smartphone } from "lucide-react";
 import { t } from "../../i18n";
 import type { StringKey } from "../../i18n";
 import type { StorageKind } from "../../api/types";
-import { initials, monoIndex } from "./monogram";
 import { StatusPill } from "./StatusPill";
 import type { PillTone } from "./StatusPill";
 
@@ -37,14 +36,12 @@ export function StorageChip({ storage }: { storage: StorageKind | "both" }) {
 }
 
 /**
- * The game's own icon, or (when it has none) a coloured tile with its initials: the colour comes from the name, so the same game always looks the same and
- * a library without pictures still reads as a set of games, not a column of identical grey squares. The name is always written next to it, so the art is decorative.
+ * The game's own icon, or (when it has none) a neutral tile with one simple glyph, never initials. The name is always written next to it, so the art is decorative.
  */
-export function GameArt({ url, name, size }: { url?: string; name?: string; size?: "sm" | "md" | "lg" | "fill" }) {
-  const label = name?.trim() ?? "";
+export function GameArt({ url, size }: { url?: string; /** Kept for callers: the tile shown without a picture is the same for every game. */ name?: string; size?: "sm" | "md" | "lg" | "fill" }) {
   return (
-    <span className="kit-art" data-size={size} data-mono={url || !label ? undefined : monoIndex(label)} aria-hidden="true">
-      {url ? <img src={url} alt="" loading="lazy" draggable={false} /> : label ? <span className="kit-mono">{initials(label)}</span> : <Gamepad2 size={size === "sm" ? 18 : 26} strokeWidth={1.5} />}
+    <span className="kit-art" data-size={size} aria-hidden="true">
+      {url ? <img src={url} alt="" loading="lazy" draggable={false} /> : <Gamepad2 size={size === "sm" ? 18 : 26} strokeWidth={1.5} />}
     </span>
   );
 }

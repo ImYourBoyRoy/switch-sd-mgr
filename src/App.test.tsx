@@ -2,7 +2,7 @@
 // ./src/App.test.tsx
 /**
  * The shell, against the mock engine and the demo bridge for Settings: one product name and one window title per screen, the sidebar in the order the
- * product is described (My SD, Homebrew, Boot menu, System software, Games, Card care, then Settings and Help) with no "Advanced" and no retired screen, navigation
+ * product is described (My SD, Homebrew, Boot menu, Firmware, Games, Card care, then Settings and Help) with no "Advanced" and no retired screen, navigation
  * labels that are not headings, a Games badge that counts what the games plan found, a Waiting list that appears only when something waits, and Help's Activity.
  */
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -45,8 +45,8 @@ describe("the window title", () => {
     await waitFor(() => expect(document.title).toBe("Homebrew - Switch SD Manager"));
     go("Boot menu");
     await waitFor(() => expect(document.title).toBe("Boot menu - Switch SD Manager"));
-    go("System software");
-    await waitFor(() => expect(document.title).toBe("System software - Switch SD Manager"));
+    go("Firmware");
+    await waitFor(() => expect(document.title).toBe("Firmware - Switch SD Manager"));
     go("Games");
     await waitFor(() => expect(document.title).toBe("Games - Switch SD Manager"));
     go("Settings");
@@ -55,13 +55,13 @@ describe("the window title", () => {
 });
 
 describe("the sidebar", () => {
-  it("holds the features in order and nothing under \"Advanced\": My SD, Homebrew, Boot menu, System software, Games, Card care, Settings and Help", async () => {
+  it("holds the features in order and nothing under \"Advanced\": My SD, Homebrew, Boot menu, Firmware, Games, Card care, Settings and Help", async () => {
     const api = mock();
     api.listQueue = async () => [];
     shell(api);
     const nav = await screen.findByRole("navigation", { name: t("nav.main") });
     const names = within(nav).getAllByRole("button").map((b) => (b.textContent ?? "").replace(/Preview$/, "").replace(/\d+$/, "").trim());
-    expect(names).toEqual(["My SD", "Homebrew", "Boot menu", "System software", "Games", "Make room", "Card health", "Backups", "Clone card", "Settings", "Help"]);
+    expect(names).toEqual(["My SD", "Homebrew", "Boot menu", "Firmware", "Games", "Make room", "Card health", "Backups", "Clone card", "Settings", "Help"]);
     expect(within(nav).getByRole("group", { name: t("nav.section.care") })).toBeTruthy();
     for (const retired of ["Advanced", "Dashboard", "Updates", "Sources", "Config", "Apps", "App Store", "SSH", "Utilities", "Logs", "Game library", "Add games", "Update my games"]) {
       expect(within(nav).queryByRole("button", { name: new RegExp(`^${retired}`) }), retired).toBeNull();

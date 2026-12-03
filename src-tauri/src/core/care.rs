@@ -237,9 +237,9 @@ pub struct StartUpItem {
     pub installed: Option<Hos>,
     /// The newest release known (None until it was checked online).
     pub latest: Option<Hos>,
-    /// The newest system software the installed one supports (Atmosphere: from `package3`; Hekate: from its release notes when known).
+    /// The newest firmware the installed one supports (Atmosphere: from `package3`; Hekate: from its release notes when known).
     pub supports_up_to: Option<Hos>,
-    /// The newest system software the latest release supports.
+    /// The newest firmware the latest release supports.
     pub latest_supports_up_to: Option<Hos>,
     /// Hekate only: every file of Hekate judged against the newest release (see `carehekate`); absent for Atmosphere and when the card was not read.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -269,7 +269,7 @@ fn compare(present: bool, installed: Option<Hos>, latest: Option<Hos>) -> &'stat
     }
 }
 
-/// The system software of the card as far as the deeper read (needs the console keys) found it.
+/// The firmware of the card as far as the deeper read (needs the console keys) found it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct DeepRead {
     pub installed: Option<Hos>,
@@ -281,7 +281,7 @@ pub struct DeepRead {
 /// What the firmware row says.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct FirmwareStatus {
-    /// The system software of the card's emuMMC (read with the console keys, when asked and possible).
+    /// The firmware of the card's emuMMC (read with the console keys, when asked and possible).
     pub installed: Option<Hos>,
     /// Why `installed` is empty: `not_asked`, `no_emummc`, `keys_missing`, `unreadable`.
     pub installed_note: Option<&'static str>,
@@ -506,7 +506,7 @@ fn issues_for(
                     .map_or(String::new(), |v| v.to_string())
             ),
             "Everything on the card keeps working as it is.",
-            "Update Atmosphere (and Hekate) before the console's system software is updated.",
+            "Update Atmosphere (and Hekate) before the console's firmware is updated.",
         ));
     } else if start_up.atmosphere.status == "ahead" {
         issues.push(issue(
@@ -610,7 +610,7 @@ fn issues_for(
                     ),
                 },
                 "Everything on the card keeps working as it is.",
-                "Update Hekate (and Atmosphere) before the console's system software is updated; the update replaces the whole set together, keeps your own menu settings and saves the old files first.",
+                "Update Hekate (and Atmosphere) before the console's firmware is updated; the update replaces the whole set together, keeps your own menu settings and saves the old files first.",
             ));
         } else if hek.stale_payloads {
             issues.push(issue(
@@ -625,7 +625,7 @@ fn issues_for(
         }
     }
 
-    // System software
+    // Firmware
     let v = &firmware.verdict;
     match v.code {
         "update_ready" if firmware.left_alone => {}
@@ -636,7 +636,7 @@ fn issues_for(
             "system_software",
             v.message.clone(),
             "Nothing was changed. The console's own storage is not touched by looking.",
-            "Use the care plan to update, or install the system software with Daybreak from the card's firmware folder.",
+            "Use the care plan to update, or install the firmware with Daybreak from the card's firmware folder.",
         )),
         "stay_on" => {}
         "ahead_of_support" => issues.push(issue(
@@ -646,7 +646,7 @@ fn issues_for(
             "system_software",
             v.message.clone(),
             "Nothing on the card was changed; booting the console's own software does not use Atmosphere.",
-            "Start the console without Atmosphere until a release supports this system software, and keep this card as it is.",
+            "Start the console without Atmosphere until a release supports this firmware, and keep this card as it is.",
         )),
         "unknown_latest" | "unknown_support" => issues.push(issue(
             "firmware_not_compared",
@@ -671,7 +671,7 @@ fn issues_for(
             "advice",
             "system_software",
             format!(
-                "A newer system software ({}) is out, but {} does not support it yet. Stay on {} for now.",
+                "A newer firmware ({}) is out, but {} does not support it yet. Stay on {} for now.",
                 v.official_latest.map_or(String::new(), |o| o.to_string()),
                 match v.limited_by {
                     Some(Limit::Hekate) => "Hekate",
@@ -680,7 +680,7 @@ fn issues_for(
                 v.stay_on.map_or(String::new(), |s| s.to_string())
             ),
             "Nothing was changed.",
-            "Wait for a new Atmosphere release before updating the console's system software past that version.",
+            "Wait for a new Atmosphere release before updating the console's firmware past that version.",
         ));
     }
     if v.atmosphere_too_old_for_have {
@@ -690,7 +690,7 @@ fn issues_for(
             "problem",
             "atmosphere",
             format!(
-                "The system software on {name} ({}) is newer than the newest one the Atmosphere on this card supports ({}).",
+                "The firmware on {name} ({}) is newer than the newest one the Atmosphere on this card supports ({}).",
                 v.have.map_or(String::new(), |h| h.to_string()),
                 start_up.atmosphere.supports_up_to.map_or(String::new(), |h| h.to_string())
             ),
@@ -705,8 +705,8 @@ fn issues_for(
             "info",
             "system_software",
             format!("{name} has no firmware folder."),
-            "Nothing on the card was changed; the console keeps the system software it has.",
-            "You only need the folder to update the console's system software with Daybreak: add it when you want to update.",
+            "Nothing on the card was changed; the console keeps the firmware it has.",
+            "You only need the folder to update the console's firmware with Daybreak: add it when you want to update.",
         ));
     }
 
@@ -728,7 +728,7 @@ fn issues_for(
             "attention",
             "advice",
             "sigpatches",
-            format!("{name} uses static signature patches, which must match the Atmosphere and system software versions exactly after an update."),
+            format!("{name} uses static signature patches, which must match the Atmosphere and firmware versions exactly after an update."),
             "Nothing on the card was changed.",
             "Replace them with sys-patch, which follows updates on its own, or get matching patches after updating.",
         ));
@@ -743,12 +743,12 @@ fn issues_for(
                 severity,
                 "themes",
                 if change_coming {
-                    format!("{themes} Home Menu theme folder(s) on {name} must be switched off before the system software changes, or the Home Menu can fail to start.")
+                    format!("{themes} Home Menu theme folder(s) on {name} must be switched off before the firmware changes, or the Home Menu can fail to start.")
                 } else {
-                    format!("{themes} Home Menu theme folder(s) on {name} are on, and nothing removes them if the system software changes.")
+                    format!("{themes} Home Menu theme folder(s) on {name} are on, and nothing removes them if the firmware changes.")
                 },
                 "Themes are only switched off (kept on the card), never deleted.",
-                "Switch the themes off before a system software update and back on once you know they work.",
+                "Switch the themes off before a firmware update and back on once you know they work.",
             ));
         }
     }
@@ -1015,7 +1015,7 @@ pub fn firmware_latest(latest: &Latest, looked_at: &str) -> FirmwareLatestView {
         (Some(official), Some(wanted)) => {
             let mut text = if official > wanted {
                 format!(
-                    "The newest official system software is {official}, but {} supports only up to {wanted} for now. Stay on {wanted} or lower.",
+                    "The newest official firmware is {official}, but {} supports only up to {wanted} for now. Stay on {wanted} or lower.",
                     if verdict.limited_by == Some(Limit::Hekate) {
                         "Hekate"
                     } else {
@@ -1024,7 +1024,7 @@ pub fn firmware_latest(latest: &Latest, looked_at: &str) -> FirmwareLatestView {
                 )
             } else {
                 format!(
-                    "The newest official system software is {official}, and the latest Atmosphere and Hekate support it."
+                    "The newest official firmware is {official}, and the latest Atmosphere and Hekate support it."
                 )
             };
             match verdict.recommended {
@@ -1313,11 +1313,7 @@ mod tests {
             .find(|i| i.code == "themes_need_switching_off")
             .unwrap();
         assert_eq!(themes.severity, "warning");
-        assert!(
-            themes
-                .what_happened
-                .contains("before the system software changes")
-        );
+        assert!(themes.what_happened.contains("before the firmware changes"));
         assert!(status.contents.as_ref().unwrap().themes.len() == 1);
         let _ = std::fs::remove_dir_all(root);
     }
@@ -1344,7 +1340,7 @@ mod tests {
         assert_eq!(status.firmware.verdict.code, "up_to_date");
         assert_eq!(status.summary.plan_hint, "nothing");
         assert_eq!(status.summary.out_of_date + status.summary.missing, 0);
-        // A newer official system software that Atmosphere does not support yet.
+        // A newer official firmware that Atmosphere does not support yet.
         let l = latest("1.12.2", "23.5.0", "6.5.5", "23.5.0", "24.0.0");
         let status = card_status(&c, "now", &l, &deep);
         let stay = status
@@ -1354,7 +1350,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             stay.what_happened,
-            "A newer system software (24.0.0) is out, but Atmosphere does not support it yet. Stay on 23.5.0 for now."
+            "A newer firmware (24.0.0) is out, but Atmosphere does not support it yet. Stay on 23.5.0 for now."
         );
         assert_eq!(
             status.summary.plan_hint, "nothing",

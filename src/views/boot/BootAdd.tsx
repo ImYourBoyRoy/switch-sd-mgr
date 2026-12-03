@@ -87,7 +87,6 @@ export function BootAdd({ status, canChange, onAsk }: { status: BootStatus; canC
       <div className="hb-head">
         <h2 id="boot-add-title">{t("boot.add.title")}</h2>
       </div>
-      <p className="care-quiet">{t("boot.add.lead")}</p>
       <ul className="boot-templates">
         {status.templates.map((tpl) => (
           <li key={tpl.id} className="boot-template" data-kind={tpl.kind}>

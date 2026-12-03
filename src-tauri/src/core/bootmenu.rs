@@ -106,7 +106,7 @@ fn refusal(code: &str, what: String, todo: &str) -> Note {
     )
 }
 
-pub const FUSE_WARNING: &str = "Starting the original system software after an update you may want to roll back can burn fuses, and burnt fuses cannot be undone. Never make this the entry that starts by itself.";
+pub const FUSE_WARNING: &str = "Starting the original firmware after an update you may want to roll back can burn fuses, and burnt fuses cannot be undone. Never make this the entry that starts by itself.";
 
 // ---------------------------------------------------------------------------------------------
 // Entry kinds
@@ -139,9 +139,9 @@ pub fn kind_words(kind: &str) -> &'static str {
 
 fn kind_explain(kind: &str, block: &super::bootini::Block) -> String {
     match kind {
-        "emummc_cfw" => "Starts the console from the copy of its system software kept on this memory card (the emuMMC), with Atmosphere.".to_string(),
+        "emummc_cfw" => "Starts the console from the copy of its firmware kept on this memory card (the emuMMC), with Atmosphere.".to_string(),
         "sysnand_cfw" => "Starts the console from its own built-in storage (SysNAND) with Atmosphere. Use it to update the console's own software.".to_string(),
-        "stock" => "Starts the original system software with no custom firmware. After an update you may want to roll back this can burn fuses.".to_string(),
+        "stock" => "Starts the original firmware with no custom firmware. After an update you may want to roll back this can burn fuses.".to_string(),
         "payload" => format!("Runs the program {}.", block.get("payload").unwrap_or_default()),
         _ => "A start-up option this app keeps exactly as it is.".to_string(),
     }
@@ -214,7 +214,7 @@ fn template_defs() -> [(
             "stock",
             "Stock - original firmware",
             "stock",
-            "Start the original system software with nothing added.",
+            "Start the original firmware with nothing added.",
             Some(FUSE_WARNING),
         ),
     ]
@@ -257,8 +257,12 @@ fn template_refusal(card: &CardInfo, id: &str, hekate: bool) -> Option<Note> {
     }
     if id == "emummc" && !card.emummc_usable {
         let why = match card.emummc_problem.as_deref() {
-            Some(code) => format!("This card has an emuMMC that cannot be used right now ({}).", code.replace('_', " ")),
-            None => "This card has no emuMMC (a copy of the console's system software kept on the card).".to_string(),
+            Some(code) => format!(
+                "This card has an emuMMC that cannot be used right now ({}).",
+                code.replace('_', " ")
+            ),
+            None => "This card has no emuMMC (a copy of the console's firmware kept on the card)."
+                .to_string(),
         };
         return Some(refusal(
             "no_emummc",
@@ -587,7 +591,7 @@ fn entry_problems(
             note(
                 "stock_fuses",
                 "warning",
-                format!("\"{name}\" starts the original system software."),
+                format!("\"{name}\" starts the original firmware."),
                 FUSE_WARNING,
                 "Use it only to look at the console as it is. Keep your custom firmware entry for everyday use.",
             ),

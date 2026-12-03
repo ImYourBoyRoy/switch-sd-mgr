@@ -1024,7 +1024,7 @@ describe("card health, space and firmware", () => {
     expect((await api.listCards())[0]).toMatchObject({ freeBytes: 4e10, health: "attention" });
   });
 
-  it("reads the system software and summarises a firmware plan", async () => {
+  it("reads the firmware and summarises a firmware plan", async () => {
     handlers.cmd_games_firmware_status = () => ({ installed: "23.5.0" });
     handlers.cmd_games_firmware_plan = () => ({ nca_to_add: 12, bytes_to_add: 480, nca_to_remove: 3, database_fits_one_block: true, damaged_package_files: ["a.nca"], content_referenced_but_missing: [] });
     const api = createRealApi();
@@ -1119,7 +1119,7 @@ describe("clone plan", () => {
   });
 
   it("tells the main card as a destination apart from any other refusal, in three parts", async () => {
-    handlers.cmd_games_clone_plan = () => reject("refused", "The main card (SWITCH SD) is never offered as a clone destination. It can be chosen only in an Advanced step.", "choose another card, an image file, or a size in bytes");
+    handlers.cmd_games_clone_plan = () => reject("refused", "The main card (SWITCH SD) is never offered as a clone destination. It can be chosen only in a separate step.", "choose another card, an image file, or a size in bytes");
     await expect(createRealApi().clonePlan({ source: "card:SWITCHTEST", destination: { kind: "card", cardId: "card:SWITCH SD" }, skipGames: [], skipFolders: [] })).rejects.toMatchObject({ error: { kind: "clone_main_card" } });
     handlers.cmd_games_clone_plan = () => reject("not_found", 'No attached USB card has a partition labelled "NOPE"');
     await expect(createRealApi().clonePlan({ source: "card:NOPE", destination: { kind: "none" }, skipGames: [], skipFolders: [] })).rejects.toMatchObject({ error: { kind: "card_removed" } });
@@ -1209,10 +1209,10 @@ describe("make this card current: plan, build, apply, undo", () => {
   });
 
   it("names the emuMMC undo files by what they were, and knows a combined update that stopped after the files went on", async () => {
-    expect(undoEntryOf({ path: "/u/undo-1", exists: true, info: { description: "undo of: system software 23.5.0 into the emuMMC of card:SWITCHTEST", created: 1, bytes: 5, label: "SWITCHTEST", purpose: "emummc_system_software", version: "23.5.0" } }, "ready")?.description).toBe("System software 23.5.0 in the emuMMC");
+    expect(undoEntryOf({ path: "/u/undo-1", exists: true, info: { description: "undo of: system software 23.5.0 into the emuMMC of card:SWITCHTEST", created: 1, bytes: 5, label: "SWITCHTEST", purpose: "emummc_system_software", version: "23.5.0" } }, "ready")?.description).toBe("Firmware 23.5.0 in the emuMMC");
     expect(undoEntryOf({ path: "/u/undo-2", exists: true, info: { description: "x", created: 1, bytes: 5, purpose: "emummc_restore" } }, "ready")?.description).toBe("The emuMMC put back from a backup");
     expect(undoEntryOf({ path: "/u/undo-3", exists: true, info: { description: "install", created: 1, bytes: 5, purpose: null } }, "ready")?.description).toBe("An earlier change to this card");
-    const stopped = mapRustError({ code: "refused", message: "The card's files were updated (run r1), but the system software could not be put into the emuMMC: the card was used since the plan.", hint: "Plan again.", still_safe: "The emuMMC is exactly as it was." });
+    const stopped = mapRustError({ code: "refused", message: "The card's files were updated (run r1), but the firmware could not be put into the emuMMC: the card was used since the plan.", hint: "Plan again.", still_safe: "The emuMMC is exactly as it was." });
     expect(stopped.kind).toBe("partly_updated");
     expect(stopped.stillSafe).toBe("The emuMMC is exactly as it was.");
   });

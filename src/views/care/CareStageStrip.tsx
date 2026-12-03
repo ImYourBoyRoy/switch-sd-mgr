@@ -1,7 +1,7 @@
 // ./src/views/care/CareStageStrip.tsx
 /**
- * The progress of a change with a big download in it (the system software): the shared stage strip with the care change's stages named in words
- * (Downloading, Checking, Placing the files and, when the system software goes into the card's emuMMC, Updating the emuMMC), the engine's real bytes
+ * The progress of a change with a big download in it (the firmware): the shared stage strip with the care change's stages named in words
+ * (Downloading, Checking, Placing the files and, when the firmware goes into the card's emuMMC, Updating the emuMMC), the engine's real bytes
  * (or files), how long it has run, about how long is left when the counts allow it, and an honest line about whether the step can be stopped.
  * The engine decides the stage and the numbers; this only maps them to words.
  */
@@ -64,7 +64,7 @@ export function timeLine(seconds: number, fraction: number | null): string {
   return `${so} ${left === 0 ? t("care.stage.left.soon") : t("care.stage.left", { count: left })}`;
 }
 
-export function CareStageStrip({ progress, title, onCancel, emummc = false }: { progress: JobProgress | null; title: string; onCancel?: () => void; /** The system software goes into the card's emuMMC: a fourth stage, and honest hints about the reads. */ emummc?: boolean }) {
+export function CareStageStrip({ progress, title, onCancel, emummc = false }: { progress: JobProgress | null; title: string; onCancel?: () => void; /** The firmware goes into the card's emuMMC: a fourth stage, and honest hints about the reads. */ emummc?: boolean }) {
   const stages = emummc ? CARE_STAGES_EMUMMC : CARE_STAGES;
   const named = progress ? careStageOf(progress.stage) : null;
   // The strip never goes back a stage: an event that names no stage keeps the furthest one reached.

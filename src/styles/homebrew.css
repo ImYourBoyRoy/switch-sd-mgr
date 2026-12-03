@@ -1,6 +1,6 @@
 /* ./src/styles/homebrew.css */
 /*
- * Homebrew and System software: they reuse the card screens' header, panels and item rows (care.css, kit-panels.css), so this only adds the section
+ * Homebrew and Firmware: they reuse the card screens' header, panels and item rows (care.css, kit-panels.css), so this only adds the section
  * headings with their counts and the "where updates come from" list. Tokens only; no motion.
  */
 .hb-section {
@@ -24,15 +24,9 @@
 }
 
 .hb-count {
-  min-width: 1.5rem;
-  padding: 0 var(--space-2);
-  border-radius: var(--radius-pill);
-  background: var(--sunken);
   color: var(--muted);
   font-size: var(--text-caption);
-  font-weight: var(--weight-strong);
-  line-height: 1.5rem;
-  text-align: center;
+  font-weight: var(--weight-medium);
 }
 
 .hb-where-list {

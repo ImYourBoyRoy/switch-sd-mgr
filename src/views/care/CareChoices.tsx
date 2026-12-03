@@ -1,8 +1,8 @@
 // ./src/views/care/CareChoices.tsx
 /**
- * The checklist of "Make this card current": every thing the engine lists as a choice (Atmosphere, Hekate, each app, the system software) as a real
+ * The checklist of "Make this card current": every thing the engine lists as a choice (Atmosphere, Hekate, each app, the firmware) as a real
  * checkbox, the Home Menu themes as a linked row that follows Atmosphere (it has no box of its own and says so), a start-up file that goes in first for the
- * system software as a locked row that says why, and a thing that is left alone as an unticked row with "Stop leaving it alone". "Leave this one alone" and
+ * firmware as a locked row that says why, and a thing that is left alone as an unticked row with "Stop leaving it alone". "Leave this one alone" and
  * the difference between it and unticking are said in words. The engine decides everything (what is a choice, what is locked, what the plan is); this shows
  * it and reports the clicks.
  */

@@ -336,7 +336,7 @@ export function mapRefusal(code: string, message: string, gameName?: string): Pl
 export function mapWarning(text: string, gameName?: string): PlanWarning {
   const lower = text.toLowerCase();
   if (lower.includes("base game")) return { code: "no_base_game", gameName, detail: text };
-  if (lower.includes("firmware") || lower.includes("system software")) return { code: "needs_newer_system", gameName, detail: text };
+  if (lower.includes("firmware")) return { code: "needs_newer_system", gameName, detail: text };
   if (lower.includes("free space") || lower.includes("space")) return { code: "space_unchecked", gameName, detail: text };
   return { code: "other", gameName, detail: text };
 }

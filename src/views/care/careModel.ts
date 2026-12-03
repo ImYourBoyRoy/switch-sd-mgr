@@ -22,7 +22,7 @@ export function moodOf(status: CardStatus): CareMood {
   return behindCount(status) > 0 ? "behind" : "current";
 }
 
-/** The things that are behind: the start-up files, the system software when it is ready to update, and the apps with a proven newer version. */
+/** The things that are behind: the start-up files, the firmware when it is ready to update, and the apps with a proven newer version. */
 export function behindCount(status: CardStatus): number {
   // A thing the card's record says to leave alone is not counted: it is skipped by every plan until the person says otherwise.
   const startUp = [status.start_up.atmosphere, status.start_up.hekate].filter((item) => item.status === "behind" && !item.left_alone).length;
@@ -165,7 +165,7 @@ export interface PlanPreview {
   updates: number;
   /** For a blank card: how many starter apps it would add. */
   adds: number;
-  /** Home Menu themes that would be switched off first because the system software or Atmosphere changes. */
+  /** Home Menu themes that would be switched off first because the firmware or Atmosphere changes. */
   themes: number;
 }
 
@@ -321,20 +321,22 @@ export function checksVerdict(status: CardStatus): AreaVerdict | null {
   return found > 0 ? verdict("warn") : null;
 }
 
-/** The system software in words: the verdict's own codes put into a sentence that names who limits what, with the version and one mark. */
+/** The firmware in words: the verdict's own codes put into a sentence that names who limits what, with the version and one mark. */
 export interface SystemFacts {
   /** One or two plain sentences. */
   summary: string;
+  /** The one short line of status, without what an update would do (the Firmware page shows this; the long form is in the "What this does" fold). */
+  line: string;
   /** "23.0.1 to 23.5.0", "up to 23.5.0" or the version on the card; empty when nothing is known. */
   version: string;
   verdict: AreaVerdict;
   /** The emuMMC's console software was not read yet and may be read on request (Look closer). */
   canLookCloser: boolean;
-  /** The system software the row offers to put in the card's firmware folder (the engine's recommended one that is not already there or installed); null when there is nothing to offer. */
+  /** The firmware the row offers to put in the card's firmware folder (the engine's recommended one that is not already there or installed); null when there is nothing to offer. */
   getable: string | null;
   /** The version already in the card's firmware folder, as the card's own record says (and the folder still holds that many files). */
   placed: string | null;
-  /** How the system software reaches the console for this card, found from the card: `emummc` (installed into its emuMMC offline) or `folder` (the files go in the firmware folder for Daybreak). */
+  /** How the firmware reaches the console for this card, found from the card: `emummc` (installed into its emuMMC offline) or `folder` (the files go in the firmware folder for Daybreak). */
   route: "emummc" | "folder";
   /** Where the card keeps its emuMMC, from the card itself: `partition` (its own partition) or `files` (stored as files on the card); null with none. */
   layout: "partition" | "files" | null;
@@ -372,9 +374,10 @@ export function systemFacts(status: CardStatus): SystemFacts {
   const canLookCloser = have === null && status.firmware.installed_note !== "no_emummc" && status.card.readable;
   // Files are ready in the firmware folder: that is the answer this row gives (the console is updated with Daybreak, which this app never runs).
   if (placed !== null && route === "folder") {
-    return { summary: t("care.system.ready", { version: placed }), version: t("care.version.newestUsable", { version: placed }), verdict: { tone: "good", word: t("care.state.ready") }, canLookCloser, getable: null, placed, route, layout, emummcProblem: Boolean(emummc?.problem) };
+    return { summary: t("care.system.ready", { version: placed }), line: t("care.system.ready", { version: placed }), version: t("care.version.newestUsable", { version: placed }), verdict: { tone: "good", word: t("care.state.ready") }, canLookCloser, getable: null, placed, route, layout, emummcProblem: Boolean(emummc?.problem) };
   }
   return {
+    line: sub,
     summary: ready ? `${sub} ${t(route === "emummc" ? (layout === "files" ? "care.system.onCard.files" : "care.system.onCard") : "care.system.onConsole")}` : sub,
     version,
     verdict: { tone, word },

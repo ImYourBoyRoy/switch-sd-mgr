@@ -162,7 +162,7 @@ function online(kind: CareOnline, refresh: boolean): OnlineState {
 export const MOCK_FIRMWARE = { version: "23.5.0", files: 238, bytes: 340_438_016 };
 
 /**
- * `placedFirmware`: the version of the system software a change put in the card's firmware folder (the card's record names it). `leftAlone`: the ids the
+ * `placedFirmware`: the version of the firmware a change put in the card's firmware folder (the card's record names it). `leftAlone`: the ids the
  * card's record says to leave alone (the mock engine remembers them for the session): they are not counted as behind and carry `left_alone`.
  */
 export function mockCareStatus(card: CardInfo, scenario: CareScenario, deep: boolean, now: string, placedFirmware: string | null = null, emummc = true, leftAlone: ReadonlySet<string> = new Set()): CardStatus {
@@ -205,7 +205,7 @@ export function mockCareStatus(card: CardInfo, scenario: CareScenario, deep: boo
           },
         };
   const systemLeftAlone = leftAlone.has("system_software");
-  // A system software update into the card's emuMMC shows as the installed version afterwards; one put in the firmware folder does not.
+  // A firmware update into the card's emuMMC shows as the installed version afterwards; one put in the firmware folder does not.
   const installedFirmware = emummc && placedFirmware && !blank ? placedFirmware : deep && !blank ? (current ? "23.5.0" : "23.0.1") : null;
   const code = blank ? "no_installed_version" : installedFirmware ? (current || installedFirmware === "23.5.0" ? "up_to_date" : "update_ready") : "no_installed_version";
   const appsBehind = apps.filter((a) => a.status === "behind" && !a.left_alone).length;
@@ -221,7 +221,7 @@ export function mockCareStatus(card: CardInfo, scenario: CareScenario, deep: boo
       left_alone: systemLeftAlone,
       verdict: {
         code,
-        message: "The newest system software Atmosphere and Hekate support is 23.5.0.",
+        message: "The newest firmware Atmosphere and Hekate support is 23.5.0.",
         stay_on: null,
         official_latest: "23.5.0",
         have: installedFirmware,
@@ -267,11 +267,11 @@ export function careBeats(card: CardInfo, refresh: boolean): JobProgress[] {
   events.push({ stage: "cards", message: t("care.loading.startup"), found: { cards: 0, apps: 0 } });
   for (let n = 4; n <= 15; n += 3) events.push({ stage: "cards", message: t("care.loading.apps"), found: { cards: 0, apps: n } });
   const lookups: Array<[string, string]> = [
-    ["official", "Newest system software"],
+    ["official", "Newest firmware"],
     ["catalogue", "App catalogue"],
     ["atmosphere", "Atmosphere"],
     ["hekate", "Hekate"],
-    ["firmware", "System software sources"],
+    ["firmware", "Firmware sources"],
     ["app:sphaira", "sphaira"],
     ["app:sys-patch", "sys-patch"],
     ["app:lockpick", "Lockpick RCM"],
@@ -291,7 +291,7 @@ export function mockIcon(request: IconRequest): IconView {
   for (const c of key) hash = (hash * 31 + c.charCodeAt(0)) >>> 0;
   const hue = HUES[hash % HUES.length];
   const shape = hash % 3;
-  const body = shape === 0 ? `<circle cx="32" cy="32" r="16" fill="hsl(${hue} 70% 96%)"/>` : shape === 1 ? `<rect x="16" y="16" width="32" height="32" rx="8" fill="hsl(${hue} 70% 96%)"/>` : `<path d="M32 14 50 48H14Z" fill="hsl(${hue} 70% 96%)"/>`;
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="12" fill="hsl(${hue} 55% 45%)"/>${body}</svg>`;
+  const body = shape === 0 ? `<circle cx="32" cy="32" r="16" fill="hsl(${hue} 30% 95%)"/>` : shape === 1 ? `<rect x="16" y="16" width="32" height="32" rx="8" fill="hsl(${hue} 30% 95%)"/>` : `<path d="M32 14 50 48H14Z" fill="hsl(${hue} 30% 95%)"/>`;
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="12" fill="hsl(${hue} 30% 42%)"/>${body}</svg>`;
   return { kind: request.kind, key, found: true, data_url: `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`, source: request.kind === "catalog" ? "catalog" : "card", reason: null };
 }

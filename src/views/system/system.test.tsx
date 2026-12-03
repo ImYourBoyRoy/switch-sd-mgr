@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // ./src/views/system/system.test.tsx
 /**
- * The System software screen against the mock engine: the version on the card, the newest allowed one and who limits it, one button, the route found
+ * The Firmware screen against the mock engine: the version on the card, the newest allowed one and who limits it, one button, the route found
  * from the card (offline emuMMC update, or the firmware folder for Daybreak), the steps to finish on the console, the same plan, work, result and Undo,
  * and a look-only main card. The engine's real checks are proven in Rust; this proves what the person sees.
  */
@@ -66,7 +66,6 @@ describe("the three steps", () => {
     expect(cells[0]).toContain(t("system.step.unread"));
     expect(cells[1]).toContain(t("system.fact.newest"));
     expect(cells[1]).toContain("23.5.0");
-    expect(cells[1]).toContain(t("system.fact.newest.sub", { version: "23.5.0" }));
     expect(cells[2]).toContain(t("system.fact.released"));
     // The first step is a dashed "unknown" box; the newest usable one is the goal.
     expect(steps.getAllByRole("listitem").map((li) => li.getAttribute("data-state"))).toEqual(["unknown", "next", "done"]);
@@ -81,23 +80,21 @@ describe("the three steps", () => {
     expect(filled()).toEqual([UPDATE]);
     const cells = within(screen.getByRole("list", { name: t("system.steps.label") })).getAllByRole("listitem");
     expect(cells.map((li) => li.getAttribute("data-state"))).toEqual(["current", "next", "done"]);
-    // The long sentence is in the panel, not on the button.
-    expect(screen.getByText(t("system.panel.emummc"))).toBeTruthy();
+    // One short line of status is in the panel (the long explanation is in the fold), not on the button.
+    expect((document.querySelector(".summary-text p")?.textContent ?? "").length).toBeLessThan(80);
+    expect(screen.queryByText(t("care.system.onCard"))).toBeNull();
   });
 
-  it("says what the firmware step does in two short folds, closed until asked: what happens, and what is checked before and after", async () => {
+  it("says what the firmware step does in one small fold, closed until asked", async () => {
     choose("card-test");
     view(mock());
     await screen.findByRole("heading", { name: t("system.hero.unknown") });
     expect(screen.queryByText(t("care.review.emummc.intro"))).toBeNull();
-    expect(screen.queryByText(t("care.review.firmware.checks"))).toBeNull();
+    expect(screen.queryByText(t("system.safe.short"))).toBeNull();
     open(t("system.fold.what"));
-    expect(screen.getByText(t("care.review.emummc.intro"))).toBeTruthy();
     expect(screen.getByText(t("system.route.emummc.sub"))).toBeTruthy();
+    expect(screen.getByText(t("system.safe.short"))).toBeTruthy();
     expect(screen.queryByText(t("care.review.firmware.step4"))).toBeNull();
-    open(t("system.safe.title"));
-    expect(screen.getByText(t("care.review.firmware.checks"))).toBeTruthy();
-    expect(screen.getByText(t("care.review.undo"))).toBeTruthy();
     expect(screen.getByRole("button", { name: t("system.fold.what") }).getAttribute("aria-expanded")).toBe("true");
   });
 
@@ -107,9 +104,8 @@ describe("the three steps", () => {
     await screen.findByRole("heading", { level: 1, name: t("system.title") });
     fireEvent.click(await screen.findByRole("button", { name: READ }));
     await screen.findByRole("button", { name: UPDATE });
-    expect(screen.getByText(t("system.panel.folder"))).toBeTruthy();
     open(t("system.fold.what"));
-    expect(screen.getByText(new RegExp(t("system.route.folder")))).toBeTruthy();
+    expect(screen.getByText(t("system.route.folder.sub"))).toBeTruthy();
     for (const key of ["care.review.firmware.step1", "care.review.firmware.step2", "care.review.firmware.step3", "care.review.firmware.step4", "care.review.firmware.step5", "care.review.firmware.step6"] as const) {
       expect(screen.getByText(t(key))).toBeTruthy();
     }
@@ -117,7 +113,7 @@ describe("the three steps", () => {
 });
 
 describe("the one button", () => {
-  it("is the only filled button, plans exactly the system software and writes nothing until it is confirmed (emuMMC route)", async () => {
+  it("is the only filled button, plans exactly the firmware and writes nothing until it is confirmed (emuMMC route)", async () => {
     choose("card-test");
     const api = mock();
     const asked: CarePlanRequest[] = [];
@@ -143,7 +139,7 @@ describe("the one button", () => {
     expect(within(dialog).getByText(t("care.done.emummc.next"))).toBeTruthy();
     expect(within(dialog).getByRole("button", { name: t("undo.bar.action") })).toBeTruthy();
     fireEvent.click(within(dialog).getByRole("button", { name: t("common.done") }));
-    // The card now holds the newest system software: no button, and the page says so.
+    // The card now holds the newest firmware: no button, and the page says so.
     await waitFor(() => expect(screen.queryByRole("button", { name: UPDATE })).toBeNull());
     expect((await screen.findAllByText("23.5.0")).length).toBeGreaterThan(0);
   });
@@ -174,7 +170,7 @@ describe("the one button", () => {
     expect(filled()).toEqual([t("care.lookAgain")]);
   });
 
-  it("says an empty card has no system software to update", async () => {
+  it("says an empty card has no firmware to update", async () => {
     choose("card-blank");
     view(mock());
     expect(await screen.findByText(t("care.hero.blank"))).toBeTruthy();

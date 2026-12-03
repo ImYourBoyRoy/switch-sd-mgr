@@ -1032,7 +1032,7 @@ fn layout_json(ctx: &Ctx, layout: Layout, calc: &Calc, recommended: bool) -> Val
         .eff
         .iter()
         .map(|c| match c {
-            Cat::Emummc => "The emuMMC: the system software, its games and saves".to_string(),
+            Cat::Emummc => "The emuMMC: the firmware, its games and saves".to_string(),
             other => label_of(*other).to_string(),
         })
         .collect();

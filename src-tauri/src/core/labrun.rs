@@ -8,9 +8,9 @@
 //! * `care-replace`: an older build is placed by the fixture; the plan says "update"; the apply replaces the file; undo returns the fixture state exactly.
 //! * `care-refuse-changed`: a program file that no longer matches the card's record is kept (`different_build`), never replaced.
 //! * `care-nothing-to-do`: after an install the next plan says there is nothing to change.
-//! * `care-firmware`: the verified system software is put in the card's `firmware/` folder; the card shows exactly the planned files, a second plan says it is
+//! * `care-firmware`: the verified firmware is put in the card's `firmware/` folder; the card shows exactly the planned files, a second plan says it is
 //!   already there, a changed file makes the undo refuse, and the undo returns the baseline. On a real card it runs only when named (it downloads the real release).
-//! * `care-firmware-force`: the system software into a firmware folder that holds files: refused without approval, with approval every file is saved
+//! * `care-firmware-force`: the firmware into a firmware folder that holds files: refused without approval, with approval every file is saved
 //!   first and replaced, and the undo puts each one back exactly (generated card only).
 //! * `care-themes`: Home Menu themes are switched off by a move (nothing deleted) and switched back on by the undo (generated card only).
 //! * `boot-menu`: the boot menu (Hekate's entries) read in plain words and changed one plan at a time through the one gate: refusals, the default that follows its entry,
@@ -1063,31 +1063,31 @@ fn boot_menu(c: &mut Ctx, rec: &mut Rec) -> Result<(), Stop> {
     )
 }
 
-/// System software: the verified firmware is put in the card's `firmware/` folder through the care pipeline (the fake source serves a small,
+/// Firmware: the verified firmware is put in the card's `firmware/` folder through the care pipeline (the fake source serves a small,
 /// valid system update), the card shows exactly the planned files, a second plan says it is already there, a file changed afterwards makes the
 /// undo refuse, and the undo returns the baseline. The real-card run downloads and places the real release, so it runs only when named.
 fn care_firmware(c: &mut Ctx, rec: &mut Rec) -> Result<(), Stop> {
     let id = carefirmware::ITEM_ID.to_string();
     let before = c.base.clone();
     let plan = rec.run(
-        "Plan: put the system software in the card's firmware folder",
+        "Plan: put the firmware in the card's firmware folder",
         (|| {
             let plan = c.engine.plan(std::slice::from_ref(&id)).map_err(eng)?;
             match plan.step(&id) {
                 Some(step) if step.kind == "system" && step.action == "place" && plan.executable => {
                     let detail = format!(
-                        "the plan says: place system software {} in firmware/ ({} Home Menu themes are switched off first)",
+                        "the plan says: place firmware {} in firmware/ ({} Home Menu themes are switched off first)",
                         step.to.clone().unwrap_or_default(),
                         plan.themes
                     );
                     Ok((plan.clone(), detail))
                 }
                 Some(step) => Err(format!(
-                    "the plan for the system software is \"{}\" (executable: {})",
+                    "the plan for the firmware is \"{}\" (executable: {})",
                     step.action, plan.executable
                 )),
                 None => Err(format!(
-                    "the plan has no system software step: {}",
+                    "the plan has no firmware step: {}",
                     plan.left_out_code(&id).map_or_else(
                         || plan.sentence.clone(),
                         |l| format!("{} ({})", l.what_happened, l.code)
@@ -1153,12 +1153,12 @@ fn care_firmware(c: &mut Ctx, rec: &mut Rec) -> Result<(), Stop> {
                 format!("\"{}\" (reason: {})", again.sentence, left.code),
             )),
             Some(left) => Err(format!(
-                "the second plan left the system software out as \"{}\", not as already placed: {}",
+                "the second plan left the firmware out as \"{}\", not as already placed: {}",
                 left.code,
                 tidy(&left.what_happened)
             )),
             None => Err(format!(
-                "the second plan did not say the system software is already there: {:?}",
+                "the second plan did not say the firmware is already there: {:?}",
                 again.steps
             )),
         }
@@ -1208,7 +1208,7 @@ fn care_firmware(c: &mut Ctx, rec: &mut Rec) -> Result<(), Stop> {
     )
 }
 
-/// System software into a folder that is not empty: the plan refuses without the person's approval (nothing is written), the approved plan
+/// Firmware into a folder that is not empty: the plan refuses without the person's approval (nothing is written), the approved plan
 /// removes and replaces every file in `firmware/` (each saved first), the card shows exactly the planned changes, and the undo puts every old
 /// file back so the card equals the baseline. Generated card only (the real card's folder is never emptied by a lab).
 fn care_firmware_force(c: &mut Ctx, rec: &mut Rec) -> Result<(), Stop> {
@@ -1463,7 +1463,7 @@ pub struct Scenario {
     pub real_ok: bool,
     /// The age of the generated card it needs.
     age: CardAge,
-    /// Always works on this item, whatever `--item` says (the system software has one id).
+    /// Always works on this item, whatever `--item` says (the firmware has one id).
     fixed_item: Option<&'static str>,
     /// Big and slow on a real card (it downloads and writes hundreds of megabytes): run on a real card only when named, never as part of `all`.
     heavy: bool,
@@ -1528,7 +1528,7 @@ pub const SCENARIOS: &[Scenario] = &[
     },
     Scenario {
         name: "care-firmware",
-        about: "Put the verified system software in the card's firmware folder: exactly the planned files appear, a second plan says it is already there, a changed file makes the undo refuse, and the undo returns the baseline. On a real card only when named (it downloads the real release).",
+        about: "Put the verified firmware in the card's firmware folder: exactly the planned files appear, a second plan says it is already there, a changed file makes the undo refuse, and the undo returns the baseline. On a real card only when named (it downloads the real release).",
         real_ok: true,
         age: CardAge::Current,
         fixed_item: Some(carefirmware::ITEM_ID),
@@ -1537,7 +1537,7 @@ pub const SCENARIOS: &[Scenario] = &[
     },
     Scenario {
         name: "care-firmware-force",
-        about: "System software into a firmware folder that holds files: refused without approval (nothing written), with approval every file is saved first and replaced, and the undo puts each one back exactly. Generated card only.",
+        about: "Firmware into a firmware folder that holds files: refused without approval (nothing written), with approval every file is saved first and replaced, and the undo puts each one back exactly. Generated card only.",
         real_ok: false,
         age: CardAge::FirmwareFolder,
         fixed_item: Some(carefirmware::ITEM_ID),
@@ -1880,7 +1880,7 @@ pub fn real_plan_text(name: &str, label: &str, item: &str) -> String {
     };
     if name == "care-firmware" {
         return format!(
-            "This will run care-firmware on card:{label}: it downloads the newest system software that the latest Atmosphere and Hekate support from the firmware source (hundreds of megabytes, checked: the SHA-256 GitHub published, the whole zip, only system update files, every file's own hash), puts it in the card's firmware/ folder through the journaled writer (an empty or absent folder runs straight through; a folder that holds anything makes the lab stop with a refusal and writes nothing), switches off Home Menu themes first (moved, never deleted), and writes the card's record (switch/switch-sd-mgr/installed.json). \
+            "This will run care-firmware on card:{label}: it downloads the newest firmware that the latest Atmosphere and Hekate support from the firmware source (hundreds of megabytes, checked: the SHA-256 GitHub published, the whole zip, only system update files, every file's own hash), puts it in the card's firmware/ folder through the journaled writer (an empty or absent folder runs straight through; a folder that holds anything makes the lab stop with a refusal and writes nothing), switches off Home Menu themes first (moved, never deleted), and writes the card's record (switch/switch-sd-mgr/installed.json). \
              It then changes one placed file by a byte to prove the undo refuses, and puts everything back: the lab checks that every file on the card equals what it was before (Nintendo/ is not looked at). Nothing on the console changes. The main card is refused, and a failed step still puts the card back."
         );
     }

@@ -143,7 +143,7 @@ pub struct BackupManifest {
     pub console: ConsoleId,
     #[serde(default)]
     pub emummc: EmummcInfo,
-    /// The system software the emuMMC held, when the keys let the app read it.
+    /// The firmware the emuMMC held, when the keys let the app read it.
     #[serde(default)]
     pub firmware_version: Option<String>,
     pub image: ImageInfo,

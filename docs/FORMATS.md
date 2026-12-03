@@ -1133,12 +1133,12 @@ never guessed). Three little-endian words, each `major << 24 | minor << 16 | mic
 
 | Offset | Field | Real bytes | Reads as |
 | --- | --- | --- | --- |
-| 0x34 | newest system software it supports | `00 00 05 17` | 23.5.0 |
+| 0x34 | newest firmware it supports | `00 00 05 17` | 23.5.0 |
 | 0x38 | Atmosphere release | `00 02 0c 01` | 1.12.2 |
 | 0x3C | first eight hex digits of the git commit | `03 37 3f 4e` | `4e3f3703` (the release is `master-4e3f37038`) |
 
 The two mounted cards and the file copy all gave 1.12.2 supporting 23.5.0 (the three `package3` files are byte-identical in their first 64 bytes). The reader refuses a header whose supported
-system software has a major outside 1..99 or whose release is 0.0.0 (`implausible`).
+firmware has a major outside 1..99 or whose release is 0.0.0 (`implausible`).
 
 **Hekate's version block.** Hekate stamps its payload with `ICTC` followed by three ASCII digits (`'0' + number`, so a minor of 10 is the character `:`) and a release byte, at **0x118** (`PATCHED_RELOC_SZ 0x94 + sizeof(boot_cfg_t)` in the Hekate source). Real bytes
 `49 43 54 43 36 35 35 31` = `ICTC6551` = Hekate **6.5.5**. `bootloader/update.bin` and `hekate_ctcaer_6.5.5.bin` are byte-identical
@@ -1235,7 +1235,7 @@ is read and its age said. A fresh answer that cannot be understood is not cached
 - Two builds can share one title id folder: WerWolv's `nx-ovlloader` (the store's "Overlay Loader" 1.0.7) and ppkantorski's `nx-ovlloader+` (what Ultrahand 2.5.x needs) both live at `atmosphere/contents/420000000007E51A/`. A sysmodule's exefs/NPDM title and version are not a trusted version, so a differing sysmodule file is never replaced on a path match alone.
 - Store zip layout, as the engine unpacks it (checked on Tegra Explorer 4.2.0, 2026-11-28): the archive root holds the program (`TegraExplorer.bin`), `manifest.install` (`U: TegraExplorer.bin`; `G:` marks a file written once and kept) and `info.json`; a root `.bin`, `.nro`, `.ovl` or `.kip` is allowed at the card's top level, `info.json` and other root files are skipped. A package that installs under `switch/` ships `switch/<app>/...` paths.
 
-## System software: the release archive and the firmware folder (2026-11-30, phase 6; archive layout read from the real 23.5.0 release, placement not yet run on a real card)
+## Firmware: the release archive and the firmware folder (2026-11-30, phase 6; archive layout read from the real 23.5.0 release, placement not yet run on a real card)
 
 - **The release.** `THZoria/NX_Firmware` publishes one stable release per system version, tagged `23.5.0`, with one asset `Firmware.23.5.0.zip` (340,474,472 bytes) and, in GitHub's API answer, `digest: "sha256:b54b3cb28d36acfd6f5a09c3ec9fa7043fcfab7d459738f2efcc1062ea1c14bd"` and `size` for it. The asset URL redirects from `github.com` to `release-assets.githubusercontent.com`, which the approved-host downloader accepts (a `githubusercontent.com` host). The server answers `Accept-Ranges: bytes` for an explicit range (`bytes=a-b`) and refuses a suffix range (`bytes=-n`, HTTP 501); the download itself is one streamed request written to a temporary name and renamed (no ranged resume is built).
 - **The archive.** Read from the zip's central directory by a ranged request (no full download): **238 entries at the top level, no folders, all stored (not compressed)**, uncompressed total 340,438,016 bytes; **121 are `<32 hex>.cnmt.nca` (content metas) and 117 are `<32 hex>.nca`**; the unix attribute type bits are zero (`?rw-------`, MS-DOS style), so the reader only refuses a type that is set and is not a plain file. There is no key file, certificate, `PRODINFO` or text file in it.
@@ -1247,7 +1247,7 @@ is read and its age said. A fresh answer that cannot be understood is not cached
 - **Not yet proven on hardware:** the real placement on `SWITCHTEST` (time to write 238 files and 340 MB to a real card, the FAT behaviour of the temporary name and rename for files this size, the readback going through the operating system's cache and not the card's cells), and Daybreak accepting the folder.
 
 
-## emuMMC system software written through the delta writer (2026-12-01, built; not yet run on a card)
+## emuMMC firmware written through the delta writer (2026-12-01, built; not yet run on a card)
 
 What the delta of `emummc_firmware` contains, and what it is derived from. Nothing below was observed on a card by this session: it follows from the proven image-copy install (docs/TOOLKIT_ROADMAP.md stages 1 to 5) and from the delta format.
 
@@ -1267,7 +1267,7 @@ Observed on the memory card's FAT32 partition (label `SWITCH2`, 256 GB card, `vf
 * A file-based emuMMC's logical storage, as this app reads it, is BOOT0, BOOT1 and then the joined parts: the same 8 MiB before the GPP as a partition-based emuMMC at sector 0, so the GPP is at byte 8388608 (`nandstore::GPP_OFFSET`). A partition image of a partition-based emuMMC has 16 MiB of reserved space before BOOT0, which a file-based emuMMC has no counterpart for; the restore reads the image 16 MiB in.
 * The files are pre-allocated, so a write of the same bytes in place never changes the card's file allocation (what makes a patch through the normal mount safe); Hekate rewrites them only when it makes or copies the emuMMC.
 
-Nothing about the contents of this NAND (the system software version, the games) was read: that needs this console's own BIS keys, which are not the keys on this computer. `nand-info --sd` with the test console's `prod.keys` correctly says SYSTEM is "not a readable FAT volume" for it.
+Nothing about the contents of this NAND (the firmware version, the games) was read: that needs this console's own BIS keys, which are not the keys on this computer. `nand-info --sd` with the test console's `prod.keys` correctly says SYSTEM is "not a readable FAT volume" for it.
 
 ## Hekate's boot menu files: `bootloader/hekate_ipl.ini` and `bootloader/ini/*.ini` (2026-12-01, `core/bootini.rs`, `core/bootmenu.rs`)
 
@@ -1297,7 +1297,7 @@ What was checked: every file of `bootloader/` and both payload copies of SWITCH2
 
 **The file-based emuMMC, byte facts.** `emuMMC/SD00/eMMC` holds `BOOT0` and `BOOT1` (4 194 304 bytes each) and parts `00` to `07`: `00` to `06` are 4 261 412 864 bytes (4064 MiB, Hekate's 0xFE000000 is another size: the segment is always the length of `00`), `07` is 1 438 646 272. Together 31 268 536 320 bytes = 61 071 360 sectors, the whole GPP of a 32 GB eMMC. Part `00` is the GPP itself: its first 512 bytes are zeros (the protective MBR's place; no `0x55AA`), the `EFI PART` header is at byte 512 of the part and the table at LBA 2. The app joins BOOT0, BOOT1 and the parts as one logical device, so the GPP is at `GPP_OFFSET` (8 MiB) in that device and the same GPT bytes are at offset 0 of the part file read on its own. Reading the first part through the joined device at offset 0 finds BOOT0 and so "No GPT found": the Clone screen did exactly that (fixed; `core/nandstore.rs` `real_card_layout` is the regression fixture, with sparse files of these sizes).
 
-**What the NAND holds.** PRODINFO, PRODINFOF, the BCPKG2 partitions, SAFE, SYSTEM and USER, all opened with the card's own `switch/prod.keys` (its BIS keys). SYSTEM holds 235 registered NCAs; 234 headers decrypt, one needs `key_area_key_application_13` (key generation 0x13, system software 20.0.0 or newer) and the key file stops at 0x12: so the SystemVersion archive cannot be read. The console's own content database (SYSTEM save `8000000000000120`, `/meta/imkvdb.arc`) lists the SystemUpdate meta (title `0100000000000816`, meta type 0x03) with version 1347420260 = 20.5.0 (`major << 26 | minor << 20 | micro << 16`): that is the emuMMC's system software, read with the BIS keys only (`nand::read_system_update_version`, the fallback of `read_firmware`). The registry in SYSTEM lists 25 applications: 7 with content in the emuMMC's own USER storage (about 24 GB) and 18 recorded as stored on the memory card, whose folder (`emuMMC/SD00/Nintendo`) is not on the card.
+**What the NAND holds.** PRODINFO, PRODINFOF, the BCPKG2 partitions, SAFE, SYSTEM and USER, all opened with the card's own `switch/prod.keys` (its BIS keys). SYSTEM holds 235 registered NCAs; 234 headers decrypt, one needs `key_area_key_application_13` (key generation 0x13, firmware 20.0.0 or newer) and the key file stops at 0x12: so the SystemVersion archive cannot be read. The console's own content database (SYSTEM save `8000000000000120`, `/meta/imkvdb.arc`) lists the SystemUpdate meta (title `0100000000000816`, meta type 0x03) with version 1347420260 = 20.5.0 (`major << 26 | minor << 20 | micro << 16`): that is the emuMMC's firmware, read with the BIS keys only (`nand::read_system_update_version`, the fallback of `read_firmware`). The registry in SYSTEM lists 25 applications: 7 with content in the emuMMC's own USER storage (about 24 GB) and 18 recorded as stored on the memory card, whose folder (`emuMMC/SD00/Nintendo`) is not on the card.
 
 **The SD seed is in the key file.** `prod.keys` written by Lockpick_RCM carries `sd_seed` (16 bytes). On SWITCH2 it is byte for byte the seed the emuMMC's NAND holds (bytes 0x10..0x20 of the `/private` file of save `8000000000000043`), and the first 16 bytes of that file equal the card's `Nintendo/Contents/private`: the emuMMC is a copy of the console's own storage. With that seed every one of the 394 files below the card's root `Nintendo/Contents/registered` unwraps (the NAX0 header MAC verifies for each), so SysNAND content can be read from the card with no NAND at all. A wrong seed opens none, which is how a key file of another console is told apart (`core/sysnand.rs::open` proves the seed on the first files).
 
@@ -1305,7 +1305,7 @@ What was checked: every file of `bootloader/` and both payload copies of SWITCH2
 
 **The version list.** The console's `/version_list_db` (save `…0180`) is the update reminder the console fills when it learns of an update (the eShop, an install by the console's own installer). SWITCH2's emuMMC lists three games with a patch installed and running (v589824, v65536, v786432) and `0` in the version list: games updated by another tool leave it at 0. Nothing the console uses to start a game depends on it, so `records_disagree` no longer reports it.
 
-**The card's keys cannot name everything.** SWITCH2's key file has master keys to 0x12 and the `sd_seed`; a Meta NCA of key generation 0x13 (system software 20.0.0 or newer; one game's main part) is "needs a newer key" in `Scan::need_newer_keys`. Dumping the keys again with the console's latest system software adds the missing generations.
+**The card's keys cannot name everything.** SWITCH2's key file has master keys to 0x12 and the `sd_seed`; a Meta NCA of key generation 0x13 (firmware 20.0.0 or newer; one game's main part) is "needs a newer key" in `Scan::need_newer_keys`. Dumping the keys again with the console's latest firmware adds the missing generations.
 
 ## Names and pictures from the card first, the Game names database second (2026-12-02, `core/titleinfo.rs`, `core/namesdb.rs`, `core/titlenames.rs`; read only against SWITCH2)
 
@@ -1339,12 +1339,12 @@ What was checked: every file of `bootloader/` and both payload copies of SWITCH2
 | `console.fingerprint` | the console code (64 bits of a SHA-256 over device-unique key material, `B855-E5CA-D04A-26CD`); null when the keys hold none or only zeros |
 | `console.keys_source` | `card_file`, `workspace`, `environment` or `home_folder` |
 | `emummc.kind`, `emummc.bytes` | `partition` or `files`; the emuMMC's own size (the image of files is 16 MiB longer) |
-| `firmware_version` | the system software, when the keys could read it |
+| `firmware_version` | the firmware, when the keys could read it |
 | `image.file`, `image.bytes`, `image.sha256` | the image |
 | `verified_at` | when a read-back last matched `image.sha256` (null: not checked yet) |
 | `check_failed_at` | when a check last found the image is not what was recorded (cleared by a match) |
 
-A backup made without a record gets one with `emummc_backup_record`: it keeps the checksum and the system software and leaves `source`, `console` and `emummc` empty, so every restore guard treats it as `unknown`.
+A backup made without a record gets one with `emummc_backup_record`: it keeps the checksum and the firmware and leaves `source`, `console` and `emummc` empty, so every restore guard treats it as `unknown`.
 
 **What a record is used for.** A restore compares it with the target card (`docs/DESIGN_SD_CARE.md` section 38): `match`, `different_card`, `different_console`, `unknown`, and the refusals `missing`, `size_differs`, `type_differs`. The card's identity is read from its first sectors (read-only); the console code from the keys the card is read with.
 

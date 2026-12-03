@@ -54,47 +54,32 @@
   }
 }
 
-/* ---- The danger mood and tone (something is wrong): the wash and the icon are the danger tint and the danger fill ---- */
-.mood-icon[data-mood="danger"] {
-  background: var(--danger);
-  color: var(--danger-on);
-}
-
-.summary-panel[data-mood="danger"] {
-  --mood-edge: var(--danger-tint);
-  --mood-wash: var(--danger-tint);
-}
-
+/* ---- The danger mood and tone (something is wrong): the icon is the danger colour ---- */
+.mood-icon[data-mood="danger"],
 .stat-tile[data-tone="danger"] .tile-icon,
 .icon-tile[data-tone="danger"] {
-  background: var(--danger-tint);
   color: var(--danger);
 }
 
-/* ---- The icon tile (a leftover, a finding, a step) and three stat tiles in a row ---- */
+/* ---- The status icon of a finding, a leftover or a step: the glyph alone, in the colour of what it says ---- */
 .icon-tile {
   display: inline-grid;
   place-items: center;
   flex: none;
-  width: var(--art-sm);
-  height: var(--art-sm);
-  border-radius: var(--radius);
-  background: var(--sunken);
+  width: var(--tile-icon);
+  height: var(--tile-icon);
   color: var(--muted);
 }
 
 .icon-tile[data-tone="accent"] {
-  background: var(--tint);
   color: var(--accent);
 }
 
 .icon-tile[data-tone="good"] {
-  background: var(--good-tint);
   color: var(--good);
 }
 
 .icon-tile[data-tone="warn"] {
-  background: var(--warn-tint);
   color: var(--warn);
 }
 
@@ -118,10 +103,8 @@
   display: grid;
   gap: var(--space-3);
   margin: 0;
-  padding: var(--space-3) var(--space-4);
-  border-left: 3px solid var(--control-border);
-  border-radius: 0 var(--radius) var(--radius) 0;
-  background: var(--sunken);
+  padding: 0 0 0 var(--space-4);
+  border-left: 2px solid var(--control-border);
 }
 
 .three-part[data-tone="danger"] {
@@ -221,7 +204,6 @@
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
   background: var(--surface);
-  box-shadow: var(--shadow-card);
 }
 
 .timeline-title {
@@ -271,7 +253,6 @@
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
   background: var(--surface);
-  box-shadow: var(--shadow-card);
 }
 
 .space-card h2 {
@@ -311,15 +292,6 @@
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
   background: var(--surface);
-  box-shadow: var(--shadow-card);
-}
-
-.finding-card[data-tone="danger"] {
-  border-color: var(--danger-tint);
-}
-
-.finding-card[data-tone="warn"] {
-  border-color: var(--warn-tint);
 }
 
 .finding-card-head {
@@ -352,7 +324,6 @@
 
 .finding-cards[data-quiet="true"] .finding-card {
   padding: var(--space-3) var(--space-4);
-  box-shadow: none;
 }
 
 .timeline-note {
@@ -388,13 +359,13 @@
   display: inline-grid;
   place-items: center;
   flex: none;
-  width: 1.75rem;
-  height: 1.75rem;
+  width: 1.5rem;
+  height: 1.5rem;
+  border: 1px solid var(--control-border);
   border-radius: var(--radius-pill);
-  background: var(--tint);
-  color: var(--accent);
+  color: var(--text);
   font-size: var(--text-caption);
-  font-weight: var(--weight-bold);
+  font-weight: var(--weight-medium);
 }
 
 /* A row whose second line is a sentence (the Waiting list): it wraps instead of being cut off, and the help sits under the card's name. */
@@ -415,21 +386,18 @@
   max-width: 40rem;
   margin: var(--space-6) auto;
   padding: var(--space-7) var(--space-5);
-  border: 1px solid var(--tint-border);
-  border-radius: var(--radius-xl);
-  background: linear-gradient(150deg, var(--tint) 0%, var(--surface) 70%);
-  box-shadow: var(--shadow-card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
   text-align: center;
 }
 
 .onboarding-icon {
   display: inline-grid;
   place-items: center;
-  width: var(--art-lg);
-  height: var(--art-lg);
-  border-radius: var(--radius-xl);
-  background: var(--accent);
-  color: var(--accent-on);
+  width: var(--art-md);
+  height: var(--art-md);
+  color: var(--accent);
 }
 
 .onboarding-hero h1,
@@ -470,13 +438,13 @@
   display: inline-grid;
   place-items: center;
   flex: none;
-  width: 1.75rem;
-  height: 1.75rem;
+  width: 1.5rem;
+  height: 1.5rem;
+  border: 1px solid var(--control-border);
   border-radius: var(--radius-pill);
-  background: var(--tint);
-  color: var(--accent);
+  color: var(--text);
   font-size: var(--text-caption);
-  font-weight: var(--weight-bold);
+  font-weight: var(--weight-medium);
 }
 
 .onboarding-safe {

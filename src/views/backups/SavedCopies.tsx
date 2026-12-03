@@ -91,7 +91,7 @@ export function SavedCopies({ cardRef, version, writable, onChanged, openGames }
   const hasSystemRun = runs.some((r) => r.system_software === "applied" || r.system_software === "writing");
   const copies: SavedCopy[] = [
     ...runs.filter((r) => r.can_undo && r.state === "applied").map(savedFromRun),
-    // The delta of a system software update is part of its run, which puts the emuMMC back first and then the files: it is listed once, as the run.
+    // The delta of a firmware update is part of its run, which puts the emuMMC back first and then the files: it is listed once, as the run.
     ...(deltas ?? [])
       .filter((u: UndoEntry) => u.status !== "undone" && !(hasSystemRun && afterWords(u.description, "undo.entry.emummc.system") !== null))
       .map((u: UndoEntry): SavedCopy => ({ id: u.id, kind: "delta", title: savedTitle(u.description, dateText(new Date(u.createdAt * 1000).toISOString())), sub: u.sizeBytes > 0 ? t("saved.size", { size: formatBytes(u.sizeBytes) }) : t("saved.kept"), createdIso: new Date(u.createdAt * 1000).toISOString(), status: u.status === "blocked" ? "blocked" : "ready" })),

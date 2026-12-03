@@ -99,10 +99,10 @@ pub struct StageItem {
     /// For a single-file download: the folder below the card root (None: chosen by the file's extension).
     #[serde(default)]
     pub install_dir: Option<String>,
-    /// System software only: the person approved emptying the card's `firmware/` folder first (every file in it is saved, then removed).
+    /// Firmware only: the person approved emptying the card's `firmware/` folder first (every file in it is saved, then removed).
     #[serde(default)]
     pub replace_folder: bool,
-    /// System software only: `emummc` (installed into the card's emuMMC offline; nothing goes in the card's files) or empty (the `firmware/` folder).
+    /// Firmware only: `emummc` (installed into the card's emuMMC offline; nothing goes in the card's files) or empty (the `firmware/` folder).
     #[serde(default)]
     pub route: String,
     /// The card's version is PROVEN older than this one (a start-up item the status calls behind, even when the payload Hekate starts from is current):
@@ -967,7 +967,7 @@ pub fn build_stage(
     let mut item_proofs: HashMap<usize, Blob> = HashMap::new();
     let mut manifest_modes: HashMap<String, &'static str> = HashMap::new();
     let mut files_listed = 0u64;
-    // The system software is proven, unpacked and decided by `carefirmware`, not by the package rules below.
+    // The firmware is proven, unpacked and decided by `carefirmware`, not by the package rules below.
     let mut system_ops: Vec<Op> = Vec::new();
     let mut system_placed: BTreeMap<usize, Vec<RecordFile>> = BTreeMap::new();
 
@@ -1232,7 +1232,7 @@ pub fn build_stage(
     let mut ops: Vec<Op> = Vec::new();
     let mut new_paths_lower: BTreeSet<String> = BTreeSet::new();
     let mut placed: BTreeMap<usize, Vec<RecordFile>> = BTreeMap::new();
-    // The system software's operations come first (its removals, then its files), then the package files.
+    // The firmware's operations come first (its removals, then its files), then the package files.
     ops.extend(system_ops);
     placed.extend(system_placed);
     for (lower, candidate) in winners {
@@ -1419,7 +1419,7 @@ pub fn build_stage(
     }
     let mut removed_lower: BTreeSet<String> = BTreeSet::new();
     for (index, item) in input.items.iter().enumerate() {
-        // The system software replaces its own older files in `carefirmware::place`; the package rules never touch it.
+        // The firmware replaces its own older files in `carefirmware::place`; the package rules never touch it.
         if item.kind == carefirmware::KIND {
             continue;
         }

@@ -4,9 +4,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { t } from "../../i18n";
 import type { Plan, UiError } from "../../api/types";
-import { ConfirmDialog, ErrorPanel, FilterMenu, GameCard, GameGrid, Modal, PlanReview, SpaceBar, SpaceCheckBar, Stepper, Term, gameStatuses, windowRange } from "./index";
+import { ConfirmDialog, ErrorPanel, FilterMenu, GameArt, GameCard, GameGrid, Modal, PlanReview, SpaceBar, SpaceCheckBar, Stepper, Term, gameStatuses, windowRange } from "./index";
 import { buildGames } from "../../api/mockData";
-import { initials, monoIndex } from "./monogram";
 
 afterEach(cleanup);
 
@@ -274,13 +273,14 @@ describe("My Games list and marks", () => {
     expect(described?.textContent).toBe(t("games.badge.problem"));
   });
 
-  it("shows the list with a column heading row and a coloured tile with the initials when there is no picture", () => {
+  it("shows the list with a column heading row and a plain glyph tile (no initials) when there is no picture", () => {
     const game = { ...buildGames()[0], iconUrl: undefined };
     render(<GameGrid games={[game]} mode="list" favourites={new Set()} onOpen={() => undefined} onToggleFavourite={() => undefined} />);
     expect(screen.getByText(t("games.col.size"))).toBeTruthy();
     expect(document.querySelector(".kit-art img")).toBeNull();
-    const tile = document.querySelector(".kit-art[data-mono]");
-    expect(tile?.textContent).toBe(initials(game.name));
+    const tile = document.querySelector(".kit-art");
+    expect(tile?.querySelector("svg")).not.toBeNull();
+    expect(tile?.textContent).toBe("");
   });
 });
 
@@ -334,16 +334,11 @@ describe("Modal (the older tool dialogs)", () => {
 });
 
 describe("the picture of a game or an app with none of its own", () => {
-  it("is a coloured tile with initials: two letters from two words, two from one, and a stable colour from the name", () => {
-    expect(initials("Castle Builders")).toBe("CB");
-    expect(initials("Hekate")).toBe("HE");
-    expect(initials("  nx-shell ")).toBe("NS");
-    expect(initials("Pokémon Legends: Z-A")).toBe("PL");
-    expect(initials("!!!")).toBe("?");
-    expect(monoIndex("Castle Builders")).toBe(monoIndex("  castle   builders "));
-    const seen = new Set(["Atmosphere", "Hekate", "Checkpoint", "DBI", "ftpd", "Tesla Menu", "JKSV", "Goldleaf", "Awoo Installer", "Lockpick RCM"].map(monoIndex));
-    for (const index of seen) expect(index).toBeGreaterThanOrEqual(1);
-    for (const index of seen) expect(index).toBeLessThanOrEqual(6);
-    expect(seen.size).toBeGreaterThan(2);
+  it("is a plain glyph on a neutral tile: no initials, no colour chosen by the name", () => {
+    render(<GameArt name="Castle Builders" />);
+    const tile = document.querySelector(".kit-art");
+    expect(tile?.hasAttribute("data-mono")).toBe(false);
+    expect(tile?.textContent).toBe("");
+    expect(tile?.querySelector("svg")).not.toBeNull();
   });
 });

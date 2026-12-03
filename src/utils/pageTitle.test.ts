@@ -11,7 +11,7 @@ describe("the window title", () => {
     expect(pageTitle("games")).toBe("Games - Switch SD Manager");
     expect(pageTitle("homebrew")).toBe("Homebrew - Switch SD Manager");
     expect(pageTitle("boot")).toBe("Boot menu - Switch SD Manager");
-    expect(pageTitle("system")).toBe("System software - Switch SD Manager");
+    expect(pageTitle("system")).toBe("Firmware - Switch SD Manager");
     expect(pageTitle("mysd")).toBe("My SD - Switch SD Manager");
     expect(pageTitle("backups")).toBe("Backups - Switch SD Manager");
   });

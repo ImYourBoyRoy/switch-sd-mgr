@@ -1,7 +1,7 @@
 // ./src/App.tsx
 /**
  * Root React shell for Switch SD Manager.
- * Run through Vite/Tauri; owns the sidebar (what the product does, in order: My SD, Homebrew, System software, Games, Card care, then Settings and Help),
+ * Run through Vite/Tauri; owns the sidebar (what the product does, in order: My SD, Homebrew, Firmware, Games, Card care, then Settings and Help),
  * the global activity log that Help shows, initialization and the first-run setup.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";

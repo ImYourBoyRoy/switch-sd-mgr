@@ -8,7 +8,7 @@ import type { BootApplyView, BootChange, BootEntry, BootKind, BootMenuStatus, Bo
 
 const MAIN_INI = "bootloader/hekate_ipl.ini";
 const FUSE =
-  "Starting the original system software after an update you may want to roll back can burn fuses, and burnt fuses cannot be undone. Never make this the entry that starts by itself.";
+  "Starting the original firmware after an update you may want to roll back can burn fuses, and burnt fuses cannot be undone. Never make this the entry that starts by itself.";
 export const MOCK_ICONS = ["bootloader/res/icon_payload.bmp", "bootloader/res/icon_switch.bmp"];
 
 const KIND_WORDS: Record<BootKind, string> = {
@@ -20,9 +20,9 @@ const KIND_WORDS: Record<BootKind, string> = {
 };
 
 const EXPLAIN: Record<BootKind, string> = {
-  emummc_cfw: "Starts the console from the copy of its system software kept on this memory card (the emuMMC), with Atmosphere.",
+  emummc_cfw: "Starts the console from the copy of its firmware kept on this memory card (the emuMMC), with Atmosphere.",
   sysnand_cfw: "Starts the console from its own built-in storage (SysNAND) with Atmosphere. Use it to update the console's own software.",
-  stock: "Starts the original system software with no custom firmware. After an update you may want to roll back this can burn fuses.",
+  stock: "Starts the original firmware with no custom firmware. After an update you may want to roll back this can burn fuses.",
   payload: "Runs the program bootloader/payloads/tools.bin.",
   other: "A start-up option this app keeps exactly as it is.",
 };
@@ -68,13 +68,13 @@ function templates(emummc: boolean, hekate: boolean): BootTemplate[] {
   const base: Array<Omit<BootTemplate, "available" | "why_not">> = [
     { id: "emummc", name: "CFW - emuMMC", kind: "emummc_cfw", words: "Start the console from the emuMMC kept on this memory card, with Atmosphere. The everyday way to play and to try things safely.", warning: null, can_be_default: true, keys: ["pkg3=atmosphere/package3", "atmosphere=1", "emummcforce=1"] },
     { id: "sysnand", name: "CFW - SysNAND", kind: "sysnand_cfw", words: "Start the console from its own built-in storage with Atmosphere. Choose this to update the console's own software.", warning: null, can_be_default: true, keys: ["pkg3=atmosphere/package3", "atmosphere=1", "emummc_force_disable=1"] },
-    { id: "stock", name: "Stock - original firmware", kind: "stock", words: "Start the original system software with nothing added.", warning: FUSE, can_be_default: false, keys: ["stock=1", "emummc_force_disable=1"] },
+    { id: "stock", name: "Stock - original firmware", kind: "stock", words: "Start the original firmware with nothing added.", warning: FUSE, can_be_default: false, keys: ["stock=1", "emummc_force_disable=1"] },
   ];
   return base.map((tpl) => {
     const why = !hekate
       ? gone("no_hekate", "This card has no Hekate (its start-up menu), so there is no menu to change.", "Put Hekate on the card first (Homebrew, then Make current), then come back here.")
       : tpl.id === "emummc" && !emummc
-        ? gone("no_emummc", "This card has no emuMMC (a copy of the console's system software kept on the card).", "Set up an emuMMC first, or add the SysNAND entry to start the console's own storage instead.")
+        ? gone("no_emummc", "This card has no emuMMC (a copy of the console's firmware kept on the card).", "Set up an emuMMC first, or add the SysNAND entry to start the console's own storage instead.")
         : null;
     return { ...tpl, available: why === null, why_not: why };
   });
@@ -84,7 +84,7 @@ function problemsOf(e: MockEntry, emummc: boolean): BootNote[] {
   const id = idOf(e);
   const out: BootNote[] = [];
   if (e.kind === "emummc_cfw" && !emummc) out.push(note("emummc_missing", "problem", `"${e.name}" starts the emuMMC, but this card has no emuMMC this app can use.`, "Nothing is changed by looking; if you pick it on the console it will show an error and nothing starts.", "Choose another entry, remove this one, or set up an emuMMC first.", id));
-  if (e.kind === "stock") out.push(note("stock_fuses", "warning", `"${e.name}" starts the original system software.`, FUSE, "Use it only to look at the console as it is. Keep your custom firmware entry for everyday use.", id));
+  if (e.kind === "stock") out.push(note("stock_fuses", "warning", `"${e.name}" starts the original firmware.`, FUSE, "Use it only to look at the console as it is. Keep your custom firmware entry for everyday use.", id));
   if (e.missing) out.push(note("package3_missing", "problem", `"${e.name}" needs ${e.missing}, and it is not on the card.`, "Nothing is changed by looking; this entry will not start on the console until the file is back.", "Put Atmosphere on the card (Homebrew, then Make current), or remove this entry.", id));
   return out;
 }
@@ -200,7 +200,7 @@ function plan(card: string, m: MockMenu, emummc: boolean, hekate: boolean, chang
         break;
       }
       if (change.template === "emummc" && !emummc) {
-        refusals.push(refusal("no_emummc", "This card has no emuMMC (a copy of the console's system software kept on the card).", "Set up an emuMMC first, or add the SysNAND entry to start the console's own storage instead."));
+        refusals.push(refusal("no_emummc", "This card has no emuMMC (a copy of the console's firmware kept on the card).", "Set up an emuMMC first, or add the SysNAND entry to start the console's own storage instead."));
         break;
       }
       if (change.template === "stock" && change.make_default) {

@@ -1,6 +1,6 @@
 /* ./src/styles/loader.css */
 /*
- * Loading, part 1: the LiveLoader frame (aurora, title, meter, counters, chips), the inline ring and the skeleton rows.
+ * Loading, part 1: the LiveLoader frame (title, meter, counters, chips), the inline ring and the skeleton rows.
  * Every colour is a token (the soft glows are `color-mix` of tokens). Motion (every `animation` and `transition`) is written only inside the
  * `@media (prefers-reduced-motion: no-preference)` block at the end and only moves transform and opacity; with reduced motion (or the
  * gallery's switch, `data-motion="still"`) everything below is a still picture with the same words and numbers.
@@ -25,17 +25,6 @@
 .live-loader[data-size="sm"] {
   gap: var(--space-2);
   padding: var(--space-3);
-}
-
-/* A soft northern-lights wash behind the picture: two blurred colour pools made of tokens, never harsh. */
-.ll-aurora {
-  position: absolute;
-  inset: -30% -12%;
-  z-index: -1;
-  pointer-events: none;
-  background:
-    radial-gradient(38% 46% at 22% 40%, color-mix(in srgb, var(--accent) 20%, transparent), transparent 70%),
-    radial-gradient(34% 44% at 80% 60%, color-mix(in srgb, var(--series-2) 15%, transparent), transparent 70%);
 }
 
 .ll-head {
@@ -393,10 +382,6 @@
 
 /* ---- Motion: only here, only when allowed, only transform and opacity ---- */
 @media (prefers-reduced-motion: no-preference) {
-  .live-loader[data-motion="alive"] .ll-aurora {
-    animation: ll-aurora 16s ease-in-out infinite alternate;
-  }
-
   .live-loader[data-motion="alive"] .ll-meter-fill {
     transition: transform 420ms var(--ease);
   }
@@ -435,19 +420,6 @@
   .inline-loader[data-paused="true"] .il-ring,
   .sk-list[data-paused="true"] .sk-bar::after {
     animation-play-state: paused;
-  }
-
-  .live-loader[data-paused="true"] .ll-aurora {
-    animation-play-state: paused;
-  }
-}
-
-@keyframes ll-aurora {
-  from {
-    transform: translate3d(-4%, -2%, 0) rotate(-2deg);
-  }
-  to {
-    transform: translate3d(5%, 3%, 0) rotate(3deg);
   }
 }
 

@@ -122,8 +122,8 @@ export function mapRustError(raw: unknown): UiError {
       // No code (a string rejection, a plain Error): decide from the words alone.
       kind = has(lower, "main card") ? "protected" : has(lower, "no such device", "input/output error") ? "card_removed" : has(lower, "not enough", "no space") ? "no_space" : has(lower, "damaged", "truncated") ? "damaged" : has(lower, "personalized") ? "personal_ticket" : has(lower, "firmware") && has(lower, "needs") ? "needs_newer_system" : "unknown";
   }
-  // A combined update that put the card's files on and then stopped before the system software went into the emuMMC says so in its first words
-  // (`FILES_UPDATED_PREFIX` in the engine): the card changed, so the screen plans the system software again instead of repeating the same plan.
+  // A combined update that put the card's files on and then stopped before the firmware went into the emuMMC says so in its first words
+  // (`FILES_UPDATED_PREFIX` in the engine): the card changed, so the screen plans the firmware again instead of repeating the same plan.
   if (lower.startsWith("the card's files were updated")) kind = "partly_updated";
   // An installed card helper whose protocol is too old (the engine's `HELPER_OUTDATED_PREFIX`) is the same code as a missing one, but the screen says "out of date" and shows the one command to refresh it.
   if (error.code === "helper_missing" && lower.startsWith("the card helper needs a one-time refresh")) kind = "helper_outdated";

@@ -1,5 +1,5 @@
 // ./src-tauri/src/core/emmcfw.rs
-//! Offline system software install into a card's emuMMC, through the delta writer.
+//! Offline firmware install into a card's emuMMC, through the delta writer.
 //! Operational Notes: `firmware-install` (`core::fwinstall`) was proven on hardware on an IMAGE COPY: it writes the new NCAs, the rebuilt content
 //! database save and the boot packages into a regular file. This module runs those very same writes (`fwinstall::apply_on`) on a copy-on-write
 //! overlay over the card (`core::overlay`: the card is opened read-only and nothing reaches it), exports the pages that changed as a delta file,
@@ -22,7 +22,7 @@ use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
 /// The start of the sentence that says an emuMMC is already on the target version (the version follows, then a full stop).
-const ALREADY_CURRENT_PREFIX: &str = "This emuMMC already runs system software ";
+const ALREADY_CURRENT_PREFIX: &str = "This emuMMC already runs firmware ";
 
 /// The version an `already_current` refusal names, so callers can report it as a success rather than an error.
 pub fn already_current_version(refusal: &Refusal) -> Option<String> {
@@ -111,7 +111,7 @@ fn open_overlay(
         return Err(refuse(
             "no_emummc",
             "The emuMMC's offset on this card is too small to hold its boot regions, so it is not an emuMMC this app can update.",
-            "Do not use this card for the system software update; choose the card's own emuMMC again.",
+            "Do not use this card for the firmware update; choose the card's own emuMMC again.",
         ));
     }
     let partitions = ov::gpp_partitions(target.image, target.base).map_err(read_failure)?;
@@ -193,7 +193,7 @@ fn plan_inner(
             return Err(refuse(
                 "downgrade",
                 format!(
-                    "This emuMMC runs system software {}, which is newer than {}: this app only moves an emuMMC forward.",
+                    "This emuMMC runs firmware {}, which is newer than {}: this app only moves an emuMMC forward.",
                     version_text(have),
                     version_text(target_version)
                 ),

@@ -1,17 +1,16 @@
 // ./src/views/boot/BootEntries.tsx
 /**
- * The entries of the boot menu, one row each: the card's own picture (or a coloured tile with the initials), the name, one plain line (the first thing
+ * The entries of the boot menu, one row each: the card's own picture (or a plain glyph), the name, one plain line (the first thing
  * that is wrong, else the note above it, else what it starts), what kind it is, whether it starts by itself, and the row's actions: move up, move down
  * (plain buttons, so the keyboard reorders too) and Change. Change opens a panel with every other choice: start this one by itself, rename, the note
  * above it, the picture, remove. Every button only asks for a plan; nothing is written until the plan is confirmed. A look-only card has no buttons.
  */
 import { useEffect, useState } from "react";
-import { ChevronDown, ChevronUp } from "lucide-react";
+import { ChevronDown, ChevronUp, Power } from "lucide-react";
 import { t } from "../../i18n";
 import { useGamesApi } from "../../api/gamesApi";
 import type { BootChange, BootEntry } from "../../api/bootTypes";
 import { Button, Drawer, ItemRow, StatusPill, ThreePart } from "../../components/kit";
-import { initials, monoIndex } from "../../components/kit/monogram";
 import { ItemList } from "../care/CareRows";
 import { KIND_KEY, KIND_TONE, pictureName, rowPill } from "./bootModel";
 
@@ -38,8 +37,8 @@ export function BootIcon({ card, entry }: { card: string; entry: BootEntry }) {
     };
   }, [api, card, entry.icon, key]);
   return (
-    <span className="care-icon" data-picture={url ? "true" : "false"} data-mono={url ? undefined : monoIndex(entry.name)} aria-hidden="true">
-      {url ? <img src={url} alt="" draggable={false} /> : <span className="care-mono">{initials(entry.name)}</span>}
+    <span className="care-icon" data-picture={url ? "true" : "false"} aria-hidden="true">
+      {url ? <img src={url} alt="" draggable={false} /> : <Power size={18} strokeWidth={1.5} />}
     </span>
   );
 }

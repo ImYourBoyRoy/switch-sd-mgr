@@ -1,8 +1,8 @@
 // ./src/views/care/MySdView.tsx
 /**
  * My SD: the card at a glance. It opens with the answer (a panel with the one sentence about the card and the one button), then four tiles (start-up
- * files, system software, homebrew, games), each with a status pill, one plain line and one action, then a slim strip for the card checks. The long lists
- * live on Homebrew and System software. On a card this app may change, "Update all" and "Update" open the plan (say before), the staged work, and the result
+ * files, firmware, homebrew, games), each with a status pill, one plain line and one action, then a slim strip for the card checks. The long lists
+ * live on Homebrew and Firmware. On a card this app may change, "Update all" and "Update" open the plan (say before), the staged work, and the result
  * with an Undo (show after); the main card is look only: a banner says so once and no button pretends otherwise. The page shows what it knows at once (the
  * engine's last answers with their age), then settles as the engine's progress arrives; one slim strip says what is happening.
  */

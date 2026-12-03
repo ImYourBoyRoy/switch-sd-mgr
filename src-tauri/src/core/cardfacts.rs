@@ -2,7 +2,7 @@
 //! What a memory card says about itself: classification and versions read from the card's own files (docs/DESIGN_SD_CARE.md section 8).
 //! Operational Notes: everything here is read-only and works with no network, no keys and no workspace. A card is
 //! classified by what is ON it (never by its label alone). Atmosphere's version comes from the header of
-//! `atmosphere/package3` (magic `PK31`; at 0x34 the newest system software it supports, at 0x38 its release, at
+//! `atmosphere/package3` (magic `PK31`; at 0x34 the newest firmware it supports, at 0x38 its release, at
 //! 0x3C the first eight hex digits of its git commit, each a little-endian `major<<24 | minor<<16 | micro<<8 | 0`
 //! word), Hekate's from the version block of its payload (the magic `ICTC` followed by the three version digits as
 //! ASCII, at 0x118 in `bootloader/update.bin` and the root `hekate_ctcaer_*.bin`); a file name is only a hint when
@@ -28,7 +28,7 @@ const HEKATE_BLOCK_OFFSET: usize = 0x118;
 pub struct Package3Info {
     /// The Atmosphere release (for example 1.12.2).
     pub release: Hos,
-    /// The newest system software this Atmosphere supports.
+    /// The newest firmware this Atmosphere supports.
     pub supports_up_to: Hos,
     /// The first eight hex digits of the git commit it was built from.
     pub git_revision: String,
