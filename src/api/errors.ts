@@ -177,3 +177,14 @@ export function mapSetupError(raw: unknown): UiError {
   if (base.kind === "busy" || base.kind === "cancelled" || base.kind === "path_not_allowed") return base;
   return { ...base, kind: "setup_failed" };
 }
+
+/**
+ * Errors of looking at or freeing what the app keeps on this computer. A list that no longer matches the folder (`confirmation_required`) has its own
+ * sentences (look again, nothing was removed); busy and cancelled keep theirs; everything else is `storage_failed`.
+ */
+export function mapStorageError(raw: unknown): UiError {
+  const base = mapRustError(raw);
+  const code = typeof raw === "object" && raw !== null ? (raw as RustApiError).code : undefined;
+  if (code === "busy" || code === "cancelled") return base;
+  return { ...base, kind: code === "confirmation_required" ? "storage_stale" : "storage_failed" };
+}

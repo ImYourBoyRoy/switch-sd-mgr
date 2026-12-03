@@ -407,6 +407,27 @@ several titles names nothing). Order: the card's own name first, then the Game n
 online" setting (`UiSettings.online_names`) is retired: the engine always uses the Game names list when this computer has it, and `online_names` on `installed_titles`,
 `library_list`, `library_game` and `library_select` is accepted and ignored.
 
+### Storage: `storage_status`, `storage_plan`, `storage_free`, `storage_settings` (docs/DESIGN_SD_CARE.md section 40)
+
+What the app keeps on this computer, how big it is, and a safe way to free it. `core/appstorage.rs` decides; `core/api/appstore.rs` is the thin layer. Tauri commands
+`cmd_storage_status`, `cmd_storage_plan { request }`, `cmd_storage_free { request, confirm }`, `cmd_storage_settings { change }`; MCP tools and `games storage-status` / `storage-plan` /
+`storage-free` / `storage-settings` with the same JSON. No card and no key file is ever read or written.
+
+* `storage_status` (read-only): `{ items: [{ id, title, what, folder, bytes, files, newest, freeable, would_free, partial, entries, biggest }], total_bytes, settings, message }`. Item ids:
+  `downloads`, `stage` (prepared changes), `app_caches` (icons, controls, library index, online answers), `names_db`, `undo_files` (`*.delta` in `~/switch-sd-backups/deltas`), `saved_runs`
+  (`~/switch-sd-backups/care/<run>`) and `backups` (`freeable: false`: its `biggest` things are listed, nothing is ever removed). `entries` (undo files and saved runs only):
+  `{ id, card, bytes, created, keep, why_kept }`. `settings`: `{ auto_free, downloads_days, keep_per_card, last_auto_run }`; defaults **on, 30, 5**.
+* `storage_plan` `{ item, older_than_days?, keep? }` (read-only): `{ item, title, plan_hash, older_than_days, keep, remove: [{ path, bytes, why }], kept: [{ path, why }], bytes, files, nothing_to_do, summary }`.
+  `older_than_days` is for downloads; `keep` (default the setting, at least 1) for `undo_files` and `saved_runs`: the newest this many of every card stay. `backups` is refused.
+* `storage_free` `{ item, older_than_days?, keep?, confirm }` (a write tool: it removes files in the app's own folders; `confirm` is the plan's `plan_hash`): plans again and refuses as
+  `confirmation_required` (the screen says the list is stale) unless the hash is the same. Result `{ item, removed, freed_bytes, failed: [{ path, why }], message }`.
+* `storage_settings` `{ auto_free?: "on"|"off", downloads_days?: 1..365, keep_per_card?: 1..50 }` (a write tool for `storage.json` in the config folder): returns the settings; an out-of-range number is refused.
+* **Guards (all enforced in the engine, proven with temporary folders):** only direct children of the item's own folder (or the fixed list of cache files); a link, or a folder holding a link, is never followed or removed;
+  nothing changed in the last hour; the newest saved copy of every card; a staged plan a waiting plan (younger than 7 days, never run) or a run that is `applying`, `undoing` or `rollback_failed` still needs;
+  an undo file an unfinished `finish-journal.json` entry names (a damaged journal refuses the plan); a file that cannot be read as an undo file or a saved run is kept; `care-packages.json`, `names-db.json`,
+  `finish-journal.json`, the keys and every backup are never in any list.
+* **Automatic run:** once a day, 45 seconds after start, only when `auto_free` is on: downloads older than `downloads_days` and staged plans nothing needs. Nothing else is automatic. Silent.
+
 ### The Game names database: `names_db_status`, `names_db_update`, `names_db_settings`, `names_db_pictures` (docs/DESIGN_SD_CARE.md section 37)
 
 A public list of game names and pictures (`blawar/titledb`, `US.en.json`, MIT; about 90 MB of text, about 26 MB on the wire, about 29 000 titles with a name), downloaded as ONE
@@ -872,6 +893,7 @@ tree). `games <command>` is the tool name with dashes.
 | `icon_get`, `catalog_list` | `cmd_icon_get`, `cmd_catalog_list` | no (an icon is read from a card file or downloaded once with `network`, cached; the catalogue only with `refresh`; nothing written to a card) |
 | `setup_keys_folder` | `cmd_setup_keys_folder` | an empty owner-only `keys` folder in the workspace |
 | `installed_titles`, `title_names`, `title_detail`, `package_inspect`, `sd_ls` | `cmd_games_installed`, `cmd_games_title_names`, `cmd_games_title_detail`, `cmd_games_package_inspect`, `cmd_games_sd_ls` | no (`title_names` with `refresh` reads one public file from the network) |
+| `storage_status`, `storage_plan`, `storage_free`, `storage_settings` | `cmd_storage_status`, `cmd_storage_plan`, `cmd_storage_free`, `cmd_storage_settings` | no card, no key: only the app's own cache and saved-copy folders (`storage_free`, `storage_settings` write there) |
 | `names_db_status`, `names_db_update`, `names_db_pictures`, `emummc_games` | `cmd_names_db_status`, `cmd_names_db_update`, `cmd_names_db_pictures`, `cmd_games_emummc_games` | no card (`names_db_update` and `names_db_pictures` use the network and keep files in the app's own cache only) |
 | `names_db_settings` | `cmd_names_db_settings` | the app's own settings file only |
 | `library_config`, `library_scan`, `library_plan` | `cmd_games_library_config`, `cmd_games_library_scan`, `cmd_games_library_plan` | no (scan writes the index cache and the icon cache) |

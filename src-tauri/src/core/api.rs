@@ -8564,7 +8564,9 @@ pub fn emummc_firmware_with(
     Ok(view)
 }
 
+mod appstore;
 mod backups;
+pub use appstore::*;
 pub use backups::*;
 
 // ---------------------------------------------------------------------------------------------

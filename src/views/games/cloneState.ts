@@ -179,3 +179,27 @@ export function initialChoices(cards: CardInfo[], current: CardInfo | null): Clo
   const dests = cloneDestinationCards(cards, source);
   return { ...EMPTY_CHOICES, source, destMode: dests.length > 0 ? "card" : "size", destCardId: dests[0]?.id ?? null };
 }
+
+/** The five steps of a clone: the card to copy, where it goes, what to copy, the review (before) and the result (after). */
+export const CLONE_STEPS = ["from", "to", "parts", "review", "result"] as const;
+export type CloneStep = (typeof CLONE_STEPS)[number];
+
+/** Why the next step is not open yet (a sentence key), or null when it is. Step 3 follows the engine: only an executable plan goes on to the review. */
+export type NextBlock = "noSource" | "noDest" | ButtonReason;
+
+export function nextBlock(step: CloneStep, choices: CloneChoices, button: CloneButton): NextBlock | null {
+  if (step === "from") return choices.source ? null : "noSource";
+  if (step === "to") return cloneDestination(choices).kind === "none" ? "noDest" : null;
+  if (step === "parts") return button.enabled ? null : button.reason;
+  return null;
+}
+
+/** The cards the person may pick as the new card, and the ones that are shown but never offered (the main card, which is never written to). */
+export function destinationChoices(cards: CardInfo[], source: string | null): { offered: CardInfo[]; refused: CardInfo[] } {
+  return { offered: cloneDestinationCards(cards, source), refused: cards.filter((c) => c.reason === "main" && c.id !== source) };
+}
+
+/** What the layout carries, in bytes: the ticked parts of the plan. */
+export function copyBytes(plan: ClonePlan): number {
+  return plan.categories.filter((c) => c.selected && c.present).reduce((sum, c) => sum + (c.selectedBytes > 0 ? c.selectedBytes : c.bytes), 0);
+}

@@ -52,6 +52,7 @@ import type {
 import type { BootApplyView, BootChange, BootMenuStatus, BootPlan, BootUndoView } from "./bootTypes";
 import type { CareApplyView, CareCardsView, CareLeaveAloneRequest, CareLeaveAloneView, CarePlan, CarePlanRequest, CareRuns, CareStatusRequest, CareStatusView, CareUndoView, CareVerifyView, IconRequest, IconView } from "./careTypes";
 import type { BackupReason, EmummcBackup, EmummcBackupPlan, EmummcBackupRecord, EmummcBackupVerify, EmummcBackups, EmummcRestore, RestoreConfirmation } from "./backupTypes";
+import type { StoragePlan, StorageOutcome, StorageRequest, StorageSettings, StorageSettingsChange, StorageStatus } from "./storageTypes";
 import { createMockApi } from "./mockApi";
 import { createRealApi } from "./realApi";
 
@@ -108,6 +109,14 @@ export interface GamesApi {
    * were fetched, so the screen reads the games again when it is more than none.
    */
   namesDbPictures(titleIds: string[]): Promise<number>;
+  /** What the app keeps on this computer with its sizes and the retention settings (the engine's `storage_status`). Reads only. */
+  storageStatus(): Promise<StorageStatus>;
+  /** What freeing one item would remove: every path with its size and why, what stays, and the `planHash` the free step needs. Reads only. */
+  storagePlan(request: StorageRequest): Promise<StoragePlan>;
+  /** Removes exactly the planned list once `confirm` is its `planHash`; only the app's own cache and saved-copy folders, never a card, a key or a backup. */
+  storageFree(request: StorageRequest, confirm: string): Promise<StorageOutcome>;
+  /** Changes the retention settings that are given and returns them all. */
+  storageSettings(change: StorageSettingsChange): Promise<StorageSettings>;
   /** The games the card's emuMMC keeps in its own storage, read only (applicable only for a card whose own games are in the console's own storage). */
   emummcGames(cardId: string): Promise<EmummcGames>;
   /** The key file this card is read with: where it came from and the console it belongs to (never a key). */

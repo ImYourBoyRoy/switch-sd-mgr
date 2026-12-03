@@ -1,9 +1,10 @@
 // ./src/components/kit/Settings.tsx
 /**
- * The pieces of Settings and Help: a grouped card (an icon, a title, one line of what it is for, then its rows), a row (a label and a hint on the left, the
- * control on the right) and the theme picker (System, Light, Dark as three little previews of the app, so the choice is seen before it is made).
+ * The pieces of Settings and Help: a grouped card for Help (an icon, a title, one line of what it is for, then its rows), a settings group for Settings (a
+ * heading and its ruled rows, no box), the section list beside it, a row (a label and a hint on the left, the control on the same row on the right) and
+ * the theme choice (System, Light, Dark as one small segmented control).
  */
-import { useId } from "react";
+import { useEffect, useId, useState } from "react";
 import type { ReactNode } from "react";
 import { Monitor, Moon, Sun } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
@@ -43,19 +44,56 @@ export function SettingRow({ label, hint, children }: { label?: string; hint?: R
   );
 }
 
-/** A tiny picture of the app: a sidebar, a title bar, a card and a button, drawn in the colours of the palette it sits in. */
-function Mini() {
+/** One group of Settings: a heading and its rows, on hairlines. No box, no icon. `id` is the anchor the section list jumps to. */
+export function SettingsGroup({ id, title, children }: { id: string; title: string; children: ReactNode }) {
   return (
-    <span className="theme-mini" aria-hidden="true">
-      <span className="theme-mini-side" />
-      <span className="theme-mini-main">
-        <span className="theme-mini-title" />
-        <span className="theme-mini-card">
-          <span className="theme-mini-line" />
-          <span className="theme-mini-btn" />
-        </span>
-      </span>
-    </span>
+    <section className="settings-group" id={id} aria-labelledby={`${id}-title`}>
+      <h2 id={`${id}-title`}>{title}</h2>
+      <div className="settings-group-body">{children}</div>
+    </section>
+  );
+}
+
+/** The list of Settings sections beside the groups on a wide window: plain links that jump to a group, the one in view marked. Hidden when the window is narrow. */
+export function SettingsNav({ items }: { items: ReadonlyArray<{ id: string; label: string }> }) {
+  const [current, setCurrent] = useState(items[0]?.id ?? "");
+  useEffect(() => {
+    if (typeof IntersectionObserver === "undefined") return;
+    const seen = new Map<string, boolean>();
+    const watcher = new IntersectionObserver(
+      (entries) => {
+        for (const e of entries) seen.set(e.target.id, e.isIntersecting);
+        const first = items.find((item) => seen.get(item.id));
+        if (first) setCurrent(first.id);
+      },
+      { rootMargin: "0px 0px -60% 0px" },
+    );
+    for (const item of items) {
+      const node = document.getElementById(item.id);
+      if (node) watcher.observe(node);
+    }
+    return () => watcher.disconnect();
+  }, [items]);
+  return (
+    <nav className="settings-nav" aria-label={t("settings.nav")}>
+      <ul>
+        {items.map((item) => (
+          <li key={item.id}>
+            <a
+              href={`#${item.id}`}
+              aria-current={current === item.id ? "true" : undefined}
+              onClick={(event) => {
+                event.preventDefault();
+                setCurrent(item.id);
+                document.getElementById(item.id)?.scrollIntoView?.({ block: "start" });
+              }}
+            >
+              {item.label}
+            </a>
+          </li>
+        ))}
+      </ul>
+    </nav>
   );
 }
 
@@ -65,32 +103,14 @@ const OPTIONS: Array<{ id: ThemeChoice; label: "theme.system" | "theme.light" | 
   { id: "dark", label: "theme.dark", icon: Moon },
 ];
 
-/** The theme as a choice of three previews. "Match my computer" shows light and dark split down the middle. */
+/** The theme as one segmented choice on the row's own line. "Match my computer" follows the computer's light or dark setting. */
 export function ThemePicker({ choice, onChange }: { choice: ThemeChoice; onChange: (choice: ThemeChoice) => void }) {
   return (
-    <div className="theme-picker" role="radiogroup" aria-label={t("a11y.themeToggle")}>
+    <div className="segmented" role="radiogroup" aria-label={t("a11y.themeToggle")}>
       {OPTIONS.map(({ id, label, icon: Icon }) => (
-        <button key={id} type="button" role="radio" aria-checked={choice === id} className="theme-option" onClick={() => onChange(id)}>
-          <span className="theme-swatch" data-swatch={id}>
-            {id === "system" ? (
-              <>
-                <span className="theme-half" data-theme-preview="light">
-                  <Mini />
-                </span>
-                <span className="theme-half" data-theme-preview="dark" data-side="right">
-                  <Mini />
-                </span>
-              </>
-            ) : (
-              <span className="theme-half" data-theme-preview={id}>
-                <Mini />
-              </span>
-            )}
-          </span>
-          <span className="theme-label">
-            <Icon size={16} aria-hidden="true" />
-            {t(label)}
-          </span>
+        <button key={id} type="button" role="radio" aria-checked={choice === id} onClick={() => onChange(id)}>
+          <Icon size={16} aria-hidden="true" />
+          {t(label)}
         </button>
       ))}
     </div>

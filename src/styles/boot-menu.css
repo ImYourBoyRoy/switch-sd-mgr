@@ -278,3 +278,25 @@
   text-overflow: clip;
   white-space: normal;
 }
+
+/* ---- The one line a move leaves behind ("Moved CFW - SysNAND up" and its Put it back), on the heading row of the list ---- */
+.boot-moved {
+  display: inline-flex;
+  flex: 1 1 auto;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  min-width: 0;
+  color: var(--muted);
+  font-size: var(--text-body);
+}
+
+.boot-moved-text {
+  min-width: 0;
+  color: var(--text);
+}
+
+/* The heading row of the list keeps its height whether or not a move line is on it. */
+.boot-view .hb-head {
+  min-height: var(--control-h);
+}

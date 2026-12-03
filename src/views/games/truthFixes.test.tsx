@@ -65,7 +65,7 @@ describe("one set of empty-folder numbers", () => {
     expect(tidy).toMatchObject({ folders: 218, markers: 0 });
     expect(tidyLabel(tidy!)).toBe("Remove 218 empty folders");
     // One short sentence when only some are removed.
-    expect(leftoverSub(row!)).toBe("218 of the 230 can be removed here. The other 12 are on the memory card and stay as they are.");
+    expect(leftoverSub(row!)).toBe("218 of the 230 can be removed here. The other 12 are on the memory card and stay.");
     // Folder markers are a different thing and are counted apart, never added to the folders.
     expect(tidyLabel({ kind: "folders", savesBytes: 0, folders: 218, markers: 3 })).toBe("Remove 218 empty folders and fix 3 folder markers");
     expect(tidyLabel({ kind: "folders", savesBytes: 0, folders: 0, markers: 1 })).toBe("Fix 1 folder marker");
@@ -80,20 +80,22 @@ describe("one set of empty-folder numbers", () => {
 });
 
 describe("Make room", () => {
-  it("says the same numbers in the header, the Leftovers row and the idea, with one sentence about the ones that stay, and the action in the row", async () => {
+  it("lists the empty folders as a row of the same list, with the one sentence about the ones that stay, and ticking it adds it to the summary", async () => {
     render(
       <Providers api={mock()}>
         <MakeRoomView />
       </Providers>,
     );
-    // The header's button names what the one plan does: 4 empty folders and 2 folder markers (two different things, counted apart).
-    const header = await screen.findByRole("button", { name: t("fix.label.foldersAndMarkers", { folders: 4, markers: 2 }) });
-    expect(header).toBeTruthy();
-    // The Leftovers row: 6 found, the sentence that says 4 can be removed here, and the button for exactly those 4 (the action lives on the row).
-    const row = screen.getByText(t("room.left.empty_folders")).closest("li") as HTMLElement;
-    expect(within(row).getByText(t("room.left.count", { count: 6 }))).toBeTruthy();
+    const box = (await screen.findByRole("checkbox", { name: t("room.choose.pick", { name: t("room.left.empty_folders") }) })) as HTMLInputElement;
+    const row = box.closest("li") as HTMLElement;
+    // 6 found, 4 removed here: the row says so in one sentence and counts the 4.
     expect(within(row).getByText(t("room.left.partial", { removable: 4, found: 6, rest: 2 }))).toBeTruthy();
-    fireEvent.click(within(row).getByRole("button", { name: t("fix.label.folders", { count: 4 }) }));
+    const sum = () => (document.querySelector(".room-rail-sum") as HTMLElement).textContent;
+    expect(sum()).toContain(t("room.rail.none"));
+    fireEvent.click(box);
+    expect(sum()).toContain(t("room.rail.folders", { count: 4 }));
+    expect(sum()).toContain(t("room.rail.frees.zero"));
+    fireEvent.click(screen.getByRole("button", { name: t("room.rail.action") }));
     const flow = await screen.findByRole("dialog", { name: t("fix.title") });
     await within(flow).findByText(t("plan.summary.fix"));
     // The plan lists the same two numbers.
@@ -101,28 +103,45 @@ describe("Make room", () => {
     expect(within(flow).getByText(t("fix.what.count", { count: 2 }))).toBeTruthy();
   });
 
-  it("keeps the action bar of the ticked games in one place: the same two parts, the button always last, whatever is ticked", async () => {
+  it("keeps the summary in one place: the same parts, the button always last, the total changing in place, whatever is ticked", async () => {
     render(
       <Providers api={mock()}>
         <MakeRoomView />
       </Providers>,
     );
     const first = (await screen.findAllByRole("checkbox"))[0] as HTMLInputElement;
-    const bar = () => document.querySelector(".room-bar") as HTMLElement;
-    const shape = () => [...bar().children].map((c) => c.tagName + (c.matches("button") ? ":" + c.textContent : ""));
+    const rail = () => document.querySelector(".room-rail") as HTMLElement;
+    const shape = () => [...rail().children].map((c) => c.tagName + (c.matches("button") ? ":" + c.textContent : ""));
     const before = shape();
-    expect(before).toEqual(["SPAN", `BUTTON:${t("room.choose.action")}`]);
-    expect(bar().textContent).toContain(t("room.choose.nothing"));
-    expect((within(bar()).getByRole("button") as HTMLButtonElement).disabled).toBe(true);
+    expect(before).toEqual(["H2", "DIV", `BUTTON:${t("room.rail.action")}`]);
+    expect(rail().textContent).toContain(t("room.rail.none"));
+    expect((within(rail()).getByRole("button") as HTMLButtonElement).disabled).toBe(true);
     fireEvent.click(first);
     expect(first.checked).toBe(true);
-    // Ticked: the same two parts in the same order, the button enabled, the left side says what is ticked and what it frees.
+    // Ticked: the same parts in the same order, the button enabled, the total says what is ticked and what it frees.
     expect(shape()).toEqual(before);
-    expect(bar().textContent).toMatch(/1 game ticked\. Removing it frees /);
-    expect((within(bar()).getByRole("button") as HTMLButtonElement).disabled).toBe(false);
+    expect(rail().textContent).toMatch(/Frees [\d.]+ GB/);
+    expect(rail().textContent).toContain(t("room.rail.games", { count: 1 }));
+    expect((within(rail()).getByRole("button") as HTMLButtonElement).disabled).toBe(false);
     fireEvent.click(first);
     expect(shape()).toEqual(before);
-    expect(bar().textContent).toContain(t("room.choose.nothing"));
+    expect(rail().textContent).toContain(t("room.rail.none"));
+  });
+
+  it("adds a ticked game and the ticked folders into one total and one button, and reviews the games first", async () => {
+    render(
+      <Providers api={mock()}>
+        <MakeRoomView />
+      </Providers>,
+    );
+    const boxes = (await screen.findAllByRole("checkbox")) as HTMLInputElement[];
+    const folders = screen.getByRole("checkbox", { name: t("room.choose.pick", { name: t("room.left.empty_folders") }) }) as HTMLInputElement;
+    fireEvent.click(boxes[0]);
+    fireEvent.click(folders);
+    const rail = document.querySelector(".room-rail") as HTMLElement;
+    expect(rail.textContent).toContain(`${t("room.rail.games", { count: 1 })}${t("room.rail.and")}${t("room.rail.folders", { count: 4 })}`);
+    fireEvent.click(within(rail).getByRole("button", { name: t("room.rail.action") }));
+    expect(await screen.findByRole("dialog", { name: t("remove.flow.one") })).toBeTruthy();
   });
 });
 

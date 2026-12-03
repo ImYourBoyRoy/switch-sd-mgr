@@ -59,8 +59,9 @@ describe("the menu in plain words", () => {
     expect(within(rowOf("CFW - SysNAND")).getByText(t("boot.kind.sysnand_cfw"))).toBeTruthy();
     expect(within(rowOf("Stock - original firmware")).getByText(t("boot.kind.stock"))).toBeTruthy();
     expect(screen.getByRole("heading", { name: t("boot.hero.default", { name: "CFW - emuMMC" }) })).toBeTruthy();
-    // The row says what it starts, or the note above it, in one line.
-    expect(within(rowOf("CFW - SysNAND")).getByText(t("boot.row.caption", { text: "The console's own storage: back it up first" }))).toBeTruthy();
+    // The row says what it starts, or its own note as plain text (no "Note shown above it" label), in one line.
+    expect(within(rowOf("CFW - SysNAND")).getByText("The console's own storage: back it up first")).toBeTruthy();
+    expect(screen.queryByText(/Note shown above/)).toBeNull();
     expect(filled()).toEqual([t("care.lookAgain")]);
     expect(screen.queryByRole("heading", { name: /advanced/i })).toBeNull();
   });
@@ -179,20 +180,54 @@ describe("adding a way to start", () => {
 });
 
 describe("changing an entry", () => {
-  it("moves with plain buttons (the keyboard works), keeps the default on its own entry and disables the edges", async () => {
+  it("moves at once with plain buttons: no review panel, one line says it moved, the default stays on its entry and the edges are disabled", async () => {
     choose("card-test");
-    view(mock());
+    const api = mock();
+    const plan = vi.spyOn(api, "bootMenuPlan");
+    const apply = vi.spyOn(api, "bootMenuApply");
+    view(api);
     await ready();
     expect((screen.getByRole("button", { name: t("boot.row.up", { name: "CFW - emuMMC" }) }) as HTMLButtonElement).disabled).toBe(true);
     expect((screen.getByRole("button", { name: t("boot.row.down", { name: "Stock - original firmware" }) }) as HTMLButtonElement).disabled).toBe(true);
     click(t("boot.row.down", { name: "CFW - emuMMC" }));
-    const plan = await screen.findByRole("dialog", { name: t("boot.title.move", { name: "CFW - emuMMC" }) });
-    expect(within(plan).getByText('Move "CFW - emuMMC" one place down in your menu.')).toBeTruthy();
-    fireEvent.click(within(plan).getByRole("button", { name: t("boot.confirm.move", { name: "CFW - emuMMC" }) }));
-    await screen.findByRole("heading", { name: t("boot.done.headline") });
-    fireEvent.click(screen.getByRole("button", { name: t("common.done") }));
+    expect(await screen.findByText(t("boot.moved.down", { name: "CFW - emuMMC" }))).toBeTruthy();
+    // The engine's usual plan and apply both ran, and no panel was opened.
+    expect(plan).toHaveBeenCalledTimes(1);
+    expect(apply).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("dialog")).toBeNull();
     await waitFor(() => expect([...document.querySelectorAll(".item-name")].map((n) => n.textContent).slice(0, 2)).toEqual(["CFW - SysNAND", "CFW - emuMMC"]));
     expect(within(rowOf("CFW - emuMMC")).getByText(t("boot.pill.default"))).toBeTruthy();
+  });
+
+  it("puts a move back from the same line, and says so", async () => {
+    choose("card-test");
+    view(mock());
+    await ready();
+    click(t("boot.row.up", { name: "CFW - SysNAND" }));
+    await screen.findByText(t("boot.moved.up", { name: "CFW - SysNAND" }));
+    await waitFor(() => expect([...document.querySelectorAll(".item-name")].map((n) => n.textContent).slice(0, 2)).toEqual(["CFW - SysNAND", "CFW - emuMMC"]));
+    click(t("boot.moved.putBack"));
+    expect(await screen.findByText(t("boot.movePutBack", { name: "CFW - SysNAND" }))).toBeTruthy();
+    await waitFor(() => expect([...document.querySelectorAll(".item-name")].map((n) => n.textContent).slice(0, 2)).toEqual(["CFW - emuMMC", "CFW - SysNAND"]));
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("opens the usual review for a move whose plan has a warning, and never writes before it is confirmed", async () => {
+    choose("card-test");
+    const api = mock();
+    const real = api.bootMenuPlan.bind(api);
+    api.bootMenuPlan = async (card, change) => {
+      const plan = await real(card, change);
+      return { ...plan, warnings: [{ code: "default_moves", severity: "warning", what_happened: "The entry that starts by itself changes place.", still_safe: "Nothing is lost.", what_to_do: "Check the menu afterwards." }] };
+    };
+    const apply = vi.spyOn(api, "bootMenuApply");
+    view(api);
+    await ready();
+    click(t("boot.row.down", { name: "CFW - emuMMC" }));
+    const panel = await screen.findByRole("dialog", { name: t("boot.title.move", { name: "CFW - emuMMC" }) });
+    expect(within(panel).getByRole("button", { name: t("boot.confirm.move", { name: "CFW - emuMMC" }) })).toBeTruthy();
+    expect(apply).not.toHaveBeenCalled();
+    expect(screen.queryByText(t("boot.moved.down", { name: "CFW - emuMMC" }))).toBeNull();
   });
 
   it("renames, and shows a refusal in three parts with no confirm button when the name is taken", async () => {
@@ -268,8 +303,6 @@ describe("changing an entry", () => {
     view(api);
     await ready();
     click(t("boot.row.down", { name: "CFW - emuMMC" }));
-    const plan = await screen.findByRole("dialog", { name: t("boot.title.move", { name: "CFW - emuMMC" }) });
-    fireEvent.click(within(plan).getByRole("button", { name: t("boot.confirm.move", { name: "CFW - emuMMC" }) }));
     expect(await screen.findByText("Nothing was written to your card.")).toBeTruthy();
   });
 });

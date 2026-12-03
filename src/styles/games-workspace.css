@@ -108,19 +108,3 @@
     margin-inline-start: 0;
   }
 }
-
-/* The action bar of a list of ticked games (Make room): the same two parts whatever is ticked, what is ticked on the left and the button on the right, so the button never moves. */
-.room-bar {
-  min-height: calc(var(--target-min) + var(--space-3) * 2);
-}
-
-.room-bar > .drawer-note {
-  flex: 1 1 0;
-  min-width: 0;
-  margin: 0;
-}
-
-.room-bar > .btn {
-  flex: none;
-  margin-left: auto;
-}

@@ -142,14 +142,96 @@
   }
 }
 
-/* ---- Settings: grouped cards, rows with their control on the right ---- */
+/* ---- Settings: the section list on the left, the groups on the right; one column when narrow ---- */
 .settings-view {
   display: flex;
   flex-direction: column;
   gap: var(--space-5);
-  max-width: 48rem;
+  max-width: var(--page-max);
 }
 
+.settings-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-5);
+  align-items: start;
+}
+
+.settings-main {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-6);
+  min-width: 0;
+}
+
+.settings-nav {
+  display: none;
+}
+
+@media (min-width: 52rem) {
+  .settings-layout {
+    grid-template-columns: 11rem minmax(0, 1fr);
+    gap: var(--space-6);
+  }
+
+  .settings-nav {
+    position: sticky;
+    top: var(--space-4);
+    display: block;
+  }
+
+  .settings-nav ul {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .settings-nav a {
+    display: block;
+    padding: var(--space-2) var(--space-3);
+    border-left: 2px solid transparent;
+    color: var(--muted);
+    font-size: var(--text-body);
+    text-decoration: none;
+  }
+
+  .settings-nav a:hover {
+    color: var(--text);
+  }
+
+  .settings-nav a[aria-current="true"] {
+    border-left-color: var(--accent);
+    color: var(--text);
+    font-weight: var(--weight-medium);
+  }
+}
+
+.settings-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  scroll-margin-top: var(--space-4);
+}
+
+.settings-group > h2 {
+  font-size: var(--text-section);
+}
+
+.settings-group-body {
+  display: flex;
+  flex-direction: column;
+  border-bottom: 1px solid var(--border);
+}
+
+.setting-value {
+  color: var(--muted);
+  font-size: var(--text-caption);
+}
+
+/* ---- Help still uses grouped cards ---- */
 .settings-card {
   display: flex;
   flex-direction: column;
@@ -193,7 +275,6 @@
 }
 
 .setting-row:first-child {
-  padding-top: 0;
   border-top: 0;
 }
 
@@ -283,129 +364,6 @@
   .setting-row input[type="checkbox"],
   .switch-row input[type="checkbox"] {
     appearance: auto;
-  }
-}
-
-/* ---- The theme picker: three previews of the app ---- */
-.theme-picker {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: var(--space-3);
-}
-
-.theme-option {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-  padding: var(--space-2);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  background: var(--surface);
-  color: var(--text);
-  text-align: left;
-}
-
-.theme-option:hover {
-  border-color: var(--control-border);
-}
-
-.theme-option[aria-checked="true"] {
-  border-color: var(--accent);
-  background: var(--tint);
-  box-shadow: 0 0 0 1px var(--accent);
-}
-
-.theme-label {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  padding: 0 var(--space-1) var(--space-1);
-  font-weight: var(--weight-strong);
-}
-
-.theme-option[aria-checked="true"] .theme-label {
-  color: var(--accent);
-}
-
-.theme-swatch {
-  position: relative;
-  display: block;
-  aspect-ratio: 16 / 10;
-  overflow: hidden;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-}
-
-.theme-half {
-  position: absolute;
-  inset: 0;
-  display: block;
-  background: var(--bg);
-}
-
-.theme-half[data-side="right"] {
-  clip-path: polygon(58% 0, 100% 0, 100% 100%, 42% 100%);
-}
-
-.theme-mini {
-  display: grid;
-  grid-template-columns: 26% 1fr;
-  width: 100%;
-  height: 100%;
-}
-
-.theme-mini-side {
-  background: var(--sidebar);
-  border-right: 1px solid var(--border);
-}
-
-.theme-mini-main {
-  display: flex;
-  flex-direction: column;
-  gap: 6%;
-  padding: 8%;
-}
-
-.theme-mini-title {
-  width: 55%;
-  height: 10%;
-  border-radius: var(--radius-pill);
-  background: var(--text);
-}
-
-.theme-mini-card {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  justify-content: space-between;
-  padding: 8%;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  background: var(--surface);
-}
-
-.theme-mini-line {
-  width: 70%;
-  height: 8%;
-  min-height: 3px;
-  border-radius: var(--radius-pill);
-  background: var(--muted);
-}
-
-.theme-mini-btn {
-  width: 35%;
-  height: 22%;
-  border-radius: var(--radius-sm);
-  background: var(--accent);
-}
-
-@media (max-width: 30rem) {
-  .theme-picker {
-    gap: var(--space-2);
-  }
-
-  .theme-label {
-    font-size: var(--text-caption);
   }
 }
 

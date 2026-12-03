@@ -1,20 +1,20 @@
 /**
- * Make room: what is using the card (three numbers and the space map), ideas to free space (each one a plan first, nothing removed until it is confirmed)
- * and the leftovers nobody uses. The one filled button is the one-click tidy; removing a single game is an outlined button on its own row.
+ * Make room: what is using the card (the space map), one list of what can be removed (games not played in a while, and the empty folders), and a fixed
+ * summary beside it. Every row is ticked in the same list; the summary (a rail on a wide window, a bar at the foot of a narrow one) says what the ticks
+ * free and holds the one button, in the same place whatever is ticked, so nothing jumps. Nothing is removed without a plan the person confirms: games
+ * go through the remove flow, the empty folders through the tidy plan, one after the other. A card whose games live in the console's own storage
+ * (`facts.games`) shows the space only, with one plain line and no button. The leftovers the app does not remove are listed below, read only.
  */
 import { useMemo, useState } from "react";
-import { Layers, PackageMinus, Sparkles, Trash2, TriangleAlert } from "lucide-react";
 import { t } from "../../i18n";
 import type { StringKey } from "../../i18n";
 import { formatBytes } from "../../api/format";
 import { useGamesApi } from "../../api/gamesApi";
 import type { Advice, Game, Leftover, RemoveItem } from "../../api/types";
-import { Badge, Button, EmptyState, ErrorPanel, GameArt, IconTile, ItemRow, ListSection, LoadingPanel, ScreenHead, SpaceBar, StatGrid, StatTile, StatusPill, StepChecklist, SummaryPanel } from "../../components/kit";
-import type { SpaceSegment } from "../../components/kit";
-import { ItemList } from "../care/CareRows";
+import { Button, EmptyState, ErrorPanel, ListSection, LoadingPanel, ScreenHead, SpaceBar, StepChecklist, SummaryPanel } from "../../components/kit";
+import type { ChecklistRow, SpaceSegment } from "../../components/kit";
 import { ActionFlow } from "./ActionFlow";
 import type { ActionRequest } from "./ActionFlow";
-import { tidyLabel } from "./actionLabels";
 import { RemoveFlow } from "./RemoveFlow";
 import { useCardData, useGames } from "./GamesContext";
 
@@ -29,12 +29,26 @@ export function leftoverSub(l: Leftover): string {
   return t("room.left.sub");
 }
 
-/** The left side of the action bar: nothing ticked yet, or how many are ticked and what removing them frees. Always some text, so the bar never changes shape. */
-function tickedLine(ids: readonly string[], ticked: ReadonlySet<string>, byId: ReadonlyMap<string, Game>): string {
-  const chosen = ids.filter((id) => ticked.has(id) && byId.has(id));
-  if (chosen.length === 0) return t("room.choose.nothing");
-  const bytes = chosen.reduce((sum, id) => sum + (byId.get(id)?.sizeBytes ?? 0), 0);
-  return t("room.choose.ticked", { count: chosen.length, size: formatBytes(bytes) });
+/** The id of the empty-folders row in the list of things to tick. */
+export const FOLDERS_ROW = "room-empty-folders";
+
+export interface RoomSelection {
+  games: number;
+  folders: number;
+  bytes: number;
+}
+
+/** What the ticks add up to: the games ticked (and the bytes they free) and, when its row is ticked, how many empty folders the tidy removes. Pure. */
+export function selectionOf(ticked: ReadonlySet<string>, byId: ReadonlyMap<string, Game>, folderCount: number): RoomSelection {
+  const chosen = [...ticked].filter((id) => byId.has(id));
+  return { games: chosen.length, folders: ticked.has(FOLDERS_ROW) ? folderCount : 0, bytes: chosen.reduce((sum, id) => sum + (byId.get(id)?.sizeBytes ?? 0), 0) };
+}
+
+/** The two lines of the summary: what the ticks free, and what they are made of. Always some text, so the summary never changes shape. */
+export function selectionLines(sel: RoomSelection): { total: string; parts: string } {
+  if (sel.games + sel.folders === 0) return { total: t("room.rail.none"), parts: t("room.rail.tick") };
+  const parts = [sel.games > 0 ? t("room.rail.games", { count: sel.games }) : "", sel.folders > 0 ? t("room.rail.folders", { count: sel.folders }) : ""].filter(Boolean).join(t("room.rail.and"));
+  return { total: sel.bytes > 0 ? t("room.rail.frees", { size: formatBytes(sel.bytes) }) : t("room.rail.frees.zero"), parts };
 }
 
 export function MakeRoomView() {
@@ -44,9 +58,10 @@ export function MakeRoomView() {
   const games = useCardData((id) => api.listGames(id));
   const [action, setAction] = useState<ActionRequest | null>(null);
   const [removing, setRemoving] = useState<RemoveItem[] | null>(null);
-  // The big games that are not played lately can be ticked together: one plan, one confirmation that names every game (the engine plans any subset).
-  // Removing is final, so nothing is ticked until the person ticks it.
+  // Removing is final, so nothing is ticked until the person ticks it. The games and the empty folders share one set.
   const [ticked, setTicked] = useState<ReadonlySet<string>>(new Set());
+  // Ticked empty folders are tidied after the games' own review, when both are ticked.
+  const [foldersNext, setFoldersNext] = useState(false);
   const byId = useMemo(() => new Map<string, Game>((games.data ?? []).map((g) => [g.id, g])), [games.data]);
 
   const segments: SpaceSegment[] = useMemo(() => {
@@ -62,141 +77,126 @@ export function MakeRoomView() {
     ];
   }, [data]);
 
-  const adviceText = (a: Advice) => t(`room.advice.${a.kind}` as StringKey, { size: formatBytes(a.savesBytes) });
-  // Games in the console's own storage are shown (the space map) but never offered for removal: the app cannot change them.
+  // Games in the console's own storage are shown (the space map) but never offered for removal: `facts.games` decides, not this screen.
   const canChange = cardGames?.canChange ?? true;
   const writable = (card?.writable ?? false) && canChange;
   const safe = data ? freeableBytes(data.advice) : 0;
-  const tidy = data?.advice.find((a) => a.fixId);
-  const usedBytes = data ? Math.max(0, data.totalBytes - data.freeBytes) : 0;
+  const unplayed = data?.advice.find((a) => a.kind === "big_unplayed");
+  const balance = data?.advice.some((a) => a.kind === "balance") ?? false;
+  const folderRow = data?.leftovers.find((l) => l.kind === "empty_folders" && l.fixId && (l.removable ?? 0) > 0);
+  const folderCount = folderRow?.removable ?? 0;
+  const otherLeftovers = (data?.leftovers ?? []).filter((l) => l !== folderRow);
   const freePercent = data && data.totalBytes > 0 ? Math.round((data.freeBytes / data.totalBytes) * 100) : 0;
-  const tidyButton = tidy ? (
-    writable ? (
-      <Button variant="primary" size="lg" icon={<Sparkles size={18} aria-hidden="true" />} onClick={() => setAction({ kind: "fix" })}>
-        {tidyLabel(tidy)}
-      </Button>
-    ) : null
-  ) : null;
+
+  const rows: ChecklistRow[] = [
+    ...(unplayed?.gameIds ?? [])
+      .map((id) => byId.get(id))
+      .filter((g): g is Game => Boolean(g))
+      .map((g) => ({ id: g.id, name: g.name, sub: t("room.idea.game.sub"), meta: formatBytes(g.sizeBytes), checked: ticked.has(g.id) })),
+    ...(folderRow ? [{ id: FOLDERS_ROW, name: t("room.left.empty_folders"), sub: leftoverSub(folderRow), meta: t("room.folder.meta", { count: folderRow.removable ?? 0 }), checked: ticked.has(FOLDERS_ROW) }] : []),
+  ];
+  const toggle = (id: string) =>
+    setTicked((current) => {
+      const next = new Set(current);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  const selection = selectionOf(ticked, byId, folderCount);
+  const lines = selectionLines(selection);
+  const nothing = selection.games + selection.folders === 0;
+
+  const go = () => {
+    const chosen = (unplayed?.gameIds ?? []).filter((id) => ticked.has(id) && byId.has(id));
+    if (chosen.length > 0) {
+      setFoldersNext(ticked.has(FOLDERS_ROW));
+      setRemoving(chosen.map((id) => ({ gameId: id, parts: "everything" as const })));
+    } else if (ticked.has(FOLDERS_ROW)) setAction({ kind: "fix" });
+  };
+  const afterRemove = () => {
+    setRemoving(null);
+    reload();
+    if (foldersNext) {
+      setFoldersNext(false);
+      setAction({ kind: "fix" });
+    } else setTicked(new Set());
+  };
+  const afterFix = () => {
+    setAction(null);
+    setTicked(new Set());
+    reload();
+  };
 
   return (
     <div className="view care-view room-view">
       <ScreenHead title={t("room.title")} subtitle={t("room.subtitle")} />
-      {!canChange ? (
-        <div className="plan-notes" role="note">
-          <p>{t("room.sysnand.note")}</p>
-        </div>
-      ) : null}
       {error ? <ErrorPanel error={error} onRetry={reload} /> : null}
       {loading && !data ? <LoadingPanel scene="card" topic="space" rows="plain" rowCount={3} /> : null}
       {data ? (
-        <div className="care-body">
-          <SummaryPanel
-            id="room-summary-title"
-            mood={safe > 0 ? "behind" : "current"}
-            icon={PackageMinus}
-            title={safe > 0 ? t("room.summary.title", { size: formatBytes(safe) }) : t("room.summary.title.none")}
-            action={tidyButton}
-          >
-            <p>{t(safe > 0 ? "room.summary.line" : "room.summary.line.none", { free: formatBytes(data.freeBytes), total: formatBytes(data.totalBytes) })}</p>
-          </SummaryPanel>
-          <StatGrid columns={3}>
-            <StatTile icon={Layers} title={t("room.stat.used")} value={formatBytes(usedBytes)} line={t("room.stat.used.line", { percent: 100 - freePercent })} />
-            <StatTile icon={Sparkles} tone="good" title={t("room.stat.free")} value={formatBytes(data.freeBytes)} line={t("room.stat.free.line", { percent: freePercent })} />
-            <StatTile icon={Trash2} tone={safe > 0 ? "accent" : "neutral"} title={t("room.stat.safe")} value={safe > 0 ? formatBytes(safe) : t("room.stat.safe.none")} line={t("room.stat.safe.line")} />
-          </StatGrid>
-          <section className="space-card" aria-labelledby="room-space">
-            <h2 id="room-space">{t("room.map.title")}</h2>
-            <SpaceBar segments={segments} total={data.totalBytes} />
-            <p className="care-quiet">{t("room.legend")}</p>
-          </section>
-          <ListSection title={t("room.advice.title")} count={data.advice.length} note={data.advice.length > 0 ? t("room.ideas.note") : undefined}>
-            {data.advice.length === 0 ? <EmptyState icon={<Sparkles size={28} aria-hidden="true" />} title={t("room.advice.none")} /> : null}
-            {data.advice.map((a) => (
-              <div key={a.id} className="idea">
-                <p className="idea-text">
-                  <IconTile icon={a.kind === "big_unplayed" ? PackageMinus : a.kind === "folders" ? Layers : TriangleAlert} tone={a.kind === "big_unplayed" ? "accent" : "neutral"} />
-                  <span>{adviceText(a)}</span>
-                </p>
-                {a.kind === "big_unplayed" && writable && a.gameIds.length > 1 ? (
-                  <>
-                    <StepChecklist
-                      idPrefix={`room-${a.id}`}
-                      title={t("room.choose.title")}
-                      hint={t("room.choose.hint")}
-                      pickLabel={(name) => t("room.choose.pick", { name })}
-                      rows={a.gameIds
-                        .map((id) => byId.get(id))
-                        .filter((g): g is Game => Boolean(g))
-                        .map((g) => ({ id: g.id, name: g.name, sub: t("room.idea.game.sub", { size: formatBytes(g.sizeBytes) }), meta: formatBytes(g.sizeBytes), checked: ticked.has(g.id) }))}
-                      onToggle={(id) => setTicked((current) => { const next = new Set(current); if (next.has(id)) next.delete(id); else next.add(id); return next; })}
-                    />
-                    {/* The action bar has the same two parts whatever is ticked (what is ticked on the left, the button on the right), so nothing moves when a box is ticked. */}
-                    <div className="wizard-footer room-bar">
-                      <span className="drawer-note" role="status" aria-live="polite">
-                        {tickedLine(a.gameIds, ticked, byId)}
-                      </span>
-                      <Button
-                        variant="secondary"
-                        disabled={!a.gameIds.some((id) => ticked.has(id))}
-                        onClick={() => setRemoving(a.gameIds.filter((id) => ticked.has(id) && byId.has(id)).map((id) => ({ gameId: id, parts: "everything" as const })))}
-                      >
-                        {t("room.choose.action")}
-                      </Button>
-                    </div>
-                  </>
-                ) : null}
-                {a.kind === "big_unplayed" && !(writable && a.gameIds.length > 1) ? (
-                  <ItemList>
-                    {a.gameIds
-                      .map((id) => byId.get(id))
-                      .filter((g): g is Game => Boolean(g))
-                      .map((g) => (
-                        <ItemRow
-                          key={g.id}
-                          art={<GameArt url={g.iconUrl} name={g.name} size="sm" />}
-                          name={g.name}
-                          sub={t("room.idea.game.sub", { size: formatBytes(g.sizeBytes) })}
-                          status={<StatusPill tone="neutral" icon={null}>{t("room.idea.frees", { size: formatBytes(g.sizeBytes) })}</StatusPill>}
-                          action={
-                            writable ? (
-                              <Button size="sm" aria-label={`${t("common.remove")} ${g.name}`} onClick={() => setRemoving([{ gameId: g.id, parts: "everything" }])}>
-                                {t("common.remove")}
-                              </Button>
-                            ) : null
-                          }
-                        />
-                      ))}
-                  </ItemList>
-                ) : null}
+        <div className="room-grid" data-rail={writable ? "true" : undefined}>
+          <div className="room-main">
+            <SummaryPanel
+              id="room-summary-title"
+              mood={safe > 0 ? "behind" : "current"}
+              title={!canChange ? t("room.summary.title.sysnand") : safe > 0 ? t("room.summary.title", { size: formatBytes(safe) }) : t("room.summary.title.none")}
+            >
+              <p>{t("room.summary.line", { free: formatBytes(data.freeBytes), total: formatBytes(data.totalBytes), percent: freePercent })}</p>
+              {!canChange ? <p>{t("room.sysnand.note")}</p> : null}
+            </SummaryPanel>
+            <section className="room-map" aria-labelledby="room-space">
+              <h2 id="room-space">{t("room.space.title")}</h2>
+              <SpaceBar segments={segments} total={data.totalBytes} />
+              <p className="care-quiet">{t("room.legend")}</p>
+            </section>
+            {canChange ? (
+              <div className="room-pick">
+                {rows.length === 0 ? <EmptyState title={t("room.pick.none")} /> : null}
+                {rows.length > 0 ? <StepChecklist idPrefix="room-pick" title={t("room.pick.title")} pickLabel={(name) => t("room.choose.pick", { name })} rows={rows} onToggle={toggle} /> : null}
+                {balance ? <p className="care-quiet">{t("room.advice.balance")}</p> : null}
               </div>
-            ))}
-          </ListSection>
-          <ListSection title={t("room.left.title")} count={data.leftovers.length}>
-            {data.leftovers.length === 0 ? <p className="care-quiet">{t("room.left.none")}</p> : null}
-            <ItemList>
-              {data.leftovers.map((l) => (
-                <ItemRow
-                  key={l.id}
-                  art={<IconTile icon={Trash2} />}
-                  name={t(`room.left.${l.kind}` as StringKey)}
-                  sub={leftoverSub(l)}
-                  version={l.sizeBytes ? formatBytes(l.sizeBytes) : undefined}
-                  status={<Badge tone="neutral">{t("room.left.count", { count: l.count })}</Badge>}
-                  action={
-                    l.fixId && writable && (l.removable ?? 0) > 0 ? (
-                      <Button size="sm" onClick={() => setAction({ kind: "fix" })}>
-                        {t("fix.label.folders", { count: l.removable ?? 0 })}
-                      </Button>
-                    ) : null
-                  }
-                />
-              ))}
-            </ItemList>
-          </ListSection>
+            ) : (
+              <ListSection title={t("room.biggest")} count={Math.min(5, data.slices.length)}>
+                <ul className="room-facts">
+                  {data.slices.slice(0, 5).map((s) => (
+                    <li key={s.gameId}>
+                      <span className="room-fact-name">{s.name}</span>
+                      <span className="room-fact-sub">{t("room.biggest.sub")}</span>
+                      <span className="room-fact-value num">{formatBytes(s.sizeBytes)}</span>
+                    </li>
+                  ))}
+                </ul>
+              </ListSection>
+            )}
+            {canChange && otherLeftovers.length > 0 ? (
+              <ListSection title={t("room.left.title")} count={otherLeftovers.length}>
+                <ul className="room-facts">
+                  {otherLeftovers.map((l) => (
+                    <li key={l.id}>
+                      <span className="room-fact-name">{t(`room.left.${l.kind}` as StringKey)}</span>
+                      <span className="room-fact-sub">{leftoverSub(l)}</span>
+                      <span className="room-fact-value num">{l.sizeBytes ? formatBytes(l.sizeBytes) : t("room.left.count", { count: l.count })}</span>
+                    </li>
+                  ))}
+                </ul>
+              </ListSection>
+            ) : null}
+          </div>
+          {writable ? (
+            <aside className="room-rail" aria-label={t("room.rail.title")}>
+              <h2 className="room-rail-title">{t("room.rail.title")}</h2>
+              <div className="room-rail-sum" role="status" aria-live="polite">
+                <p className="room-rail-total num">{lines.total}</p>
+                <p className="room-rail-parts">{lines.parts}</p>
+              </div>
+              <Button variant="primary" size="lg" disabled={nothing} onClick={go}>
+                {t("room.rail.action")}
+              </Button>
+            </aside>
+          ) : null}
         </div>
       ) : null}
-      {removing ? <RemoveFlow items={removing} names={Object.fromEntries([...byId].map(([id, game]) => [id, game.name]))} onClose={() => { setRemoving(null); reload(); }} /> : null}
-      {action ? <ActionFlow request={action} onClose={() => { setAction(null); reload(); }} /> : null}
+      {removing ? <RemoveFlow items={removing} names={Object.fromEntries([...byId].map(([id, game]) => [id, game.name]))} onClose={afterRemove} /> : null}
+      {action ? <ActionFlow request={action} onClose={afterFix} /> : null}
     </div>
   );
 }

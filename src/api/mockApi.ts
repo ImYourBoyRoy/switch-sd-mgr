@@ -12,6 +12,7 @@ import { mapCloneError } from "./errors";
 import { cardBeats, libraryBeats, play, playGames, updateBeats } from "./mockLoading";
 import type { Narration } from "./mockLoading";
 import { createBootMock } from "./mockBoot";
+import { createStorageMock } from "./mockStorage";
 import { careBeats, mockCareCards, mockCareStatus, mockIcon, mockOnline } from "./mockCare";
 import type { CareOnline, CareScenario } from "./mockCare";
 import { mockCareApplied, mockCarePlan, mockCareUndone, mockCareWorkBeats } from "./mockCareChange";
@@ -173,6 +174,7 @@ export function createMockApi(options: MockOptions = {}): GamesApi {
   const nextId = (prefix: string) => `${prefix}-${(counter += 1)}`;
 
   const sleep = (ms: number) => (ms > 0 ? new Promise<void>((r) => setTimeout(r, ms)) : Promise.resolve());
+  const storage = createStorageMock((ms) => sleep(Math.min(ms, delay)));
   const progressListeners = new Set<ProgressListener>();
   const narrate = (onProgress?: ProgressListener): Narration => ({
     emit: (p) => {
@@ -526,6 +528,7 @@ export function createMockApi(options: MockOptions = {}): GamesApi {
       await sleep(delay / 2);
       return namesDb.fetchPictures ? titleIds.length : 0;
     },
+    ...storage,
     async emummcGames(cardId) {
       await sleep(delay);
       if (cardId !== "card-switch2") return { applicable: false, readable: false, games: [], recordedOnCard: 0 };

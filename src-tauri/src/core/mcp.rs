@@ -125,6 +125,20 @@ fn e(values: &[&str], desc: &str) -> Value {
     json!({"type": "string", "enum": values, "description": desc})
 }
 
+/// The arguments of `storage_plan` and `storage_free` as the engine's request.
+fn storage_request(args: &Value) -> crate::core::appstorage::Request {
+    let number = |key: &str| {
+        args[key]
+            .as_u64()
+            .map(|v| u32::try_from(v).unwrap_or(u32::MAX))
+    };
+    crate::core::appstorage::Request {
+        item: args["item"].as_str().unwrap_or("").to_string(),
+        older_than_days: number("older_than_days"),
+        keep: number("keep"),
+    }
+}
+
 /// Every tool the server can offer (write tools included).
 pub fn all_tools() -> Vec<Tool> {
     let packages = json!({"type": "array", "items": {"type": "string"}, "minItems": 1,
@@ -1042,6 +1056,115 @@ pub fn all_tools() -> Vec<Tool> {
                 false,
             ),
             write: false,
+        },
+        Tool {
+            name: "storage_status",
+            title: "What the app keeps on this computer, and how big it is",
+            description: "Read-only; asks nobody and touches no card. Lists what the app keeps on this computer with its size: `downloads` (files it downloaded and checked), `stage` (files prepared for a planned change), `app_caches` (game pictures, what the cards said about their games, the library index, online answers), `names_db` (the Game names list), `undo_files` (one file per change to a card, in the delta folder), `saved_runs` (the old files a care change replaced) and `backups` (your emuMMC backups: shown with sizes and never removed). Each item has its `folder`, `bytes`, `files`, `newest` (seconds since 1970), `freeable`, `would_free` (what freeing it with the usual rules gives), `partial` (the count stopped at a limit) and, for `undo_files` and `saved_runs`, `entries` (each copy with its card, size, time, `keep` and `why_kept`), and for `backups` the `biggest` things. Also `total_bytes` and the retention `settings`: `auto_free` (once a day at start, free the downloads cache and the staged plans nothing needs; nothing else is ever automatic), `downloads_days` (default 30), `keep_per_card` (saved copies kept per card by free-up, default 5, never fewer than the newest 1) and `last_auto_run`.",
+            schema: schema(&[], &[], false),
+            write: false,
+        },
+        Tool {
+            name: "storage_plan",
+            title: "Say exactly what freeing one kind of stored data would remove",
+            description: "Read-only; nothing is removed. Plans freeing one `item` of storage_status (not `backups`: those are never removed): `remove` lists every path with its size and why, `kept` lists what stays and why (a staged plan a waiting plan or an unfinished run still needs, an undo file an unfinished move or removal still needs, the newest saved copy of every card, anything changed in the last hour, anything that is or holds a link), `bytes` and `files` it frees, and the `plan_hash` that storage_free needs as `confirm`. Only direct children of the app's own folders are ever listed. `older_than_days` (downloads only) keeps downloads newer than that; `keep` (`undo_files` and `saved_runs`) keeps that many newest copies of every card (default: the setting, never fewer than 1).",
+            schema: schema(
+                &[
+                    (
+                        "item",
+                        e(
+                            &[
+                                "downloads",
+                                "stage",
+                                "app_caches",
+                                "names_db",
+                                "undo_files",
+                                "saved_runs",
+                            ],
+                            "What to free.",
+                        ),
+                    ),
+                    (
+                        "older_than_days",
+                        n("Downloads only: keep what is newer than this many days."),
+                    ),
+                    (
+                        "keep",
+                        n(
+                            "Saved copies only: keep the newest this many of every card (1 or more).",
+                        ),
+                    ),
+                ],
+                &["item"],
+                false,
+            ),
+            write: false,
+        },
+        Tool {
+            name: "storage_free",
+            title: "Free stored data on this computer (removes files in the app's own folders)",
+            description: "WRITES: REMOVES FILES IN THE APP'S OWN CACHE AND SAVED-COPY FOLDERS ON THIS COMPUTER; never a card, a key file or a backup. Plans again with the same arguments as storage_plan and removes exactly that list, only when `confirm` is that plan's `plan_hash` (a folder that changed since the plan is refused as stale and nothing is removed). Never follows or removes a link, never removes anything outside the item's own folder, never anything changed in the last hour, never the newest saved copy of a card, never a staged plan a waiting plan or an unfinished run needs, never an undo file an unfinished move or removal needs. Returns `removed`, `freed_bytes` and any path that could not be removed (`failed`).",
+            schema: schema(
+                &[
+                    (
+                        "item",
+                        e(
+                            &[
+                                "downloads",
+                                "stage",
+                                "app_caches",
+                                "names_db",
+                                "undo_files",
+                                "saved_runs",
+                            ],
+                            "What to free.",
+                        ),
+                    ),
+                    (
+                        "older_than_days",
+                        n(
+                            "Downloads only: keep what is newer than this many days (the same value the plan was made with).",
+                        ),
+                    ),
+                    (
+                        "keep",
+                        n(
+                            "Saved copies only: keep the newest this many of every card (the same value the plan was made with).",
+                        ),
+                    ),
+                    ("confirm", s("The plan_hash returned by storage_plan.")),
+                ],
+                &["item", "confirm"],
+                false,
+            ),
+            write: true,
+        },
+        Tool {
+            name: "storage_settings",
+            title: "Storage retention switches",
+            description: "WRITES THE APP'S OWN SETTINGS FILE ON THIS COMPUTER (storage.json in its config folder); never a card. Changes the retention settings that are given and returns all of them: `auto_free` (on or off: once a day at start, free the downloads cache older than `downloads_days` and the staged plans nothing needs; default on; nothing else is ever automatic), `downloads_days` (1 to 365, default 30) and `keep_per_card` (1 to 50, default 5: how many saved copies of every card free-up keeps; the newest is always kept). Read them with storage_status.",
+            schema: schema(
+                &[
+                    (
+                        "auto_free",
+                        e(
+                            &["on", "off"],
+                            "on: the once-a-day automatic free-up of downloads and unneeded staged plans; off: never by itself.",
+                        ),
+                    ),
+                    (
+                        "downloads_days",
+                        n("Days a download is kept by the automatic run (1 to 365)."),
+                    ),
+                    (
+                        "keep_per_card",
+                        n("Saved copies kept per card by free-up (1 to 50)."),
+                    ),
+                ],
+                &[],
+                false,
+            ),
+            write: true,
         },
         Tool {
             name: "names_db_status",
@@ -3011,6 +3134,57 @@ impl McpServer {
                     data: to_data(&status)?,
                 })
             }
+            "storage_status" => {
+                let view = api::storage_status()?;
+                Ok(ToolOutput {
+                    text: view.message.clone(),
+                    data: to_data(&view)?,
+                })
+            }
+            "storage_plan" => {
+                let view = api::storage_plan(&storage_request(args))?;
+                Ok(ToolOutput {
+                    text: if view.nothing_to_do {
+                        view.summary.clone()
+                    } else {
+                        format!("{} (plan_hash {})", view.summary, view.plan_hash)
+                    },
+                    data: to_data(&view)?,
+                })
+            }
+            "storage_free" => {
+                self.require_write()?;
+                let view = api::storage_free(
+                    &storage_request(args),
+                    args["confirm"].as_str().unwrap_or(""),
+                )?;
+                Ok(ToolOutput {
+                    text: view.message.clone(),
+                    data: to_data(&view)?,
+                })
+            }
+            "storage_settings" => {
+                self.require_write()?;
+                let change = crate::core::appstorage::SettingsChange {
+                    auto_free: args["auto_free"].as_str().map(|v| v == "on"),
+                    downloads_days: args["downloads_days"]
+                        .as_u64()
+                        .map(|v| u32::try_from(v).unwrap_or(u32::MAX)),
+                    keep_per_card: args["keep_per_card"]
+                        .as_u64()
+                        .map(|v| u32::try_from(v).unwrap_or(u32::MAX)),
+                };
+                let view = api::storage_settings(&change)?;
+                Ok(ToolOutput {
+                    text: format!(
+                        "auto free {}, downloads kept {} days, {} saved copies kept per card",
+                        if view.auto_free { "on" } else { "off" },
+                        view.downloads_days,
+                        view.keep_per_card
+                    ),
+                    data: to_data(&view)?,
+                })
+            }
             "names_db_status" => {
                 let view = api::names_db_status()?;
                 Ok(ToolOutput {
@@ -4147,6 +4321,8 @@ mod tests {
             "names_db_status",
             "names_db_update",
             "names_db_pictures",
+            "storage_status",
+            "storage_plan",
             "emummc_games",
             "install_plan",
             "uninstall_plan",
@@ -4185,6 +4361,8 @@ mod tests {
             "care_leave_alone",
             "boot_menu_apply",
             "boot_menu_undo",
+            "storage_free",
+            "storage_settings",
             "firmware_fetch",
             "firmware_place",
             "emummc_firmware",
@@ -4497,10 +4675,11 @@ mod tests {
         "care_leave_alone",
     ];
 
-    const WRITES_APP_FILES_ONLY: [&str; 10] = [
+    const WRITES_APP_FILES_ONLY: [&str; 11] = [
         "emummc_backup_verify",
         "emummc_backup_record",
         "names_db_settings",
+        "storage_settings",
         "setup_keys_folder",
         "library_set_config",
         "queue_add_install",
@@ -4741,6 +4920,10 @@ mod tests {
         ("names_db_update", "cmd_names_db_update"),
         ("names_db_settings", "cmd_names_db_settings"),
         ("names_db_pictures", "cmd_names_db_pictures"),
+        ("storage_status", "cmd_storage_status"),
+        ("storage_plan", "cmd_storage_plan"),
+        ("storage_free", "cmd_storage_free"),
+        ("storage_settings", "cmd_storage_settings"),
         ("emummc_games", "cmd_games_emummc_games"),
         ("title_detail", "cmd_games_title_detail"),
         ("package_inspect", "cmd_games_package_inspect"),

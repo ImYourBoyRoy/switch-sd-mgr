@@ -786,6 +786,8 @@ export type ErrorKind =
   | "sources_failed"
   | "sources_invalid"
   | "setup_failed"
+  | "storage_stale"
+  | "storage_failed"
   | "unknown";
 
 export interface UiError {

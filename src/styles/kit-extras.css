@@ -244,36 +244,6 @@
   }
 }
 
-/* ---- Make room: the space map card and one idea (a sentence with its icon, then the rows it names) ---- */
-.space-card {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
-  padding: var(--space-5);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  background: var(--surface);
-}
-
-.space-card h2 {
-  font-size: var(--text-lead);
-}
-
-.idea {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
-}
-
-.idea-text {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  margin: 0;
-  font-size: var(--text-lead);
-  font-weight: var(--weight-medium);
-}
-
 /* ---- Card health: a finding as a card (icon tile, title, severity pill, the three parts, the fix) ---- */
 .finding-cards {
   display: flex;
@@ -338,34 +308,6 @@
     max-width: none;
     text-align: left;
   }
-}
-
-/* ---- Clone: the steps are numbered headings (the rail at the top says where you are) ---- */
-.clone-column {
-  counter-reset: clone-step;
-}
-
-.clone-step > h2,
-.clone-step > .section-head h2 {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-}
-
-.clone-step > h2::before,
-.clone-step > .section-head h2::before {
-  content: counter(clone-step);
-  counter-increment: clone-step;
-  display: inline-grid;
-  place-items: center;
-  flex: none;
-  width: 1.5rem;
-  height: 1.5rem;
-  border: 1px solid var(--control-border);
-  border-radius: var(--radius-pill);
-  color: var(--text);
-  font-size: var(--text-caption);
-  font-weight: var(--weight-medium);
 }
 
 /* A row whose second line is a sentence (the Waiting list): it wraps instead of being cut off, and the help sits under the card's name. */

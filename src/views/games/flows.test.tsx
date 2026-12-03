@@ -525,8 +525,10 @@ describe("Make room tidy-up", () => {
         <MakeRoomView />
       </Providers>,
     );
-    expect(await screen.findByText(t("room.advice.folders"))).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: t("fix.label.folders", { count: 4 }) }));
+    // The empty folders are a row in the same list as the games: tick it, then the one button.
+    const box = await screen.findByRole("checkbox", { name: t("room.choose.pick", { name: t("room.left.empty_folders") }) });
+    fireEvent.click(box);
+    fireEvent.click(screen.getByRole("button", { name: t("room.rail.action") }));
     const flow = await screen.findByRole("dialog", { name: t("fix.title") });
     await within(flow).findByText(t("plan.summary.fix"));
     expect(within(flow).getByRole("button", { name: t("fix.label.card") })).toBeTruthy();

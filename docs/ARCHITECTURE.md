@@ -192,6 +192,7 @@ external tool is required to use any feature; shell scripts exist only for build
 | File | What it does |
 | --- | --- |
 | `src-tauri/src/core/api.rs` | One service layer over the console-content features (cards, titles, plans, builds, the card write through `CardWriter`, export, helper status), its error type with the three-part plain messages, and the gate-to-error mapping of a refused write. |
+| `src-tauri/src/core/appstorage.rs` | What the app keeps on this computer and how to free it safely: the items (downloads, prepared changes, caches, the names list, undo files, saved old files, backups), `status` with sizes, `plan` (every path with its size and why, what stays, a plan hash), `apply` (plans again, needs the hash, removes only direct children of the app's own folders, never follows a link, never anything changed in the last hour, never the newest saved copy of a card, never what a waiting plan, an unfinished run or an unfinished finish-journal entry still needs, never backups, cards or keys), the retention settings (`storage.json`) and the once-a-day automatic run of downloads and unneeded prepared files only. Tests use temporary folders. |
 | `src-tauri/src/core/archive.rs` | Safe archive extraction and single-file installation. |
 | `src-tauri/src/core/backup.rs` | Transactional core SD backup/restore with bounded, traversal-safe ZIP handling. |
 | `src-tauri/src/core/bootimages.rs` | Boot image packages (BCPKG2 partitions) implied by a firmware package. |
@@ -225,6 +226,7 @@ external tool is required to use any feature; shell scripts exist only for build
 | `src-tauri/src/core/firmware.rs` | Firmware catalog and comparison helpers shared by the CLI and GUI backends (each release carries GitHub's digest and size); the catalog never lists key files. |
 | `src-tauri/src/core/emmcbackup.rs` | Backups of an emuMMC: the image (one raw file, 16 MiB, BOOT0, BOOT1, the GPP), its record (`<image>.manifest.json`: format, id, created, app version, reason, the source card's disk signature, volume serial, size and emuMMC partition, the console code and where the keys came from, the emuMMC kind and size, the firmware, the image's SHA-256 and size, `verified_at`, `check_failed_at`), the checksum file, the single-pass copy that hashes while it writes to `<name>.img.part` and deletes it on a stop, the read-back, the 15 GiB free-space rule and the time estimate, and the guards of a restore (`classify_identity`: match, different card, different console, unknown; `classify_layout`: ok, missing, size differs, type differs) with their plain sentences and refusals. Pure functions and file work; nothing here finds a card or writes one. |
 | `src-tauri/src/core/api/backups.rs` | The engine behind the Backups screen, a child of `core::api`: `emummc_backups` (the repository with each record, whether it was read back and whether it is of the named card), `emummc_backup_plan`, `emummc_backup`, `emummc_backup_verify`, `emummc_backup_record`, the card's identity read (the first sectors, never a key) and the console code, and the `RestoreGuard` that `emummc_restore` shows and enforces. Tests with generated images and fake cards. |
+| `src-tauri/src/core/api/appstore.rs` | The engine behind the Storage panel, a child of `core::api`: where the app's folders are (the same functions the rest of the engine uses), `storage_status`, `storage_plan`, `storage_free` (holds the operation lock, plans again and needs the plan hash) and `storage_settings`, and `storage_auto`, the once-a-day run at start. Turns the engine's three-part refusals into the one error every face returns. Never touches a card or a key. |
 | `src-tauri/src/core/emmcfw.rs` | Offline firmware install into a card's emuMMC through the delta writer: the read-only plan (installed and target version, boot image packages discovered from the emuMMC), the delta build (the proven `fwinstall::apply_on` writes run on a copy-on-write overlay whose window is BOOT0 to the end of the GPP) and the read-back verification. |
 | `src-tauri/src/core/emmcrestore.rs` | Puts a card's emuMMC back from a backup image of its partition through the delta writer: the partition window from the card's MBR (a card whose emuMMC is files uses its joined files, with the image read 16 MiB in), the read-only streaming comparison (two reader threads, 4 MiB chunks, the whole image hashed on the way) merged into ranges (`RangeBuilder`), the image's `.sha256` check, the plan hash, the delta build (the image's bytes, the card's old hashes) and the read-back that compares every written range with the image. |
 | `src-tauri/src/core/fwinstall.rs` | Offline firmware install into an emuMMC: planning (`analyze`, `discover_boot_titles`) and the writes (`apply` on an image copy, `apply_on` on any device handle such as an overlay). |
@@ -365,10 +367,13 @@ external tool is required to use any feature; shell scripts exist only for build
 | `src/api/types.ts` | Shared view-model types of the Games GUI. |
 | `src/api/careTypes.ts` | The TypeScript shapes of the card-care JSON (`care_cards`, `care_status`, `icon_get`): the engine's own states and codes, read directly by My SD. |
 | `src/api/bootTypes.ts` | The TypeScript shapes of the boot menu JSON (`boot_menu_status`, `boot_menu_plan`, `boot_menu_apply`, `boot_menu_undo`): entries, templates, findings in three parts, changes (flat `action` and arguments), the plan and the read-back. |
+| `src/api/storageTypes.ts` | The TypeScript shapes of the storage JSON: items with sizes, saved copies with `keep` and `why_kept`, the plan, the outcome and the retention settings. |
+| `src/api/storageMap.ts` | The engine's snake_case storage JSON as the screens use it (status, plan, outcome, settings). Nothing is worked out here. |
 | `src/api/gameStream.test.ts` | Tests for the staged games read: rows before names, names only fill in, no duplicates, settling against the final list. |
 | `src/api/gameStream.ts` | Folds the engine's staged games read (the console's list, each name, the remembered names) into rows a screen can draw before the final list exists; stand-in names, never "Unnamed". |
 | `src/api/mockCare.ts` | Made-up card-care answers for the mock engine: four cards, the status of each in the engine's JSON shape, scripted progress and small drawn icons. |
 | `src/api/mockBoot.ts` | Made-up boot menus for the mock engine: four entries on the demo card, and a small copy of the engine's rules (an emuMMC entry needs an emuMMC, the original firmware is never the default, the last entry stays, a waiting time of 0 is refused, the default follows its entry) with plan, apply and undo. |
+| `src/api/mockStorage.ts` | Made-up storage for the mock engine: what the app keeps with sizes and a small copy of the engine's rules (a plan names exactly what goes, the hash must match, the newest copy of every card stays, the backups are never freed). |
 | `src/api/backupTypes.ts` | The TypeScript shapes of the Backups JSON (`emummc_backups`, `emummc_backup_plan`, `emummc_backup`, `emummc_backup_verify`, `emummc_backup_record`, `emummc_restore`): the repository with each backup's record, the plan, the result, the restore's plan with its guard (who the backup came from, what a write needs) and the stronger confirmation. |
 | `src/api/mockBackups.ts` | Made-up answers for the Backups screen on the mock engine: a repository that changes when a backup is made, checked or given a record (a backup of this emuMMC that was read back, one never checked, one from another console, one with no record), the plan and the work of a backup, and the restore's comparison with its guard and the three-part refusals of a layout that does not fit. |
 | `src/api/format.test.ts` | Tests for the clock and the "about N minutes left" guess of the long jobs (no guess before the numbers can be trusted, whole minutes rounded up). |
@@ -453,7 +458,8 @@ external tool is required to use any feature; shell scripts exist only for build
 | File | What it does |
 | --- | --- |
 | `src/styles/base.css` | Reset, document type scale and native form controls. |
-| `src/styles/clone.css` | Clone to a new SD: the category tiles, the layout cards, the sticky space bar with the red overflow, the "Leave out X" buttons and the greyed-out Clone button. |
+| `src/styles/clone.css` | Clone card as five steps: the step layout with a summary rail on a wide window, the ruled list of cards to pick from, the erase and preview notices, the review and result lists, and the sticky navigation at the foot. |
+| `src/styles/clone-parts.css` | Clone card, What to copy: the ruled rows of the parts of the card, what is inside each, and the layouts. |
 | `src/styles/controls.css` | Buttons (primary, secondary, quiet, danger; small, normal, large), tags, toggles, segmented control, search, disclosure, empty states, forms. |
 | `src/styles/dialogs.css` | Dialogs, the side panel, toasts, three-part errors and the undo bar: the only things that float. |
 | `src/styles/flows.css` | Flows: footer bar, stepper, plan review, space check and space map. |
@@ -471,7 +477,7 @@ external tool is required to use any feature; shell scripts exist only for build
 | `src/styles/screens.css` | The game screens: Add lists, card health findings, choices, onboarding. |
 | `src/styles/homebrew.css` | Homebrew and Firmware: section headings with their counts and the where-updates-come-from list (the panels, tiles and item rows are in kit-panels.css and item-rows.css). |
 | `src/styles/games-workspace.css` | Games: the heading, the row of tabs and the panel that lets the list views fill the window. |
-| `src/styles/settings-help.css` | Settings and Help: the folder rows, the what-each-page-is-for list and Activity. |
+| `src/styles/settings-help.css` | Settings (the section list beside the groups, one column when narrow; ruled rows with the control on the row's own line) and Help (grouped cards, the what-each-page-is-for list, Activity). |
 | `src/styles/setup.css` | The first-run setup: step dots, card and folder rows, the found-keys panel, the summary and the starter result, and the modal shell it uses. |
 | `src/styles/shell.css` | The frame: the main column, page header, toolbar, sections and the narrow-window rules (the sidebar is in sidebar.css). |
 | `src/styles/tokens.css` | Design tokens: the only place a colour, size, radius, shadow or duration is written (a light and a dark palette designed separately, the type scale, space, shape and size scales). |
@@ -485,6 +491,8 @@ external tool is required to use any feature; shell scripts exist only for build
 | `src/styles/care-change.css` | Changing a card from My SD: the plan panel, the result list, the bar for an Undo or a stopped change. |
 | `src/styles/step-checklist.css` | The checklist's rows, locked and linked rows, the fixed status line, the busy dimming and the narrow layout, with tokens only. |
 | `src/styles/boot-menu.css` | The Boot menu screen: entry rows with their pills and actions, the three ways to add, the forms inside the panels, and the menu-afterwards lists of the plan and result. |
+| `src/styles/room.css` | Make room: the space map and one list of things to tick beside a fixed summary (a sticky rail on a wide window, a bar at the foot of a narrow one), and the read-only ruled lists. |
+| `src/styles/storage.css` | Storage in Settings: the ruled rows of what the app keeps, the review of a free-up under its row, and the retention switches. |
 | `src/styles/loader-shelf.css` | The library shelf, the named package tiles and the calm endings (done, error, cancelled) of every loader. |
 | `src/styles/loader-strip.css` | The slim loading strip and the cells of a row that is still being read. |
 
@@ -504,7 +512,10 @@ external tool is required to use any feature; shell scripts exist only for build
 | `src/views/LoaderGallery.test.tsx` | Tests for the loader gallery: events built from the scripts, every scene present, playing over time, the reduced-motion switch. |
 | `src/views/LoaderGallery.tsx` | The hidden loader gallery (`?mock=1&gallery=1`): every loading scene played with made-up progress and discoveries, a reduced-motion switch, known or unknown totals, and the skeleton rows. |
 | `src/views/SettingsUpdates.test.tsx` | Tests for the Updates section of Settings: the one update_check setting, a check on request, an install only with a click. |
-| `src/views/SettingsView.tsx` | Settings as grouped cards: appearance (the three-preview theme picker, run setup again), the app's own updates (status pill, check, install), the names of extra content (a switch) and the data folder. |
+| `src/views/SettingsView.tsx` | Settings: a list of sections beside the groups (one column when narrow). Appearance (one segmented theme choice); Cards and keys (the key file in use, run setup again); Game names and pictures (the database's one-line state and its two switches); Updates and downloads (the app's own updates); Folders and storage (the data folder and the Storage panel); About. |
+| `src/views/SettingsLayout.test.tsx` | Tests for the Settings layout: the section list in order, every group a region, a switch or select on the row of its label, short hints, the names switches kept here. |
+| `src/views/StoragePanel.tsx` | The Storage panel in Settings: what the app keeps with sizes, a safe Free up that plans first and removes exactly the plan when confirmed, the saved copies' keep-the-newest choice, backups shown and never freed, and the retention switches. |
+| `src/views/StoragePanel.test.tsx` | Tests for the Storage panel against the mock engine: sizes, plan before removal, cancel, keep-the-newest, backups never offered, a stale list in three parts, the retention settings. |
 
 ### `src/views/care`
 
@@ -552,11 +563,12 @@ external tool is required to use any feature; shell scripts exist only for build
 | `src/views/boot/BootEntries.tsx` | The entry rows (the card's own picture or a plain glyph, kind and default pills, move up and down buttons, Change) and the Change panel (start by itself, rename, note, picture, remove). |
 | `src/views/boot/BootMenuView.tsx` | Boot menu: the summary panel, the entries, what needs a look, starting and waiting, the three ways to add, how a change goes and what stays safe; a card with no Hekate gets a calm explanation. |
 | `src/views/boot/BootRunsBar.tsx` | The last boot menu change kept in sight with its Undo (and the way out of a change stopped half way). |
+| `src/views/boot/MoveLine.tsx` | The one quiet line a move of a boot-menu entry leaves behind (Moved X up, with its own Put it back); a move is written at once, so there is no review panel. |
 | `src/views/boot/BootSettings.tsx` | One compact row of two small selects: what starts by itself and the waiting time (1 to 20 seconds); a choice asks for a plan. |
 | `src/views/boot/bootModel.ts` | The pure side of the screen: the sentence and mood, row pills, which findings are listed, confirm button words, waiting choices. |
 | `src/views/boot/bootModel.test.ts` | Tests for the model: heroes for each state, pills, findings, confirm labels never "Do it". |
 | `src/views/boot/boot.test.tsx` | The Boot menu screen against the mock engine: entries and pills, refusals in three parts, the plan before any write, work, result and Undo, reorder, no stock default, no Hekate, look-only main card. |
-| `src/views/boot/useBootMenu.ts` | The card's boot menu (read again after every change), whether this app may change the card, and the one change at a time: plan, review, work, result, undo, error. |
+| `src/views/boot/useBootMenu.ts` | The card's boot menu (read again after every change), whether this app may change the card, and the one change at a time: plan, review, work, result, undo, error. A move of an entry is plan and apply in one step (same safe write and undo file) with an inline line, and falls back to the review when its plan has a warning, a refusal or nothing to do. |
 
 ### `src/views/backups`
 
@@ -594,8 +606,11 @@ external tool is required to use any feature; shell scripts exist only for build
 | `src/views/games/CloneParts.tsx` | The pieces of the Clone screen: a category tile (tick, size, plain sentence, what is inside with a tick per folder or game), a layout choice, the one-click "Leave out X" buttons and the "Clone writing is coming next" summary. |
 | `src/views/games/cloneState.test.ts` | Tests for the Clone screen's rules: selection to request, locked tiles, the greyed-out Clone button, the over-space numbers and "Leave out X". |
 | `src/views/games/cloneState.ts` | The pure rules of the Clone screen: what the person chose becomes the engine request, which tile is locked and why, when the Clone button is greyed out, how far over the space is and what one click on "Leave out X" does. |
-| `src/views/games/CloneView.test.tsx` | The Clone screen against the mock engine: tiles, layouts, the live space bar, the greyed-out Clone button, "Leave out X", and that pressing Clone only plans. |
-| `src/views/games/CloneView.tsx` | Clone to a new SD: pick the card to copy from and where the clone goes, tick what to copy, choose the layout and see at once whether it fits. Clone stays grey until the plan can be carried out and, for now, only shows what it will do. |
+| `src/views/games/CloneView.test.tsx` | The Clone card flow against the mock engine: five steps, the step indicator, the main card never offered as the new card, what will be erased, the rows and layouts, the live space bar, the closed next step, Leave out X, and a result that says nothing was written. |
+| `src/views/games/CloneView.tsx` | Clone card as five steps (copy from, copy to, what to copy, review, result) with a step indicator, a summary rail and one primary action per step. The engine only plans, so the result says nothing was written. |
+| `src/views/games/CloneSteps.tsx` | The first two steps of Clone card: the card to copy from and where the copy goes (what will be erased, the main card shown as never written to, the size check). |
+| `src/views/games/ClonePartsStep.tsx` | The What to copy step of Clone card: the rows, the layouts, the space bar with Leave out X, the engine's refusals and notes. |
+| `src/views/games/CloneFinish.tsx` | The review and result steps of Clone card and the summary rail: what would be read, erased and copied (before), and that nothing was written (after). |
 | `src/views/games/flows.test.tsx` | End-to-end flows against the mock engine: the screens a person actually uses. |
 | `src/views/games/chooseGames.test.tsx` | The checklist where games are listed: Make room ticks the big unplayed games (nothing ticked first), and a removal of several can untick a game and is planned again for the rest. |
 | `src/views/games/gameFilters.test.ts` | Tests for game search, sort and filter. |
@@ -619,7 +634,7 @@ external tool is required to use any feature; shell scripts exist only for build
 | `src/views/games/LibraryRows.tsx` | One row per game (cover, name and maker, versions, extras, size, tags) and the hand-windowed list with group headers and a sticky bar; shared by the library and the Add games step. |
 | `src/views/games/LibraryToolbar.tsx` | Search, filter menu with live counts, folder, sort and group-by above the library list. |
 | `src/views/games/useLibrary.ts` | Shared state of the library screens: the folder list (counts from the saved index) and the scan (progress, safe stop, summary). |
-| `src/views/games/MakeRoomView.tsx` | Make room: a summary of what can be freed (the one tidy button), three stat tiles, the space map, ideas as rows with their own Remove, and the leftovers. |
+| `src/views/games/MakeRoomView.tsx` | Make room: the space map, one list of what can be removed (games not played in a while and the empty folders, ticked in the same list), a fixed summary (rail or bar) with the total and the one button, the leftovers the app does not remove, and a one-line read-only view for a card whose games live in the console's own storage. |
 | `src/views/games/MyGamesView.tsx` | My Games: a list (default) or pictures of everything on the selected card, with search, a filter menu, favourites and a detail panel; archived games sit behind one chip with their own panel and the "Clean up archived games" button. |
 | `src/views/games/partsModel.test.ts` | Tests for the extras list: numbers, stand-ins, search, state filter, sort and "remove all extras" over a game with 6 and one with 99 extras. |
 | `src/views/games/partsModel.ts` | Pure search, filter, sort and summary of a game's extras (kept separate so it is unit tested); numbers and names are the engine's. |

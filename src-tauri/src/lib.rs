@@ -550,6 +550,16 @@ fn start_update_check(app: tauri::AppHandle, settings_path: PathBuf) {
     });
 }
 
+/// At start, once a day and only when the switch in Settings is on: frees the downloads cache older than the setting and the staged plans nothing
+/// needs (`core::appstorage::auto_run`). Nothing else is ever removed by itself, nothing is shown, and a failure is silent. Runs well after start so it
+/// never competes with the first screen.
+fn start_storage_care() {
+    std::thread::spawn(|| {
+        std::thread::sleep(std::time::Duration::from_secs(45));
+        let _ = crate::core::api::storage_auto();
+    });
+}
+
 fn current_portable_settings(state: &AppState) -> PortableSettings {
     let paths = state.config_mgr.lock().unwrap().workspace_paths();
     let stored = std::fs::read_to_string(&state.portable_settings_path)
@@ -2113,6 +2123,7 @@ pub fn run() {
         })
         .setup(move |app| {
             start_update_check(app.handle().clone(), startup_settings_path);
+            start_storage_care();
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -2175,6 +2186,10 @@ pub fn run() {
             commands::games::cmd_names_db_update,
             commands::games::cmd_names_db_settings,
             commands::games::cmd_names_db_pictures,
+            commands::games::cmd_storage_status,
+            commands::games::cmd_storage_plan,
+            commands::games::cmd_storage_free,
+            commands::games::cmd_storage_settings,
             commands::games::cmd_games_emummc_games,
             commands::games::cmd_games_title_detail,
             commands::games::cmd_games_install_plan,

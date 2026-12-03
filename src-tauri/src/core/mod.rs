@@ -2,6 +2,7 @@
 //! Core services for safe workspace management, downloads, transport, and diagnostics.
 //! Operational Notes: public submodules are composed by the Tauri command and CLI entrypoints.
 pub mod api;
+pub mod appstorage;
 pub mod archive;
 pub mod backup;
 pub mod bootimages;

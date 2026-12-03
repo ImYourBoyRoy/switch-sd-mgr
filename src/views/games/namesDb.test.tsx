@@ -184,7 +184,7 @@ describe("the Games screen of a card whose games live in the console's own stora
 });
 
 describe("Settings", () => {
-  it("points to the Game names panel instead of switching the lookup, and shows the key file in use without a key", async () => {
+  it("points to the Game names panel, keeps its two switches, and shows the key file in use without a key", async () => {
     const open = vi.fn();
     render(
       <Providers api={mock()}>
@@ -205,7 +205,7 @@ describe("Settings", () => {
     expect(screen.queryByText(/Look up game and extra names online/)).toBeNull();
     fireEvent.click(await screen.findByRole("button", { name: t("settings.names.open") }));
     expect(open).toHaveBeenCalled();
-    const keys = await screen.findByRole("region", { name: t("settings.keys.title") });
+    const keys = await screen.findByRole("region", { name: t("settings.cards.title") });
     await waitFor(() => expect(keys.textContent).toContain("4D2B-A07E-91C3-5BF2"));
     expect(keys.textContent).toContain("key generation 12");
   });

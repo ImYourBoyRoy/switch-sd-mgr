@@ -58,6 +58,9 @@ fn long_about(tool: &Tool) -> String {
             Some("array") if *key == "items" => {
                 example.push_str(&format!(" --title {}", example_value("title_id")));
             }
+            _ if tool.name.starts_with("storage_") && *key == "item" => {
+                example.push_str(" --item downloads");
+            }
             _ if (tool.name == "emummc_restore" || tool.name.starts_with("emummc_backup_"))
                 && *key == "image" =>
             {

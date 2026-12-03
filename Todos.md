@@ -12,6 +12,12 @@ Open work for Switch SD Manager. Status words: **next**, **in progress**, **late
 - The native first-run experience, complete screen-reader/contrast pass and full current UI click-through remain open. The recent UX report used Vite mocks.
 - The owner requested a cache-purged Linux-only portable build and local Git commit. Lockfiles were regenerated; the exact `switch_sd_mgr` build cache is the only cache authorized for purge. Do not tag, publish or push.
 
+## Owner review step 7: boot menu moves, Make room, Clone card, Settings, Storage (2026-12-02; mock preview and Rust tests only; the native window was NOT run)
+
+- **done:** boot-menu arrows move the entry at once with an inline "Put it back" (the review stays for Change, Add, Remove and any plan with a warning); Make room is one tick list with a fixed summary and the empty folders as a row; a SysNAND card shows a read-only line; Clone card is five steps; Settings is two columns; a Storage panel with `storage_status`, `storage_plan`, `storage_free`, `storage_settings` on all three faces (docs/DESIGN_SD_CARE.md section 40).
+- **open:** run Storage against the real caches and undo files with the app, then free the old SWITCHTEST deltas (15 GB) from the panel; look at the five screens in the native window; the once-a-day automatic run has not run for real.
+- **open (later):** a real Clone writer (the result step says nothing was written); the Backups screen could list and open its folder through the same Storage rows.
+
 ## Names and pictures from the card, the Game names database, the emuMMC's games, one key file per console (2026-12-02, engine, three faces and screens; working tree, not committed)
 
 - **done (engine, three faces, screens; read only against SWITCH2 with the CLI; the native GUI was NOT run): names and pictures from the card first.** All 18 games on SWITCH2 get a name, maker, version and picture from their own Control content (18 of 18); what a Control said is kept per console (`controls/<console code>/`), the next look 0.7 s instead of 9.9 s. A main part that needs a newer key says which part and which key, with the Lockpick_RCM advice (`sysnand.key_gaps`, `base_state`). `docs/DESIGN_SD_CARE.md` section 37, `docs/FORMATS.md`.

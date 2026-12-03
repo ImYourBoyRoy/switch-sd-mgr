@@ -1,16 +1,16 @@
 // ./src/views/games/CloneParts.tsx
 /**
- * The pieces of the "Clone to a new SD" screen: a category tile (a tick, the size, a plain explanation, what is inside with a tick for each
- * folder or game), a layout choice (A, B or C with what it carries and whether it fits), the one-click "Leave out X" buttons and the
- * "coming next" summary. They only show the plan and report what the person ticked; nothing here writes anything.
+ * The pieces of the "What to copy" step of the Clone card flow: a category row (a tick, the size, a plain explanation, what is inside with a tick for each
+ * folder or game), a layout choice (A, B or C with what it carries and whether it fits) and the one-click "Leave out X" buttons. They only show the plan
+ * and report what the person ticked; nothing here writes anything.
  */
 import { useId } from "react";
 import { AlertTriangle, CheckCircle2, Lock } from "lucide-react";
 import { t } from "../../i18n";
 import { formatBytes } from "../../api/format";
-import type { CloneCategory, CloneDeselect, CloneItem, CloneLayout, ClonePlan } from "../../api/types";
-import { Badge, Disclosure, Modal } from "../../components/kit";
-import { activeLayout, isFolderSkipped, overBy } from "./cloneState";
+import type { CloneCategory, CloneDeselect, CloneItem, CloneLayout } from "../../api/types";
+import { Badge, Disclosure } from "../../components/kit";
+import { isFolderSkipped, overBy } from "./cloneState";
 import type { CloneChoices, TileState } from "./cloneState";
 
 const gameIdOf = (item: CloneItem): string => item.applicationId ?? item.id.replace(/^game:/, "");
@@ -194,36 +194,5 @@ export function LeaveOutButtons({ suggestions, onLeaveOut }: { suggestions: Clon
         </li>
       ))}
     </ul>
-  );
-}
-
-/** The "Clone writing is coming next" summary: exactly what the plan would do. Pressing Clone opens this; nothing is written. */
-export function CloneSummary({ plan, choices, sourceName, destName, onClose }: { plan: ClonePlan; choices: CloneChoices; sourceName: string; destName: string; onClose: () => void }) {
-  const layout = activeLayout(plan, choices);
-  const kept = plan.categories.filter((c) => c.selected && c.present);
-  const carry = kept.map((c) => `${c.label} (${formatBytes(c.selectedBytes > 0 ? c.selectedBytes : c.bytes)})`).join(", ");
-  const left = [...(layout?.doesNotCarry ?? [])].filter((x) => !x.startsWith("The console's own internal storage"));
-  const toCard = plan.destination.kind === "card";
-  return (
-    <Modal label={t("clone.next.title")} onClose={onClose} className="clone-summary">
-      <h2>{t("clone.next.title")}</h2>
-      <p>{t("clone.next.body")}</p>
-      <ol className="clone-steps" aria-label={t("clone.next.list")}>
-        <li>{t("clone.next.from", { source: sourceName })}</li>
-        <li>{toCard ? t("clone.next.toCard", { dest: destName, layout: layout?.label ?? "" }) : t("clone.next.toSize", { size: destName, layout: layout?.label ?? "" })}</li>
-        <li>{t("clone.next.carry", { list: carry })}</li>
-        {left.length > 0 ? <li>{t("clone.next.leave", { list: left.join("; ") })}</li> : null}
-        {layout && layout.fit.freeBytes !== null ? <li>{t("clone.next.space", { needed: formatBytes(layout.fit.neededBytes), free: formatBytes(layout.fit.freeBytes) })}</li> : null}
-        <li>{t("clone.next.check")}</li>
-      </ol>
-      <p className="drawer-note">
-        {t("clone.reassure")} {t("clone.next.hash", { hash: plan.planHash })}
-      </p>
-      <div className="kit-dialog-actions">
-        <button type="button" className="btn-primary" onClick={onClose}>
-          {t("clone.next.close")}
-        </button>
-      </div>
-    </Modal>
   );
 }

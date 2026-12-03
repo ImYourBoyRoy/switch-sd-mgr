@@ -1,54 +1,47 @@
 // ./src/views/games/CloneView.tsx
 /**
- * Clone to a new SD: pick the card to copy from and where the clone goes, tick what to copy, choose how the new card is set up and see at
- * once whether it fits. The Clone button stays grey until the plan can be carried out; pressing it only shows what it will do (the step that
- * writes a card is not built yet). Everything on this screen is a read-only plan.
+ * Clone card as five steps: 1 the card to copy from, 2 where the copy goes (what will be erased, the size check), 3 what to copy (a few clear choices
+ * with sizes, the suggested ones ticked), 4 the review (said before) and 5 the result (shown after). A step indicator is always visible, each step has one
+ * primary action, a summary rail keeps the choices in sight on a wide window and the page is one column on a phone. The engine only PLANS a clone, so the
+ * result says honestly that nothing was written. The plan is read again after every change (read-only); the next step stays closed until it is executable.
  */
-import { useEffect, useId, useMemo, useRef, useState } from "react";
-import { Layers, ShieldCheck } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Layers } from "lucide-react";
 import { t } from "../../i18n";
 import { formatBytes } from "../../api/format";
-import type { CloneCategory, CloneDeselect, ClonePlan } from "../../api/types";
-import { Button, EmptyState, ErrorPanel, LiveLoader, ScreenHead, SpaceCheckBar, Stepper, useSnapshotOf } from "../../components/kit";
+import type { ClonePlan } from "../../api/types";
+import { Button, EmptyState, ErrorPanel, LiveLoader, ScreenHead, Stepper, useSnapshotOf } from "../../components/kit";
 import { useGames } from "./GamesContext";
-import { CategoryTile, CloneSummary, LayoutChoice, LeaveOutButtons } from "./CloneParts";
-import {
-  activeLayout,
-  applyDeselect,
-  reasonExtra,
-  buildCloneRequest,
-  cloneButton,
-  cloneDestination,
-  cloneDestinationCards,
-  cloneSourceCards,
-  initialChoices,
-  overBy,
-  spaceCheckOf,
-  suggestionsFor,
-  tileState,
-  toggleCategory,
-  toggleFolder,
-  toggleGame,
-} from "./cloneState";
-import type { ButtonReason, CloneChoices } from "./cloneState";
+import { CloneRail, ResultStep, ReviewStep } from "./CloneFinish";
+import type { CloneNames } from "./CloneFinish";
+import { PartsStep } from "./ClonePartsStep";
+import { SourceStep, TargetStep } from "./CloneSteps";
+import { CLONE_STEPS, activeLayout, buildCloneRequest, cloneButton, cloneDestination, cloneDestinationCards, cloneSourceCards, initialChoices, nextBlock, spaceCheckOf } from "./cloneState";
+import type { CloneChoices, CloneStep, NextBlock } from "./cloneState";
 import { useClonePlan } from "./useClonePlan";
 
-const PRESETS_GB = [64, 128, 256, 512, 1000];
-/** Where the person is on the way to a clone, as a progress rail: the card to copy, where to, what to copy, then the check. */
-const CLONE_STEPS = ["from", "to", "parts", "check"] as const;
+const BLOCK_TEXT: Record<NextBlock, Parameters<typeof t>[0]> = {
+  noSource: "clone.block.noSource",
+  noDest: "clone.button.noDest",
+  checking: "clone.button.checking",
+  noLayout: "clone.button.noLayout",
+  over: "clone.button.over",
+  refused: "clone.button.refused",
+  ready: "clone.button.ready",
+  error: "clone.button.error",
+};
 
-function sourceFacts(plan: ClonePlan): string {
-  const s = plan.source;
-  const parts = [t("clone.source.facts", { used: formatBytes(s.usedBytes + (s.emummcBytes ?? 0)), size: formatBytes(s.sizeBytes ?? 0) })];
-  parts.push(t(s.hasEmummc ? (s.emummcKind === "partition" ? "clone.source.emummc.partition" : s.emummcKind === "file" ? "clone.source.emummc.file" : "clone.source.emummc.unknown") : "clone.source.emummc.none"));
-  if (s.systemSoftware) parts.push(t("clone.source.system", { version: s.systemSoftware }));
-  return parts.join(" ");
-}
+const NEXT_LABEL: Record<Exclude<CloneStep, "result">, Parameters<typeof t>[0]> = {
+  from: "clone.next.to",
+  to: "clone.next.parts",
+  parts: "clone.next.review",
+  review: "clone.next.preview",
+};
 
 export function CloneView({ debounceMs }: { debounceMs?: number } = {}) {
   const { cards, card } = useGames();
   const [choices, setChoices] = useState<CloneChoices>(() => initialChoices(cards, card));
-  const [summaryOpen, setSummaryOpen] = useState(false);
+  const [step, setStep] = useState<CloneStep>("from");
   // The request needs the categories of the last plan (to say which ones to keep once a tick was changed).
   const lastPlan = useRef<ClonePlan | null>(null);
   const request = useMemo(() => buildCloneRequest(choices, lastPlan.current), [choices]);
@@ -57,9 +50,6 @@ export function CloneView({ debounceMs }: { debounceMs?: number } = {}) {
   lastPlan.current = plan;
 
   const sources = cloneSourceCards(cards);
-  const destinations = cloneDestinationCards(cards, choices.source);
-  const sourceCard = cards.find((c) => c.id === choices.source) ?? null;
-  const ids = { source: useId(), card: useId(), size: useId(), mode: useId() };
 
   // The layout we suggest is ticked for the person once the first plan arrives; they can pick another one.
   const picked = useRef<string | null>(null);
@@ -93,207 +83,90 @@ export function CloneView({ debounceMs }: { debounceMs?: number } = {}) {
     edit((c) => ({ ...c, source: id, layout: null, overrides: {}, skipGames: [], skipFolders: [], destCardId: dests.some((d) => d.id === c.destCardId) ? c.destCardId : (dests[0]?.id ?? null) }));
   };
 
-  const layout = plan ? activeLayout(plan, choices) : undefined;
-  const space = spaceCheckOf(layout);
-  const over = overBy(layout);
-  const button = cloneButton(plan, { stale, loading, failed: error !== null });
-  const suggestions = plan && over > 0 ? suggestionsFor(plan, layout) : [];
-  const leaveOut = (d: CloneDeselect) => edit((c) => applyDeselect(c, d));
+  const sourceCard = cards.find((c) => c.id === choices.source) ?? null;
   const destination = cloneDestination(choices);
-  const destName = destination.kind === "card" ? (cards.find((c) => c.id === destination.cardId)?.label ?? "") : destination.kind === "size" ? formatBytes(destination.bytes) : "";
-  const reasonText: Record<ButtonReason, string> = {
-    checking: t("clone.button.checking"),
-    noDest: t("clone.button.noDest"),
-    noLayout: t("clone.button.noLayout"),
-    over: t("clone.button.over"),
-    refused: t("clone.button.refused"),
-    ready: t("clone.button.ready"),
-    error: t("clone.button.error"),
+  const names: CloneNames = {
+    source: sourceCard?.label ?? "",
+    dest: destination.kind === "card" ? (cards.find((c) => c.id === destination.cardId)?.label ?? "") : destination.kind === "size" ? formatBytes(destination.bytes) : "",
+    toCard: destination.kind === "card",
   };
-  // The engine's refusals in its own plain words, except the two the screen already says by itself (nothing chosen yet; the space).
-  const refusals = plan ? plan.refusals.filter((r) => r.code !== "does_not_fit" && r.code !== "no_destination" && r.code !== "no_layout") : [];
-  const warnings = plan ? [...new Set([...(layout?.warnings ?? []), ...plan.warnings])] : [];
+  const layout = plan ? activeLayout(plan, choices) : undefined;
+  const space = plan && !stale ? spaceCheckOf(layout) : null;
+  const button = cloneButton(plan, { stale, loading, failed: error !== null });
+  const block = nextBlock(step, choices, button);
   const mainRefusal = error !== null && (error.kind === "clone_main_card" || error.kind === "clone_same_card");
-  const visibleCategories = plan ? plan.categories.filter((c) => c.present) : [];
-  const needsText = (names: string) => t("clone.tile.needs", { names });
-  const reasonId = "clone-button-reason";
-  const cloneStep: (typeof CLONE_STEPS)[number] = !plan || destination.kind === "none" ? (choices.source ? "to" : "from") : choices.layout ? "check" : "parts";
+  const index = CLONE_STEPS.indexOf(step);
+  const back = index > 0 ? CLONE_STEPS[index - 1] : null;
+  const forward = step === "result" ? null : CLONE_STEPS[index + 1];
+  const restart = () => {
+    picked.current = null;
+    setChoices(initialChoices(cards, card));
+    setStep("from");
+  };
 
   return (
     <div className="view care-view clone-view">
       <ScreenHead title={t("clone.title")} subtitle={t("clone.subtitle")} />
-      <div className="clone-column">
-        <Stepper label={t("clone.steps.label")} current={cloneStep} steps={CLONE_STEPS.map((id) => ({ id, label: t(`clone.step.${id}` as const) }))} />
-        <p className="plan-reassure">
-          <ShieldCheck size={18} aria-hidden="true" /> {t("clone.reassure")}
-        </p>
-
-        <section className="section clone-step" aria-labelledby={`${ids.source}-h`}>
-          <h2 id={`${ids.source}-h`}>{t("clone.source.title")}</h2>
-          <div className="clone-field">
-            <label htmlFor={ids.source}>{t("clone.source.label")}</label>
-            <select id={ids.source} value={choices.source ?? ""} onChange={(e) => pickSource(e.target.value)}>
-              {sources.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.label} · {formatBytes(c.sizeBytes)}
-                  {c.reason === "main" ? ` (${t("clone.source.main")})` : ""}
-                </option>
-              ))}
-            </select>
-          </div>
-          <p className="drawer-note">{plan && !stale ? sourceFacts(plan) : t("clone.source.hint")}</p>
-        </section>
-
-        <section className="section clone-step" aria-labelledby={`${ids.mode}-h`}>
-          <h2 id={`${ids.mode}-h`}>{t("clone.dest.title")}</h2>
-          <div className="segmented" role="group" aria-label={t("clone.dest.mode")}>
-            <button type="button" aria-pressed={choices.destMode === "card"} onClick={() => edit((c) => ({ ...c, destMode: "card" }))}>
-              {t("clone.dest.mode.card")}
-            </button>
-            <button type="button" aria-pressed={choices.destMode === "size"} onClick={() => edit((c) => ({ ...c, destMode: "size" }))}>
-              {t("clone.dest.mode.size")}
-            </button>
-          </div>
-          {choices.destMode === "card" ? (
-            destinations.length === 0 ? (
-              <p>{t("clone.dest.card.none")}</p>
-            ) : (
-              <div className="clone-field">
-                <label htmlFor={ids.card}>{t("clone.dest.card.label")}</label>
-                <select id={ids.card} value={choices.destCardId ?? ""} onChange={(e) => edit((c) => ({ ...c, destCardId: e.target.value || null }))}>
-                  <option value="">{t("clone.dest.card.choose")}</option>
-                  {destinations.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.label} · {formatBytes(c.sizeBytes)}
-                    </option>
-                  ))}
-                </select>
-                <p className="drawer-note">{t("clone.dest.card.erase")}</p>
-              </div>
-            )
-          ) : (
-            <div className="clone-field">
-              <label htmlFor={ids.size}>{t("clone.dest.size.label")}</label>
-              <input id={ids.size} type="number" inputMode="numeric" min={1} max={2000} step={1} value={choices.destGb ?? ""} aria-invalid={destination.kind === "none"} aria-describedby={`${ids.size}-hint`} onChange={(e) => edit((c) => ({ ...c, destGb: e.target.value === "" ? null : Number(e.target.value) }))} />
-              <div className="segmented" role="group" aria-label={t("clone.dest.size.group")}>
-                {PRESETS_GB.map((gb) => (
-                  <button key={gb} type="button" aria-pressed={choices.destGb === gb} onClick={() => edit((c) => ({ ...c, destGb: gb }))}>
-                    {t("clone.dest.size.preset", { gb })}
+      <Stepper label={t("clone.steps.label")} current={step} steps={CLONE_STEPS.map((id) => ({ id, label: t(`clone.step.${id}` as const) }))} />
+      <div className="clone-layout-grid">
+        <div className="clone-main">
+          {error && step !== "from" ? (
+            <>
+              <ErrorPanel error={error} onRetry={retry} />
+              {mainRefusal && error.detail ? <p className="clone-engine-says">{error.detail}</p> : null}
+            </>
+          ) : null}
+          {step === "from" ? <SourceStep cards={sources} choices={choices} plan={plan} stale={stale} onPick={pickSource} /> : null}
+          {step === "to" ? <TargetStep cards={cards} choices={choices} sourceLabel={names.source} space={space} edit={edit} /> : null}
+          {step === "parts" ? (
+            !plan && !error ? (
+              <LiveLoader
+                scene="card"
+                snapshot={readSnapshot.message ? readSnapshot : { ...readSnapshot, message: t("clone.progress.reading") }}
+                title={t("loader.title.card")}
+                note={t("clone.loading")}
+                actions={
+                  <button type="button" className="btn-ghost" onClick={cancel}>
+                    {t("clone.loading.stop")}
                   </button>
-                ))}
-              </div>
-              <p className="drawer-note" id={`${ids.size}-hint`}>
-                {destination.kind === "none" ? t("clone.dest.size.invalid") : t("clone.dest.size.hint")}
-              </p>
-            </div>
-          )}
-        </section>
-
-        {error ? (
-          <>
-            <ErrorPanel error={error} onRetry={retry} />
-            {mainRefusal && error.detail ? <p className="clone-engine-says">{error.detail}</p> : null}
-          </>
-        ) : null}
-
-        {!plan && !error ? (
-          <section className="section">
-            <LiveLoader
-              scene="card"
-              snapshot={readSnapshot.message ? readSnapshot : { ...readSnapshot, message: t("clone.progress.reading") }}
-              title={t("loader.title.card")}
-              note={t("clone.loading")}
-              actions={
-                <button type="button" className="btn-ghost" onClick={cancel}>
-                  {t("clone.loading.stop")}
-                </button>
-              }
-            />
-          </section>
-        ) : null}
-
-        {plan ? (
-          <>
-            <section className="section clone-step" aria-labelledby="clone-parts-h" aria-busy={stale || loading}>
-              <div className="section-head">
-                <div>
-                  <h2 id="clone-parts-h">{t("clone.parts.title")}</h2>
-                  <p className="subtitle">{t("clone.parts.subtitle")}</p>
-                </div>
-              </div>
-              <ul className="clone-tiles">
-                {visibleCategories.map((cat: CloneCategory) => (
-                  <CategoryTile key={cat.id} cat={cat} state={tileState(cat, plan, choices, needsText)} choices={choices} onToggle={() => edit((c) => toggleCategory(c, cat))} onFolder={(path) => edit((c) => toggleFolder(c, path))} onGame={(id) => edit((c) => toggleGame(c, id))} />
-                ))}
-              </ul>
-            </section>
-
-            <section className="section clone-step" aria-labelledby="clone-layout-h">
-              <div className="section-head">
-                <div>
-                  <h2 id="clone-layout-h">{t("clone.layout.title")}</h2>
-                  <p className="subtitle">{t("clone.layout.subtitle")}</p>
-                </div>
-              </div>
-              <div className="clone-layouts" role="radiogroup" aria-labelledby="clone-layout-h">
-                {plan.layouts.map((l) => (
-                  <LayoutChoice key={l.id} layout={l} selected={choices.layout === l.id} hasEmummc={plan.source.hasEmummc} onPick={() => edit((c) => ({ ...c, layout: l.id }))} />
-                ))}
-              </div>
-            </section>
-
-            {warnings.length > 0 || plan.notes.length > 0 ? (
-              <section className="plan-notes" data-tone="warn">
-                <h3>{t("clone.warnings.title")}</h3>
-                <ul>
-                  {[...warnings, ...plan.notes].map((w) => (
-                    <li key={w}>{w}</li>
-                  ))}
-                </ul>
-              </section>
-            ) : null}
-          </>
-        ) : null}
-
-        {/* The bar is always there, so the greyed-out Clone button never disappears (also while the plan is read or when it failed). */}
-        <div className="clone-footer" aria-busy={stale || loading}>
-          <div className="clone-footer-info">
-            {!plan ? (
-              error ? null : <p className="drawer-note">{t("clone.space.checking")}</p>
-            ) : space ? (
-              <SpaceCheckBar check={space} variant="clone">
-                {over > 0 ? (
-                  <>
-                    {reasonExtra(layout?.fit.reason ?? null) ? <p className="clone-reason">{reasonExtra(layout?.fit.reason ?? null)}</p> : null}
-                    {suggestions.length > 0 ? <LeaveOutButtons suggestions={suggestions} onLeaveOut={leaveOut} /> : <p className="drawer-note">{t("clone.deselect.none")}</p>}
-                  </>
-                ) : null}
-              </SpaceCheckBar>
+                }
+              />
             ) : (
-              <p className="drawer-note">{loading || stale ? t("clone.space.checking") : t("clone.space.pickDest")}</p>
-            )}
-            {refusals.length > 0 ? (
-              <div className="plan-notes" data-tone="danger" role="alert">
-                <h3>{t("clone.refusals.title")}</h3>
-                <ul>
-                  {refusals.map((r) => (
-                    <li key={r.code + r.message}>{r.message}</li>
-                  ))}
-                </ul>
-              </div>
-            ) : null}
-          </div>
-          <div className="clone-actions">
-            <p className="drawer-note" id={reasonId} aria-live="polite">
-              {stale || loading ? t("clone.updating") : reasonText[button.reason]}
-            </p>
-            <Button variant="primary" size="lg" disabled={!button.enabled} aria-describedby={reasonId} onClick={() => setSummaryOpen(true)}>
-              {t("clone.button")}
+              <PartsStep plan={plan} choices={choices} stale={stale || loading} edit={edit} />
+            )
+          ) : null}
+          {step === "review" && plan ? <ReviewStep plan={plan} choices={choices} names={names} /> : null}
+          {step === "result" && plan ? <ResultStep plan={plan} names={names} /> : null}
+        </div>
+        <CloneRail plan={plan} choices={choices} names={names} />
+      </div>
+
+      <div className="wizard-footer clone-nav">
+        <p className="clone-nav-note" id="clone-nav-note" aria-live="polite">
+          {step === "result" ? t("clone.result.safe") : block ? (stale || loading) && step === "parts" ? t("clone.updating") : t(BLOCK_TEXT[block]) : ""}
+        </p>
+        <div className="clone-nav-actions">
+          {back && step !== "result" ? (
+            <Button size="lg" onClick={() => setStep(back)}>
+              {t("clone.back")}
             </Button>
-          </div>
+          ) : null}
+          {step === "result" ? (
+            <>
+              <Button size="lg" onClick={() => setStep("review")}>
+                {t("clone.back.review")}
+              </Button>
+              <Button variant="primary" size="lg" onClick={restart}>
+                {t("clone.again")}
+              </Button>
+            </>
+          ) : (
+            <Button variant="primary" size="lg" disabled={block !== null && block !== "ready"} aria-describedby="clone-nav-note" onClick={() => forward && setStep(forward)}>
+              {t(NEXT_LABEL[step])}
+            </Button>
+          )}
         </div>
       </div>
-      {summaryOpen && plan ? <CloneSummary plan={plan} choices={choices} sourceName={sourceCard?.label ?? ""} destName={destName} onClose={() => setSummaryOpen(false)} /> : null}
     </div>
   );
 }

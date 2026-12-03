@@ -152,6 +152,38 @@ pub async fn cmd_names_db_pictures(
     blocking(move || api::names_db_pictures(&request)).await
 }
 
+/// What the app keeps on this computer with its sizes and the retention settings: `{ items[{ id, title, what, folder, bytes, files, newest, freeable,
+/// would_free, partial, entries, biggest }], total_bytes, settings, message }`. Reads only.
+#[tauri::command]
+pub async fn cmd_storage_status() -> ApiResult<crate::core::appstorage::StatusView> {
+    blocking(api::storage_status).await
+}
+
+/// What freeing one item would remove (every path, its size and why, and what stays): `{ item, plan_hash, remove, kept, bytes, files, ... }`. Reads only.
+#[tauri::command]
+pub async fn cmd_storage_plan(
+    request: crate::core::appstorage::Request,
+) -> ApiResult<crate::core::appstorage::Plan> {
+    blocking(move || api::storage_plan(&request)).await
+}
+
+/// Removes exactly the planned list when `confirm` is its `plan_hash`; only the app's own cache and saved-copy folders.
+#[tauri::command]
+pub async fn cmd_storage_free(
+    request: crate::core::appstorage::Request,
+    confirm: String,
+) -> ApiResult<crate::core::appstorage::Outcome> {
+    blocking(move || api::storage_free(&request, &confirm)).await
+}
+
+/// Changes the retention settings that are given (`auto_free`, `downloads_days`, `keep_per_card`); returns them.
+#[tauri::command]
+pub async fn cmd_storage_settings(
+    change: crate::core::appstorage::SettingsChange,
+) -> ApiResult<crate::core::appstorage::Settings> {
+    blocking(move || api::storage_settings(&change)).await
+}
+
 /// The games the card's emuMMC keeps in its own storage, for a card whose own games live in the console's own storage (read only).
 #[tauri::command]
 pub async fn cmd_games_emummc_games(

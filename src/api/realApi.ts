@@ -50,7 +50,9 @@ import { getVersion } from "@tauri-apps/api/app";
 import { listen } from "@tauri-apps/api/event";
 import { t } from "../i18n";
 import type { StringKey } from "../i18n";
-import { mapCloneError, mapRustError, mapUpdateError } from "./errors";
+import { mapCloneError, mapRustError, mapStorageError, mapUpdateError } from "./errors";
+import { mapStorageOutcome, mapStoragePlan, mapStorageSettings, mapStorageStatus } from "./storageMap";
+import type { RustStorageOutcome, RustStoragePlan, RustStorageSettings, RustStorageStatus } from "./storageMap";
 import { mapClonePlan, toRustCloneRequest } from "./cloneMap";
 import type { RustClonePlan } from "./cloneMap";
 import type { BootApplyView, BootMenuStatus, BootPlan, BootUndoView } from "./bootTypes";
@@ -185,6 +187,17 @@ export async function call<T>(command: string, args?: Record<string, unknown>): 
     throw new UiErrorException(mapRustError(raw));
   }
 }
+
+/** A storage command: its failures are said in the storage sentences (a list that no longer matches the folder, a folder that could not be written). */
+async function storageCall<T>(command: string, args?: Record<string, unknown>): Promise<T> {
+  try {
+    return await invoke<T>(command, args);
+  } catch (raw) {
+    throw new UiErrorException(mapStorageError(raw));
+  }
+}
+
+const toRustStorage = (request: { item: string; olderThanDays?: number; keep?: number }) => ({ item: request.item, ...(request.olderThanDays !== undefined ? { older_than_days: request.olderThanDays } : {}), ...(request.keep !== undefined ? { keep: request.keep } : {}) });
 
 const fail = (kind: UiErrorException["error"]["kind"], detail?: string, hint?: string): never => {
   throw new UiErrorException({ kind, detail, hint });
@@ -715,6 +728,26 @@ export function createRealApi(): GamesApi & { setKeysPath: (path: string) => voi
         // The switch is off, or nobody answered: the monogram stays, honestly.
         return 0;
       }
+    },
+
+    async storageStatus() {
+      return mapStorageStatus(await storageCall<RustStorageStatus>("cmd_storage_status"));
+    },
+
+    async storagePlan(request) {
+      return mapStoragePlan(await storageCall<RustStoragePlan>("cmd_storage_plan", { request: toRustStorage(request) }));
+    },
+
+    async storageFree(request, confirm) {
+      return mapStorageOutcome(await storageCall<RustStorageOutcome>("cmd_storage_free", { request: toRustStorage(request), confirm }));
+    },
+
+    async storageSettings(change) {
+      const body: { auto_free?: boolean; downloads_days?: number; keep_per_card?: number } = {};
+      if (change.autoFree !== undefined) body.auto_free = change.autoFree;
+      if (change.downloadsDays !== undefined) body.downloads_days = change.downloadsDays;
+      if (change.keepPerCard !== undefined) body.keep_per_card = change.keepPerCard;
+      return mapStorageSettings(await storageCall<RustStorageSettings>("cmd_storage_settings", { change: body }));
     },
 
     async emummcGames(cardId): Promise<EmummcGames> {

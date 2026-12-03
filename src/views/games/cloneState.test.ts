@@ -4,8 +4,9 @@ import { describe, expect, it } from "vitest";
 import { mapClonePlan } from "../../api/cloneMap";
 import { mockClonePlan } from "../../api/cloneMock";
 import { buildCards } from "../../api/mockData";
-import type { ClonePlan } from "../../api/types";
+import type { CardInfo, ClonePlan } from "../../api/types";
 import {
+  CLONE_STEPS,
   EMPTY_CHOICES,
   activeLayout,
   applyDeselect,
@@ -14,8 +15,10 @@ import {
   cloneDestination,
   cloneDestinationCards,
   cloneSourceCards,
+  destinationChoices,
   initialChoices,
   keptCategories,
+  nextBlock,
   overBy,
   reasonExtra,
   requestKey,
@@ -289,5 +292,33 @@ describe("what a plan keeps", () => {
     const p = plan();
     expect([...keptCategories(p, { ...base, layout: "C" })].sort()).toEqual(["captures", "homebrew_system", "other", "saves_backups", "settings"]);
     expect([...keptCategories(p, base)].sort()).toEqual(["captures", "emummc", "games_on_card", "homebrew_system", "other", "saves_backups", "settings"]);
+  });
+});
+
+describe("the five steps of Clone card", () => {
+  const button = (enabled: boolean, reason: "ready" | "over" | "checking" = enabled ? "ready" : "over") => ({ enabled, reason });
+  const from = { ...EMPTY_CHOICES, source: "card-main" };
+
+  it("keeps each step closed until what it needs is chosen, and the review closed until the engine says the plan can be carried out", () => {
+    expect(nextBlock("from", EMPTY_CHOICES, button(false))).toBe("noSource");
+    expect(nextBlock("from", from, button(false))).toBeNull();
+    expect(nextBlock("to", { ...from, destMode: "card", destCardId: null }, button(false))).toBe("noDest");
+    expect(nextBlock("to", { ...from, destMode: "card", destCardId: "card-test" }, button(false))).toBeNull();
+    expect(nextBlock("to", { ...from, destMode: "size", destGb: null }, button(false))).toBe("noDest");
+    expect(nextBlock("to", { ...from, destMode: "size", destGb: 256 }, button(false))).toBeNull();
+    expect(nextBlock("parts", from, button(false, "over"))).toBe("over");
+    expect(nextBlock("parts", from, button(false, "checking"))).toBe("checking");
+    expect(nextBlock("parts", from, button(true))).toBeNull();
+    expect(CLONE_STEPS).toEqual(["from", "to", "parts", "review", "result"]);
+  });
+
+  it("offers only other, writable cards as the new card and lists the main card apart as never written to", () => {
+    const card = (id: string, label: string, writable: boolean, reason?: string): CardInfo => ({ id, label, role: "memory_card", sizeBytes: 1, freeBytes: 1, health: "ok", writable, reason });
+    const cards = [card("a", "SWITCH SD", false, "main"), card("b", "SWITCHTEST", true), card("c", "NEWCARD", true)];
+    expect(destinationChoices(cards, "b").offered.map((c) => c.id)).toEqual(["c"]);
+    expect(destinationChoices(cards, "b").refused.map((c) => c.id)).toEqual(["a"]);
+    // The main card as the source is the card being copied, not a refused destination.
+    expect(destinationChoices(cards, "a").refused).toEqual([]);
+    expect(destinationChoices(cards, "a").offered.map((c) => c.id)).toEqual(["b", "c"]);
   });
 });

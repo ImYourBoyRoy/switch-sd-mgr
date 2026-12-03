@@ -1,0 +1,166 @@
+/* ./src/styles/room.css */
+/*
+ * Make room: the space map and one list of things to tick on the left, a fixed summary on the right (a sticky rail on a wide window, a bar at the foot of
+ * a narrow one). The summary has the same parts and the same size whatever is ticked, and the button is always in the same place, so a tick never moves
+ * it. Tokens only; no motion.
+ */
+.room-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-5);
+  align-items: start;
+}
+
+.room-main {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+  min-width: 0;
+}
+
+.room-map {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.room-map h2 {
+  font-size: var(--text-lead);
+}
+
+.room-pick {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+/* The summary: a rail beside the list at a wide window, fixed in width and sticky, so the total changes in place and the button stays where it is. */
+.room-rail {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--border);
+}
+
+.room-rail-title {
+  font-size: var(--text-caption);
+  font-weight: var(--weight-medium);
+  color: var(--muted);
+}
+
+.room-rail-sum {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-height: 4.5rem; /* two lines, always: the rail does not change height when the words change */
+}
+
+.room-rail-total {
+  margin: 0;
+  font-size: var(--text-headline);
+  font-weight: var(--weight-strong);
+  line-height: var(--leading-heading);
+}
+
+.room-rail-parts {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--text-body);
+}
+
+.room-rail .btn-primary {
+  width: 100%;
+}
+
+@media (min-width: 64rem) {
+  .room-grid[data-rail="true"] {
+    grid-template-columns: minmax(0, 1fr) 17rem;
+    gap: var(--space-6);
+  }
+
+  .room-rail {
+    position: sticky;
+    top: var(--space-4);
+    padding: var(--space-4);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    background: var(--surface);
+  }
+}
+
+/* A narrow window: the summary is a bar fixed to the foot of the window: the words on the left, the button on the right. */
+@media (max-width: 63.99rem) {
+  .room-rail {
+    position: sticky;
+    bottom: calc(var(--main-pad-b, 0px) * -1);
+    z-index: 5;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: var(--space-3);
+    padding: var(--space-3) 0;
+    background: var(--bg);
+  }
+
+  .room-rail-title {
+    display: none;
+  }
+
+  .room-rail-sum {
+    min-height: 0;
+  }
+
+  .room-rail-total {
+    font-size: var(--text-lead);
+  }
+
+  .room-rail-parts {
+    font-size: var(--text-caption);
+  }
+
+  .room-rail .btn-primary {
+    width: 10.5rem;
+  }
+}
+
+/* A read-only ruled list (the biggest games on a console-storage card, the leftovers the app does not remove): name, one line, a value. */
+.room-facts {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.room-facts li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0 var(--space-4);
+  padding: var(--space-3) var(--space-1);
+  border-top: 1px solid var(--border);
+}
+
+.room-fact-name {
+  font-size: var(--text-lead);
+  font-weight: var(--weight-medium);
+}
+
+.room-fact-sub {
+  grid-column: 1;
+  color: var(--muted);
+  font-size: var(--text-caption);
+}
+
+.room-fact-value {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+  align-self: center;
+}
+
+/* The list of what to remove has a section heading like the others on the screen. */
+.room-pick .step-checklist-head h3 {
+  color: var(--text);
+  font-size: var(--text-lead);
+  font-weight: var(--weight-strong);
+}

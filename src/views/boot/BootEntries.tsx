@@ -2,8 +2,9 @@
 /**
  * The entries of the boot menu, one row each: the card's own picture (or a plain glyph), the name, one plain line (the first thing
  * that is wrong, else the note above it, else what it starts), what kind it is, whether it starts by itself, and the row's actions: move up, move down
- * (plain buttons, so the keyboard reorders too) and Change. Change opens a panel with every other choice: start this one by itself, rename, the note
- * above it, the picture, remove. Every button only asks for a plan; nothing is written until the plan is confirmed. A look-only card has no buttons.
+ * (plain buttons, so the keyboard reorders too) and Change. Change opens a panel with every other choice: start this one by itself, rename, the note,
+ * the picture, remove. Change, add and remove ask for a plan and write nothing until it is confirmed; the two arrows move the entry at once (the
+ * same plan and the same safe write, with no review panel, and a "Put it back" on the line that says it moved). A look-only card has no buttons.
  */
 import { useEffect, useState } from "react";
 import { ChevronDown, ChevronUp, Power } from "lucide-react";
@@ -48,18 +49,21 @@ export interface EntryHandlers {
   canChange: boolean;
   /** Asks for the plan of a change; `label` titles the panel and `confirm` is the confirm button's words. */
   onChange: (label: string, change: BootChange, confirm: string) => void;
+  /** Moves one entry at once (no review panel); the screen says so on one line with its own "Put it back". */
+  onMove: (entry: BootEntry, direction: "up" | "down") => void;
+  /** A move is being written: the arrows wait so two moves never overlap. */
+  busy?: boolean;
   onEdit: (entry: BootEntry) => void;
 }
 
 function RowActions({ entry, h }: { entry: BootEntry; h: EntryHandlers }) {
   if (!h.canChange) return null;
-  const move = (action: "move_up" | "move_down") => h.onChange(t("boot.title.move", { name: entry.name }), { action, entry: entry.id }, t("boot.confirm.move", { name: entry.name }));
   return (
     <span className="boot-actions">
-      <button type="button" className="btn-secondary btn-sm icon-only" disabled={!entry.can_move_up} aria-label={t("boot.row.up", { name: entry.name })} title={t("boot.row.up", { name: entry.name })} onClick={() => move("move_up")}>
+      <button type="button" className="btn-secondary btn-sm icon-only" disabled={!entry.can_move_up || h.busy} aria-label={t("boot.row.up", { name: entry.name })} title={t("boot.row.up", { name: entry.name })} onClick={() => h.onMove(entry, "up")}>
         <ChevronUp size={16} aria-hidden="true" />
       </button>
-      <button type="button" className="btn-secondary btn-sm icon-only" disabled={!entry.can_move_down} aria-label={t("boot.row.down", { name: entry.name })} title={t("boot.row.down", { name: entry.name })} onClick={() => move("move_down")}>
+      <button type="button" className="btn-secondary btn-sm icon-only" disabled={!entry.can_move_down || h.busy} aria-label={t("boot.row.down", { name: entry.name })} title={t("boot.row.down", { name: entry.name })} onClick={() => h.onMove(entry, "down")}>
         <ChevronDown size={16} aria-hidden="true" />
       </button>
       <Button size="sm" aria-label={t("boot.row.change", { name: entry.name })} onClick={() => h.onEdit(entry)}>
@@ -73,7 +77,7 @@ function BootRow({ entry, h }: { entry: BootEntry; h: EntryHandlers }) {
   const pill = rowPill(entry);
   const firstProblem = entry.problems.find((p) => p.severity === "problem") ?? entry.problems.find((p) => p.severity === "warning");
   const fuse = firstProblem?.code === "stock_fuses";
-  const sub = fuse ? t("boot.row.stock") : (firstProblem?.what_happened ?? (entry.caption ? t("boot.row.caption", { text: entry.caption }) : entry.explain));
+  const sub = fuse ? t("boot.row.stock") : (firstProblem?.what_happened ?? (entry.caption ?? entry.explain));
   return (
     <ItemRow
       art={<BootIcon card={h.card} entry={entry} />}

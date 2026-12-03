@@ -79,8 +79,25 @@ export type BootChangeState =
   | { phase: "undone"; label: string; result: BootUndoView }
   | { phase: "error"; label: string; error: UiError; where: "plan" | "work" | "undo"; change: BootChange | null; plan: BootPlan | null; confirm: string; applied: BootApplyView | null };
 
+/** A move of one entry happens at once (no review panel): this is the short line that says so and keeps its own "Put it back". */
+export type QuickMove =
+  | { phase: "idle" }
+  | { phase: "moving"; name: string }
+  | { phase: "moved"; name: string; direction: "up" | "down"; applied: BootApplyView }
+  | { phase: "putting-back"; name: string }
+  | { phase: "put-back"; name: string };
+
 export interface BootChangeControls {
   state: BootChangeState;
+  quick: QuickMove;
+  /**
+   * Moves one entry now: the engine's usual plan, then the usual apply (saved copy, identity and old-bytes checks, undo file), with no review panel in
+   * between. A plan with a warning, a refusal or nothing to do opens the usual review instead, so a riskier or surprising move is still seen first.
+   */
+  move: (entry: { id: string; name: string }, direction: "up" | "down") => void;
+  /** Puts the last quick move back (the engine's undo) and says so on the same line. */
+  putBack: () => void;
+  dismissQuick: () => void;
   progress: JobProgress | null;
   /** Ask for the plan of one change (read-only). `confirm` is the words of the button that will confirm it. */
   start: (label: string, change: BootChange, confirm: string) => void;
@@ -96,6 +113,7 @@ export function useBootChange(cardRef: string | null, onChanged: () => void): Bo
   const api = useGamesApi();
   const [state, setState] = useState<BootChangeState>({ phase: "idle" });
   const [progress, setProgress] = useState<JobProgress | null>(null);
+  const [quick, setQuick] = useState<QuickMove>({ phase: "idle" });
   const ticket = useRef(0);
   const alive = useRef(true);
   useEffect(() => {
@@ -111,6 +129,7 @@ export function useBootChange(cardRef: string | null, onChanged: () => void): Bo
       if (!cardRef) return;
       const mine = (ticket.current += 1);
       setProgress(null);
+      setQuick({ phase: "idle" });
       setState({ phase: "planning", label, change });
       api.bootMenuPlan(cardRef, change).then(
         (plan) => alive.current && mine === ticket.current && setState({ phase: "review", label, change, confirm, plan }),
@@ -168,11 +187,79 @@ export function useBootChange(cardRef: string | null, onChanged: () => void): Bo
     else setState({ phase: "idle" });
   }, [run, start, state, undo]);
 
+  const move = useCallback(
+    (entry: { id: string; name: string }, direction: "up" | "down") => {
+      if (!cardRef) return;
+      const change: BootChange = { action: direction === "up" ? "move_up" : "move_down", entry: entry.id };
+      const label = t("boot.title.move", { name: entry.name });
+      const confirm = t("boot.confirm.move", { name: entry.name });
+      const mine = (ticket.current += 1);
+      setProgress(null);
+      setQuick({ phase: "moving", name: entry.name });
+      api.bootMenuPlan(cardRef, change).then(
+        (plan) => {
+          if (!alive.current || mine !== ticket.current) return;
+          const plain = plan.executable && plan.plan_hash && !plan.nothing_to_do && plan.refusals.length === 0 && plan.warnings.length === 0;
+          if (!plain) {
+            setQuick({ phase: "idle" });
+            setState({ phase: "review", label, change, confirm, plan });
+            return;
+          }
+          api.bootMenuApply(cardRef, plan.plan_hash, onProgress(mine)).then(
+            (applied) => {
+              if (!alive.current || mine !== ticket.current) return;
+              onChanged();
+              if (applied.verified.ok && applied.verified.unknown_content_preserved) setQuick({ phase: "moved", name: entry.name, direction, applied });
+              else {
+                // Read back differently from the plan: say so in the full result, never in one quiet line.
+                setQuick({ phase: "idle" });
+                setState({ phase: "done", label, plan, applied });
+              }
+            },
+            (raw) => {
+              if (!alive.current || mine !== ticket.current) return;
+              setQuick({ phase: "idle" });
+              setState({ phase: "error", label, error: toUiError(raw), where: "work", change, plan, confirm, applied: null });
+            },
+          );
+        },
+        (raw) => {
+          if (!alive.current || mine !== ticket.current) return;
+          setQuick({ phase: "idle" });
+          setState({ phase: "error", label, error: toUiError(raw), where: "plan", change, plan: null, confirm, applied: null });
+        },
+      );
+    },
+    [api, cardRef, onChanged, onProgress],
+  );
+
+  const putBack = useCallback(() => {
+    if (!cardRef || quick.phase !== "moved") return;
+    const { name, applied } = quick;
+    const mine = (ticket.current += 1);
+    setProgress(null);
+    setQuick({ phase: "putting-back", name });
+    api.bootMenuUndo(cardRef, applied.undo_id, onProgress(mine)).then(
+      () => {
+        if (!alive.current || mine !== ticket.current) return;
+        setQuick({ phase: "put-back", name });
+        onChanged();
+      },
+      (raw) => {
+        if (!alive.current || mine !== ticket.current) return;
+        setQuick({ phase: "idle" });
+        setState({ phase: "error", label: t("care.undo.title"), error: toUiError(raw), where: "undo", change: null, plan: null, confirm: "", applied });
+      },
+    );
+  }, [api, cardRef, onChanged, onProgress, quick]);
+
+  const dismissQuick = useCallback(() => setQuick({ phase: "idle" }), []);
+
   const stop = useCallback(() => void api.cancel(), [api]);
   const close = useCallback(() => {
     ticket.current += 1;
     setState({ phase: "idle" });
     setProgress(null);
   }, []);
-  return { state, progress, start, confirm, undo, retry, stop, close };
+  return { state, quick, move, putBack, dismissQuick, progress, start, confirm, undo, retry, stop, close };
 }

@@ -1492,3 +1492,31 @@ Owner review of the real card SWITCH2: "How can we make this look less AI made w
 
 ### 39.3 Not proven
 Nothing here touches a card. Looked at on screenshots from the mock preview in light and dark at 1280 and 390 px; not looked at in the native Tauri window, not with a screen reader, not at 200 percent text.
+
+## 40. Owner review, step 7: instant boot-menu moves, Make room, Clone card, Settings, and the Storage panel (2026-12-02)
+
+Owner review of the redesigned screens on the real card SWITCH2. Five asks, one engine addition.
+
+### 40.1 What changed
+1. **Boot menu.** The up and down arrows move the entry at once: the engine's usual plan, then its usual apply (saved copy of the old file, identity and old-bytes checks, undo file), with no review panel; one line under the summary says "Moved CFW - SysNAND up" with a quiet "Put it back" (the engine's undo). A move whose plan has a warning, a refusal or nothing to do still opens the review; Change, Add and Remove always review. The "Note shown above it:" label is gone (the note is shown as plain muted text).
+2. **Make room.** One list of what can be removed: the big games not played lately and the empty folders, ticked in the same list. A fixed summary (a sticky rail on a wide window, a bar at the foot of a phone) holds the total and the one button, with the same parts whatever is ticked, so nothing jumps. A tidy of the folders and a removal of games are two reviewed plans, one after the other. A card whose games live in the console's own storage (`facts.games`) shows the space and the biggest games read only, with one plain line and no button.
+3. **Clone card** is five steps: copy from, copy to, what to copy, review (before), result (after). The engine only plans a clone, so the result says that nothing was written; the main card is shown as never written to and the card being copied is never offered as the target.
+4. **Settings** is a two-column layout (section list left, groups right) with every setting on one row with its control. Groups: Appearance, Cards and keys, Game names and pictures (the database's state and its two switches), Updates and downloads, Folders and storage, About.
+5. **Storage** is the one new engine piece (`core/appstorage.rs`, tools `storage_status`, `storage_plan`, `storage_free`, `storage_settings`, docs/API_SURFACE.md). The app had no retention and grew the disk (the Backups lab alone wrote 31 GB of test image).
+
+### 40.2 Decisions
+* **Plan, then free.** `storage_free` plans again and needs the hash of the plan the person saw; a folder that changed in between is refused. No typing: the explicit confirm is the button that names the size.
+* **Defaults.** Automatic run on; downloads older than 30 days; the newest 5 saved copies per card kept; the newest of every card is kept whatever the setting (the least is 1). The automatic run touches only downloads and staged plans nothing needs.
+* **Backups are shown, never removed.** The 21.2.0 emuMMC image and the repository are listed with sizes and an Open folder. The app does not delete them, by any setting.
+* **A move at once is not a new command.** The screen composes the existing `boot_menu_plan` and `boot_menu_apply`, so the CLI and MCP already have the same behaviour (plan, then apply with the hash).
+
+### 40.3 Red team
+* *Deleting something a pending operation needs.* Staged plans and undo files are matched against the saved plans, the run records and the finish journal before anything is listed for removal; anything unreadable is kept; anything changed in the last hour is kept.
+* *Deleting outside the app's folders.* Only direct children of the item's own folder are ever candidates, a link or a folder holding a link is refused, and `apply` checks every path again.
+* *A stale confirmation.* The hash covers every path, its size and its time, so a changed folder changes the hash.
+* *Undo files per card.* A file whose card cannot be read from its header is kept; an image-file delta is its own group.
+* *Quiet moves.* A move is reversible by the engine's undo and says so on screen; a plan with any warning goes to the review.
+
+### 40.4 Not proven
+The storage engine was proven with temporary folders only (Rust tests), not against the real caches. The screens were looked at in the mock preview (light and dark, 1280 and 390 px wide); not in the native window and not with a screen reader. The once-a-day run was not run for real.
+

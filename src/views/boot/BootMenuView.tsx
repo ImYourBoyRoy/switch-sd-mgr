@@ -15,6 +15,7 @@ import { CareHeader } from "../care/CareHeader";
 import { BootAdd } from "./BootAdd";
 import { BootChange } from "./BootChange";
 import { BootEntries, EditEntry } from "./BootEntries";
+import { MoveLine } from "./MoveLine";
 import { BootRunsBar } from "./BootRunsBar";
 import { BootSettings } from "./BootSettings";
 import { heroOf, needsLook } from "./bootModel";
@@ -52,7 +53,7 @@ export function BootMenuView({ openHomebrew }: { openHomebrew: () => void }) {
       <CareHeader title={t("boot.title")} subtitle={status ? t("boot.subtitle.card", { name: cardName }) : t("boot.subtitle")} lookAgain={reload} working={loading} loading={loading && !status} disabled={!cardRef} primary={Boolean(action)} />
       {error ? <ErrorPanel error={error} onRetry={reload} /> : null}
       {status && lookOnly ? <LookOnlyBanner text={why} /> : null}
-      {canChange && change.state.phase === "idle" ? <BootRunsBar cardRef={cardRef} version={runsVersion} onUndo={(run) => change.undo(run, t("care.undo.title"))} /> : null}
+      {canChange && change.state.phase === "idle" && change.quick.phase === "idle" ? <BootRunsBar cardRef={cardRef} version={runsVersion} onUndo={(run) => change.undo(run, t("care.undo.title"))} /> : null}
       {loading && !status ? <SkeletonRows kind="care" count={3} /> : null}
       {status && hero ? (
         <div className="care-body" data-busy={loading ? "true" : undefined}>
@@ -64,8 +65,9 @@ export function BootMenuView({ openHomebrew }: { openHomebrew: () => void }) {
               <div className="hb-head">
                 <h2 id="boot-entries-title">{t("boot.entries.title")}</h2>
                 <span className="hb-count num">{status.entries.length}</span>
+                <MoveLine quick={change.quick} onPutBack={change.putBack} onDismiss={change.dismissQuick} />
               </div>
-              <BootEntries entries={status.entries} h={{ card: cardRef ?? "", canChange, onChange: ask, onEdit: setEditing }} />
+              <BootEntries entries={status.entries} h={{ card: cardRef ?? "", canChange, onChange: ask, onMove: (e, d) => change.move(e, d), busy: change.quick.phase === "moving" || change.quick.phase === "putting-back", onEdit: setEditing }} />
             </section>
           ) : null}
           {looks.length > 0 ? (

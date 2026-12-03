@@ -1,16 +1,21 @@
 // ./src/views/SettingsView.tsx
-/** Settings: appearance, the app's own updates, a pointer to the Game names list (it has its own panel on My SD), the key file in use, and the folders where the app keeps its own files. */
+/**
+ * Settings: a list of sections on the left and the groups on the right (one column on a narrow window), each setting on one row with its control beside its
+ * label. Appearance; Cards and keys (the key file in use, run setup again); Game names and pictures (the database's one-line state, its two switches);
+ * Updates and downloads (the app's own updates); Folders and storage (the data folder, what the app keeps and a safe way to free it); About.
+ */
 import { useEffect, useState } from "react";
-import { Copy, FolderOpen, HardDrive, KeyRound, LifeBuoy, Palette, RefreshCw, Tags } from "lucide-react";
+import { Copy, FolderOpen } from "lucide-react";
 import { t } from "../i18n";
 import { PageHeader, PathValue } from "../components/ui";
 import { toUiError, useGamesApi } from "../api/gamesApi";
 import type { AppUpdateInfo, AppUpdateResult, KeyFile, UiError } from "../api/types";
-import { Button, Disclosure, ErrorPanel, InlineLoader, SettingRow, SettingsCard, StatusPill, ThemePicker } from "../components/kit";
+import { Button, Disclosure, ErrorPanel, InlineLoader, SettingRow, SettingsGroup, SettingsNav, StatusPill, ThemePicker } from "../components/kit";
 import type { ThemeChoice } from "../theme";
 import type { PathConfig, UiSettings } from "../app-types";
 import { useGames } from "./games/GamesContext";
 import { daysWords } from "./games/NamesDbPanel";
+import { StoragePanel } from "./StoragePanel";
 
 interface SettingsViewProps {
   themeChoice: ThemeChoice;
@@ -126,13 +131,18 @@ function UpdatesSection({ uiSettings, saveUiSettings, notice }: Pick<SettingsVie
   const current = !checking && !installing && !result && info !== null && info.state !== "unavailable" && !info.newer;
   const ready = !result && Boolean(info?.newer);
   return (
-    <SettingsCard id="settings-updates" icon={RefreshCw} title={t("settings.updates.title")} help={version || info?.currentVersion ? t("settings.updates.version", { version: version || info?.currentVersion || "" }) : t("settings.updates.versionUnknown")}>
-      <SettingRow>
-        <span className="setting-status" aria-live="polite">
-          {current ? <StatusPill tone="good">{t("settings.updates.pill.current")}</StatusPill> : null}
-          {ready ? <StatusPill tone="accent">{t("settings.updates.pill.available")}</StatusPill> : null}
-          <span className="muted-color">{checking || installing ? <InlineLoader label={status} /> : status}</span>
-        </span>
+    <>
+      <SettingRow label={version || info?.currentVersion ? t("settings.updates.version", { version: version || info?.currentVersion || "" }) : t("settings.updates.versionUnknown")} hint={status ? <span aria-live="polite">{checking || installing ? <InlineLoader label={status} /> : status}</span> : undefined}>
+        {current ? <StatusPill tone="good">{t("settings.updates.pill.current")}</StatusPill> : null}
+        {ready ? <StatusPill tone="accent">{t("settings.updates.pill.available")}</StatusPill> : null}
+        <Button onClick={() => void check()} disabled={checking || installing}>
+          {t("settings.updates.check")}
+        </Button>
+        {canInstall && !result ? (
+          <Button variant="primary" onClick={() => void install()} disabled={installing}>
+            {t("settings.updates.install")}
+          </Button>
+        ) : null}
       </SettingRow>
       {info?.newer && !result ? (
         <SettingRow>
@@ -166,38 +176,33 @@ function UpdatesSection({ uiSettings, saveUiSettings, notice }: Pick<SettingsVie
           </div>
         </SettingRow>
       ) : null}
-      <SettingRow>
-        <div className="button-row">
-          <Button onClick={() => void check()} disabled={checking || installing}>
-            {t("settings.updates.check")}
-          </Button>
-          {canInstall && !result ? (
-            <Button variant="primary" onClick={() => void install()} disabled={installing}>
-              {t("settings.updates.install")}
-            </Button>
-          ) : null}
-        </div>
-      </SettingRow>
-      <SettingRow label={t("settings.updates.auto")} hint={t("settings.updates.autoHint")}>
+      <SettingRow label={t("settings.updates.auto")}>
         <input type="checkbox" aria-label={t("settings.updates.auto")} checked={auto} onChange={(e) => void saveUiSettings({ update_check: e.target.checked }).catch(() => undefined)} />
       </SettingRow>
-    </SettingsCard>
+    </>
   );
 }
 
-/** The Game names list is a feature of its own now (a panel on My SD); Settings only says so and shows how it stands. */
+/** The Game names database has its own panel on My SD (status and update); Settings holds its two switches and says how it stands. */
 function NamesSection({ openMySd }: { openMySd?: () => void }) {
-  const { namesDb } = useGames();
-  const line = namesDb && namesDb.state === "ready" ? t("settings.names.state", { count: namesDb.entries.toLocaleString(), when: daysWords(namesDb.ageDays) }) : null;
+  const { namesDb, changeNamesDb } = useGames();
+  const line = namesDb && namesDb.state === "ready" ? t("settings.names.state", { count: namesDb.entries.toLocaleString(), when: daysWords(namesDb.ageDays) }) : namesDb ? t("settings.names.none") : null;
   return (
-    <SettingsCard id="settings-names" icon={Tags} title={t("settings.names.title")}>
-      <SettingRow label={t("settings.names.title")} hint={t("settings.names.pointer")}>
+    <>
+      <SettingRow label={t("settings.names.title")} hint={line ? <span aria-live="polite">{line}</span> : undefined}>
         {openMySd ? <Button onClick={openMySd}>{t("settings.names.open")}</Button> : null}
       </SettingRow>
-      {line ? (
-        <SettingRow hint={<span aria-live="polite">{line}</span>}>{null}</SettingRow>
+      {namesDb ? (
+        <>
+          <SettingRow label={t("settings.names.keep")}>
+            <input type="checkbox" aria-label={t("settings.names.keep")} checked={namesDb.keepUpToDate} onChange={(e) => void changeNamesDb({ keepUpToDate: e.target.checked })} />
+          </SettingRow>
+          <SettingRow label={t("settings.names.pictures")} hint={t("settings.names.pictures.hint")}>
+            <input type="checkbox" aria-label={t("settings.names.pictures")} checked={namesDb.fetchPictures} onChange={(e) => void changeNamesDb({ fetchPictures: e.target.checked })} />
+          </SettingRow>
+        </>
       ) : null}
-    </SettingsCard>
+    </>
   );
 }
 
@@ -217,62 +222,87 @@ function KeyFileSection() {
     };
   }, [api, card?.id]);
   const source = file?.source === "card_file" ? "settings.keys.card" : file?.source === "workspace" ? "settings.keys.workspace" : file?.source === "environment" ? "settings.keys.environment" : file?.source === "home_folder" ? "settings.keys.home_folder" : null;
-  return (
-    <SettingsCard id="settings-keys" icon={KeyRound} title={t("settings.keys.title")} help={t("settings.keys.hint")}>
-      {file === null ? null : file.found && source ? (
-        <>
-          <SettingRow hint={<span className="num">{file.consoleFingerprint ? t(source, { code: file.consoleFingerprint }) : t("settings.keys.nocode")}</span>}>{null}</SettingRow>
-          {file.newestGeneration ? <SettingRow hint={t("settings.keys.generation", { generation: file.newestGeneration.toUpperCase() })}>{null}</SettingRow> : null}
-        </>
-      ) : (
-        <SettingRow label={t("settings.keys.none.what")} hint={`${t("settings.keys.none.safe")} ${t("settings.keys.none.next")}`}>{null}</SettingRow>
-      )}
-    </SettingsCard>
-  );
+  if (file === null) return null;
+  if (file.found && source) {
+    return (
+      <SettingRow label={t("settings.keys.title")} hint={<span className="num">{file.consoleFingerprint ? t(source, { code: file.consoleFingerprint }) : t("settings.keys.nocode")}</span>}>
+        {file.newestGeneration ? <span className="setting-value">{t("settings.keys.generation", { generation: file.newestGeneration.toUpperCase() })}</span> : null}
+      </SettingRow>
+    );
+  }
+  return <SettingRow label={t("settings.keys.none.what")} hint={`${t("settings.keys.none.safe")} ${t("settings.keys.none.next")}`} />;
 }
 
-export function SettingsView({ themeChoice, setThemeChoice, setShowWalkthrough, uiSettings, saveUiSettings, pathConfig, choosePath, copyToClipboard, openPathInManager, availableUpdate = null, openMySd }: SettingsViewProps) {
-  const pathCards = pathConfig ? ([["data_root", "settings.path.data", "settings.path.data.help"]] as const) : [];
+const SECTIONS = [
+  { id: "settings-appearance", label: "settings.appearance.title" },
+  { id: "settings-cards", label: "settings.cards.title" },
+  { id: "settings-names", label: "settings.names.group" },
+  { id: "settings-updates", label: "settings.updates.title" },
+  { id: "settings-folders", label: "settings.folders.title" },
+  { id: "settings-about", label: "settings.about.title" },
+] as const;
 
+export function SettingsView({ themeChoice, setThemeChoice, setShowWalkthrough, uiSettings, saveUiSettings, pathConfig, choosePath, copyToClipboard, openPathInManager, availableUpdate = null, openMySd }: SettingsViewProps) {
+  const [version, setVersion] = useState("");
+  const api = useGamesApi();
+  useEffect(() => {
+    let live = true;
+    api.appVersion().then((v) => live && setVersion(v), () => undefined);
+    return () => {
+      live = false;
+    };
+  }, [api]);
+  const nav = SECTIONS.map((s) => ({ id: s.id, label: t(s.label) }));
+  const dataFolder = pathConfig?.data_root;
   return (
     <section className="view settings-view fade-in">
       <PageHeader title={t("settings.title")} subtitle={t("settings.subtitle")} />
+      <div className="settings-layout">
+        <SettingsNav items={nav} />
+        <div className="settings-main">
+          <SettingsGroup id="settings-appearance" title={t("settings.appearance.title")}>
+            <SettingRow label={t("settings.theme.label")}>
+              <ThemePicker choice={themeChoice} onChange={setThemeChoice} />
+            </SettingRow>
+          </SettingsGroup>
 
-      <SettingsCard id="settings-appearance" icon={Palette} title={t("settings.appearance.title")} help={t("settings.appearance.help")}>
-        <SettingRow>
-          <ThemePicker choice={themeChoice} onChange={setThemeChoice} />
-        </SettingRow>
-        <SettingRow label={t("settings.walkthrough")} hint={t("settings.walkthrough.hint")}>
-          <Button icon={<LifeBuoy size={16} aria-hidden="true" />} onClick={() => setShowWalkthrough(true)}>
-            {t("settings.walkthrough")}
-          </Button>
-        </SettingRow>
-      </SettingsCard>
+          <SettingsGroup id="settings-cards" title={t("settings.cards.title")}>
+            <KeyFileSection />
+            <SettingRow label={t("settings.setup.label")}>
+              <Button onClick={() => setShowWalkthrough(true)}>{t("settings.walkthrough")}</Button>
+            </SettingRow>
+          </SettingsGroup>
 
-      <UpdatesSection uiSettings={uiSettings} saveUiSettings={saveUiSettings} notice={availableUpdate} />
+          <SettingsGroup id="settings-names" title={t("settings.names.group")}>
+            <NamesSection openMySd={openMySd} />
+          </SettingsGroup>
 
-      <NamesSection openMySd={openMySd} />
+          <SettingsGroup id="settings-updates" title={t("settings.updates.title")}>
+            <UpdatesSection uiSettings={uiSettings} saveUiSettings={saveUiSettings} notice={availableUpdate} />
+          </SettingsGroup>
 
-      <KeyFileSection />
+          <SettingsGroup id="settings-folders" title={t("settings.folders.title")}>
+            {dataFolder ? (
+              <SettingRow label={t("settings.path.data")} hint={<PathValue path={dataFolder} />}>
+                <button className="btn-ghost icon-only" onClick={() => copyToClipboard(dataFolder, t("settings.path.data"))} title={t("settings.copy")} aria-label={`${t("settings.copy")}: ${t("settings.path.data")}`}>
+                  <Copy size={16} aria-hidden="true" />
+                </button>
+                <button className="btn-ghost icon-only" onClick={() => openPathInManager(dataFolder)} title={t("settings.open")} aria-label={`${t("settings.open")}: ${t("settings.path.data")}`}>
+                  <FolderOpen size={16} aria-hidden="true" />
+                </button>
+                <Button onClick={() => choosePath("data_root")}>{t("settings.browse")}</Button>
+              </SettingRow>
+            ) : null}
+            <StoragePanel openPathInManager={openPathInManager} />
+          </SettingsGroup>
 
-      <SettingsCard id="settings-folders" icon={HardDrive} title={t("settings.folders.title")}>
-        {pathCards.map(([key, label, helper]) => (
-          <SettingRow key={key} label={t(label)} hint={t(helper)}>
-            <button className="btn-ghost icon-only" onClick={() => copyToClipboard(pathConfig?.[key as keyof PathConfig] as string, t(label))} title={t("settings.copy")} aria-label={`${t("settings.copy")}: ${t(label)}`}>
-              <Copy size={16} aria-hidden="true" />
-            </button>
-            <button className="btn-ghost icon-only" onClick={() => openPathInManager(pathConfig?.[key as keyof PathConfig] as string)} title={t("settings.open")} aria-label={`${t("settings.open")}: ${t(label)}`}>
-              <FolderOpen size={16} aria-hidden="true" />
-            </button>
-            <Button onClick={() => choosePath(key as keyof PathConfig)}>{t("settings.browse")}</Button>
-          </SettingRow>
-        ))}
-        {pathCards.map(([key]) => (
-          <SettingRow key={`${key}-path`}>
-            <PathValue path={pathConfig?.[key as keyof PathConfig] as string} />
-          </SettingRow>
-        ))}
-      </SettingsCard>
+          <SettingsGroup id="settings-about" title={t("settings.about.title")}>
+            <SettingRow label={t("settings.about.name")} hint={version ? t("settings.about.version", { version }) : undefined}>
+              <span className="setting-value">{t("settings.about.licence")}</span>
+            </SettingRow>
+          </SettingsGroup>
+        </div>
+      </div>
     </section>
   );
 }

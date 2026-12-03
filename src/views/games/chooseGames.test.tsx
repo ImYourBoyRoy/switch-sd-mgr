@@ -42,12 +42,12 @@ describe("Make room: tick the games to remove", () => {
         <MakeRoomView />
       </Providers>,
     );
-    const start = await screen.findByRole("button", { name: t("room.choose.action") });
+    const start = await screen.findByRole("button", { name: t("room.rail.action") });
     const boxes = (await screen.findAllByRole("checkbox")) as HTMLInputElement[];
     expect(boxes.length).toBeGreaterThan(1);
     expect(boxes.every((b) => !b.checked)).toBe(true);
     expect((start as HTMLButtonElement).disabled).toBe(true);
-    expect(screen.getByText(t("room.choose.nothing"))).toBeTruthy();
+    expect(screen.getByText(t("room.rail.none"))).toBeTruthy();
     fireEvent.click(boxes[0]);
     fireEvent.click(boxes[1]);
     expect((start as HTMLButtonElement).disabled).toBe(false);

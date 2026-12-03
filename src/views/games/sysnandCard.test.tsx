@@ -105,7 +105,10 @@ describe("games that live in the console's own storage", () => {
       </Providers>,
     );
     expect(await screen.findByText(t("room.sysnand.note"))).toBeTruthy();
-    expect(screen.queryByRole("button", { name: t("room.choose.action") })).toBeNull();
+    // One plain line, no delete button, no tick boxes and no summary rail: the app cannot change those games.
+    expect(screen.queryByRole("button", { name: t("room.rail.action") })).toBeNull();
+    expect(screen.queryAllByRole("checkbox")).toHaveLength(0);
+    expect(document.querySelector(".room-rail")).toBeNull();
     expect(screen.queryAllByRole("button", { name: new RegExp(`^${t("common.remove")}`) })).toHaveLength(0);
   });
 
