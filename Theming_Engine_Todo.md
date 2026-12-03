@@ -140,7 +140,7 @@ Install methods: compile and deploy through the physical SD card (console need n
 At the time of the research the newest NXThemesInstaller was 3.0.2, listing Horizon 23.0 and 23.0.1 with Atmosphere 1.12.1 or newer. Firmware updates can change layout identifiers, resource structures, animations and executable build ids, and a working theme can crash `qlaunch` at start-up. Required behaviour:
 
 - Compatibility detection from the firmware, applet build ids and the hashes of the original resources; three verdicts: verified, unknown, incompatible.
-- Automatic theme backup and removal before a firmware update, and recompilation from the original theme assets after it (the System software feature must call this).
+- Automatic theme backup and removal before a firmware update, and recompilation from the original theme assets after it (the Firmware feature must call this).
 - Conflict detection against existing HOME Menu modifications.
 - Transactional install and restore; archive traversal and decompression-bomb protection.
 - A one-click **Repair HOME Menu**.
