@@ -965,7 +965,7 @@ to look at in the same week.
 
 ## 21. Owner decisions (2026-11-28) — these replace the defaults in section 19 wherever they differ
 
-1. **Main card.** `SWITCH SD` will be written by the product in the future: it is the card to be maintained. The refusal in the code stays **only while we are testing** and is lifted deliberately later (a clearly named unlock, never by accident, with the same plan, backup and undo rules as any card). Until the owner says the testing phase is over, no agent or lab writes to it. Design every write path so the guard is one switch (one function), not scattered checks. The "Save the update to a folder" idea for the main card is only the interim behaviour.
+1. **Main card.** *(Lifted by the owner on 2026-12-03, section 42.)* `SWITCH SD` will be written by the product in the future: it is the card to be maintained. The refusal in the code stays **only while we are testing** and is lifted deliberately later (a clearly named unlock, never by accident, with the same plan, backup and undo rules as any card). Until the owner says the testing phase is over, no agent or lab writes to it. Design every write path so the guard is one switch (one function), not scattered checks. The "Save the update to a folder" idea for the main card is only the interim behaviour.
 2. **Card record.** Keep the card's own install record on the card (`switch/switch-sd-mgr/installed.json`, confirm the location on `SWITCHTEST` first).
 3. **Catalogue.** The Homebrew App Store catalogue is accepted if its licence and format allow it (check licence text per package, show it, repackage nothing). Store installs also write libget records so the two agree.
 4. **Starter set.** All 48 apps of the default pack are the owner's recommended starters.
@@ -1566,3 +1566,18 @@ A starter added to the shipped list never reached an existing install, because a
 
 ### 41.6 Not proven
 Everything on a real card: the plan on SWITCH2 was only read (never built or applied); the move was proven on temporary cards with the real writer and undo in Rust tests, not on FAT hardware or the console. The layout of `edizon.zip` of release 3.8.37a was not downloaded or inspected (only its asset name, size and digest were read from GitHub's API), and whether the store's 3.8.37 or the GitHub 3.8.37a should be installed on an AMS 1.10+ card is the owner's call: the store is preferred today. No `lab-run` scenario was added: the fake world has one app in one layout.
+
+## 42. The main card is no longer write-locked (2026-12-03)
+
+**Decision (owner, 2026-12-03):** "the SWITCH SD needs to not be write protected". The testing lock of section 21 item 1 is lifted.
+
+**What changed.** The one constant in `core/guard.rs` (`MAIN_CARD_WRITES_LOCKED_WHILE_TESTING`) is `false`. Every write path already asked that module, so the card labelled `SWITCH SD` is now planned, built, applied, finished, verified and undone like any other card: the same plan hash confirmation, identity check (label, size, model), old-bytes check, saved copies and undo file. Nothing else was relaxed.
+* `care_cards` says `write_lock.main_card_write_allowed: true`; the main card is `writable` when it is a mounted Switch card; the card listing on every face (GUI, CLI `cards`, MCP `cards`) carries `app_may_write`, and the GUI follows it (an engine that does not say it is treated as locked).
+* **Still refused on purpose:** the main card as the *destination of a clone* (a clone erases its destination, and this is the card people clone from; unchanged and no longer tied to the lock), and the lab tools (`lab-capture`, `lab-run`, the fixtures, `lab-fake-card`), which work on test cards only and refuse the main card's folders through `guard::refuse_folder_on_main_card_for_labs`, which does not follow the lock.
+* The refusal wording in the engine stays for the locked state; the tests of every refusal run with the lock forced on (`guard::lock_on_for_test`), so the lock is still proven to work if it is ever put back.
+* **Put it back:** set the constant to `true`; `the_testing_lock_is_lifted_and_putting_it_back_is_a_deliberate_edit` fails until that test is changed on purpose.
+
+**What an agent does now.** Nothing writes `SWITCH SD` on its own: labs and tests stay on `SWITCHTEST`; the owner applies changes to `SWITCH SD` from the app. The "Save the update to a folder" interim of section 4.3 remains available but is no longer the main card's only route.
+
+**Not verified.** No write has been made to `SWITCH SD`. The GUI preview's mock engine still shows a look-only main card as a scenario (the look-only screens exist for any card the app may not write).
+

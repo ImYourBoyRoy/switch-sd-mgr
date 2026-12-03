@@ -498,12 +498,11 @@ fn the_care_commands_are_read_only_work_offline_and_say_what_is_not_known() {
             let json: serde_json::Value =
                 serde_json::from_slice(&out.stdout).expect("JSON on standard output");
             assert!(json["cards"].is_array(), "{json}");
-            // The main card stays look-only while the product is being tested.
-            assert_eq!(json["write_lock"]["main_card_write_allowed"], false);
+            // The owner lifted the testing lock on the main card (2026-12-03): it is a card like any other here.
+            assert_eq!(json["write_lock"]["main_card_write_allowed"], true);
             for card in json["cards"].as_array().unwrap() {
                 if card["is_main"] == true {
-                    assert_eq!(card["writable"], false, "{card}");
-                    assert_eq!(card["writable_reason"], "main_card", "{card}");
+                    assert_ne!(card["writable_reason"], "main_card", "{card}");
                 }
                 assert!(
                     [
@@ -1491,22 +1490,6 @@ fn emummc_restore_refuses_in_three_parts_and_writes_nothing() {
             "{what}: the backup is untouched"
         );
     };
-
-    // The main card, by its label, is refused before anything is looked at (a plan too).
-    for flag in [vec!["--plan-only"], vec!["--confirm", "0123456789abcdef"]] {
-        let mut args = vec![
-            "emummc-restore",
-            "--card",
-            "card:SWITCH SD",
-            "--image",
-            b.as_str(),
-        ];
-        args.extend(flag);
-        let out = care(&dir, &args);
-        assert_eq!(out.status.code(), Some(1));
-        let stderr = the_three_parts_of_a_games_error(&out);
-        assert!(stderr.contains("main card"), "{stderr}");
-    }
 
     // An image that is not exactly the size of the partition.
     let short = dir.join("short.img");

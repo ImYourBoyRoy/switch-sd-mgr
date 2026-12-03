@@ -29,9 +29,12 @@ export function cloneSourceCards(cards: CardInfo[]): CardInfo[] {
   return cards.filter((c) => (c.role === "memory_card" || c.role === "test_card") && !c.id.startsWith("/dev/"));
 }
 
-/** Cards that can be offered as the new card: writable ones only (the main card is never writable) and never the source itself. */
+/** The main card, whether or not the app may write it: a clone copies FROM it and never TO it. */
+export const isMainCard = (c: CardInfo): boolean => c.isMain === true || c.reason === "main";
+
+/** Cards that can be offered as the new card: writable ones only, never the main card (a clone erases its destination) and never the source itself. */
 export function cloneDestinationCards(cards: CardInfo[], source: string | null): CardInfo[] {
-  return cards.filter((c) => c.writable && c.reason !== "main" && c.id !== source);
+  return cards.filter((c) => c.writable && !isMainCard(c) && c.id !== source);
 }
 
 export function cloneDestination(choices: CloneChoices): CloneDestination {
@@ -175,7 +178,7 @@ export function cloneButton(plan: ClonePlan | null, state: { stale: boolean; loa
 export function initialChoices(cards: CardInfo[], current: CardInfo | null): CloneChoices {
   const sources = cloneSourceCards(cards);
   // The card the person is looking at is the card they most likely want to copy; the main card is the next best source (it is only ever read).
-  const source = (sources.find((c) => c.id === current?.id) ?? sources.find((c) => c.reason === "main") ?? sources[0])?.id ?? null;
+  const source = (sources.find((c) => c.id === current?.id) ?? sources.find(isMainCard) ?? sources[0])?.id ?? null;
   const dests = cloneDestinationCards(cards, source);
   return { ...EMPTY_CHOICES, source, destMode: dests.length > 0 ? "card" : "size", destCardId: dests[0]?.id ?? null };
 }
@@ -196,7 +199,7 @@ export function nextBlock(step: CloneStep, choices: CloneChoices, button: CloneB
 
 /** The cards the person may pick as the new card, and the ones that are shown but never offered (the main card, which is never written to). */
 export function destinationChoices(cards: CardInfo[], source: string | null): { offered: CardInfo[]; refused: CardInfo[] } {
-  return { offered: cloneDestinationCards(cards, source), refused: cards.filter((c) => c.reason === "main" && c.id !== source) };
+  return { offered: cloneDestinationCards(cards, source), refused: cards.filter((c) => isMainCard(c) && c.id !== source) };
 }
 
 /** What the layout carries, in bytes: the ticked parts of the plan. */

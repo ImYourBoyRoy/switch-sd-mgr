@@ -3061,7 +3061,8 @@ mod tests {
         )
         .unwrap();
         assert!(!root.join(carewrite::RECORD_REL).exists());
-        // The main card is refused by the one gate before any of this can start.
+        // With the lock on, the main card is refused by the one gate before any of this can start.
+        let _lock = crate::core::guard::lock_on_for_test();
         assert_eq!(
             carewrite::WritableCard::open(&carewrite::CardHandle {
                 identity,

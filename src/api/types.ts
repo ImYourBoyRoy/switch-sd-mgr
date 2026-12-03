@@ -22,6 +22,8 @@ export interface CardInfo {
   writable: boolean;
   /** Plain-language reason when not writable. */
   reason?: string;
+  /** True for the card labelled as the owner's main card, whether or not the app may write it. */
+  isMain?: boolean;
   firmware?: string;
 }
 

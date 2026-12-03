@@ -10721,7 +10721,9 @@ fn clone_destination(
         return Ok((Destination::none(), Vec::new(), None));
     };
     if let Some(label) = cards::card_ref(to) {
-        if guard::refuses_label(label, main_label) {
+        // Not the testing lock: a clone ERASES its destination, and the main card is the card people clone FROM.
+        // The lifted lock does not make it a place to copy to.
+        if guard::is_main_label(label, main_label) {
             return Err(refuse_main_destination(main_label));
         }
         let all = cards::list_cards(main_label)?;
@@ -10741,14 +10743,13 @@ fn clone_destination(
                 )
                 .hint("only USB or removable cards are listed (see `cards`); an internal disk is never a destination")
             })?;
-        if guard::refuses_write(
-            card.role == "main_card"
-                || card.partitions.iter().any(|p| {
-                    p.label
-                        .as_deref()
-                        .is_some_and(|l| guard::is_main_label(l, main_label))
-                }),
-        ) {
+        if card.role == "main_card"
+            || card.partitions.iter().any(|p| {
+                p.label
+                    .as_deref()
+                    .is_some_and(|l| guard::is_main_label(l, main_label))
+            })
+        {
             return Err(refuse_main_destination(main_label));
         }
         let mounts: Vec<String> = card
@@ -11162,6 +11163,7 @@ mod tests {
 
     #[test]
     fn applying_needs_the_right_confirmation_a_label_and_never_the_main_card() {
+        let _lock = crate::core::guard::lock_on_for_test();
         let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         let fake = Fake::ok();
         let labelled = tiny_delta(Some("SWITCHTEST"));
@@ -12400,6 +12402,7 @@ mod tests {
 
     #[test]
     fn nothing_here_writes_the_main_card_and_every_confirmation_is_checked() {
+        let _lock = crate::core::guard::lock_on_for_test();
         let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         let main = Target {
             image: PathBuf::from("/nonexistent"),
@@ -12686,6 +12689,7 @@ mod tests {
 
     #[test]
     fn the_care_gate_refuses_the_main_card_and_a_card_that_is_not_a_switch_card_in_three_parts() {
+        let _lock = crate::core::guard::lock_on_for_test();
         let handle = |is_main: bool, kind: &str| carewrite::CardHandle {
             identity: carewrite::CardIdentity {
                 label: "X".into(),

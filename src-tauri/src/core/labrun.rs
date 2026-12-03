@@ -2050,6 +2050,7 @@ mod tests {
 
     #[test]
     fn the_main_card_is_refused_before_anything_is_planned() {
+        let _lock = crate::core::guard::lock_on_for_test();
         // Whether the computer shows no such card at all or shows the main card, the lab refuses it with words and plans nothing.
         let error = match RealEngine::new(crate::core::api::MAIN_CARD_LABEL, false) {
             Err(e) => e.message,

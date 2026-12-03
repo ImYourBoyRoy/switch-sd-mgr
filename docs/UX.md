@@ -33,7 +33,7 @@ missing updates/DLC beside it. Keep one vertical scroll owner and avoid a long d
 The owner also selected FTP as the Switch 1 remote direction; the SSH/SFTP screen was retired from the app and stays retired until that replacement is built. FTP guidance should fit in one short instruction, address and **Connect**.
 
 - The card selector shows the chosen card's role and name, a thin space bar, "41.2 GB free of 62.5 GB", its health in words ("Healthy") and,
-  for cards we never change, "Look only". The main card is always look-only. Every connected card is one option in the dropdown.
+  for cards we never change, "Look only". A card the app may not write is look-only. Every connected card is one option in the dropdown.
 - Only one card is selected at a time; the choice is remembered. Screens reload when the card changes.
 - Anything that would change a card is disabled, not hidden, on a look-only card, with a plain reason (a screen with one change button keeps it disabled and says why once, in a banner; My SD's rows carry no change buttons at all, so nothing pretends to work).
 - On a narrow window (800 px and below) the sidebar becomes a top bar with a **Menu** button; the card selector and the navigation open under it.
@@ -57,15 +57,15 @@ The owner also selected FTP as the Switch 1 remote direction; the SSH/SFTP scree
 1. No card is connected: **"Welcome! Let's find your card."** Body: "Plug in the memory card you want to manage. We will
    only look until you ask for a change."
 2. Three numbered steps: "Plug in your memory card." / "Pick it at the top." / "See your games and add new ones."
-3. Reassurance: "Your main card is always protected. We never change it."
+3. Reassurance: "Every change is shown first, and you can undo it."
 4. One primary button: **Look again**. When a card appears the screen becomes My Games by itself.
 
 ### 3.1a First-run setup (live)
 A short dialog, **"Let's set things up"**, that changes things as the person goes (docs/API_SURFACE.md, "First-run setup"). Steps already satisfied are skipped on the first
 run; **Run setup again** (Settings or Help) shows all five. Every step has **Back** and **Skip for now**; the primary button is the one obvious next step.
-1. **Your card** - "Which card do you want to work with?" Each plugged-in card is listed by label with "Main card: we only read from it" or "Test card: safe for changes",
+1. **Your card** - "Which card do you want to work with?" Each plugged-in card is listed by label with "Main card" or "Test card: safe for changes",
    its free space and "Has your keys"; **Use this card** saves it at once ("Now using SWITCHTEST."). A card plugged in while the step shows appears by itself. "Or choose a folder on
-   this computer" has a **Choose...** button. The main card can be chosen for looking; nothing is ever written to it.
+   this computer" has a **Choose...** button. The main card can be chosen like any card.
 2. **Your keys** - what they unlock (names and pictures, checking, moving and removing games), and what was found as counts only: "We found your keys on your card. 20 master keys found.
    Ready for games. We read them right where they are. Nothing is copied." **Use these keys** is the next step; **Make a private keys folder** makes an empty owner-only folder. When none
    are found it says so, says to run Lockpick_RCM on the console (it saves prod.keys in the switch folder on the card), and the primary button is **Check again**. No key is ever shown and no link is fetched.

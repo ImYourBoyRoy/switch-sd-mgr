@@ -573,6 +573,7 @@ mod tests {
 
     #[test]
     fn every_gate_refuses_before_a_byte_is_written() {
+        let _lock = crate::core::guard::lock_on_for_test();
         let dir = card("gates");
         let out = scratch("gates");
         let delta = out.join("x.delta");
@@ -614,6 +615,7 @@ mod tests {
 
     #[test]
     fn the_main_card_and_a_label_less_delta_are_refused() {
+        let _lock = crate::core::guard::lock_on_for_test();
         let dir = card("main");
         let out = scratch("main");
         let main_delta = out.join("main.delta");

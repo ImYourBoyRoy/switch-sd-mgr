@@ -1209,6 +1209,7 @@ mod tests {
 
     #[test]
     fn cards_are_classified_by_what_is_on_them_and_the_main_card_is_look_only() {
+        let _lock = crate::core::guard::lock_on_for_test();
         let switch = temp("switch");
         old_card(&switch);
         let blank = temp("blank");

@@ -46,6 +46,12 @@ describe("cards offered", () => {
     expect(cloneDestinationCards(cards, null).some((c) => c.reason === "main")).toBe(false);
   });
 
+  it("still never offers the main card as the new card when the app may write it", () => {
+    const writableMain = cards.map((c) => (c.id === "card-main" ? { ...c, writable: true, reason: undefined, isMain: true } : c));
+    expect(cloneDestinationCards(writableMain, "card-test").map((c) => c.id)).toEqual([]);
+    expect(destinationChoices(writableMain, "card-test").refused.map((c) => c.id)).toEqual(["card-main"]);
+  });
+
   it("starts from the card the person is looking at, to the first other card that may be written (else a size)", () => {
     const main = cards.find((c) => c.id === "card-main")!;
     const test = cards.find((c) => c.id === "card-test")!;

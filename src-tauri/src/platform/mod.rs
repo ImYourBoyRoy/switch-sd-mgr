@@ -501,6 +501,7 @@ mod tests {
 
     #[test]
     fn a_non_usb_disk_the_main_card_and_the_wrong_card_are_refused() {
+        let _lock = crate::core::guard::lock_on_for_test();
         let code = |r: Result<CardTarget, GateError>| r.unwrap_err().code;
         assert_eq!(
             code(select(&[disk(false, &["SWITCHTEST"])], Some("SWITCHTEST"))),
@@ -533,6 +534,7 @@ mod tests {
 
     #[test]
     fn the_main_card_label_is_matched_whatever_its_letter_case_or_padding() {
+        let _lock = crate::core::guard::lock_on_for_test();
         // A FAT label is case-insensitive in practice: `switch sd` is the main card too.
         let by_disk = select(
             &[disk(true, &["SWITCHTEST", "switch sd"])],
@@ -550,6 +552,7 @@ mod tests {
 
     #[test]
     fn a_delta_that_names_no_label_or_the_main_label_is_refused() {
+        let _lock = crate::core::guard::lock_on_for_test();
         assert_eq!(
             select(&[disk(true, &["SWITCHTEST"])], None)
                 .unwrap_err()
@@ -595,6 +598,7 @@ mod tests {
 
     #[test]
     fn a_disk_can_be_addressed_by_path_but_still_has_to_carry_the_delta_label() {
+        let _lock = crate::core::guard::lock_on_for_test();
         let d = disk(true, &["SWITCHTEST"]);
         let ok = select_card_target(
             std::slice::from_ref(&d),

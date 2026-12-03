@@ -249,7 +249,7 @@ fn put(root: &Path, rel: &str, bytes: &[u8]) -> Result<(), String> {
 /// Makes a Switch-card-shaped folder at `dir`. Refuses a folder that already holds anything (so a real card's folder can never be used by
 /// mistake) and a folder on the main card.
 pub fn build_card(dir: &Path, age: CardAge) -> Result<(), String> {
-    guard::refuse_folder_on_main_card_text(dir)?;
+    guard::refuse_folder_on_main_card_for_labs_text(dir)?;
     match fs::read_dir(dir) {
         Ok(mut entries) => {
             if entries.next().is_some() {
@@ -583,7 +583,7 @@ pub fn work_dir(name: &str) -> Result<PathBuf, String> {
 /// Removes a folder this module made: a generated lab card (it carries the marker) or a work folder below the system's temporary folder.
 /// Anything else, and the main card's folder, is refused, so this can never delete a real card's files.
 pub fn remove_generated(dir: &Path) -> Result<(), String> {
-    guard::refuse_folder_on_main_card_text(dir)?;
+    guard::refuse_folder_on_main_card_for_labs_text(dir)?;
     if !dir.exists() {
         return Ok(());
     }

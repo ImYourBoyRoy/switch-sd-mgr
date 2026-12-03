@@ -30,10 +30,11 @@ three parts (what happened, what is still safe, what to do), never a password, n
 
 ## Safety (hard rules)
 
-- **While we are testing**, never write to, mount for writing or run the CLI's writing commands against the main card (label
-  `SWITCH SD`). The code refuses it too. The product will maintain that card later (owner decision, `docs/DESIGN_SD_CARE.md`
-  section 21): the refusal is one deliberate switch the owner lifts when testing is over; do not lift or work around it yourself.
-  Test cards are addressed by label (`card:SWITCHTEST`), never by device letter.
+- **The main card (label `SWITCH SD`) is written only with the owner's say-so.** The owner lifted the testing lock on 2026-12-03
+  (`docs/DESIGN_SD_CARE.md` section 42): the app maintains that card like any other, with the same plan, identity check,
+  old-bytes check, saved copies and undo file. Agents still do not write to it on their own: labs and tests use the test card
+  (`card:SWITCHTEST`, addressed by label, never by device letter), and the owner applies changes to `SWITCH SD` from the app.
+  The switch is one constant in `src-tauri/src/core/guard.rs`; putting it back is a deliberate edit and a test says so.
 - `keys/prod.keys` and any console keys are private: git-ignored, never printed, logged, committed or sent anywhere except
   as a temporary owner-only file on the user's own build server for one run, deleted afterwards.
 - Never type, store or read a system password. Card writes use the Rust writer (`delta-apply`), passwordless through the helper

@@ -2766,6 +2766,7 @@ mod tests {
 
     #[test]
     fn the_main_card_a_non_switch_card_and_an_unfinished_run_are_refused() {
+        let _lock = crate::core::guard::lock_on_for_test();
         let base = temp("plan-refuse");
         let root = fake_card(&base);
         let sources = sources_with_releases(&ams_zip(), &hekate_zip());
@@ -2836,6 +2837,7 @@ mod tests {
 
     #[test]
     fn the_build_checks_the_card_has_not_changed_and_stages_the_exact_files() {
+        let _lock = crate::core::guard::lock_on_for_test();
         let base = temp("plan-build");
         let root = fake_card(&base);
         let card = card_of(&root, "SWITCHTEST", false);

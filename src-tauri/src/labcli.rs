@@ -89,7 +89,7 @@ pub fn files_capture(
         Ok(t) => t,
         Err(e) => return usage(json, &e, "See lab-files-capture --help."),
     };
-    if let Err(e) = switch_sd_mgr_lib::core::guard::refuse_folder_on_main_card(
+    if let Err(e) = switch_sd_mgr_lib::core::guard::refuse_folder_on_main_card_for_labs(
         out.parent()
             .filter(|p| !p.as_os_str().is_empty())
             .unwrap_or(Path::new(".")),

@@ -2187,6 +2187,7 @@ mod tests {
 
     #[test]
     fn a_card_that_may_not_be_written_is_refused_by_the_gate_for_every_reason() {
+        let _lock = crate::core::guard::lock_on_for_test();
         let base = temp("gate");
         let root = base.join("card");
         fs::create_dir_all(&root).unwrap();

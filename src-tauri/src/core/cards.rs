@@ -24,7 +24,7 @@ pub struct CardPartition {
     pub free_bytes: Option<u64>,
 }
 
-#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Card {
     pub device: String,
     pub size_bytes: u64,
@@ -36,6 +36,28 @@ pub struct Card {
     pub total_bytes: Option<u64>,
     /// Free bytes of the card's mounted partitions added up (None when none is mounted).
     pub free_bytes: Option<u64>,
+}
+
+/// The card as JSON on every face (GUI, CLI, MCP): the fields above plus `app_may_write`, the answer of the one
+/// main-card switch (`core/guard.rs`) for this card: false only for the main card while that switch is on. It is
+/// not the whole story (a card must also be a mounted Switch card); the care commands say the rest.
+impl Serialize for Card {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeStruct;
+        let mut out = serializer.serialize_struct("Card", 8)?;
+        out.serialize_field("device", &self.device)?;
+        out.serialize_field("size_bytes", &self.size_bytes)?;
+        out.serialize_field("model", &self.model)?;
+        out.serialize_field("role", &self.role)?;
+        out.serialize_field("partitions", &self.partitions)?;
+        out.serialize_field("total_bytes", &self.total_bytes)?;
+        out.serialize_field("free_bytes", &self.free_bytes)?;
+        out.serialize_field(
+            "app_may_write",
+            &super::guard::write_refusal_code(self.role == "main_card").is_none(),
+        )?;
+        out.end()
+    }
 }
 
 const TEST_LABELS: [&str; 2] = ["SWITCHTEST", "TESTSD"];
@@ -505,6 +527,20 @@ mod tests {
         let cards = parse_lsblk(SAMPLE, "OTHER").unwrap();
         assert_eq!(cards[1].role, "switch_card");
         assert!(parse_lsblk("not json", "x").is_err());
+    }
+
+    #[test]
+    fn the_listing_says_whether_the_app_may_write_each_card() {
+        let cards = parse_lsblk(SAMPLE, "SWITCH SD").unwrap();
+        let main = cards.iter().find(|c| c.role == "main_card").unwrap();
+        // Lifted (the shipped state): the main card is a card like any other for this question.
+        assert_eq!(serde_json::to_value(main).unwrap()["app_may_write"], true);
+        {
+            let _lock = super::super::guard::lock_on_for_test();
+            assert_eq!(serde_json::to_value(main).unwrap()["app_may_write"], false);
+            let other = cards.iter().find(|c| c.role != "main_card").unwrap();
+            assert_eq!(serde_json::to_value(other).unwrap()["app_may_write"], true);
+        }
     }
 
     #[test]

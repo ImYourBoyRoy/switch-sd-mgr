@@ -54,7 +54,7 @@ with `busy`).
 file. Everything else is optional: the card's mount point, the emuMMC offset (from `emummc.ini`) and the keys
 file are found automatically. **The GUI never sends a keys path**: the commands fill it in from
 `<workspace>/keys/prod.keys`, `SWITCH_SD_MGR_KEYS`, the card or `~/.switch/prod.keys` (see `cmd_keys_status`).
-The main card (label `SWITCH SD`) is refused by every write.
+The main card (label `SWITCH SD`) is written like any card since the owner lifted the testing lock on 2026-12-03 (`docs/DESIGN_SD_CARE.md` section 42); the one switch is `core/guard.rs`. A clone still refuses it as a destination.
 
 **Plan, build, apply.** Anything that changes a card has three steps, and a token links them:
 
@@ -480,8 +480,8 @@ asks GitHub and NinUpdates with conditional requests; without it the network is 
 software of the card's emuMMC and of its firmware folder; it needs the console keys (the GUI commands find the file themselves, the front end never sends a
 path) and read access to the card, and a thing that cannot be read says why (`firmware.installed_note`) instead of failing the call.
 
-`write_lock`: `{ main_card_write_allowed: false, main_card_label: "SWITCH SD", note }`. The main card is listed and read like any card and is `writable: false`
-with `writable_reason: "main_card"` while the testing lock in `core/guard.rs` (one function, `main_card_write_allowed`) is on; every write path asks that one function.
+`write_lock`: `{ main_card_write_allowed: true, main_card_label: "SWITCH SD", note }` (true since 2026-12-03). The main card is listed and read like any card; it is `writable: false`
+with `writable_reason: "main_card"` only if the testing lock in `core/guard.rs` (one function, `main_card_write_allowed`) is on; every write path asks that one function.
 
 **`CareCard`**
 

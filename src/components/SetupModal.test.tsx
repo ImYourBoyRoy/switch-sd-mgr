@@ -52,7 +52,7 @@ describe("SetupModal", () => {
     expect(screen.getByText(t("setup.alreadySet"))).toBeTruthy();
   });
 
-  it("applies the chosen card at once and says plainly that the main card is only read", async () => {
+  it("applies the chosen card at once, the main card included", async () => {
     let status = freshStatus({ cards: [mainCard, testCard] });
     const controller = fakeController(() => status);
     controller.setFolder.mockImplementation(async (_key: string, path: string) => {

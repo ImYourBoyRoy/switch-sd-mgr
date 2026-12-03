@@ -199,6 +199,7 @@ fn card_choices(cards: &[Card], sd: &Path) -> Vec<CardChoice> {
                 is_main,
                 writable: !super::guard::refuses_write(is_main),
                 recommended_for: match card.role {
+                    "main_card" if super::guard::main_card_write_allowed() => Some("writing"),
                     "main_card" => Some("reading"),
                     "test_card" => Some("writing"),
                     _ => None,
@@ -424,6 +425,7 @@ mod tests {
 
     #[test]
     fn cards_are_listed_by_label_with_the_main_card_read_only_and_the_test_card_for_writing() {
+        let _lock = crate::core::guard::lock_on_for_test();
         let ws = temp("cards");
         let main = temp("cards-main");
         let test = temp("cards-test");

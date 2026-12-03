@@ -55,6 +55,8 @@ export interface RustCard {
   total_bytes?: number | null;
   free_bytes?: number | null;
   partitions?: Array<{ label?: string | null; emummc_partition?: boolean }>;
+  /** The engine's answer from the one main-card switch (`core/guard.rs`); absent means "not allowed" so an old engine stays safe. */
+  app_may_write?: boolean;
 }
 
 /** The card id is the engine's target string `card:LABEL`; a card without a label cannot be targeted. */
@@ -63,7 +65,7 @@ export function mapCard(card: RustCard, extra: { health?: CardInfo["health"] } =
   const role = roles[card.role] ?? "other";
   const label = card.partitions?.find((p) => p.label && !p.emummc_partition)?.label ?? card.partitions?.find((p) => p.label)?.label ?? null;
   const isMain = card.role === "main_card";
-  const writable = !isMain && role !== "rcm_loader" && role !== "other" && label !== null;
+  const writable = (!isMain || card.app_may_write === true) && role !== "rcm_loader" && role !== "other" && label !== null;
   return {
     id: label ? `card:${label}` : card.device,
     label: label ?? card.model ?? card.device,
@@ -72,7 +74,8 @@ export function mapCard(card: RustCard, extra: { health?: CardInfo["health"] } =
     freeBytes: card.free_bytes ?? null,
     health: extra.health ?? "unknown",
     writable,
-    reason: isMain ? "main" : role === "rcm_loader" ? "rcm" : writable ? undefined : "other",
+    reason: isMain && !writable ? "main" : role === "rcm_loader" ? "rcm" : writable ? undefined : "other",
+    isMain,
   };
 }
 

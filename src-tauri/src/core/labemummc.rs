@@ -199,7 +199,7 @@ pub struct Lab {
 impl Lab {
     /// Generates the card in `dir` (it must not exist or must be empty). Returns the lab and what was made, in a sentence.
     pub fn generate(dir: &Path) -> Result<(Lab, String), String> {
-        guard::refuse_folder_on_main_card(dir).map_err(text)?;
+        guard::refuse_folder_on_main_card_for_labs(dir).map_err(text)?;
         if std::fs::read_dir(dir).is_ok_and(|mut entries| entries.next().is_some()) {
             return Err(format!(
                 "{} is not empty: the lab generates its card in a new folder",
@@ -998,7 +998,7 @@ impl Lab {
 
     /// Removes everything the lab generated (it is all inside the folder it was given).
     pub fn remove(self) -> Result<String, String> {
-        guard::refuse_folder_on_main_card(&self.dir).map_err(text)?;
+        guard::refuse_folder_on_main_card_for_labs(&self.dir).map_err(text)?;
         std::fs::remove_dir_all(&self.dir).map_err(text)?;
         Ok(format!("{} removed", self.dir.display()))
     }

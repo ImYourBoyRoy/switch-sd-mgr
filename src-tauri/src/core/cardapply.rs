@@ -793,6 +793,7 @@ mod tests {
 
     #[test]
     fn the_main_card_label_and_a_label_less_delta_are_refused() {
+        let _lock = crate::core::guard::lock_on_for_test();
         let (s, base, _) = scenario("main", Some("SWITCH SD"));
         let len = base.len() as u64;
         let e = run(
@@ -873,6 +874,7 @@ mod tests {
 
     #[test]
     fn the_caller_cannot_weaken_the_main_card_gate_by_naming_another_main_label() {
+        let _lock = crate::core::guard::lock_on_for_test();
         let (s, base, _) = scenario("weaken", Some("SWITCHTEST"));
         let mut both = disks("SWITCHTEST", true, false, base.len() as u64);
         both[0].partitions.push(PartInfo {

@@ -110,6 +110,13 @@ describe("real adapter mapping", () => {
     expect(toUiError(new Error("boom")).kind).toBe("unknown");
   });
 
+  it("makes the main card writable only when the engine says the app may write it", () => {
+    const raw = { device: "/dev/sdd", size_bytes: 5e11, role: "main_card", partitions: [{ label: "SWITCH SD" }] };
+    expect(mapCard({ ...raw, app_may_write: true })).toMatchObject({ writable: true, isMain: true, label: "SWITCH SD" });
+    expect(mapCard({ ...raw, app_may_write: true }).reason).toBeUndefined();
+    expect(mapCard({ ...raw, app_may_write: false })).toMatchObject({ writable: false, reason: "main", isMain: true });
+  });
+
   it("maps cards and never makes the main card writable", () => {
     const main = mapCard({ device: "/dev/sdd", size_bytes: 5e11, role: "main_card", partitions: [{ label: "SWITCH SD" }] });
     expect(main).toMatchObject({ role: "memory_card", writable: false, reason: "main", label: "SWITCH SD" });

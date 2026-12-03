@@ -10,7 +10,7 @@ import { t } from "../../i18n";
 import { formatBytes } from "../../api/format";
 import type { CardInfo, ClonePlan, SpaceCheck } from "../../api/types";
 import { SpaceCheckBar } from "../../components/kit";
-import { cloneDestination, destinationChoices } from "./cloneState";
+import { cloneDestination, destinationChoices, isMainCard } from "./cloneState";
 import type { CloneChoices } from "./cloneState";
 
 const PRESETS_GB = [64, 128, 256, 512, 1000];
@@ -50,7 +50,7 @@ export function SourceStep({ cards, choices, plan, stale, onPick }: { cards: Car
       <p className="clone-line">{t("clone.source.line")}</p>
       <ul className="clone-cards" role="radiogroup" aria-label={t("clone.source.label")}>
         {cards.map((c) => (
-          <CardRow key={c.id} card={c} name={name} checked={choices.source === c.id} tag={c.reason === "main" ? t("clone.source.main") : undefined} onPick={() => onPick(c.id)} />
+          <CardRow key={c.id} card={c} name={name} checked={choices.source === c.id} tag={isMainCard(c) ? t("clone.source.main") : undefined} onPick={() => onPick(c.id)} />
         ))}
       </ul>
       <p className="clone-facts" aria-live="polite">
