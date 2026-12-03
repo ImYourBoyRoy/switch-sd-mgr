@@ -305,6 +305,23 @@ export type CarePlanStepKind = "startup" | "app" | "system" | "cleanup";
 /** `place`: firmware put in the firmware folder (Daybreak route); `emummc_update`: installed into the card's emuMMC offline. */
 export type CarePlanAction = "update" | "install" | "place" | "emummc_update" | "quarantine" | "none";
 
+/** A layout move: the newest package keeps the app somewhere else than where the card has it, so its files go to the new place and the one old program file is removed (saved first; Undo puts it back). */
+export interface CarePlanMove {
+  item: string;
+  name: string;
+  /** The old program file, removed after the new files are written and read back. */
+  from: string;
+  /** The package's program file at its new place. */
+  to: string;
+  /** The folder the app now lives in (`switch/Checkpoint/`). */
+  folder: string;
+  /** How the old file was proven to be this app: the card's own record of the install, or the name inside the file. */
+  proof: "record" | "nacp";
+  why: string;
+  /** The whole move in one sentence (English, for the command line and agents; the app words it from the parts). */
+  text: string;
+}
+
 export interface CarePlanStep {
   order: number;
   id: string;
@@ -326,6 +343,8 @@ export interface CarePlanStep {
   changes: CarePlanChange[];
   /** How many files change (`changes` may be shorter for a very large package). */
   changes_total: number;
+  /** The layout move of an app update (empty when the app already lives where its newest package puts it). */
+  moves: CarePlanMove[];
   /** The ids of the things that need this step (empty: it is a choice of its own). The Home Menu themes follow Atmosphere (or the firmware). */
   required_by: string[];
   /** Why, in plain words, when `required_by` is not empty. */
@@ -351,6 +370,9 @@ export interface CarePlanChoice {
   why: string | null;
   /** The order of the card's version and the newest one cannot be proven (or the card's cannot be read): "update everything" never ticks it; it is the person's own choice. */
   unordered: boolean;
+  /** False when the engine tried to plan it and could not: it is not offered as a tick and is shown once as "not updated" with `skipped` (the three plain parts). */
+  applicable: boolean;
+  skipped: CarePlanNote | null;
 }
 
 export interface CarePlanChange {
@@ -396,10 +418,12 @@ export interface CarePlan {
   plan_hash: string;
   card: string;
   executable: boolean;
-  sentence: { updates: number; adds: number; bytes: number; themes_switched_off: number; /** The firmware version the plan puts in the firmware folder. */ system: string | null; themes_because: "atmosphere" | "system_software"; text: string };
+  sentence: { updates: number; adds: number; /** How many of the updates move an app into its own folder. */ moves: number; bytes: number; themes_switched_off: number; /** The firmware version the plan puts in the firmware folder. */ system: string | null; themes_because: "atmosphere" | "system_software"; text: string };
   steps: CarePlanStep[];
   /** Everything that can be ticked or unticked for this card; plan again with `items` set to the ids that stay ticked. */
   choices: CarePlanChoice[];
+  /** Every layout move of this plan (also on the step of its app). */
+  moves: CarePlanMove[];
   downloads: Array<{ item: string; name: string; host: string; bytes: number | null; proof: "sha256" | "md5" | "none" }>;
   themes: CarePlanTheme[];
   space: { needed_bytes: number; free_bytes: number | null; over_by_bytes: number; fits: boolean; estimate: boolean };

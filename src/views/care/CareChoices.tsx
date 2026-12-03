@@ -28,7 +28,8 @@ export interface ChoiceControls {
 export function choiceRows(plan: CarePlan, controls: ChoiceControls): ChecklistRow[] {
   const { state } = controls;
   const stepOf = (id: string): CarePlanStep | undefined => plan.steps.find((s) => s.id === id && s.kind !== "cleanup");
-  const shown = (c: CarePlanChoice) => state.scope === null || state.scope.includes(c.id) || c.locked || c.selected || c.left_alone;
+  // A thing the engine could not plan is not a tick: it is shown once, as "not updated" (see `NotUpdated`).
+  const shown = (c: CarePlanChoice) => c.applicable && (state.scope === null || state.scope.includes(c.id) || c.locked || c.selected || c.left_alone);
   return plan.choices.filter(shown).map((choice) => {
     const step = stepOf(choice.id);
     const line = step ? stepLine(step) : null;
@@ -68,6 +69,37 @@ export function linkedRows(plan: CarePlan): LinkedRow[] {
         detail: step.themes.some((theme) => theme.name) ? <span className="step-sub">{step.themes.map((theme) => theme.name).filter(Boolean).join(", ")}</span> : null,
       };
     });
+}
+
+/** What is behind but cannot be updated, shown once with the reason in three parts: what happened, what is still safe, what to do. Only things that still count as behind can be left alone. */
+export function notUpdatedChoices(plan: CarePlan, controls: ChoiceControls): CarePlanChoice[] {
+  const { state } = controls;
+  return plan.choices.filter((c) => !c.applicable && c.skipped !== null && (state.scope === null || state.scope.includes(c.id)));
+}
+
+export function NotUpdated({ plan, controls }: { plan: CarePlan; controls: ChoiceControls }) {
+  const rows = notUpdatedChoices(plan, controls);
+  if (rows.length === 0) return null;
+  return (
+    <div className="plan-notes care-not-updated" data-tone="warn">
+      <h3>{t("care.review.notUpdated")}</h3>
+      <ul>
+        {rows.map((choice) => (
+          <li key={choice.id}>
+            <span className="care-note-name">{choice.name}</span>
+            <span className="care-note-what">{choice.skipped?.what_happened}</span> <span className="care-note-safe">{choice.skipped?.still_safe}</span> <span className="care-note-todo">{choice.skipped?.what_to_do}</span>
+            {controls.canLeaveAlone && !choice.left_alone ? (
+              <span className="step-extra">
+                <Button variant="quiet" size="sm" aria-label={t("care.choose.leaveAlone.aria", { name: choice.name })} disabled={controls.state.busy} onClick={() => controls.onLeaveAlone(choice.id, false)}>
+                  {t("care.choose.leaveAlone")}
+                </Button>
+              </span>
+            ) : null}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
 }
 
 export function CareChoices({ plan, controls }: { plan: CarePlan; controls: ChoiceControls }) {

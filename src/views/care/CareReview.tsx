@@ -13,7 +13,7 @@ import type { CarePlan, CarePlanNote } from "../../api/careTypes";
 import type { SpaceCheck } from "../../api/types";
 import { Button, Disclosure, SpaceCheckBar, StatusPill } from "../../components/kit";
 import { stepLine } from "./careModel";
-import { CareChoices } from "./CareChoices";
+import { CareChoices, NotUpdated, notUpdatedChoices } from "./CareChoices";
 import type { ChoiceControls } from "./CareChoices";
 
 /** The engine's space guess in the shape the shared space bar takes. */
@@ -21,14 +21,25 @@ export function spaceOf(plan: CarePlan): SpaceCheck {
   return { storage: "card", neededBytes: plan.space.needed_bytes, freeBytes: plan.space.free_bytes, overByBytes: plan.space.over_by_bytes, fits: plan.space.fits, suggestions: [] };
 }
 
-/** The first sentence: what is updated, what is added, how big. */
+/** Findings that are good news or nothing to act on: they are not listed as "left out". */
+const QUIET = new Set(["already_current", "nothing_to_do", "not_newer", "files_identical", "already_placed"]);
+
+/** How many things could not be updated (the findings that are not good news): with nothing to do, this is what the headline says instead of "everything checks out". */
+function couldNotCount(plan: CarePlan): number {
+  return plan.left_out.filter((n) => !QUIET.has(n.code)).length;
+}
+
+/** The first sentence: what is updated (and how many of those move into their own folder), what is added, how big. With nothing to do it says so, and if things were skipped it does not say everything checks out. */
 export function reviewSentence(plan: CarePlan): string {
-  const { updates, adds, bytes, system } = plan.sentence;
+  const { updates, adds, bytes, system, moves } = plan.sentence;
   const parts: string[] = [];
-  if (updates > 0) parts.push(t("care.review.part.updates", { count: updates }));
+  if (updates > 0) parts.push(t("care.review.part.updates", { count: updates }) + (moves > 0 ? ` ${t("care.review.part.moved", { count: moves })}` : ""));
   if (adds > 0) parts.push(t("care.review.part.adds", { count: adds }));
   if (system) parts.push(t(plan.firmware?.route === "emummc" ? "care.review.part.systemEmummc" : "care.review.part.system", { version: system }));
-  if (parts.length === 0) return t("care.review.nothing");
+  if (parts.length === 0) {
+    const skipped = couldNotCount(plan);
+    return skipped > 0 ? t("care.review.nothing.skipped", { count: skipped }) : t("care.review.nothing");
+  }
   return t("care.review.sentence", { what: parts.join(` ${t("common.and")} `), size: formatBytes(bytes) });
 }
 
@@ -43,9 +54,6 @@ export function confirmWords(plan: CarePlan, label: string, choosing = false): s
   if (count <= 0) return label;
   return t(adds === 0 ? "care.confirm.update" : updates === 0 ? "care.confirm.add" : "care.confirm.apply", { count });
 }
-
-/** Findings that are good news or nothing to act on: they are not listed as "left out". */
-const QUIET = new Set(["already_current", "nothing_to_do", "not_newer", "files_identical", "already_placed"]);
 
 function Notes({ title, notes, tone }: { title: string; notes: CarePlanNote[]; tone: "danger" | "warn" | "calm" }) {
   if (notes.length === 0) return null;
@@ -102,6 +110,8 @@ export function CareReview({ plan, confirmLabel, onConfirm, onBack, onApproveEmp
   const themes = plan.sentence.themes_switched_off;
   const identical = plan.left_out.filter((n) => n.code === "files_identical");
   const unproven = plan.steps.some((s) => s.proof === "none");
+  // A thing that is behind but cannot be updated is shown once, in "Not updated" (with a checklist); the plain list below has the other findings only.
+  const shownAbove = new Set(choose ? notUpdatedChoices(plan, choose).map((c) => c.id) : []);
   const needsApproval = plan.left_out.some((n) => n.code === "firmware_folder_not_empty");
   return (
     <section className="plan-review care-review" aria-labelledby="care-review-headline" data-busy={busy ? "true" : undefined}>
@@ -136,6 +146,11 @@ export function CareReview({ plan, confirmLabel, onConfirm, onBack, onApproveEmp
                   <span className="care-step-main">
                     <span className="care-step-name">{line.title}</span>
                     <span className="care-step-sub">{line.sub}</span>
+                    {step.moves.map((move) => (
+                      <span key={move.from} className="care-step-sub care-step-move">
+                        {t("care.review.move", { folder: move.folder, from: move.from })}
+                      </span>
+                    ))}
                     {step.kind === "cleanup" && step.themes.some((theme) => theme.name) ? <span className="care-step-sub">{step.themes.map((theme) => theme.name).filter(Boolean).join(", ")}</span> : null}
                     {step.changes.length > 0 ? (
                       <Disclosure label={t("care.review.files", { count: step.changes_total })}>
@@ -148,6 +163,11 @@ export function CareReview({ plan, confirmLabel, onConfirm, onBack, onApproveEmp
                           {step.changes_total > step.changes.length ? <li>{t("care.review.files.more", { count: step.changes_total - step.changes.length })}</li> : null}
                         </ul>
                         <p className="job-note">{t("care.review.files.kept")}</p>
+                        {step.moves.map((move) => (
+                          <p key={move.from} className="job-note care-move-why">
+                            {t("care.review.move.why", { why: move.why })}
+                          </p>
+                        ))}
                       </Disclosure>
                     ) : null}
                   </span>
@@ -167,7 +187,8 @@ export function CareReview({ plan, confirmLabel, onConfirm, onBack, onApproveEmp
           {t("care.review.identical", { count: identical.length, names: identical.map((n) => n.name ?? n.item ?? "").join(", ") })}
         </p>
       ) : null}
-      <Notes title={t("care.review.leftOut")} notes={plan.left_out.filter((n) => !QUIET.has(n.code))} tone="warn" />
+      {choose ? <NotUpdated plan={plan} controls={choose} /> : null}
+      <Notes title={t("care.review.leftOut")} notes={plan.left_out.filter((n) => !QUIET.has(n.code) && !shownAbove.has(n.item ?? ""))} tone="warn" />
       <Notes title={t("care.review.warnings")} notes={plan.warnings} tone="calm" />
       {!blocked && !nothing && !nothingTicked ? (
         <>

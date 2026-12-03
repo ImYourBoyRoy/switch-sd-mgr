@@ -8,8 +8,9 @@
 //! that is part of an installed package is never shown as a second, unknown app. Reads the card; writes only the cache file.
 use super::cardrecord::{self, FullRecord};
 use super::care::{self, CardStatus};
-use super::carestage::{self, Decision, Facts, ItemFile};
+use super::carestage::{self, Decision, Facts, ItemFile, NroIdentity, StageMove};
 use super::carewrite;
+use super::nro_scanner;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
@@ -32,6 +33,10 @@ pub struct PackageFiles {
     /// The real sizes of the downloads that hold these files (the main file, then each extra); empty when not known.
     #[serde(default)]
     pub download_sizes: Vec<u64>,
+    /// The name and author inside each `.nro` and `.ovl` of the package, by lower case path: the proof that an old program file at another
+    /// place is the same app (`plan_move`). Empty for a list remembered before this was kept.
+    #[serde(default)]
+    pub identities: BTreeMap<String, NroIdentity>,
 }
 
 /// The remembered package file lists.
@@ -95,8 +100,21 @@ impl PackageCache {
             PackageFiles {
                 files,
                 download_sizes,
+                identities: BTreeMap::new(),
             },
         );
+    }
+
+    /// Remembers the names inside the package's program files (the package must be remembered already).
+    pub fn put_identities(
+        &mut self,
+        id: &str,
+        version: &str,
+        identities: BTreeMap<String, NroIdentity>,
+    ) {
+        if let Some(package) = self.packages.get_mut(&key(id, version)) {
+            package.identities = identities;
+        }
     }
 }
 
@@ -153,6 +171,208 @@ fn record_listing(record: &FullRecord, id: &str, path: &str) -> (bool, bool) {
         ),
         _ => (false, false),
     }
+}
+
+/// Why an app that lives somewhere else than its newest package puts it cannot be moved: the three plain parts are made from this.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MoveRefusal {
+    /// `no_file` (nothing on the card is the app's program file), `not_a_program` (the file is not an NRO or an overlay), `no_match` (the package
+    /// has no program file with that name), `unproven` (the file's own name does not prove it is this app), `shared` (another app's record
+    /// lists it), `unreadable`.
+    pub code: &'static str,
+    /// What was found, in plain words.
+    pub detail: String,
+}
+
+fn refusal(code: &'static str, detail: impl Into<String>) -> MoveRefusal {
+    MoveRefusal {
+        code,
+        detail: detail.into(),
+    }
+}
+
+fn name_tokens(text: &str) -> HashSet<String> {
+    text.split(|c: char| !c.is_alphanumeric())
+        .map(str::to_ascii_lowercase)
+        .filter(|t| t.len() >= 3)
+        .collect()
+}
+
+/// Whether two NACPs name the same app: the same title (letters and digits only, any case), and authors that share a name when both say one.
+fn same_app(old: &NroIdentity, new: &NroIdentity) -> bool {
+    let (Some(a), Some(b)) = (&old.title, &new.title) else {
+        return false;
+    };
+    if super::catalog::squash(a) != super::catalog::squash(b)
+        || super::catalog::squash(a).is_empty()
+    {
+        return false;
+    }
+    match (&old.author, &new.author) {
+        (Some(x), Some(y)) => !name_tokens(x).is_disjoint(&name_tokens(y)),
+        _ => true,
+    }
+}
+
+fn file_name_of(path: &str) -> &str {
+    path.rsplit('/').next().unwrap_or(path)
+}
+
+/// An installed app whose newest package puts its files somewhere else (none of them is on the card): is the app's one program file on the
+/// card provably the same app, so the update can MOVE it (install the package where it belongs, then remove that one old file)?
+/// `installed_path` is the file the card scan detected the app from. The rule, all of it required:
+/// 1. it is an `.nro` or `.ovl` below `switch/`, a plain file, outside the app's own folders and the places this app never removes from;
+/// 2. the package has exactly one program file of the same kind with the same file name (case does not matter);
+/// 3. no other app's record lists it;
+/// 4. it is proven to be this app: the install record names it with the checksum the card has now, or the name and author inside the file (its
+///    NACP) match the package's own program file.
+///
+/// Reads the card only. Nothing but this one file is ever named for removal.
+pub fn plan_move(
+    root: &Path,
+    id: &str,
+    installed_path: Option<&str>,
+    package: &PackageFiles,
+    record: &FullRecord,
+) -> Result<StageMove, MoveRefusal> {
+    let Some(path) = installed_path else {
+        return Err(refusal(
+            "no_file",
+            "this app was found by its record or a background module, not by a program file that could be moved",
+        ));
+    };
+    let lower = path.to_ascii_lowercase();
+    let kind = if lower.ends_with(".nro") {
+        ".nro"
+    } else if lower.ends_with(".ovl") {
+        ".ovl"
+    } else {
+        return Err(refusal(
+            "not_a_program",
+            format!("{path} is not an app file (.nro) or an overlay (.ovl)"),
+        ));
+    };
+    if !lower.starts_with("switch/") || carestage::clean_up_protected(&lower) {
+        return Err(refusal(
+            "not_a_program",
+            format!("{path} is not in a place where this app moves files"),
+        ));
+    }
+    let wanted = file_name_of(&lower).to_string();
+    let same_name: Vec<&ManifestFile> = package
+        .files
+        .iter()
+        .filter(|f| {
+            let name = file_name_of(&f.path).to_ascii_lowercase();
+            name == wanted
+                && name.ends_with(kind)
+                && f.path.to_ascii_lowercase().starts_with("switch/")
+        })
+        .collect();
+    let target = match same_name.as_slice() {
+        [one] => *one,
+        [] => {
+            return Err(refusal(
+                "no_match",
+                format!(
+                    "the newest package has no program file named {}",
+                    file_name_of(path)
+                ),
+            ));
+        }
+        _ => {
+            return Err(refusal(
+                "no_match",
+                format!(
+                    "the newest package has more than one file named {}",
+                    file_name_of(path)
+                ),
+            ));
+        }
+    };
+    let blob = match carewrite::file_state(root, path) {
+        Ok(Some(blob)) => blob,
+        Ok(None) => {
+            return Err(refusal(
+                "unreadable",
+                format!("{path} is no longer on the card"),
+            ));
+        }
+        Err(e) => return Err(refusal("unreadable", e)),
+    };
+    if let Some(items) = record.record.as_ref().map(|r| &r.items)
+        && items.iter().any(|(other, entry)| {
+            other != id
+                && entry
+                    .files
+                    .iter()
+                    .any(|f| f.path.eq_ignore_ascii_case(path))
+        })
+    {
+        return Err(refusal(
+            "shared",
+            format!("another app's record lists {path} as its own"),
+        ));
+    }
+    let recorded = recorded_sha(record, id, path);
+    if recorded
+        .as_deref()
+        .is_some_and(|r| r.eq_ignore_ascii_case(&blob.sha256))
+    {
+        return Ok(StageMove {
+            from: path.to_string(),
+            to: target.path.clone(),
+            proof: "record".to_string(),
+            why: "This app's own record of the card says it put exactly this file there."
+                .to_string(),
+            old_sha256: blob.sha256,
+            old_size: blob.size,
+        });
+    }
+    let old = nro_scanner::read_nro(&root.join(path), false).map_err(|_| {
+        refusal(
+            "unproven",
+            format!(
+                "the name inside {path} could not be read, so it cannot be shown to be this app"
+            ),
+        )
+    })?;
+    let old = NroIdentity {
+        title: old.title,
+        author: old.author,
+    };
+    let new = package
+        .identities
+        .get(&target.path.to_ascii_lowercase())
+        .cloned()
+        .unwrap_or_default();
+    if !same_app(&old, &new) {
+        return Err(refusal(
+            "unproven",
+            format!(
+                "the name inside {path} ({}) is not the name inside the newest {} ({})",
+                old.title.as_deref().unwrap_or("none"),
+                file_name_of(&target.path),
+                new.title.as_deref().unwrap_or("not known")
+            ),
+        ));
+    }
+    let title = old.title.clone().unwrap_or_default();
+    Ok(StageMove {
+        from: path.to_string(),
+        to: target.path.clone(),
+        proof: "nacp".to_string(),
+        why: match &old.author {
+            Some(author) => format!(
+                "The name inside the old file ({title}, by {author}) is the name inside the new one."
+            ),
+            None => {
+                format!("The name inside the old file ({title}) is the name inside the new one.")
+            }
+        },
+        old_sha256: blob.sha256,
+        old_size: blob.size,
+    })
 }
 
 /// Compares a package's files with the card, with no network: the rule is `carestage::decide`. `facts` says what is known about the whole
@@ -404,6 +624,298 @@ mod tests {
         assert_eq!(
             found.changes,
             vec![("config/ultrahand/themes/ultra.ini".to_string(), "create")]
+        );
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    fn package_of(
+        files: Vec<ManifestFile>,
+        program: &str,
+        title: &str,
+        author: &str,
+    ) -> PackageFiles {
+        let mut identities = BTreeMap::new();
+        identities.insert(
+            program.to_ascii_lowercase(),
+            NroIdentity {
+                title: Some(title.to_string()),
+                author: Some(author.to_string()),
+            },
+        );
+        PackageFiles {
+            files,
+            download_sizes: vec![1],
+            identities,
+        }
+    }
+
+    fn none_record() -> FullRecord {
+        FullRecord {
+            state: "none",
+            record: None,
+        }
+    }
+
+    #[test]
+    fn a_move_needs_the_same_file_name_a_program_in_switch_and_a_proof_it_is_the_same_app() {
+        use crate::core::careapps::tests::nro_bytes;
+        let root = temp("move-rules");
+        put(
+            &root,
+            "switch/Tool.nro",
+            &nro_bytes("Tool", "Some Author, Team", "1.0"),
+        );
+        put(&root, "switch/Tool/keep.cfg", b"mine");
+        let new = nro_bytes("Tool", "Team", "2.0");
+        let package = package_of(
+            vec![file("switch/Tool/Tool.nro", &new, "U")],
+            "switch/Tool/Tool.nro",
+            "Tool",
+            "Team",
+        );
+        // Same file name (any case), a program, same title and a shared author name: proven by the names inside.
+        let mv = plan_move(
+            &root,
+            "tool",
+            Some("switch/Tool.nro"),
+            &package,
+            &none_record(),
+        )
+        .unwrap();
+        assert_eq!(
+            (mv.from.as_str(), mv.to.as_str(), mv.proof.as_str()),
+            ("switch/Tool.nro", "switch/Tool/Tool.nro", "nacp")
+        );
+        assert_eq!(
+            mv.old_size,
+            nro_bytes("Tool", "Some Author, Team", "1.0").len() as u64
+        );
+        // No file the scan found it by: nothing is moved.
+        assert_eq!(
+            plan_move(&root, "tool", None, &package, &none_record())
+                .unwrap_err()
+                .code,
+            "no_file"
+        );
+        // A file that is not a program, or is outside `switch/`, is never a move.
+        assert_eq!(
+            plan_move(
+                &root,
+                "tool",
+                Some("switch/Tool/keep.cfg"),
+                &package,
+                &none_record()
+            )
+            .unwrap_err()
+            .code,
+            "not_a_program"
+        );
+        assert_eq!(
+            plan_move(&root, "tool", Some("hbmenu.nro"), &package, &none_record())
+                .unwrap_err()
+                .code,
+            "not_a_program"
+        );
+        // Another name: the package has no program by that name.
+        put(&root, "switch/Other.nro", &nro_bytes("Tool", "Team", "1.0"));
+        assert_eq!(
+            plan_move(
+                &root,
+                "tool",
+                Some("switch/Other.nro"),
+                &package,
+                &none_record()
+            )
+            .unwrap_err()
+            .code,
+            "no_match"
+        );
+        // A different name or author inside: not proven.
+        put(
+            &root,
+            "switch/Tool.nro",
+            &nro_bytes("Another Program", "Team", "1.0"),
+        );
+        assert_eq!(
+            plan_move(
+                &root,
+                "tool",
+                Some("switch/Tool.nro"),
+                &package,
+                &none_record()
+            )
+            .unwrap_err()
+            .code,
+            "unproven"
+        );
+        put(
+            &root,
+            "switch/Tool.nro",
+            &nro_bytes("Tool", "Nobody Alike", "1.0"),
+        );
+        assert_eq!(
+            plan_move(
+                &root,
+                "tool",
+                Some("switch/Tool.nro"),
+                &package,
+                &none_record()
+            )
+            .unwrap_err()
+            .code,
+            "unproven"
+        );
+        // A file that cannot be read as an NRO is not proven either.
+        put(&root, "switch/Tool.nro", b"not a program");
+        assert_eq!(
+            plan_move(
+                &root,
+                "tool",
+                Some("switch/Tool.nro"),
+                &package,
+                &none_record()
+            )
+            .unwrap_err()
+            .code,
+            "unproven"
+        );
+        // A package that lists the name twice, or lists it only outside `switch/`, has no one place to move to.
+        put(&root, "switch/Tool.nro", &nro_bytes("Tool", "Team", "1.0"));
+        let twice = package_of(
+            vec![
+                file("switch/A/Tool.nro", &new, "U"),
+                file("switch/B/Tool.nro", &new, "U"),
+            ],
+            "switch/A/Tool.nro",
+            "Tool",
+            "Team",
+        );
+        assert_eq!(
+            plan_move(
+                &root,
+                "tool",
+                Some("switch/Tool.nro"),
+                &twice,
+                &none_record()
+            )
+            .unwrap_err()
+            .code,
+            "no_match"
+        );
+        let outside = package_of(
+            vec![file("Tool.nro", &new, "U")],
+            "tool.nro",
+            "Tool",
+            "Team",
+        );
+        assert_eq!(
+            plan_move(
+                &root,
+                "tool",
+                Some("switch/Tool.nro"),
+                &outside,
+                &none_record()
+            )
+            .unwrap_err()
+            .code,
+            "no_match"
+        );
+        // A package from before the names were remembered cannot prove it by name.
+        let blank = PackageFiles {
+            identities: BTreeMap::new(),
+            ..package.clone()
+        };
+        assert_eq!(
+            plan_move(
+                &root,
+                "tool",
+                Some("switch/Tool.nro"),
+                &blank,
+                &none_record()
+            )
+            .unwrap_err()
+            .code,
+            "unproven"
+        );
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn the_install_record_proves_a_move_by_checksum_and_another_apps_record_forbids_it() {
+        use crate::core::cardrecord::{Origin, RecordFile, RecordItem};
+        let root = temp("move-record");
+        put(&root, "switch/Tool.nro", b"program the app installed");
+        let package = package_of(
+            vec![file("switch/Tool/Tool.nro", b"new", "U")],
+            "switch/Tool/Tool.nro",
+            "Whatever",
+            "Nobody",
+        );
+        let sha = carewrite::sha256_bytes(b"program the app installed");
+        let item = |id: &str, sha: &str| {
+            let mut items = std::collections::BTreeMap::new();
+            items.insert(
+                id.to_string(),
+                RecordItem {
+                    origin: Origin {
+                        kind: "github".to_string(),
+                        repo: None,
+                        name: None,
+                    },
+                    version: Some("1.0".to_string()),
+                    installed_at: None,
+                    asset: None,
+                    files: vec![RecordFile {
+                        path: "switch/Tool.nro".to_string(),
+                        sha256: Some(sha.to_string()),
+                        mode: Some("U".to_string()),
+                    }],
+                    left_alone: false,
+                },
+            );
+            FullRecord {
+                state: "ok",
+                record: Some(cardrecord::InstalledRecord {
+                    items,
+                    ..Default::default()
+                }),
+            }
+        };
+        // The app's own record names the file with the checksum the card has now: proven with no need to read the file's name.
+        let mv = plan_move(
+            &root,
+            "tool",
+            Some("switch/Tool.nro"),
+            &package,
+            &item("tool", &sha),
+        )
+        .unwrap();
+        assert_eq!(mv.proof, "record");
+        // The record names it but the file has changed since: not that proof, and the names do not match: refused.
+        assert_eq!(
+            plan_move(
+                &root,
+                "tool",
+                Some("switch/Tool.nro"),
+                &package,
+                &item("tool", &carewrite::sha256_bytes(b"other"))
+            )
+            .unwrap_err()
+            .code,
+            "unproven"
+        );
+        // Another app's record lists the file: it is not this app's to move.
+        assert_eq!(
+            plan_move(
+                &root,
+                "tool",
+                Some("switch/Tool.nro"),
+                &package,
+                &item("someone_else", &sha)
+            )
+            .unwrap_err()
+            .code,
+            "shared"
         );
         let _ = std::fs::remove_dir_all(root);
     }

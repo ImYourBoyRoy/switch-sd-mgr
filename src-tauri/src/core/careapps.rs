@@ -289,35 +289,67 @@ fn names_of(entry: &AppEntry) -> Vec<String> {
     names
 }
 
+/// Whether a file's own name can be this app's: its NACP title or its file name equals or contains one of the app's names (or the reverse), or it has
+/// no readable title. A file that names itself as something else is not this app, whatever a catalogue says about where the app's files go.
+fn names_fit(names: &[String], nro: &NroOnCard) -> bool {
+    let Some(title) = nro.title.as_deref().map(catalog::squash) else {
+        return true;
+    };
+    let stem = Path::new(&nro.path)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .map(catalog::squash)
+        .unwrap_or_default();
+    let close = |a: &str, b: &str| a.len() >= 3 && b.len() >= 3 && (a.contains(b) || b.contains(a));
+    names.iter().any(|n| close(n, &title) || close(n, &stem))
+}
+
 fn found_on_card<'a>(
     entry: &AppEntry,
     nros: &'a NroScan,
     contents: Option<&ContentsFacts>,
 ) -> Option<Found<'a>> {
-    // The catalogue says where the main file goes: the strongest evidence a file belongs to this app.
+    let names = names_of(entry);
+    // The catalogue says where the main file goes: the strongest evidence a file belongs to this app, unless the file says it is another program
+    // (a store package may list a bundled file as its binary: EdiZon-SE's is `switch/breeze/reeze/hbmenu.nro`, which is the Homebrew Menu).
     if let Some(binary) = entry.package.as_ref().and_then(|p| p.binary.as_deref())
         && let Some(nro) = nros
             .files
             .iter()
             .find(|n| n.path.eq_ignore_ascii_case(binary))
+        && names_fit(&names, nro)
     {
         return Some(Found {
             nro: Some(nro),
             module: false,
         });
     }
-    let names = names_of(entry);
+    // An app and an overlay are different things: when the catalogue says the app's main file is an app (or an overlay), a file of the other kind with a
+    // similar name is another program (EdiZon-SE is an app; `ovlEdiZon.ovl` is the separate EdiZon overlay).
+    let wanted_ext = entry
+        .package
+        .as_ref()
+        .and_then(|p| p.binary.as_deref())
+        .and_then(|b| Path::new(b).extension())
+        .and_then(|e| e.to_str())
+        .map(str::to_ascii_lowercase)
+        .filter(|e| e == "nro" || e == "ovl");
     let by_name = nros.files.iter().find(|n| {
+        let same_kind = wanted_ext
+            .as_deref()
+            .is_none_or(|e| n.path.to_ascii_lowercase().ends_with(&format!(".{e}")));
         let stem = Path::new(&n.path)
             .file_stem()
             .and_then(|s| s.to_str())
             .map(catalog::squash)
             .unwrap_or_default();
-        n.title
-            .as_deref()
-            .map(catalog::squash)
-            .is_some_and(|t| names.contains(&t))
-            || names.contains(&stem)
+        same_kind
+            && (n
+                .title
+                .as_deref()
+                .map(catalog::squash)
+                .is_some_and(|t| names.contains(&t))
+                || names.contains(&stem))
     });
     if let Some(nro) = by_name {
         return Some(Found {
@@ -516,6 +548,16 @@ pub fn apps_status(input: &AppsInput<'_>) -> AppsStatus {
                 continue;
             };
             if claimed.contains(&nro.path.to_ascii_lowercase()) {
+                continue;
+            }
+            // A file that names itself as another program is not this package's, whatever the store lists as its binary.
+            if !names_fit(
+                &[
+                    catalog::squash(&package.name),
+                    catalog::squash(&package.title),
+                ],
+                nro,
+            ) {
                 continue;
             }
             // The entry a package is on its own (no starter claimed it).
@@ -727,7 +769,7 @@ fn judge(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::core::cardfacts::SysmoduleFact;
     use crate::core::cardrecord::{LibgetPackage, Origin, RecordSummary};
@@ -784,7 +826,8 @@ mod tests {
           {"id":"jksv","name":"Save Manager","source":{"type":"github_release","repo":"J-D-K/JKSV"}},
           {"id":"sys_patch","name":"Sigpatch Module","source":{"type":"github_release","repo":"impeeza/sys-patch"},"title_ids":["420000000000000B"]},
           {"id":"sphaira","name":"sphaira - Alternative Menu","source":{"type":"github_release","repo":"NaGaa95/sphaira"}},
-          {"id":"dbi","name":"DBI Installer","source":{"type":"github_release","repo":"rashevskyv/dbi"}}
+          {"id":"dbi","name":"DBI Installer","source":{"type":"github_release","repo":"rashevskyv/dbi"}},
+          {"id":"edizon","name":"💾 EdiZon-SE - Save editor and cheat manager","source":{"type":"github_release","repo":"tomvita/EdiZon-SE"}}
         ]"#,
         )
         .unwrap();
@@ -996,6 +1039,82 @@ mod tests {
     }
 
     #[test]
+    fn a_file_that_names_itself_as_another_program_is_not_the_app_a_catalogue_lists_it_for() {
+        // The store lists EdiZon-SE's binary as a bundled Homebrew Menu (`reeze/hbmenu.nro`); that file says it is nx-hbmenu, so EdiZon-SE is not installed.
+        let root = temp_root("bundled");
+        put(
+            &root,
+            "switch/breeze/reeze/hbmenu.nro",
+            &nro_bytes("nx-hbmenu", "switchbrew", "3.4.0"),
+        );
+        let repo = r#"{"packages":[
+          {"name":"Edizon","title":"EdiZon-SE","version":"3.8.37","url":"https://github.com/tomvita/EdiZon-SE/releases","binary":"/switch/breeze/reeze/hbmenu.nro"}
+        ]}"#;
+        let status = status_of(
+            &root,
+            parse_repo(repo),
+            &[],
+            None,
+            &RecordRead::not_read(),
+            &LibgetRead::absent(),
+        );
+        assert!(
+            status
+                .items
+                .iter()
+                .all(|i| !(i.id == "edizon" && i.installed.is_some())),
+            "{:?}",
+            status
+                .items
+                .iter()
+                .map(|i| (&i.id, i.status))
+                .collect::<Vec<_>>()
+        );
+        // The same name check keeps a file that fits: the program's own title, its file name, or no readable title at all.
+        // The separate EdiZon overlay (an `.ovl`) is not the EdiZon-SE app (an `.nro`), whatever its name says.
+        put(
+            &root,
+            "switch/.overlays/ovlEdiZon.ovl",
+            &nro_bytes("EdiZon", "proferabg", "1.0.10"),
+        );
+        let status = status_of(
+            &root,
+            parse_repo(repo),
+            &[],
+            None,
+            &RecordRead::not_read(),
+            &LibgetRead::absent(),
+        );
+        assert!(
+            status
+                .items
+                .iter()
+                .all(|i| !(i.id == "edizon" && i.installed.is_some()))
+        );
+        let names = vec!["edizon".to_string(), "edizonse".to_string()];
+        let nro = |path: &str, title: Option<&str>| NroOnCard {
+            path: path.to_string(),
+            title: title.map(str::to_string),
+            author: None,
+            version: None,
+        };
+        assert!(names_fit(
+            &names,
+            &nro("switch/edizon/EdiZon.nro", Some("EdiZon SE"))
+        ));
+        assert!(names_fit(&names, &nro("switch/EdiZon.nro", None)));
+        assert!(names_fit(
+            &names,
+            &nro("switch/edizon.nro", Some("Something else"))
+        ));
+        assert!(!names_fit(
+            &names,
+            &nro("switch/breeze/reeze/hbmenu.nro", Some("nx-hbmenu"))
+        ));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
     fn without_a_catalogue_the_apps_are_still_found_and_say_the_newest_version_is_not_known() {
         let root = temp_root("nocatalogue");
         put(
@@ -1140,9 +1259,9 @@ mod tests {
             latest: &latest,
             blank: true,
         });
-        assert_eq!(status.items.len(), 6, "everything but Atmosphere");
+        assert_eq!(status.items.len(), 7, "everything but Atmosphere");
         assert!(status.items.iter().all(|i| i.status == "not_installed"));
-        assert_eq!(status.counts.not_installed, 6);
+        assert_eq!(status.counts.not_installed, 7);
     }
 
     #[test]

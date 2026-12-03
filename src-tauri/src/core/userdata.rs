@@ -38,6 +38,25 @@ const SEED_FILES: [(&str, &str); 5] = [
     ("sources.defaults.json", STARTER_SOURCES),
 ];
 
+/// SHA-256 of the canonical JSON (compact, keys in order) of every `sources.defaults.json` an earlier version of this program seeded into a data
+/// folder. A data folder's copy that equals one of them was never changed by the person, so a newer reviewed list replaces it (a new
+/// starter source, such as EdiZon-SE, then reaches people who already ran the program); a copy that differs in any way is the person's own and is never touched.
+const SUPERSEDED_DEFAULTS: [&str; 1] =
+    ["8dc9fc747359512d53eb863e77f7fce3b69d3933dde9800b894fe6196aebcf0d"];
+
+/// The canonical hash of a sources list (compact JSON, keys in order), whatever its spacing.
+fn canonical_hash(text: &str) -> Option<String> {
+    use sha2::{Digest, Sha256};
+    let value = serde_json::from_str::<serde_json::Value>(text).ok()?;
+    let digest = Sha256::digest(value.to_string().as_bytes());
+    Some(digest.iter().map(|b| format!("{b:02x}")).collect())
+}
+
+/// Whether `text` is an untouched earlier default starter list.
+fn is_superseded_default(text: &str) -> bool {
+    canonical_hash(text).is_some_and(|h| SUPERSEDED_DEFAULTS.contains(&h.as_str()))
+}
+
 /// Where the app's files live.
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -215,6 +234,10 @@ pub fn starter_sources(
         if path.is_file() {
             let text = std::fs::read_to_string(&path)
                 .map_err(|e| format!("Cannot read {}: {e}", path.display()))?;
+            // An untouched copy of an older reviewed list gives way to the one compiled in.
+            if origin == StarterOrigin::DataFolder && is_superseded_default(&text) {
+                break;
+            }
             return Ok((parse_sources(&text, &path.display().to_string())?, origin));
         }
     }
@@ -240,6 +263,15 @@ pub fn seed_data_dir(data_root: &Path) -> Result<Vec<String>, String> {
     for (name, content) in SEED_FILES {
         let path = data_root.join(name);
         if path.exists() {
+            // The reviewed starter list moves on: an untouched older copy is replaced, the person's own is never overwritten.
+            let superseded = name == "sources.defaults.json"
+                && std::fs::read_to_string(&path).is_ok_and(|t| is_superseded_default(&t));
+            if !superseded {
+                continue;
+            }
+            super::utils::atomic_write(&path, content.as_bytes())
+                .map_err(|e| format!("Cannot write {}: {e}", path.display()))?;
+            created.push(format!("{name} (updated)"));
             continue;
         }
         super::utils::atomic_write(&path, content.as_bytes())
@@ -452,6 +484,39 @@ mod tests {
         assert_eq!(embedded_starter_json(), shipped);
         let list: Vec<serde_json::Value> = serde_json::from_str(embedded_starter_json()).unwrap();
         assert!(list.len() >= 40);
+    }
+
+    #[test]
+    fn an_untouched_older_starter_list_is_recognised_by_its_json_and_the_persons_own_is_kept() {
+        let list: Vec<serde_json::Value> = serde_json::from_str(embedded_starter_json()).unwrap();
+        // The recognised hash is of the canonical JSON: spacing does not matter, any change does.
+        let compact = serde_json::to_string(&list).unwrap();
+        let pretty = serde_json::to_string_pretty(&list).unwrap();
+        assert_eq!(canonical_hash(&compact), canonical_hash(&pretty));
+        let mut edited = list.clone();
+        edited[0]["name"] = serde_json::json!("My own name");
+        assert_ne!(
+            canonical_hash(&compact),
+            canonical_hash(&serde_json::to_string(&edited).unwrap())
+        );
+        assert!(canonical_hash("not json").is_none());
+        // The list compiled in now is not a superseded one; a copy the person changed is kept by the seeding and read as it is.
+        assert!(!is_superseded_default(&compact));
+        let data = temp("superseded");
+        std::fs::write(
+            data.join("sources.defaults.json"),
+            serde_json::to_string(&edited).unwrap(),
+        )
+        .unwrap();
+        assert!(
+            !seed_data_dir(&data)
+                .unwrap()
+                .contains(&"sources.defaults.json (updated)".to_string())
+        );
+        let (sources, origin) = starter_sources(&data, &data).unwrap();
+        assert_eq!(origin, StarterOrigin::DataFolder);
+        assert_eq!(sources[0].name, "My own name");
+        let _ = std::fs::remove_dir_all(&data);
     }
 
     #[test]

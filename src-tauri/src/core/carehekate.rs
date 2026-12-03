@@ -461,6 +461,7 @@ mod tests {
                 file("hekate_ctcaer_6.5.5.bin", b"release payload"),
             ],
             download_sizes: Vec::new(),
+            identities: Default::default(),
         };
         let mut facts = switch2();
         facts.payloads.retain(|p| p.role != "extra");

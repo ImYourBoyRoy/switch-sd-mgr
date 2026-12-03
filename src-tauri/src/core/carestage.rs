@@ -17,6 +17,7 @@ use super::carewrite::{self, Blob, CardIdentity, CareDirs, Op, StageDir, StageMa
 use super::catalog;
 use super::downloader::{Asset, Downloader};
 use super::fwverdict::Hos;
+use super::nro_scanner;
 use super::utils;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -113,6 +114,36 @@ pub struct StageItem {
     /// program files that differ are replaced, the person's settings still never are.
     #[serde(default)]
     pub force: bool,
+    /// The app's old program file is replaced by the package's own (see `StageMove`). A move installs the package's files at the new places
+    /// like a fresh install (the card has none of them) and removes the old program file after they are written.
+    #[serde(default)]
+    pub moves: Vec<StageMove>,
+}
+
+/// A layout move: the newest package puts an app's files somewhere else than where the card has the app (an older release kept the program
+/// loose in `switch/`, the newer one keeps it in its own folder). The plan proves the old program file is this app (see
+/// `carecontent::plan_move`), the build removes exactly that one file after the new files are written, and the undo puts it back.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct StageMove {
+    /// The old program file, in the card's own spelling.
+    pub from: String,
+    /// The package's program file that replaces it.
+    pub to: String,
+    /// How the old file was proven to be this app: `record` (the install record names it with its checksum) or `nacp` (the name inside the
+    /// file matches the new version's).
+    pub proof: String,
+    /// The proof in plain words.
+    pub why: String,
+    /// The old file's SHA-256 and size when the plan was made: the build refuses a card whose file is different.
+    pub old_sha256: String,
+    pub old_size: u64,
+}
+
+/// The name and author inside an NRO or overlay (its NACP), the proof that two program files are one app.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct NroIdentity {
+    pub title: Option<String>,
+    pub author: Option<String>,
 }
 
 /// A Home Menu theme the plan switches off.
@@ -817,7 +848,7 @@ pub fn decide(
 }
 
 /// Never removed by a clean-up, whatever an old record says.
-fn clean_up_protected(rel_lower: &str) -> bool {
+pub(crate) fn clean_up_protected(rel_lower: &str) -> bool {
     [
         "nintendo/",
         "emummc/",
@@ -885,6 +916,9 @@ pub struct ItemReport {
     /// Every file of the package with what the card needs for it (the exact net list of changes is the `create`, `replace` and `remove` ones).
     #[serde(skip_serializing)]
     pub files: Vec<ItemFile>,
+    /// The name and author inside every `.nro` and `.ovl` of the package, by lower case path (the proof of a layout move).
+    #[serde(skip_serializing)]
+    pub identities: BTreeMap<String, NroIdentity>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
@@ -1262,6 +1296,16 @@ pub fn build_stage(
         };
         let rel_lower = rel.to_ascii_lowercase();
         let new = blob_of_file(&candidate.abs)?;
+        if rel_lower.ends_with(".nro") || rel_lower.ends_with(".ovl") {
+            let info = nro_scanner::read_nro(&candidate.abs, false).unwrap_or_default();
+            report.items[candidate.item].identities.insert(
+                rel_lower.clone(),
+                NroIdentity {
+                    title: info.title,
+                    author: info.author,
+                },
+            );
+        }
         let old = carewrite::file_state(input.card_root, &rel)
             .map_err(|e| stage_error("card_unreadable", Some(&item.id), e))?;
         // Who keeps what: a mode from the store's own manifest, the person's settings files, a module the person switched off.
@@ -1297,7 +1341,7 @@ pub fn build_stage(
             &item.kind,
             item.from.as_deref(),
             &item.to,
-            item.action == "update",
+            item.action == "update" && item.moves.is_empty(),
         );
         facts.older_proven |= item.proven_older;
         facts.forced = item.force;
@@ -1426,6 +1470,52 @@ pub fn build_stage(
         let entry = full.record.as_ref().and_then(|r| r.items.get(&item.id));
         if entry.is_some_and(|e| e.left_alone) {
             continue;
+        }
+        // A layout move: the one old program file the plan proved to be this app goes, after the new files are in place (they are put
+        // above, and operations run in this order). Only that file: never a folder, a setting or a save.
+        for mv in &item.moves {
+            let lower = mv.from.to_ascii_lowercase();
+            if new_paths_lower.contains(&lower)
+                || clean_up_protected(&lower)
+                || removed_lower.contains(&lower)
+            {
+                continue;
+            }
+            match carewrite::file_state(input.card_root, &mv.from) {
+                Ok(Some(now)) if now.sha256.eq_ignore_ascii_case(&mv.old_sha256) => {
+                    removed_lower.insert(lower);
+                    report.items[index].files_removed += 1;
+                    report.items[index].files.push(ItemFile {
+                        path: mv.from.clone(),
+                        sha256: now.sha256.clone(),
+                        size: now.size,
+                        mode: "U".to_string(),
+                        action: "remove".to_string(),
+                    });
+                    report.items[index]
+                        .notes
+                        .push(format!("moved: {} is now {}", mv.from, mv.to));
+                    ops.push(Op::Remove {
+                        path: mv.from.clone(),
+                        item: item.id.clone(),
+                        old: now,
+                        reason: format!(
+                            "{} now lives at {} (the old program file, proved to be this app)",
+                            item.name, mv.to
+                        ),
+                    });
+                }
+                _ => {
+                    return Err(stage_error(
+                        "card_changed",
+                        Some(&item.id),
+                        format!(
+                            "{} is not the file it was when the plan was made, so {} is not moved. Nothing was changed.",
+                            mv.from, item.name
+                        ),
+                    ));
+                }
+            }
         }
         // Files the install record proves old (a card with no record for this item has none to name).
         for file in entry.map_or(&[][..], |e| e.files.as_slice()) {
@@ -1874,6 +1964,7 @@ mod tests {
             route: String::new(),
             proven_older: false,
             force: false,
+            moves: Vec::new(),
         }
     }
 

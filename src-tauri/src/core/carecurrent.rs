@@ -156,12 +156,35 @@ pub struct PlanStep {
     pub changes: Vec<PlanChange>,
     /// How many files the step changes (`changes` may be shorter).
     pub changes_total: usize,
+    /// The layout move of an app update, when the app lives somewhere else than its newest package puts it (empty otherwise).
+    pub moves: Vec<PlanMove>,
     /// The ids of the things that need this step (empty: it is a choice of its own). The Home Menu themes follow `atmosphere` (or
     /// `system_software` when only the firmware changes); Atmosphere and Hekate follow `system_software` when the firmware
     /// cannot start without them.
     pub required_by: Vec<String>,
     /// Why, in plain words, when `required_by` is not empty.
     pub why: Option<String>,
+}
+
+/// A layout move in the plan: the newest package keeps the app somewhere else than where the card has it, so its files go to the new place and
+/// the one old program file is removed (saved first; Undo puts it back).
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct PlanMove {
+    /// The app's id and name.
+    pub item: String,
+    pub name: String,
+    /// The old program file (removed after the new files are written and read back).
+    pub from: String,
+    /// The package's program file at its new place.
+    pub to: String,
+    /// The folder the app now lives in (`switch/Checkpoint/`).
+    pub folder: String,
+    /// How the old file was proven to be this app: `record` or `nacp`.
+    pub proof: String,
+    /// The proof in plain words.
+    pub why: String,
+    /// The whole move in one plain sentence ("Checkpoint 3.10.1 -> 5.3.0: moves to switch/Checkpoint/ and removes switch/Checkpoint.nro").
+    pub text: String,
 }
 
 /// One thing the review lets the person tick or untick: what is on the card and behind (or was asked for), with whether it is in this plan and
@@ -188,6 +211,10 @@ pub struct PlanChoice {
     /// The order of the card's version and the newest one cannot be proven (or the card's cannot be read): "update everything" never ticks it; it goes on the card
     /// when it is asked for by name, as the person's own choice (the download is proven like any other).
     pub unordered: bool,
+    /// False when the engine tried to plan it and could not (`skipped` says why): it is not offered as a tick, it is shown once as "not updated".
+    pub applicable: bool,
+    /// Why it was not planned, in the three plain parts (None when it can be ticked).
+    pub skipped: Option<PlanNote>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -214,6 +241,8 @@ pub struct PlanSpace {
 pub struct Sentence {
     pub updates: usize,
     pub adds: usize,
+    /// How many of the updates move an app into the folder its newest package uses.
+    pub moves: usize,
     pub bytes: u64,
     pub themes_switched_off: usize,
     /// The firmware version the plan puts in the card's firmware folder (None: not part of this plan).
@@ -314,6 +343,8 @@ pub struct CarePlan {
     /// Everything the person can tick or untick for this card (see `PlanChoice`), whatever this plan includes: plan again with `items` set to
     /// the ids that stay ticked.
     pub choices: Vec<PlanChoice>,
+    /// Every layout move of this plan (also on the step of its app).
+    pub moves: Vec<PlanMove>,
     pub downloads: Vec<PlanDownload>,
     pub themes: Vec<PlanTheme>,
     pub space: PlanSpace,
@@ -707,6 +738,7 @@ fn resolve_github(
         route: String::new(),
         proven_older: want.proven_older,
         force: want.force,
+        moves: Vec::new(),
     })
 }
 
@@ -774,6 +806,7 @@ fn resolve_store(want: &Want, package: &CatalogPackage) -> Result<StageItem, Box
         route: String::new(),
         proven_older: want.proven_older,
         force: want.force,
+        moves: Vec::new(),
     })
 }
 
@@ -851,9 +884,11 @@ fn host_of(spec: &DownloadSpec) -> String {
     spec.host()
 }
 
+#[allow(clippy::too_many_arguments)]
 fn sentence_text(
     updates: usize,
     adds: usize,
+    moves: usize,
     system: Option<(&str, bool)>,
     bytes: u64,
     themes: usize,
@@ -863,7 +898,16 @@ fn sentence_text(
     let mut parts = Vec::new();
     let thing = |n: usize| if n == 1 { "thing" } else { "things" };
     if updates > 0 {
-        parts.push(format!("updates {updates} {}", thing(updates)));
+        parts.push(if moves > 0 {
+            format!(
+                "updates {updates} {} ({moves} moved into {} own folder{})",
+                thing(updates),
+                if moves == 1 { "its" } else { "their" },
+                if moves == 1 { "" } else { "s" }
+            )
+        } else {
+            format!("updates {updates} {}", thing(updates))
+        });
     }
     if adds > 0 {
         parts.push(format!("adds {adds}"));
@@ -876,7 +920,14 @@ fn sentence_text(
         });
     }
     if parts.is_empty() {
-        return "Nothing to change: everything checks out.".to_string();
+        return if left_out > 0 {
+            format!(
+                "Nothing to update. {left_out} thing{} could not be updated (see why below), and nothing was changed.",
+                if left_out == 1 { "" } else { "s" }
+            )
+        } else {
+            "Nothing to change: everything checks out.".to_string()
+        };
     }
     let mut text = format!("This {} ({}).", parts.join(" and "), human_bytes(bytes));
     match system {
@@ -997,6 +1048,7 @@ fn system_item(
             route: carefirmware::ROUTE_EMUMMC.to_string(),
             proven_older: false,
             force: false,
+            moves: Vec::new(),
         });
     }
     let record = cardrecord::read_full_record(ctx.root);
@@ -1057,6 +1109,7 @@ fn system_item(
         route: String::new(),
         proven_older: false,
         force: false,
+        moves: Vec::new(),
     })
 }
 
@@ -1199,6 +1252,8 @@ pub fn make_plan(
                 required_by: Vec::new(),
                 why: None,
                 unordered: false,
+                applicable: true,
+                skipped: None,
             });
         }
         if !is_wanted {
@@ -1263,6 +1318,8 @@ pub fn make_plan(
                 required_by: Vec::new(),
                 why: None,
                 unordered: matches!(app.status, "different" | "version_unknown"),
+                applicable: true,
+                skipped: None,
             });
         }
         if !is_wanted {
@@ -1392,6 +1449,8 @@ pub fn make_plan(
             required_by: Vec::new(),
             why: None,
             unordered: false,
+            applicable: true,
+            skipped: None,
         });
     }
     // THE DEPENDENCY RULE of the firmware. Into the card's emuMMC the firmware is written by this app, so a card whose Atmosphere
@@ -1492,6 +1551,7 @@ pub fn make_plan(
     let record_for_content = cardrecord::read_full_record(ctx.root);
     let mut changes_of: BTreeMap<String, Vec<PlanChange>> = BTreeMap::new();
     let mut sizes_of: BTreeMap<String, Vec<u64>> = BTreeMap::new();
+    let mut moves_of: BTreeMap<String, Vec<PlanMove>> = BTreeMap::new();
     let mut cache_changed = false;
     let mut kept_items: Vec<StageItem> = Vec::new();
     for mut item in std::mem::take(&mut items) {
@@ -1500,6 +1560,12 @@ pub fn make_plan(
             .get(&item.id, &item.to)
             .filter(|p| !p.download_sizes.is_empty())
             .map(|p| (p.files.clone(), p.download_sizes.clone()));
+        // The names inside the package's program files (the proof of a layout move), from the remembered list or from this look.
+        let mut identities: BTreeMap<String, carestage::NroIdentity> = cache
+            .get(&item.id, &item.to)
+            .map(|p| p.identities.clone())
+            .unwrap_or_default();
+        let mut probed_now = false;
         let mut trouble: Option<String> = None;
         let limit = if present {
             PROBE_LIMIT_BYTES
@@ -1523,6 +1589,9 @@ pub fn make_plan(
                         found.clone(),
                         report.download_sizes.clone(),
                     );
+                    cache.put_identities(&item.id, &item.to, report.identities.clone());
+                    identities = report.identities.clone();
+                    probed_now = true;
                     cache_changed = true;
                     files = Some((found, report.download_sizes));
                 }
@@ -1535,22 +1604,102 @@ pub fn make_plan(
                 carestage::facts_of(&item.kind, item.from.as_deref(), &item.to, present);
             facts.older_proven |= item.proven_older;
             facts.forced = item.force;
-            let verdict =
+            let mut verdict =
                 carecontent::verdict(ctx.root, &item.id, &found, &record_for_content, &facts);
             if present && verdict.overlap == 0 {
-                // None of the package's files is on the card: the installed app lives somewhere else, and updating would only add a second copy.
-                left_out.push(note(
-                    "files_elsewhere",
-                    Some(item.id.as_str()),
-                    Some(item.name.as_str()),
-                    format!(
-                        "{} is on the card, but none of the newest package's files are where that package puts them, so an update would add a second copy.",
-                        item.name
-                    ),
-                    "Nothing was changed.",
-                    "Leave it as it is, or remove it by hand and install the newest version.",
-                ));
-                continue;
+                // None of the package's files is on the card: the installed app lives somewhere else (an older release kept it loose in
+                // `switch/`, the newest keeps it in a folder of its own). When its one program file is provably this app the update MOVES it;
+                // otherwise it is left out, because an update would only add a second copy.
+                if identities.is_empty() && !probed_now && item.kind == "app" {
+                    // A package list remembered before the names inside program files were kept: read the (already proven and kept) download again.
+                    if let Ok(report) = carestage::probe_item(
+                        &item,
+                        &identity,
+                        ctx.root,
+                        ctx.sources,
+                        ctx.dirs,
+                        options.allow_unproven,
+                    ) {
+                        cache.put_identities(&item.id, &item.to, report.identities.clone());
+                        identities = report.identities;
+                        cache_changed = true;
+                    }
+                }
+                let installed_path = status
+                    .apps
+                    .items
+                    .iter()
+                    .find(|a| a.id.eq_ignore_ascii_case(&item.id))
+                    .and_then(|a| a.installed.as_ref())
+                    .and_then(|i| i.path.clone());
+                let package = carecontent::PackageFiles {
+                    files: found.clone(),
+                    download_sizes: sizes.clone(),
+                    identities: identities.clone(),
+                };
+                let proved = if item.kind == "app" {
+                    carecontent::plan_move(
+                        ctx.root,
+                        &item.id,
+                        installed_path.as_deref(),
+                        &package,
+                        &record_for_content,
+                    )
+                } else {
+                    Err(carecontent::MoveRefusal {
+                        code: "no_file",
+                        detail: "start-up files are never moved".to_string(),
+                    })
+                };
+                match proved {
+                    Ok(mv) => {
+                        // The package goes in at its new places like a fresh install (the card has none of its files), and the old file goes.
+                        facts.update = false;
+                        verdict = carecontent::verdict(
+                            ctx.root,
+                            &item.id,
+                            &found,
+                            &record_for_content,
+                            &facts,
+                        );
+                        let folder = mv
+                            .to
+                            .rsplit_once('/')
+                            .map_or(String::new(), |(dir, _)| format!("{dir}/"));
+                        moves_of.entry(item.id.clone()).or_default().push(PlanMove {
+                            item: item.id.clone(),
+                            name: item.name.clone(),
+                            from: mv.from.clone(),
+                            to: mv.to.clone(),
+                            folder: folder.clone(),
+                            proof: mv.proof.clone(),
+                            why: mv.why.clone(),
+                            text: format!(
+                                "{} {} -> {}: moves to {} and removes {}",
+                                item.name,
+                                item.from.clone().unwrap_or_else(|| "(unknown)".to_string()),
+                                item.to,
+                                folder,
+                                mv.from
+                            ),
+                        });
+                        item.moves = vec![mv];
+                    }
+                    Err(why) => {
+                        left_out.push(note(
+                            "files_elsewhere",
+                            Some(item.id.as_str()),
+                            Some(item.name.as_str()),
+                            format!(
+                                "{} is on the card, but the newest version keeps its files somewhere else, and this app could not prove the old file is the same app ({}).",
+                                item.name, why.detail
+                            ),
+                            "Nothing was changed, and your copy of the app still works as it did.",
+                            "Leave it as it is, or remove it by hand and install the newest version.",
+                        ));
+                        continue;
+                    }
+                }
             }
             let others = kept_builds_text(&verdict.kept_builds);
             if verdict.identical() {
@@ -1797,6 +1946,7 @@ pub fn make_plan(
             themes: Vec::new(),
             recorded_files,
             changes_total: changes_of.get(&item.id).map_or(0, Vec::len),
+            moves: moves_of.get(&item.id).cloned().unwrap_or_default(),
             changes: changes_of
                 .get(&item.id)
                 .map(|c| c.iter().take(CHANGES_SHOWN).cloned().collect())
@@ -1859,6 +2009,7 @@ pub fn make_plan(
             recorded_files,
             changes: Vec::new(),
             changes_total: 0,
+            moves: Vec::new(),
             required_by: Vec::new(),
             why: None,
         });
@@ -1987,6 +2138,7 @@ pub fn make_plan(
             recorded_files: 0,
             changes: Vec::new(),
             changes_total: 0,
+            moves: Vec::new(),
             required_by: Vec::new(),
             why: None,
         });
@@ -2010,6 +2162,7 @@ pub fn make_plan(
             recorded_files: 0,
             changes: Vec::new(),
             changes_total: 0,
+            moves: Vec::new(),
             // Never a choice of its own: it follows Atmosphere (or, when only the firmware changes, the firmware).
             required_by: if options.switch_off_themes == Some(true) && !atmosphere_changes && !system_in_plan {
                 Vec::new()
@@ -2092,9 +2245,11 @@ pub fn make_plan(
     } else {
         "system_software"
     };
+    let move_count = app_items.iter().filter(|i| !i.moves.is_empty()).count();
     let sentence = Sentence {
         updates,
         adds,
+        moves: move_count,
         bytes: download_bytes,
         themes_switched_off: theme_steps.len(),
         system: system_version.clone(),
@@ -2102,6 +2257,7 @@ pub fn make_plan(
         text: sentence_text(
             updates,
             adds,
+            move_count,
             system_version.as_deref().map(|v| (v, system_to_emummc)),
             download_bytes,
             theme_steps.len(),
@@ -2149,15 +2305,56 @@ pub fn make_plan(
             ])
         })
         .collect();
-    let plan_hash = hash16(&serde_json::json!({
+    let move_values: Vec<serde_json::Value> = items
+        .iter()
+        .flat_map(|i| i.moves.iter().map(move |m| (i, m)))
+        .map(|(i, m)| serde_json::json!([i.id, m.from, m.to, m.proof, m.old_sha256]))
+        .collect();
+    let mut hashed = serde_json::json!({
         "kind": "care", "card": identity, "steps": step_values, "downloads": download_values,
         "themes": theme_steps.iter().map(|t| (&t.title_id, &t.tree)).collect::<Vec<_>>(),
         "digest": digest, "allow_unproven": options.allow_unproven,
         "replace_firmware_folder": options.replace_firmware_folder,
-    }));
+    });
+    // A layout move is part of what the plan promises: the file it removes, by checksum (left out when there is none, so other plans keep their hash).
+    if !move_values.is_empty() {
+        hashed["moves"] = serde_json::Value::Array(move_values);
+    }
+    let plan_hash = hash16(&hashed);
     let executable = !steps.iter().all(|s| s.action == "none")
         && refusals.is_empty()
         && (!items.is_empty() || !theme_steps.is_empty());
+    // What is behind but was not planned: a thing the files prove current is not a choice at all; a thing that could not be planned is shown once,
+    // as "not updated" with its reason, and is not ticked.
+    const QUIET_CODES: [&str; 5] = [
+        "not_newer",
+        "nothing_to_do",
+        "already_current",
+        "files_identical",
+        "already_placed",
+    ];
+    choices.retain(|c| {
+        items.iter().any(|i| i.id == c.id)
+            || !left_out.iter().any(|n| {
+                n.item.as_deref() == Some(c.id.as_str()) && QUIET_CODES.contains(&n.code.as_str())
+            })
+    });
+    for choice in choices.iter_mut() {
+        if items.iter().any(|i| i.id == choice.id) {
+            continue;
+        }
+        let wanted_but_not_planned = choice.selected;
+        if wanted_but_not_planned {
+            choice.selected = false;
+        }
+        if let Some(why) = left_out.iter().find(|n| {
+            n.item.as_deref() == Some(choice.id.as_str()) && !QUIET_CODES.contains(&n.code.as_str())
+        }) && !choice.left_alone
+        {
+            choice.applicable = false;
+            choice.skipped = Some(why.clone());
+        }
+    }
     // The start-up files that go in first for the firmware are ticked and locked while it is in the plan.
     for choice in choices.iter_mut() {
         if is_pulled(&choice.id) && items.iter().any(|i| i.id == choice.id) {
@@ -2175,6 +2372,7 @@ pub fn make_plan(
         card: format!("card:{label}"),
         executable,
         sentence,
+        moves: steps.iter().flat_map(|s| s.moves.iter().cloned()).collect(),
         steps,
         choices,
         downloads,
@@ -3482,6 +3680,238 @@ mod tests {
         let plan = app_plan(&root, &card, &sources, apps, &["padmacro"]);
         assert!(plan.steps.is_empty(), "{:?}", plan.steps);
         assert!(plan.left_out.iter().any(|n| n.code == "files_elsewhere"));
+        let _ = fs::remove_dir_all(base);
+    }
+
+    fn old_flat_card(base: &Path, title: &str) -> (PathBuf, Vec<u8>) {
+        use crate::core::careapps::tests::nro_bytes;
+        let root = fake_card(base);
+        // The old release kept the program loose in `switch/`; the person's saves and settings live in the app's own folder.
+        let old = nro_bytes(title, "Bernardo Giordano, FlagBrew", "3.10.1");
+        put(&root, "switch/Checkpoint.nro", &old);
+        put(&root, "switch/Checkpoint/saves/game.sav", b"my save");
+        put(&root, "switch/Checkpoint/config.json", b"{\"mine\":true}");
+        (root, old)
+    }
+
+    fn move_zip() -> Vec<u8> {
+        use crate::core::careapps::tests::nro_bytes;
+        zip_of(&[(
+            "switch/Checkpoint/Checkpoint.nro",
+            &nro_bytes("Checkpoint", "FlagBrew", "5.3.0"),
+        )])
+    }
+
+    fn flat_app(state: &'static str, path: &str, have: &str) -> crate::core::careapps::AppItem {
+        let mut app = fake_app("padmacro", "Checkpoint", state, have, "5.3.0");
+        app.installed.as_mut().unwrap().path = Some(path.to_string());
+        app
+    }
+
+    #[test]
+    fn an_app_kept_loose_in_the_old_layout_moves_into_its_folder_and_undo_puts_the_old_file_back_exactly()
+     {
+        let base = temp("plan-move");
+        let (root, old) = old_flat_card(&base, "Checkpoint");
+        let card = card_of(&root, "SWITCHTEST", false);
+        let sources = FakeSources::default();
+        release_of(&sources, "o/padmacro", "5.3.0", "padmacro.zip", &move_zip());
+        let before = carewrite::tree_hash(&root);
+        let (plan, saved) = app_plan_saved(
+            &root,
+            &card,
+            &sources,
+            vec![flat_app("behind", "switch/Checkpoint.nro", "3.10.1")],
+            &["padmacro"],
+        );
+        // The plan says it plainly, on the step, on the plan and in the sentence; the card is untouched.
+        assert!(plan.executable, "{:?}", plan.left_out);
+        assert_eq!(plan.steps.len(), 1);
+        let mv = &plan.steps[0].moves[0];
+        assert_eq!(mv.from, "switch/Checkpoint.nro");
+        assert_eq!(mv.to, "switch/Checkpoint/Checkpoint.nro");
+        assert_eq!(mv.folder, "switch/Checkpoint/");
+        assert_eq!(mv.proof, "nacp");
+        assert_eq!(
+            mv.text,
+            "Checkpoint 3.10.1 -> 5.3.0: moves to switch/Checkpoint/ and removes switch/Checkpoint.nro"
+        );
+        assert_eq!(plan.moves, plan.steps[0].moves);
+        assert_eq!(plan.sentence.moves, 1);
+        assert!(
+            plan.sentence.text.contains("moved into its own folder"),
+            "{}",
+            plan.sentence.text
+        );
+        assert!(plan.left_out.is_empty(), "{:?}", plan.left_out);
+        assert_eq!(
+            plan.steps[0].changes,
+            vec![PlanChange {
+                path: "switch/Checkpoint/Checkpoint.nro".to_string(),
+                action: "create"
+            }]
+        );
+        let choice = plan.choices.iter().find(|c| c.id == "padmacro").unwrap();
+        assert!(choice.selected && choice.applicable && choice.skipped.is_none());
+        assert_eq!(
+            carewrite::tree_hash(&root),
+            before,
+            "planning writes nothing"
+        );
+        // Build: the new file is put first, the old one is removed after it (saved by the writer), the record follows.
+        let (manifest, report) = fw_build(&root, &saved, &sources, Some(40_000_000_000)).unwrap();
+        let order: Vec<(&str, String)> = manifest
+            .ops
+            .iter()
+            .map(|o| match o {
+                carewrite::Op::Put { path, .. } => ("put", path.clone()),
+                carewrite::Op::Remove { path, .. } => ("remove", path.clone()),
+                carewrite::Op::Quarantine { .. } => ("quarantine", String::new()),
+            })
+            .collect();
+        assert_eq!(
+            order,
+            vec![
+                ("put", "switch/Checkpoint/Checkpoint.nro".to_string()),
+                ("remove", "switch/Checkpoint.nro".to_string()),
+                ("put", carewrite::RECORD_REL.to_string()),
+            ]
+        );
+        assert_eq!(report.items[0].files_removed, 1);
+        assert_eq!(
+            carewrite::tree_hash(&root),
+            before,
+            "building writes nothing"
+        );
+        let dirs = dirs_in(&base);
+        let wc = writable(&root, &saved, Some(40_000_000_000));
+        let stage = carewrite::StageDir::new(dirs.stage_dir(&saved.plan_hash));
+        let outcome =
+            carewrite::apply(&wc, &stage, &dirs, &carewrite::Hooks::none(), &mut |_| {}).unwrap();
+        assert_eq!(outcome.files_removed, 1);
+        assert!(!root.join("switch/Checkpoint.nro").exists());
+        assert!(root.join("switch/Checkpoint/Checkpoint.nro").is_file());
+        // The person's saves and settings are exactly as they were.
+        assert_eq!(
+            fs::read(root.join("switch/Checkpoint/saves/game.sav")).unwrap(),
+            b"my save"
+        );
+        assert_eq!(
+            fs::read(root.join("switch/Checkpoint/config.json")).unwrap(),
+            b"{\"mine\":true}"
+        );
+        // The card's record knows the app at its new place and does not list the old file.
+        let record = cardrecord::read_full_record(&root).record.unwrap();
+        let entry = record.items.get("padmacro").unwrap();
+        assert_eq!(entry.version.as_deref(), Some("5.3.0"));
+        assert!(
+            entry
+                .files
+                .iter()
+                .all(|f| f.path != "switch/Checkpoint.nro")
+        );
+        assert!(
+            entry
+                .files
+                .iter()
+                .any(|f| f.path == "switch/Checkpoint/Checkpoint.nro")
+        );
+        // Afterwards the same app, found at its new path, plans as already current: nothing to move or update.
+        let (again, _) = app_plan_saved(
+            &root,
+            &card,
+            &sources,
+            vec![flat_app(
+                "different",
+                "switch/Checkpoint/Checkpoint.nro",
+                "5.3.0",
+            )],
+            &["padmacro"],
+        );
+        assert!(!again.executable);
+        assert!(again.moves.is_empty() && again.steps.is_empty());
+        assert!(again.left_out.iter().any(|n| n.code == "files_identical"));
+        // Undo returns every file exactly, the old program included, and removes the new one.
+        carewrite::undo_run(
+            &wc,
+            &dirs,
+            &outcome.run,
+            &carewrite::Hooks::none(),
+            &mut |_| {},
+        )
+        .unwrap();
+        assert_eq!(fs::read(root.join("switch/Checkpoint.nro")).unwrap(), old);
+        assert!(!root.join("switch/Checkpoint/Checkpoint.nro").exists());
+        assert_eq!(carewrite::tree_hash(&root), before);
+        let _ = fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn a_file_with_the_same_name_that_is_not_this_app_is_never_removed_and_the_plan_says_why() {
+        let base = temp("plan-move-other");
+        // The same file name, another program inside: its own name does not match the package's.
+        let (root, other) = old_flat_card(&base, "Totally Different Tool");
+        let card = card_of(&root, "SWITCHTEST", false);
+        let sources = FakeSources::default();
+        release_of(&sources, "o/padmacro", "5.3.0", "padmacro.zip", &move_zip());
+        let before = carewrite::tree_hash(&root);
+        let (plan, _) = app_plan_saved(
+            &root,
+            &card,
+            &sources,
+            vec![flat_app("behind", "switch/Checkpoint.nro", "3.10.1")],
+            &["padmacro"],
+        );
+        assert!(!plan.executable);
+        assert!(plan.steps.is_empty() && plan.moves.is_empty());
+        let skipped = plan
+            .left_out
+            .iter()
+            .find(|n| n.code == "files_elsewhere")
+            .unwrap();
+        assert!(
+            skipped.what_happened.contains("could not prove"),
+            "{}",
+            skipped.what_happened
+        );
+        assert!(
+            skipped.still_safe.contains("still works"),
+            "{}",
+            skipped.still_safe
+        );
+        let choice = plan.choices.iter().find(|c| c.id == "padmacro").unwrap();
+        assert!(!choice.applicable && !choice.selected);
+        assert_eq!(choice.skipped.as_ref().unwrap().code, "files_elsewhere");
+        assert_eq!(fs::read(root.join("switch/Checkpoint.nro")).unwrap(), other);
+        assert_eq!(carewrite::tree_hash(&root), before);
+        let _ = fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn a_file_that_changed_between_the_plan_and_the_build_is_not_moved() {
+        use crate::core::careapps::tests::nro_bytes;
+        let base = temp("plan-move-changed");
+        let (root, _) = old_flat_card(&base, "Checkpoint");
+        let card = card_of(&root, "SWITCHTEST", false);
+        let sources = FakeSources::default();
+        release_of(&sources, "o/padmacro", "5.3.0", "padmacro.zip", &move_zip());
+        let (_, saved) = app_plan_saved(
+            &root,
+            &card,
+            &sources,
+            vec![flat_app("behind", "switch/Checkpoint.nro", "3.10.1")],
+            &["padmacro"],
+        );
+        put(
+            &root,
+            "switch/Checkpoint.nro",
+            &nro_bytes("Checkpoint", "FlagBrew", "3.10.2"),
+        );
+        // The plan relied on the old file's checksum: a different file there is refused by the build, before anything is written.
+        let built = fw_build(&root, &saved, &sources, Some(40_000_000_000));
+        assert!(built.is_err(), "{built:?}");
+        assert!(root.join("switch/Checkpoint.nro").is_file());
+        assert!(!root.join("switch/Checkpoint/Checkpoint.nro").exists());
         let _ = fs::remove_dir_all(base);
     }
 

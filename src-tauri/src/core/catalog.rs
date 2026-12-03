@@ -3,7 +3,7 @@
 //! Operational Notes: phase 2 groundwork of docs/DESIGN_SD_CARE.md section 9 (the reader; installing from it is phase 4). This
 //! module is pure: it parses a `repo.json` text (the network and the cache are `careonline`), keeps the fields the screens show
 //! (name, title, author, category, version, licence, summary, project page, main file, size, date), compares free-text versions
-//! without ever claiming "newer" it cannot prove, and merges the 48 starter apps (`configs/sources.defaults.json`) with the
+//! without ever claiming "newer" it cannot prove, and merges the 49 starter apps (`configs/sources.defaults.json`) with the
 //! catalogue by canonical id so an app that is in both is one row that lists both origins. Package names are checked before they
 //! are ever put into an address. Nothing here writes a file or sends anything.
 use super::downloader::Source;

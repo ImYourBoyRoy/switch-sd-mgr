@@ -245,6 +245,21 @@
     ]
   },
   {
+    "id": "edizon",
+    "name": "💾 EdiZon-SE - Save editor and cheat manager",
+    "source": {
+      "type": "github_release",
+      "repo": "tomvita/EdiZon-SE"
+    },
+    "blacklist": [
+      "EdiZon_alt.zip",
+      "*.recompiled*"
+    ],
+    "asset_pattern": [
+      "edizon.zip"
+    ]
+  },
+  {
     "id": "quick_ntp",
     "name": "⏰ Time Sync",
     "source": {

@@ -143,6 +143,18 @@ const APPS_UPDATES: Draft[] = [
   { id: "file:switch/mytool/mytool.nro", name: "My Tool", summary: "by me", status: "by_hand", have: "0.1", path: "switch/mytool/mytool.nro" },
 ];
 
+/**
+ * The owner's SWITCH2 keeps several apps loose in `switch/` (the old layout) while their newest packages keep each in a folder of its own: the engine moves the ones
+ * whose old file it can prove is the same app, and leaves out (and says so once) the one it cannot.
+ */
+const APPS_FLAT_LAYOUT: Draft[] = [
+  { id: "checkpoint", name: "Checkpoint", summary: "Save manager", status: "behind", have: "3.10.1", latest: "5.3.0", path: "switch/Checkpoint.nro", catalogue: "Checkpoint" },
+  { id: "moonlight_switch", name: "Moonlight", summary: "Stream games from your computer", status: "behind", have: "1.3.4", latest: "1.5.0", path: "switch/Moonlight-Switch.nro", catalogue: "Moonlight-Switch" },
+  { id: "themezer_nx", name: "Themezer-NX", summary: "Get themes for the Home Menu", status: "behind", have: "2.0.2", latest: "3.3.1", path: "switch/themezer-nx.nro", catalogue: "themezer-nx" },
+  { id: "switch_theme_injector", name: "NXThemes Installer", summary: "Install Home Menu themes", status: "behind", have: "2.8.2", latest: "nxt-3.0.2", path: "switch/NXThemesInstaller.nro", catalogue: "switch_theme_injector" },
+  { id: "ftpd_classic", name: "ftpd classic", summary: "Move files over your network", status: "behind", have: "2.1", latest: "3.0", path: "switch/ftpd-classic.nro", catalogue: "ftpd-classic" },
+];
+
 function counts(items: CareApp[]) {
   const n = (...s: string[]) => items.filter((i) => s.includes(i.status)).length;
   return { current: n("current"), behind: n("behind"), not_installed: n("not_installed"), unknown: n("different", "version_unknown", "latest_unknown"), ahead: n("ahead"), by_hand: n("by_hand"), left_alone: 0 };
@@ -170,7 +182,9 @@ export function mockCareStatus(card: CardInfo, scenario: CareScenario, deep: boo
   const current = scenario === "current" && care.kind === "switch_card" && !care.is_main;
   const blank = care.kind === "blank";
   const nothing = !(care.kind === "switch_card" || blank);
-  const rawApps = nothing ? [] : blank ? APPS_UPDATES.filter((a) => a.status !== "by_hand").map((a) => app({ ...a, status: "not_installed", have: undefined, path: undefined, tracked: undefined })) : APPS_UPDATES.map((a) => (current && (a.status === "behind" || a.status === "different" || a.status === "version_unknown") ? app({ ...a, status: "current", have: a.latest ?? a.have }) : app(a)));
+  // The owner's SWITCH2 has the old layout for a few apps (see `APPS_FLAT_LAYOUT`).
+  const catalogueApps = card.id === "card-switch2" && !blank ? [...APPS_UPDATES.filter((a) => !APPS_FLAT_LAYOUT.some((f) => f.id === a.id)), ...APPS_FLAT_LAYOUT] : APPS_UPDATES;
+  const rawApps = nothing ? [] : blank ? APPS_UPDATES.filter((a) => a.status !== "by_hand").map((a) => app({ ...a, status: "not_installed", have: undefined, path: undefined, tracked: undefined })) : catalogueApps.map((a) => (current && (a.status === "behind" || a.status === "different" || a.status === "version_unknown") ? app({ ...a, status: "current", have: a.latest ?? a.have }) : app(a)));
   // A thing the card's record says to leave alone is not counted as behind: its row keeps its state and says why.
   const apps = rawApps.map((a) => (leftAlone.has(a.id) && a.installed ? { ...a, left_alone: true } : a));
   const ams: StartUpItem = blank

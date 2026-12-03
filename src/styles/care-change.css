@@ -274,3 +274,21 @@
 .care-stage-actions .job-note {
   margin: 0;
 }
+
+/* "Not updated": what is behind but cannot be updated, once, with its three parts and the one quiet control. */
+.care-not-updated ul {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  list-style: none;
+  padding-left: 0;
+}
+
+.care-note-name {
+  display: block;
+  font-weight: var(--weight-medium);
+}
+
+.care-not-updated .step-extra {
+  display: block;
+}
