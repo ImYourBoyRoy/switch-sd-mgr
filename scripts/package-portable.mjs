@@ -54,8 +54,8 @@ export function assemblePortable({ binary, buildDir, repoRoot = path.resolve(imp
   if (isWithin(buildDir, repoRoot) || isWithin(buildDir, binary)) {
     throw new Error("Output must not contain the repository or input binary");
   }
-  if (isWithin(repoRoot, buildDir) && buildDir !== path.join(repoRoot, "build_portable")) {
-    throw new Error("Inside the repository only build_portable is an allowed output");
+  if (isWithin(repoRoot, buildDir) && !isWithin(path.join(repoRoot, "build_portable"), buildDir)) {
+    throw new Error("Inside the repository only build_portable and its folders are an allowed output");
   }
   if (fs.lstatSync(buildDir, { throwIfNoEntry: false })) {
     throw new Error(`Refusing existing output; move it aside explicitly: ${buildDir}`);
