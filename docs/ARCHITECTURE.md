@@ -61,7 +61,7 @@ external tool is required to use any feature; shell scripts exist only for build
 | `Makefile` | Developer checks (fmt, clippy, tests, fake-card scenarios, front end, CLI build), real-card lab target and Linux portable artifact target. |
 | `package.json` | Front-end package manifest and npm scripts. |
 | `rust-toolchain.toml` | Pins the Rust toolchain used locally, in CI and on the build server. |
-| `vite.config.ts` | Vite build configuration. |
+| `vite.config.ts` | Vite build configuration, including the split of third-party code into its own `vendor` file. |
 | `vitest.config.ts` | Vitest configuration. |
 
 ### `.claude`
@@ -144,7 +144,7 @@ external tool is required to use any feature; shell scripts exist only for build
 | `src/App.css` | Style entry point: imports the stylesheets in order. |
 | `src/App.tsx` | Application shell: the sidebar (My SD, Homebrew, Boot menu, Firmware, Games, Card care, then Settings and Help; no "Advanced"), the activity log Help shows, the first-run setup, the routes (screens load on demand) and the keyboard layer (command palette and shortcuts). |
 | `src/App.test.tsx` | The shell against the mock engine: one window title per screen, the sidebar in order with nothing under "Advanced" and no retired screen, nav sections that are not headings, the clone preview mark, the Games badge from the games plan, the Waiting list only when something waits, Settings without wipe or reset, and Help's Activity. |
-| `src/main.tsx` | Front-end entry point (also mounts the hidden loader gallery for `?mock=1&gallery=1`). |
+| `src/main.tsx` | Front-end entry point: chooses the engine (the real one for an installed app; the mock engine and, in development, the demo bridge are loaded on demand only for the preview and `?mock=1`) and mounts the shell, or the hidden loader gallery for `?mock=1&gallery=1`. |
 | `src/theme.test.ts` | Tests for the theme choice (system by default). |
 | `src/theme.ts` | The colour theme: system, light or dark, resolved onto `data-theme` before the first paint. |
 | `src/vite-env.d.ts` | Vite type declarations. |
@@ -349,10 +349,11 @@ external tool is required to use any feature; shell scripts exist only for build
 | `src/api/folderPicker.ts` | Asks the user for a folder: the native dialog inside the app, a fixed demo folder in the browser/mock. |
 | `src/api/devTauriShim.ts` | Development only (`?mock=1` on the dev server): demo answers for the Tauri commands that Settings and the first-run setup call. |
 | `src/api/format.ts` | Small formatting helpers shared by screens; no jargon, no hidden rounding surprises. |
-| `src/api/gamesApi.ts` | The typed Games API contract the screens call, with the provider and hooks (real or mock). |
+| `src/api/gamesApi.ts` | The typed Games API contract the screens call, with the provider and hooks. It never imports the mock engine, so the installed app does not carry it. |
 | `src/api/libraryKeys.ts` | The key a library selection is remembered under between `librarySelect` and `checkSpace` / `planAdd` (the ids the Add games step ticks). |
 | `src/api/libraryMap.test.ts` | Tests for the library mapping: folders, rows, nameless games, parts, the selection and the scan's progress events (a sentence, never a path). |
 | `src/api/libraryMap.ts` | Pure mapping of the engine's game library JSON (`library_folders`, `library_list`, `library_game`, `library_select`, the scan's progress events) to the screens' shapes. |
+| `src/api/previewApi.ts` | The engine for the browser preview and `?mock=1`: the mock engine with the demo scenarios the address can ask for (`&library=empty`, `&care=mixed`, `&backups=none` ...). Loaded on demand by `main.tsx`. |
 | `src/api/mockApi.ts` | In-memory engine used by tests, `?mock=1` and browser development. Behaves like the real one: plans, refusals, undo. |
 | `src/api/mockData.ts` | Deterministic, realistic demo data for the mock engine: 40 games (and one with 6 extras, some named, one archived, and one with 99), cards, sources, health findings. |
 | `src/api/mockLibrary.test.ts` | Tests for the mock game library: 500+ games, filter counts equal to what each filter lists, streaming order, cancelling, folders, parts and choices. |

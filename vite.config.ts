@@ -10,6 +10,15 @@ const host = process.env.TAURI_DEV_HOST;
 export default defineConfig(async () => ({
   plugins: [react()],
 
+  build: {
+    rolldownOptions: {
+      output: {
+        // Third-party code (React, the icon set, the Tauri bridge) is its own file: it changes rarely, so it is cached apart from the app's own code.
+        codeSplitting: { groups: [{ name: "vendor", test: /node_modules/ }] },
+      },
+    },
+  },
+
   // Move the Vite transform cache out of node_modules so it survives
   // `npm install` and can be targeted independently by `npm run clean`.
   cacheDir: ".vite",
