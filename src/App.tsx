@@ -22,11 +22,14 @@ import { createSetupController } from "./api/setupApi";
 import type { AppUpdateInfo } from "./api/types";
 import { SetupModal } from "./components/SetupModal";
 import type { ActiveTab, LogEntry, LogType, ProgressPayload } from "./app-types";
-import { SettingsView } from "./views/SettingsView";
-import { HelpView } from "./views/HelpView";
+import { HelpView, ScreenSuspense, SettingsView, useWarmScreens } from "./views/lazyScreens";
 import { useUiSettings } from "./hooks/useUiSettings";
 import { useWorkspace } from "./hooks/useWorkspace";
 import { useSources } from "./hooks/useSources";
+import { useCommandLayers } from "./hooks/useCommandLayers";
+import { ShortcutLayer } from "./components/palette/ShortcutLayer";
+import { buildCommands } from "./lib/commands";
+import { focusMainView } from "./lib/pageFocus";
 
 import "./App.css";
 
@@ -35,7 +38,7 @@ function App() {
   const [logs, setLogs] = useState<LogEntry[]>([]);
   const [navOpen, setNavOpen] = useState(false);
   const gamesApi = useGamesApi();
-  const { card: selectedCard, updateCounts } = useGames();
+  const { card: selectedCard, cards, selectCard, refreshCards, updateCounts } = useGames();
   usePageTitle(activeTab);
   const waiting = useQueueCount(activeTab);
   // The Games entry carries the number of updates the games plan found for the chosen card (it appears once that plan has been read).
@@ -174,6 +177,27 @@ function App() {
   const SETTINGS: NavEntry = { id: "settings", label: "nav.settings", icon: Settings };
   const HELP: NavEntry = { id: "help", label: "nav.help", icon: CircleQuestionMark };
 
+  // Screens other than My SD load on demand and are warmed while the app is idle; the keyboard layer (the command palette and the shortcuts) only moves around.
+  useWarmScreens();
+  const layers = useCommandLayers();
+  const commands = buildCommands({
+    navEntries: [...MAIN_NAV, ...CARE_NAV.items, WORK_NAV, SETTINGS, HELP],
+    activeTab,
+    goTo: (tab) => {
+      goTo(tab);
+      focusMainView();
+    },
+    waiting,
+    cards,
+    cardId: selectedCard?.id ?? null,
+    selectCard,
+    refreshCards: () => void refreshCards(),
+    themeChoice,
+    setThemeChoice: (choice) => void setThemeChoice(choice),
+    openHelp: layers.openHelp,
+    openPalette: layers.openPalette,
+  });
+
   return (
     <>
       <a className="skip-link" href="#main-view">
@@ -221,6 +245,7 @@ function App() {
             ) : null}
 
             {activeTab === "settings" && (
+              <ScreenSuspense>
               <SettingsView
                 themeChoice={themeChoice}
                 setThemeChoice={(choice) => void setThemeChoice(choice)}
@@ -234,11 +259,18 @@ function App() {
                 availableUpdate={availableUpdate}
                 openMySd={() => setActiveTab("mysd")}
               />
+              </ScreenSuspense>
             )}
 
-            {activeTab === "help" && <HelpView logs={logs} openWalkthrough={() => openSetupAgain(true)} openSettings={() => setActiveTab("settings")} openExternal={(url) => void openExternal(url)} />}
+            {activeTab === "help" && (
+              <ScreenSuspense>
+                <HelpView logs={logs} openWalkthrough={() => openSetupAgain(true)} openSettings={() => setActiveTab("settings")} openExternal={(url) => void openExternal(url)} />
+              </ScreenSuspense>
+            )}
           </div>
         </main>
+
+        <ShortcutLayer commands={commands} layers={layers} blocked={showWalkthrough && !shouldUseMock()} />
 
         <SetupModal
           open={showWalkthrough && !shouldUseMock()}

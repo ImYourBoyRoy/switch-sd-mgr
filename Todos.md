@@ -20,6 +20,12 @@ Owner report (SWITCH2, read-only): five apps stayed behind (`files_elsewhere` x4
 - **done:** EdiZon-SE is a starter source (`tomvita/EdiZon-SE`, `edizon.zip`); a catalogue binary whose own name is another program, or an overlay of a similar name, is no longer taken as the app (`careapps::names_fit`; the Homebrew Menu bundled in the store's EdiZon package was read as "EdiZon 3.4.0", the EdiZon overlay as 1.0.10); an untouched older `sources.defaults.json` in a data folder is replaced by the new list.
 - **open (owner):** (1) EdiZon-SE is now "not on the card" on SWITCH2 (`switch/edizon/EdiZon.nro` is absent); installing it uses the store's 2023 3.8.37 zip first, while GitHub has 3.8.37a (2025-12-10, recompiled for Atmosphere 1.10+): decide whether this app should prefer GitHub. (2) The layout of `edizon.zip` was not inspected. (3) Run the move on `SWITCHTEST` with the card-lab skill (a flat-layout fixture) and on SWITCH2 only with the owner's go. (4) A `lab-run` scenario for a layout move needs a second fake-world layout.
 
+## Keyboard layer and on-demand screens (2026-12-09; adapted from NXVault; browser preview, tests and a local build only, not run in the native window)
+
+- **done:** command palette (Ctrl or Command + K), shortcuts registry and help window (`?`), "g then a letter" for every screen, `/` for the search box; screens other than My SD load on demand and warm while idle (main file 978 kB to 764 kB). docs/UX.md 8.14.
+- **open (owner):** try Ctrl+K, `?` and `g` then `b` in the native window (a webview may keep Ctrl+K for itself).
+- **open (later):** the build still warns about a file over 500 kB (React, icons and the 2,400-string catalogue stay in it; splitting vendor code or loading the catalogue lazily would be the next cut); `@tauri-apps/plugin-dialog` is imported both statically and dynamically so it cannot move out; palette commands that start a plan (for example "Put my files on the card") are deliberately not offered; a palette entry for "Look at my card again" per screen; NXVault's journaled-apply Stop/ETA ideas were not needed (this app's writer already journals and reads back).
+
 ## Your own files (2026-12-03; temporary folders and the mock preview only; no real card was written, no console boot)
 
 - **done:** the owner's `Custom_stuff` folder is a planned, undoable step: tile on My SD, `games own-files-*`, MCP `own_files_*`, Tauri `cmd_own_files_*` (docs/DESIGN_SD_CARE.md section 43).

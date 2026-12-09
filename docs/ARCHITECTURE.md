@@ -142,7 +142,7 @@ external tool is required to use any feature; shell scripts exist only for build
 | --- | --- |
 | `src/app-types.ts` | The screens the sidebar can show (`ActiveTab`), the activity log entry, the app's folders and the UI settings. |
 | `src/App.css` | Style entry point: imports the stylesheets in order. |
-| `src/App.tsx` | Application shell: the sidebar (My SD, Homebrew, Boot menu, Firmware, Games, Card care, then Settings and Help; no "Advanced"), the activity log Help shows, the first-run setup and the routes. |
+| `src/App.tsx` | Application shell: the sidebar (My SD, Homebrew, Boot menu, Firmware, Games, Card care, then Settings and Help; no "Advanced"), the activity log Help shows, the first-run setup, the routes (screens load on demand) and the keyboard layer (command palette and shortcuts). |
 | `src/App.test.tsx` | The shell against the mock engine: one window title per screen, the sidebar in order with nothing under "Advanced" and no retired screen, nav sections that are not headings, the clone preview mark, the Games badge from the games plan, the Waiting list only when something waits, Settings without wipe or reset, and Help's Activity. |
 | `src/main.tsx` | Front-end entry point (also mounts the hidden loader gallery for `?mock=1&gallery=1`). |
 | `src/theme.test.ts` | Tests for the theme choice (system by default). |
@@ -432,6 +432,10 @@ external tool is required to use any feature; shell scripts exist only for build
 | `src/components/kit/SpaceBar.tsx` | Segmented space map: one segment per game (series colours from the tokens), "other" and free space, with a plain legend. |
 | `src/components/kit/SpaceCheck.tsx` | Space bar: needed, free and over by, with deselect suggestions (install, export and clone wording). |
 | `src/components/kit/Wizard.tsx` | Stepper header for guided flows. The body and the footer buttons are owned by the flow itself. |
+| `src/components/palette/CommandPalette.tsx` | The command palette (Ctrl or Command + K): one box to go to a screen, choose a card, pick the colours or open help, found with a few letters. A combobox on one input; it only moves around and says so at the foot ("It never changes a card"). |
+| `src/components/palette/ShortcutHelp.tsx` | The keyboard shortcuts window, generated from the registry, with key caps for this computer. |
+| `src/components/palette/ShortcutLayer.tsx` | The keyboard layer the shell mounts once: the shortcuts, the palette, the help window and the "g then ..." hint. |
+| `src/components/palette/palette.test.tsx` | The palette and the shortcuts inside the real shell against the mock engine: open with Ctrl+K and find a screen, Escape returns focus, "?" shows the shortcuts, "g" then a letter goes to a screen, keys stay out of the way while typing or while a window is open, choosing a card and the colours. |
 | `src/components/kit/LoadingStrip.tsx` | The slim status strip that replaces a picture block while a screen reads: the stage in words, the engine's real counts (never a zero), n of m, a sense of time and a finished sentence that goes away. |
 
 ### `src/hooks`
@@ -439,10 +443,25 @@ external tool is required to use any feature; shell scripts exist only for build
 | File | What it does |
 | --- | --- |
 | `src/hooks/useAppActions.tsx` | The two things a screen deep in the tree asks the app shell for: go to the Backups screen (the "Back up first" notice) and open a folder in the file manager ("Open folder"). Without a provider they do nothing. |
+| `src/hooks/useCommandLayers.ts` | Whether the command palette and the shortcut help are open (never both) and the recent palette entries (ids only). |
+| `src/hooks/useShortcuts.ts` | The one window-level key handler for every shortcut in the registry: "g then ..." sequences, single keys that wait while a person types or a window is open, and the palette key that works anywhere. |
 | `src/hooks/useSources.ts` | The two ways the first-run setup begins a sources list (the starter set and a file the person has); each resolves with a count and throws the engine's error for the dialog to show. |
 | `src/hooks/useStageSeconds.ts` | How long a long job has run and how long its current stage has run (ticks once a second, not while the window is hidden). |
 | `src/hooks/useUiSettings.ts` | Hook: UI settings, including whether the first-run setup was finished. |
 | `src/hooks/useWorkspace.ts` | Hook: the app's own folders, read and changed from Settings and the setup. |
+
+### `src/lib`
+
+| File | What it does |
+| --- | --- |
+| `src/lib/commands.ts` | What the palette and the shortcuts can do: open a screen, choose which card the screens show, pick the colours, open help. Every command only moves around or changes how the app looks; a test keeps it so. |
+| `src/lib/commands.test.ts` | Tests for the commands: only moving commands exist, the Waiting list appears only while something waits, a card is offered only when there is a choice, the colour choices. |
+| `src/lib/fuzzy.ts` | The small fuzzy matcher the palette ranks with (letters in order, start of a word first, short names first); adapted from NXVault. |
+| `src/lib/fuzzy.test.ts` | Tests for the matcher: accents, order, ranking, every word needed. |
+| `src/lib/pageFocus.ts` | Focus helpers for the shortcuts: the search box of the screen shown, where typing happens, whether a window is open, and putting focus at the top of a new screen. |
+| `src/lib/recents.ts` | The palette's recent command ids in this window's local storage (never a path, a key or card contents). |
+| `src/lib/shortcuts.ts` | The one shortcut registry (`mod+k`, `?`, `/`, and `g` then a letter for every screen), the chord logic and the key caps; the handler, the help window and the palette hints are all generated from it. |
+| `src/lib/shortcuts.test.ts` | Tests for the registry: a second key for every screen and no repeats, no sequence is the start of another, chords, the "g then" sequence, key caps. |
 
 ### `src/i18n`
 
@@ -496,6 +515,7 @@ external tool is required to use any feature; shell scripts exist only for build
 | `src/styles/step-checklist.css` | The checklist's rows, locked and linked rows, the fixed status line, the busy dimming and the narrow layout, with tokens only. |
 | `src/styles/boot-menu.css` | The Boot menu screen: entry rows with their pills and actions, the three ways to add, the forms inside the panels, and the menu-afterwards lists of the plan and result. |
 | `src/styles/own-files.css` | "Your own files": the review panel's groups by kind, the tick for files that differ, and the every-file list. |
+| `src/styles/palette.css` | The command palette, the keyboard shortcuts window and the "g then ..." hint. Tokens only. |
 | `src/styles/room.css` | Make room: the space map and one list of things to tick beside a fixed summary (a sticky rail on a wide window, a bar at the foot of a narrow one), and the read-only ruled lists. |
 | `src/styles/storage.css` | Storage in Settings: the ruled rows of what the app keeps, the review of a free-up under its row, and the retention switches. |
 | `src/styles/loader-shelf.css` | The library shelf, the named package tiles and the calm endings (done, error, cancelled) of every loader. |
@@ -516,6 +536,7 @@ external tool is required to use any feature; shell scripts exist only for build
 | `src/views/HelpView.tsx` | Help: three short answers as cards, what each page is for, why some extras have no name, Activity (what the app did in this session, a status pill per line and a chip per kind to filter) and the support link. |
 | `src/views/LoaderGallery.test.tsx` | Tests for the loader gallery: events built from the scripts, every scene present, playing over time, the reduced-motion switch. |
 | `src/views/LoaderGallery.tsx` | The hidden loader gallery (`?mock=1&gallery=1`): every loading scene played with made-up progress and discoveries, a reduced-motion switch, known or unknown totals, and the skeleton rows. |
+| `src/views/lazyScreens.tsx` | The screens that load on demand (every screen but My SD), a placeholder that shows only after 140 ms, and the quiet warm-up while the app is idle after start. |
 | `src/views/SettingsUpdates.test.tsx` | Tests for the Updates section of Settings: the one update_check setting, a check on request, an install only with a click. |
 | `src/views/SettingsView.tsx` | Settings: a list of sections beside the groups (one column when narrow). Appearance (one segmented theme choice); Cards and keys (the key file in use, run setup again); Game names and pictures (the database's one-line state and its two switches); Updates and downloads (the app's own updates); Folders and storage (the data folder and the Storage panel); About. |
 | `src/views/SettingsLayout.test.tsx` | Tests for the Settings layout: the section list in order, every group a region, a switch or select on the row of its label, short hints, the names switches kept here. |

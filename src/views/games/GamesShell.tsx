@@ -5,19 +5,11 @@ import { Boxes, Copy, Cpu, Power, Gamepad2, HeartPulse, History, Hourglass, Memo
 import type { LucideIcon } from "lucide-react";
 import type { StringKey } from "../../i18n";
 import type { ActiveTab } from "../../app-types";
-import { CardHealthView } from "./CardHealthView";
-import { CloneView } from "./CloneView";
 import { useGames } from "./GamesContext";
-import { GamesWorkspace } from "./GamesWorkspace";
 import type { GamesView } from "./GamesWorkspace";
-import { BootMenuView } from "../boot/BootMenuView";
-import { HomebrewView } from "../homebrew/HomebrewView";
-import { MakeRoomView } from "./MakeRoomView";
 import { MySdView } from "../care/MySdView";
 import { Onboarding } from "./Onboarding";
-import { QueueView } from "./QueueView";
-import { BackupsView } from "../backups/BackupsView";
-import { SystemSoftwareView } from "../system/SystemSoftwareView";
+import { BackupsView, BootMenuView, CardHealthView, CloneView, GamesWorkspace, HomebrewView, MakeRoomView, QueueView, ScreenSuspense, SystemSoftwareView } from "../lazyScreens";
 
 export const GAME_TABS = ["mysd", "homebrew", "boot", "system", "games", "makeroom", "cardhealth", "backups", "clone", "queue"] as const;
 export type GameTab = (typeof GAME_TABS)[number];
@@ -66,13 +58,19 @@ export function GamesRoutes({ tab, setTab }: { tab: GameTab; setTab: (tab: Activ
     setTab("games");
   };
   // The folders of games need no card: they are the computer's, not the card's.
-  if (tab === "games") return <GamesWorkspace view={gamesView} setView={setGamesView} preselected={preselected} setPreselected={setPreselected} />;
+  if (tab === "games") {
+    return (
+      <ScreenSuspense>
+        <GamesWorkspace view={gamesView} setView={setGamesView} preselected={preselected} setPreselected={setPreselected} />
+      </ScreenSuspense>
+    );
+  }
   if (cardsLoaded && cards.length === 0) return <Onboarding onRefresh={() => void refreshCards()} />;
   if (!card) return null;
   // Keyed by card so each screen starts fresh when the person picks another card.
   const key = card.id;
   return (
-    <>
+    <ScreenSuspense>
       {tab === "mysd" ? <MySdView key={key} openGames={() => openGames("card")} openLibrary={() => openGames("folders")} openHealth={() => setTab("cardhealth")} openHomebrew={() => setTab("homebrew")} openSystem={() => setTab("system")} /> : null}
       {tab === "homebrew" ? <HomebrewView key={key} openSystem={() => setTab("system")} /> : null}
       {tab === "boot" ? <BootMenuView key={key} openHomebrew={() => setTab("homebrew")} /> : null}
@@ -83,6 +81,6 @@ export function GamesRoutes({ tab, setTab }: { tab: GameTab; setTab: (tab: Activ
       {tab === "queue" ? <QueueView key={key} /> : null}
       {/* Clone picks its own cards, so it keeps its choices when the card at the top changes. */}
       {tab === "clone" ? <CloneView /> : null}
-    </>
+    </ScreenSuspense>
   );
 }
