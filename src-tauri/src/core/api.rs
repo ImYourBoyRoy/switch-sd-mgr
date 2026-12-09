@@ -10911,6 +10911,7 @@ pub fn clone_plan(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::core::guard::test_serial;
 
     struct Recording(Mutex<Vec<String>>);
     impl Progress for Recording {
@@ -10919,8 +10920,7 @@ mod tests {
         }
     }
 
-    // The operation lock and the cancel flag are process-wide: tests that use them run in turn.
-    static SERIAL: Mutex<()> = Mutex::new(());
+    // The operation lock and the cancel flag are process-wide: tests that use them hold `test_serial()` (one lock shared with the other test modules).
 
     #[test]
     fn errors_have_stable_codes_and_serialize() {
@@ -10936,7 +10936,7 @@ mod tests {
 
     #[test]
     fn only_one_heavy_operation_runs_at_a_time() {
-        let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let _serial = test_serial();
         let first = OperationGuard::acquire("install_build").unwrap();
         assert_eq!(current_operation().as_deref(), Some("install_build"));
         let second = OperationGuard::acquire("export_nsp");
@@ -10948,7 +10948,7 @@ mod tests {
 
     #[test]
     fn cancellation_stops_at_the_next_stage_and_resets_for_the_next_operation() {
-        let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let _serial = test_serial();
         let guard = OperationGuard::acquire("t").unwrap();
         let recording = Recording(Mutex::new(Vec::new()));
         assert!(stage(&recording, "t", "one", "m").is_ok());
@@ -11177,7 +11177,7 @@ mod tests {
     #[test]
     fn applying_needs_the_right_confirmation_a_label_and_never_the_main_card() {
         let _lock = crate::core::guard::lock_on_for_test();
-        let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let _serial = test_serial();
         let fake = Fake::ok();
         let labelled = tiny_delta(Some("SWITCHTEST"));
         let id = delta_id(&labelled).unwrap();
@@ -11226,7 +11226,7 @@ mod tests {
 
     #[test]
     fn an_apply_without_an_undo_path_gets_a_default_undo_file_name() {
-        let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let _serial = test_serial();
         let fake = Fake::ok();
         let delta = tiny_delta(Some("SWITCHTEST"));
         let id = delta_id(&delta).unwrap();
@@ -11243,7 +11243,7 @@ mod tests {
 
     #[test]
     fn a_delta_that_is_already_on_the_card_reports_not_applied() {
-        let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let _serial = test_serial();
         let fake = Fake {
             calls: Mutex::new(Vec::new()),
             answer: Ok(report(ApplyStatus::AlreadyApplied, None)),
@@ -11321,7 +11321,7 @@ mod tests {
     #[test]
     fn a_refusal_from_the_writer_reaches_the_caller_with_its_code_and_nothing_is_reported_applied()
     {
-        let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let _serial = test_serial();
         let fake = Fake::failing(platform::GateCode::NeedsAdministrator, "no rights");
         let delta = tiny_delta(Some("SWITCHTEST"));
         let id = delta_id(&delta).unwrap();
@@ -12416,7 +12416,7 @@ mod tests {
     #[test]
     fn nothing_here_writes_the_main_card_and_every_confirmation_is_checked() {
         let _lock = crate::core::guard::lock_on_for_test();
-        let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let _serial = test_serial();
         let main = Target {
             image: PathBuf::from("/nonexistent"),
             base_offset: 0,
@@ -12543,7 +12543,7 @@ mod tests {
 
     #[test]
     fn a_move_repair_needs_the_mounted_card_and_a_known_game() {
-        let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let _serial = test_serial();
         let target = Target {
             image: PathBuf::from("/nonexistent"),
             base_offset: 0,
@@ -12599,7 +12599,7 @@ mod tests {
 
     #[test]
     fn a_clone_plan_reads_a_folder_and_one_runs_at_a_time() {
-        let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let _serial = test_serial();
         let root = clone_card("plan");
         let request = ClonePlanRequest {
             source: root.display().to_string(),
@@ -12656,7 +12656,7 @@ mod tests {
             to: Some(inside.display().to_string()),
             ..base.clone()
         };
-        let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        let _serial = test_serial();
         let error = clone_plan(&request, MAIN_CARD_LABEL, &NoProgress).unwrap_err();
         assert_eq!(error.code, ErrorCode::Refused);
         assert!(error.message.contains("same card as the source"));
@@ -13195,6 +13195,7 @@ mod tests {
     /// the games can still be read; an image file (a rehearsal) is never refused.
     #[test]
     fn a_card_whose_games_live_in_the_consoles_own_storage_refuses_every_change_in_three_parts() {
+        let _serial = test_serial();
         let root = std::env::temp_dir().join(format!("ssm-api-sysnand-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let folder = sysnand::registered_folder(&root).join("00000001");

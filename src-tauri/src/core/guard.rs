@@ -23,6 +23,14 @@ thread_local! {
     static TEST_LOCK: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
 }
 
+/// Test only: the operation lock and the cancel flag (`api::OperationGuard`) are process-wide, so every test that takes them, directly or through an `api` call,
+/// holds this one lock for its whole run. One lock for all test modules; separate ones would not keep one module's tests out of another's way.
+#[cfg(test)]
+pub fn test_serial() -> std::sync::MutexGuard<'static, ()> {
+    static TEST_SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    TEST_SERIAL.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 /// Test only: puts the lock on for the current test until the returned value is dropped, so the tests of the
 /// refusal itself keep proving it works although the shipped switch is off.
 #[cfg(test)]

@@ -1382,11 +1382,9 @@ mod tests {
     use crate::core::emmcbackup::{EmummcKind, Record};
 
     const PAGE: usize = 4096;
-    /// One test at a time: the operations share the one global busy lock.
-    static LOCK: Mutex<()> = Mutex::new(());
-
+    /// One test at a time: the operations share the one global busy lock, and so does every other test module (`guard::test_serial`).
     fn serial() -> std::sync::MutexGuard<'static, ()> {
-        LOCK.lock().unwrap_or_else(|e| e.into_inner())
+        crate::core::guard::test_serial()
     }
 
     fn temp(name: &str) -> PathBuf {
