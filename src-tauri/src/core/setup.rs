@@ -471,8 +471,11 @@ mod tests {
         assert_eq!(location.title_keys, Some(1));
         assert!(report.cards[0].has_keys);
         let json = serde_json::to_string(&report).unwrap();
-        for secret in ["1111", "2222", "3333", "4444", "5555", "aaaa", "bbbb"] {
-            assert!(!json.contains(secret), "key material leaked: {secret}");
+        // Long runs, not four characters: the report holds temp paths with the process id, and a pid such as 12222 must not look like a leaked key.
+        for secret in
+            ["1111", "2222", "3333", "4444", "5555", "aaaa", "bbbb"].map(|four| four.repeat(4))
+        {
+            assert!(!json.contains(&secret), "key material leaked: {secret}");
         }
         let _ = std::fs::remove_dir_all(&ws);
         let _ = std::fs::remove_dir_all(&card_dir);

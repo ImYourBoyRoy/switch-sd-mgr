@@ -47,8 +47,8 @@ three parts (what happened, what is still safe, what to do), never a password, n
 The laptop is small (16 GB). Build and test on the remote build server and keep the laptop free:
 
 ```bash
-python -m remote_build upload <slug> <repo>          # from the Remote_Build toolkit
-python -m remote_build rb task run <slug> generic-make --param target=ci --param jobs=3 --wait
+python -m remote_build upload switch_sd_mgr <repo>   # from the Remote_Build toolkit
+python -m remote_build rb task run switch_sd_mgr generic-make --param target=ci --param jobs=3 --wait
 ```
 
 `make ci` runs format, clippy with warnings as errors, all Rust tests, and the front end (typecheck, lint, styles, tests).

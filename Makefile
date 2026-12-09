@@ -12,11 +12,12 @@
 #   make lab-real LABEL=SWITCHTEST ITEM=<app id> [YES=1]   the lab scenarios on a REAL test card (laptop only; see docs/TESTING.md)
 #   make ci-windows    compile check for the Windows target (needs the target installed)
 #   make portable-linux build and verify one Linux portable artifact (no test suites)
+#   make windows-cli   cross-build the command line program for Windows (GNU target) to run against a card on a Windows guest
 
 CARGO ?= cargo
 JOBS ?= 4
 
-.PHONY: ci ci-fmt ci-check ci-build ci-clippy ci-test ci-labs ci-frontend ci-windows portable-linux lab-real
+.PHONY: ci ci-fmt ci-check ci-build ci-clippy ci-test ci-labs ci-frontend ci-windows windows-cli portable-linux lab-real
 
 ci: ci-fmt ci-clippy ci-test ci-labs ci-frontend
 
@@ -56,6 +57,9 @@ ci-frontend:
 
 ci-windows:
 	cd src-tauri && $(CARGO) check -j $(JOBS) --lib --target x86_64-pc-windows-gnu
+
+windows-cli:
+	cd src-tauri && $(CARGO) build -j $(JOBS) --release --target x86_64-pc-windows-gnu --bin switch-sd-mgr
 
 portable-linux:
 	bash scripts/build-linux-portable.sh

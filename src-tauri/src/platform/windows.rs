@@ -8,9 +8,12 @@
 //! gates itself from the bytes) is the authority. Raw reads must be sector aligned (`AlignedReader`);
 //! the write goes through the physical drive with extended DASD I/O, after proving that no mounted
 //! volume overlaps the emuMMC window. Elevation is `ShellExecuteExW` with the `runas` verb (UAC).
-//! Status: written against Microsoft's documented structures; cross-compiled (`cargo check --target
-//! x86_64-pc-windows-gnu`) but not executed from this project. See docs/TOOLKIT_ROADMAP.md,
-//! "Platform verification", for how to verify it on a Windows machine.
+//! The size comes from `IOCTL_DISK_GET_DRIVE_GEOMETRY_EX`, which works with a no-access handle;
+//! `IOCTL_DISK_GET_LENGTH_INFO` needs read access and made an unprivileged listing skip every card.
+//! Status: cross-compiled (`cargo check --target x86_64-pc-windows-gnu`) and, for listing, card
+//! classification and read-only status, run on Windows Server with a real card forwarded by PeriWire
+//! (2026-12-06). The raw write path has not been executed on Windows yet. See docs/TOOLKIT_ROADMAP.md,
+//! "Platform verification", for how to verify the rest on a Windows machine.
 use super::rawio::{AlignedIo, AlignedReader};
 use super::{DiskInfo, PartInfo, SECTOR, parse_mbr};
 use crate::core::deltaapply::{DeviceReader, DeviceWriter};
@@ -386,11 +389,21 @@ pub fn enumerate() -> io::Result<Vec<DiskInfo>> {
         let Ok((usb, removable, model)) = query_descriptor(&probe) else {
             continue;
         };
-        let mut length: GET_LENGTH_INFORMATION = unsafe { std::mem::zeroed() };
-        if ioctl(&probe, IOCTL_DISK_GET_LENGTH_INFO, None, &mut length).is_err() {
+        // The size comes from the drive geometry, which any handle may ask for: IOCTL_DISK_GET_LENGTH_INFO needs read
+        // access and failed with "access denied" on this no-access handle, so every disk was skipped (found on a Windows
+        // Server 2025 guest with a real card, 2026-12-06).
+        let mut geometry: DISK_GEOMETRY_EX = unsafe { std::mem::zeroed() };
+        if ioctl(
+            &probe,
+            IOCTL_DISK_GET_DRIVE_GEOMETRY_EX,
+            None,
+            &mut geometry,
+        )
+        .is_err()
+        {
             continue;
         }
-        let size_bytes = length.Length as u64;
+        let size_bytes = geometry.DiskSize as u64;
         // Partition types from the MBR when the first sector is readable (administrator).
         let mbr = WinDisk::open_read(&path)
             .ok()
