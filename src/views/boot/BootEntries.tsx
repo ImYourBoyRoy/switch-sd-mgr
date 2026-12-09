@@ -3,11 +3,11 @@
  * The entries of the boot menu, one row each: the card's own picture (or a plain glyph), the name, one plain line (the first thing
  * that is wrong, else the note above it, else what it starts), what kind it is, whether it starts by itself, and the row's actions: move up, move down
  * (plain buttons, so the keyboard reorders too) and Change. Change opens a panel with every other choice: start this one by itself, rename, the note,
- * the picture, remove. Change, add and remove ask for a plan and write nothing until it is confirmed; the two arrows move the entry at once (the
- * same plan and the same safe write, with no review panel, and a "Put it back" on the line that says it moved). A look-only card has no buttons.
+ * the picture, remove. Change and add ask for a plan and write nothing until it is confirmed; the two arrows and the bin button move or remove the entry at once (the
+ * same plan and the same safe write, with no review panel unless the plan warns, and a "Put it back" on the line that says what happened). A look-only card has no buttons.
  */
 import { useEffect, useState } from "react";
-import { ChevronDown, ChevronUp, Power } from "lucide-react";
+import { ChevronDown, ChevronUp, Power, Trash2 } from "lucide-react";
 import { t } from "../../i18n";
 import { useGamesApi } from "../../api/gamesApi";
 import type { BootChange, BootEntry } from "../../api/bootTypes";
@@ -51,6 +51,8 @@ export interface EntryHandlers {
   onChange: (label: string, change: BootChange, confirm: string) => void;
   /** Moves one entry at once (no review panel); the screen says so on one line with its own "Put it back". */
   onMove: (entry: BootEntry, direction: "up" | "down") => void;
+  /** Takes one entry out of the menu at once (no review panel unless the plan warns); the screen says so on one line with its own "Put it back". */
+  onRemove: (entry: BootEntry) => void;
   /** A move is being written: the arrows wait so two moves never overlap. */
   busy?: boolean;
   onEdit: (entry: BootEntry) => void;
@@ -69,6 +71,9 @@ function RowActions({ entry, h }: { entry: BootEntry; h: EntryHandlers }) {
       <Button size="sm" aria-label={t("boot.row.change", { name: entry.name })} onClick={() => h.onEdit(entry)}>
         {t("boot.row.change.label")}
       </Button>
+      <button type="button" className="btn-secondary btn-sm icon-only" disabled={!entry.can_remove || h.busy} aria-label={t("boot.row.remove", { name: entry.name })} title={entry.can_remove ? t("boot.row.remove", { name: entry.name }) : t("boot.edit.remove.last")} onClick={() => h.onRemove(entry)}>
+        <Trash2 size={16} aria-hidden="true" />
+      </button>
     </span>
   );
 }
@@ -123,7 +128,7 @@ export function BootEntries({ entries, h }: { entries: BootEntry[]; h: EntryHand
 }
 
 /** Everything else a person can do with one entry, each as its own small form with its own button. */
-export function EditEntry({ entry, icons, onClose, onChange }: { entry: BootEntry; icons: string[]; onClose: () => void; onChange: (label: string, change: BootChange, confirm: string) => void }) {
+export function EditEntry({ entry, icons, onClose, onChange, onRemove }: { entry: BootEntry; icons: string[]; onClose: () => void; onChange: (label: string, change: BootChange, confirm: string) => void; onRemove: (entry: BootEntry) => void }) {
   const [name, setName] = useState(entry.name);
   const [note, setNote] = useState(entry.caption ?? "");
   const [picture, setPicture] = useState(entry.icon ?? "");
@@ -201,7 +206,10 @@ export function EditEntry({ entry, icons, onClose, onChange }: { entry: BootEntr
         <section aria-labelledby="boot-edit-remove">
           <h3 id="boot-edit-remove">{t("boot.edit.remove")}</h3>
           <p className="care-quiet">{entry.can_remove ? t("boot.edit.remove.detail") : t("boot.edit.remove.last")}</p>
-          <Button variant="danger" disabled={!entry.can_remove} onClick={() => ask({ action: "remove", entry: entry.id }, t("boot.confirm.remove", { name: entry.name }))}>
+          <Button variant="danger" disabled={!entry.can_remove} onClick={() => {
+              onClose();
+              onRemove(entry);
+            }}>
             {t("boot.edit.remove.button")}
           </Button>
         </section>

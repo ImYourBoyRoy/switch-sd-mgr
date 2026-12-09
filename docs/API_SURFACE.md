@@ -792,13 +792,36 @@ A `Note` is `{ code, severity: problem|warning|note, what_happened, still_safe, 
 **`boot_menu_undo`** refuses a run that was not a boot menu change and returns `{ run, card, state, files_restored, files_removed, themes_switched_on, summary, status }`.
 `icon_get` also takes `kind: boot` (`path` a `.bmp` below `bootloader/res`, at most 512 KiB; the data URL is `image/bmp`).
 
+### Your own files: `own_files_status`, `own_files_plan`, `own_files_apply`, `own_files_undo`, `own_files_save_plan`, `own_files_save` (docs/DESIGN_SD_CARE.md section 43)
+
+The folder of your own files (themes, scripts, boot pictures, a payload, an app's own marker file) set against a card, with the normal plan, apply and undo, and the way back (keep what is on the card in the folder).
+MCP tools of those names (`own_files_apply`, `own_files_undo` and `own_files_save` need `--allow-write`), `switch-sd-mgr games own-files-status|own-files-plan|own-files-apply|own-files-undo|own-files-save-plan|own-files-save`,
+and the Tauri commands `cmd_own_files_status`, `cmd_own_files_plan`, `cmd_own_files_apply`, `cmd_own_files_undo`, `cmd_own_files_save_plan`, `cmd_own_files_save` (all take `request: { ... }`). A card is `card:LABEL`.
+The folder is the one in Settings (`custom_stuff_root`) unless a request names another with `folder`. The main card is changed only by the owner's own action in the app, through the one switch in `core/guard.rs`; agents and tests use the test card.
+
+| Step | Command | Request | Writes |
+| --- | --- | --- | --- |
+| read | `own_files_status` | `{ card, folder? }` | nothing |
+| plan | `own_files_plan` | `{ card, folder?, replace_different? }` (CLI `--replace-different`) | nothing on the card (the plan is saved on this computer under its hash) |
+| apply | `own_files_apply` | `{ card, confirm: plan_hash }` | the planned files, through the care writer's journal; a file it replaces is saved first |
+| undo | `own_files_undo` | `{ card, confirm: undo_id }` | every file back as it was, byte for byte; refuses a run that was not an own files change |
+| read | `own_files_save_plan` | `{ card, folder? }` | nothing |
+| save | `own_files_save` | `{ card, folder?, confirm: plan_hash }` | only your folder: files from the card that are not in it yet; never replaces a file of the folder, never changes the card |
+
+**`own_files_status`** and **`own_files_plan`** return `{ card, is_main, writable, writable_reason, folder, folder_exists, plan_hash, executable, replace_different, sentence, undo, counts: { total, same, missing, different, left_out, will_put, replaces, kept }, groups: [{ kind, total, same, missing, different }], files: [{ path, rel, kind, size, state: same|missing|different, will_put }], left_out: [{ path, code, what_happened, still_safe, what_to_do }], bytes_new }`.
+`kind` is `theme`, `script`, `boot_picture`, `payload`, `app` or `other`, decided from the file's content (never its name alone). `path` is where it goes on the card (the folder's spelling is matched to the card's without regard to case: `Themes/` is `themes/`); `rel` is its place in the folder.
+By default only what is missing is put; a file the card has with other bytes is shown (`different`) and kept, unless `replace_different` is set, and then it is saved first. `plan_hash` is empty unless `executable`. A file that is not placed is listed in `left_out` in three parts (a link, a file whose content is not what its name says, the boot menu's own file, keys, anything outside the allowed places).
+**`own_files_apply`** plans again and compares: a folder or card that changed since the plan is refused (`confirmation_required`) and nothing is written; otherwise each file is copied from the folder, hashed again, and written through the care writer (journal on the card, old bytes saved and checked first, a temporary name then a rename, undo record) and read back:
+`{ plan_hash, card, undo_id, run, resumed, files_written, bytes_written, verified: { ok, checked, files: [{ path, expected_sha256, found_sha256, same }] }, summary }`. A run stopped by a crash is finished by running it again with the same plan; `care_undo` or `own_files_undo` puts the card back.
+**`own_files_undo`** returns `{ run, card, state, files_restored, files_removed, themes_switched_on, summary }`. **`own_files_save_plan`** and **`own_files_save`** return `{ card, folder, plan_hash, executable, sentence, new, same, different, files: [{ path, rel, kind, size, state }], added }`.
+
 ## MCP tools (same functions, JSON in and out)
 
-Read-only (always): `cards`, `care_cards`, `care_status`, `care_plan`, `care_runs`, `care_verify`, `emummc_backups`, `emummc_backup_plan`, `boot_menu_status`, `boot_menu_plan`, `firmware_latest`, `icon_get`, `catalog_list`, `library_folders`, `library_list`, `library_game`, `library_select`, `helper_status`, `keys_status`, `setup_status`, `title_names`, `installed_titles` (`metadata: false` skips names
+Read-only (always): `cards`, `care_cards`, `care_status`, `care_plan`, `care_runs`, `care_verify`, `emummc_backups`, `emummc_backup_plan`, `boot_menu_status`, `boot_menu_plan`, `own_files_status`, `own_files_plan`, `own_files_save_plan`, `firmware_latest`, `icon_get`, `catalog_list`, `library_folders`, `library_list`, `library_game`, `library_select`, `helper_status`, `keys_status`, `setup_status`, `title_names`, `installed_titles` (`metadata: false` skips names
 and icons), `title_detail`, `install_plan`, `uninstall_plan`, `uninstall_bulk_plan`, `move_plan`,
 `move_repair_plan`, `library_config`, `library_scan`, `library_plan` (takes `pin`), `package_inspect`, `delta_info`,
 `delta_verify`, `sd_ls`, `card_health`, `fix_plan`, `clone_plan`, `firmware_status`, `firmware_plan`, `undo_files`, `queue_list`,
-`app_update_check`. With `--allow-write`: `care_build`, `firmware_fetch` and `emummc_backup` (write this computer only; `emummc_backup` only reads the card), `emummc_backup_verify` and `emummc_backup_record` (write only the record next to a backup image), `care_apply`, `care_undo`, `care_leave_alone`, `boot_menu_apply`, `boot_menu_undo` (the card's files), `install_build`, `uninstall_build`, `uninstall_bulk_build`, `uninstall_finish`,
+`app_update_check`. With `--allow-write`: `care_build`, `firmware_fetch` and `emummc_backup` (write this computer only; `emummc_backup` only reads the card), `emummc_backup_verify` and `emummc_backup_record` (write only the record next to a backup image), `care_apply`, `care_undo`, `care_leave_alone`, `boot_menu_apply`, `boot_menu_undo` (the card's files), `own_files_apply`, `own_files_undo` (the card's files), `own_files_save` (only your folder), `install_build`, `uninstall_build`, `uninstall_bulk_build`, `uninstall_finish`,
 `fix_build`, `move_build`, `move_repair_build`, `move_finish`, `apply_delta` (also used to undo), `export_nsp`, and the
 tools that change only the app's own files: `library_set_config`, `setup_keys_folder`, `queue_add_install`, `queue_add_uninstall`,
 `queue_add_move`, `queue_clear`, `queue_run` (with `apply` it writes the card and needs `confirmed: true`), plus
@@ -883,6 +906,9 @@ tree). `games <command>` is the tool name with dashes.
 | `care_leave_alone` | `cmd_care_leave_alone` | the card's install record (one small journaled file; never the main card; `care_undo` puts it back) |
 | `boot_menu_status`, `boot_menu_plan` | `cmd_boot_menu_status`, `cmd_boot_menu_plan` | no (`boot_menu_plan` keeps its plan on this computer under its hash) |
 | `boot_menu_apply`, `boot_menu_undo` | `cmd_boot_menu_apply`, `cmd_boot_menu_undo` | the card's boot menu file(s) (a plain mounted folder, journaled by the care writer; never the main card) |
+| `own_files_status`, `own_files_plan`, `own_files_save_plan` | `cmd_own_files_status`, `cmd_own_files_plan`, `cmd_own_files_save_plan` | nothing on the card (a plan is saved on this computer under its hash) |
+| `own_files_apply`, `own_files_undo` | `cmd_own_files_apply`, `cmd_own_files_undo` | the files of your own folder on the card (a plain mounted folder, journaled by the care writer) |
+| `own_files_save` | `cmd_own_files_save` | only your own folder on this computer |
 | `care_build`, `firmware_fetch` | `cmd_care_build`, `cmd_firmware_fetch` | this computer only (downloads and staged files; never the card) |
 | `firmware_place` | `cmd_firmware_place` | the card's files (a plain mounted folder, journaled; never the main card): the one-command Daybreak route |
 | `emummc_firmware` | `cmd_emummc_firmware` | the card's emuMMC (raw partition) through the delta writer, with an undo file saved first; never the main card |

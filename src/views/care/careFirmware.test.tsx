@@ -191,7 +191,7 @@ describe("the Firmware row on a card with an emuMMC", () => {
     view(api);
     const title = t("care.change.emummc", { version: "23.5.0" });
     // The version inside the emuMMC has not been read: the tile says so and offers "Read it"; then it offers the update.
-    await screen.findByRole("heading", { name: /thing/ });
+    await screen.findByRole("heading", { name: /updates? (is|are) ready/ });
     fireEvent.click(within(systemTile()).getByRole("button", { name: t("care.action.readSystem") }));
     fireEvent.click(await systemUpdate());
     const dialog = await screen.findByRole("dialog", { name: title });

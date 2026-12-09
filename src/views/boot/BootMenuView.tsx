@@ -67,7 +67,7 @@ export function BootMenuView({ openHomebrew }: { openHomebrew: () => void }) {
                 <span className="hb-count num">{status.entries.length}</span>
                 <MoveLine quick={change.quick} onPutBack={change.putBack} onDismiss={change.dismissQuick} />
               </div>
-              <BootEntries entries={status.entries} h={{ card: cardRef ?? "", canChange, onChange: ask, onMove: (e, d) => change.move(e, d), busy: change.quick.phase === "moving" || change.quick.phase === "putting-back", onEdit: setEditing }} />
+              <BootEntries entries={status.entries} h={{ card: cardRef ?? "", canChange, onChange: ask, onMove: (e, d) => change.move(e, d), onRemove: (e) => change.remove(e), busy: change.quick.phase === "moving" || change.quick.phase === "putting-back", onEdit: setEditing }} />
             </section>
           ) : null}
           {looks.length > 0 ? (
@@ -103,7 +103,7 @@ export function BootMenuView({ openHomebrew }: { openHomebrew: () => void }) {
           ) : null}
         </div>
       ) : null}
-      {editing ? <EditEntry entry={editing} icons={status?.icons ?? []} onClose={() => setEditing(null)} onChange={ask} /> : null}
+      {editing ? <EditEntry entry={editing} icons={status?.icons ?? []} onClose={() => setEditing(null)} onChange={ask} onRemove={(e) => change.remove(e)} /> : null}
       <BootChange flow={change} cardName={cardName} danger={(action) => action === "remove"} />
     </div>
   );

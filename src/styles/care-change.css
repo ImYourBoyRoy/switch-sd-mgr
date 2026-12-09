@@ -168,15 +168,36 @@
   margin: 0;
 }
 
+/* The Undo for an older update: one calm line, not a banner. */
+.care-runs-quiet {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-2);
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--text-caption);
+}
+
+.care-runs-quiet-undo {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
 /* ---- Firmware: what happens on the console, and the staged progress of a big download ---- */
 .care-firmware {
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
   padding: var(--space-3) var(--space-4);
-  border-left: 3px solid var(--accent);
-  background: var(--tint);
-  border-radius: 0 var(--radius) var(--radius) 0;
+  border-left: 3px solid var(--border);
+  background: transparent;
+  border-radius: 0;
 }
 
 .care-firmware h3,

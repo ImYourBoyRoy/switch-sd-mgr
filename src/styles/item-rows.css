@@ -77,9 +77,19 @@
 .item-action {
   display: flex;
   grid-area: action;
-  justify-content: flex-end;
-  flex-wrap: wrap;
-  gap: var(--space-2);
+  flex-direction: column;
+  align-items: flex-end;
+  justify-content: center;
+  gap: var(--space-1);
+}
+
+/* A row's second choice ("Leave this one alone") is a small quiet line under the one button, not a second button. */
+.item-action > .btn-quiet {
+  height: auto;
+  min-height: 0;
+  padding: 0.125rem var(--space-2);
+  color: var(--muted);
+  font-size: var(--text-caption);
 }
 
 /* Two columns, or a narrow window: the picture, the name and the action stay on top; the version and the status go under the name. */

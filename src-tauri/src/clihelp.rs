@@ -382,6 +382,13 @@ pub const TABLE: &[Entry] = &[
             "switch-sd-mgr games boot-menu-plan --card card:SWITCHTEST --action wait --seconds 4",
             "switch-sd-mgr games boot-menu-apply --card card:SWITCHTEST --confirm <plan_hash>",
             "switch-sd-mgr games boot-menu-undo --card card:SWITCHTEST --confirm <undo_id>",
+            "switch-sd-mgr games own-files-status --card card:SWITCHTEST",
+            "switch-sd-mgr games own-files-plan --card card:SWITCHTEST",
+            "switch-sd-mgr games own-files-plan --card card:SWITCHTEST --folder ~/my-switch-files --replace-different",
+            "switch-sd-mgr games own-files-apply --card card:SWITCHTEST --confirm <plan_hash>",
+            "switch-sd-mgr games own-files-undo --card card:SWITCHTEST --confirm <undo_id>",
+            "switch-sd-mgr games own-files-save-plan --card card:SWITCHTEST",
+            "switch-sd-mgr games own-files-save --card card:SWITCHTEST --confirm <plan_hash>",
             "switch-sd-mgr games icon-get --kind nro --card card:SWITCHTEST --path switch/Checkpoint/Checkpoint.nro",
             "switch-sd-mgr games library-folders",
             "switch-sd-mgr games library-list --group letter --filters damaged",
@@ -650,7 +657,7 @@ pub const TABLE: &[Entry] = &[
     ),
     e(
         "sync",
-        "Copy the files in Custom_stuff onto the SD folder",
+        "Copy Custom_stuff onto the SD folder (a card, with Undo: games own-files-plan)",
         &["switch-sd-mgr sync"],
     ),
     e(

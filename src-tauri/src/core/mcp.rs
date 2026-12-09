@@ -651,6 +651,135 @@ pub fn all_tools() -> Vec<Tool> {
             write: true,
         },
         Tool {
+            name: "own_files_status",
+            title: "Compare your own files with a card",
+            description: "Read-only. Compares YOUR FOLDER of your own files (themes, boot pictures, TegraExplorer scripts, homebrew; `folder`, or this computer's own folder from Settings when left out) with ONE card (`card:LABEL`, the main card too) and says which files are `same` (on the card byte for byte), `missing` or `different` (on the card with other bytes). Each file's kind comes from its content (`theme`, `script`, `boot_picture`, `payload`, `app`, `other`), never from its name, and its place on the card follows its path in the folder (`Themes/` is the card's `themes/`). Returns `counts`, `groups` by kind, every file with its card path, and `left_out`: files that are not placed, each with why in three parts (a file inside emuMMC or Nintendo, Hekate's own files, hekate_ipl.ini (the Boot menu owns it), this app's own folder on the card, a link, a name a card cannot keep, a file whose content is not what its name says). Nothing is written and no plan is kept.",
+            schema: schema(
+                &[
+                    (
+                        "card",
+                        s("`card:LABEL` of the card (any card that is open on this computer)."),
+                    ),
+                    (
+                        "folder",
+                        s(
+                            "The folder of your own files; this computer's own folder when left out.",
+                        ),
+                    ),
+                    (
+                        "replace_different",
+                        b(
+                            "Count the files that differ as part of the plan (they would be replaced, each saved first).",
+                        ),
+                    ),
+                ],
+                &["card"],
+                false,
+            ),
+            write: false,
+        },
+        Tool {
+            name: "own_files_plan",
+            title: "Plan putting your own files on a card",
+            description: "Read-only for the card (the plan is kept on this computer under its hash). Plans putting your own files on one card: the files that are missing, and with `replace_different` also the ones that differ (each replaced file is saved first and Undo puts it back). Without `replace_different` a file the card has with other bytes is shown and KEPT. Returns the same comparison as own_files_status plus `sentence`, `undo` (what Undo does), `bytes_new` and the `plan_hash` that own_files_apply needs as `confirm` (empty when there is nothing to put). Refuses a card this app may not change and a card that is not a Switch card.",
+            schema: schema(
+                &[
+                    (
+                        "card",
+                        s("`card:LABEL` of the card (a card this app may change)."),
+                    ),
+                    (
+                        "folder",
+                        s(
+                            "The folder of your own files; this computer's own folder when left out.",
+                        ),
+                    ),
+                    (
+                        "replace_different",
+                        b(
+                            "Also replace the files the card has with other bytes (each is saved first).",
+                        ),
+                    ),
+                ],
+                &["card"],
+                false,
+            ),
+            write: false,
+        },
+        Tool {
+            name: "own_files_apply",
+            title: "Put your own files on a card (writes the card)",
+            description: "WRITES THE CARD'S FILES: puts the plan made by own_files_plan on the card through the one card writer (a journal on the card, every replaced file copied to this computer and hash-checked first, a temporary name then a rename, an undo record) and reads each file back (`verified`: its SHA-256 against what the plan promised). The plan is made again first and must give the same `plan_hash`: a card, or a file in your folder, that changed since the plan is refused and nothing is written. A run stopped by a crash is finished by running this again with the same plan. Returns the run id (`undo_id`). `confirm` is the plan's `plan_hash`.",
+            schema: schema(
+                &[
+                    (
+                        "card",
+                        s("`card:LABEL` of the card (a card this app may change)."),
+                    ),
+                    ("confirm", s("The plan_hash returned by own_files_plan.")),
+                ],
+                &["card", "confirm"],
+                false,
+            ),
+            write: true,
+        },
+        Tool {
+            name: "own_files_undo",
+            title: "Put your own files back as they were (writes the card)",
+            description: "WRITES THE CARD'S FILES: puts a run of own_files_apply back exactly: every replaced file returns byte for byte from its saved copy and every file the run added is removed. Refuses, naming the files, when the card changed after the run (a file is neither the old nor the new bytes). Works for a finished run and for one stopped before it finished. `confirm` is the run id (`undo_id` of own_files_apply); a run of another kind is refused (use care_undo).",
+            schema: schema(
+                &[
+                    ("card", s("`card:LABEL` of the card.")),
+                    ("confirm", s("The run id: the undo_id of own_files_apply.")),
+                ],
+                &["card", "confirm"],
+                false,
+            ),
+            write: true,
+        },
+        Tool {
+            name: "own_files_save_plan",
+            title: "Plan saving what is on a card into your folder",
+            description: "Read-only. Looks at the things you put on a card yourself (`themes/`, `scripts/`, `bootloader/bootlogo.bmp`, `bootloader/res/`) and says which of them your folder does not have yet (`missing`), already has (`same`) or has with other bytes (`different`, never replaced). Returns the files, a `sentence` and the `plan_hash` that own_files_save needs as `confirm` (empty when there is nothing to add). The card is only read; works for any card that is open on this computer.",
+            schema: schema(
+                &[
+                    ("card", s("`card:LABEL` of the card.")),
+                    (
+                        "folder",
+                        s(
+                            "The folder of your own files; this computer's own folder when left out.",
+                        ),
+                    ),
+                ],
+                &["card"],
+                false,
+            ),
+            write: false,
+        },
+        Tool {
+            name: "own_files_save",
+            title: "Save what is on a card into your folder (writes your folder)",
+            description: "WRITES YOUR FOLDER ON THIS COMPUTER; never a card. Copies the files own_files_save_plan listed as `missing` from the card into your folder (each under a temporary name, hash-checked, then renamed). A file your folder already has is never replaced. `confirm` is the plan's `plan_hash`; a card or folder that changed since the plan is refused. Returns the card paths that were `added`.",
+            schema: schema(
+                &[
+                    ("card", s("`card:LABEL` of the card.")),
+                    (
+                        "folder",
+                        s(
+                            "The folder of your own files; this computer's own folder when left out.",
+                        ),
+                    ),
+                    (
+                        "confirm",
+                        s("The plan_hash returned by own_files_save_plan."),
+                    ),
+                ],
+                &["card", "confirm"],
+                false,
+            ),
+            write: true,
+        },
+        Tool {
             name: "firmware_fetch",
             title: "Download and prove firmware (writes only on this computer)",
             description: "WRITES THE DOWNLOADS FOLDER ON THIS COMPUTER; never a card. Downloads one system update (a Firmware.<version>.zip of hundreds of megabytes) from the firmware source's stable GitHub releases, or reuses the proven copy already here, and proves it with four checks, refusing and throwing away anything that fails one: (1) its SHA-256 equals the digest GitHub published for it and its size is the size GitHub reported; (2) the zip is complete and every file in it reads to the end with a good checksum; (3) it is a system update and nothing else: only <32 hex>.nca and .cnmt.nca files, a plausible count, no key-like or private console file name anywhere (prod.keys, PRODINFO, certificates are never kept), no path that leaves the folder, and every file's own SHA-256 matches its name; (4) it unpacks to less than the free space of the card named in `card` (the card is only read). The version is the newest one that the latest Atmosphere and the latest Hekate both support and that has a published checksum (`recommended` from firmware_latest), unless `version` names an older one; a version newer than they support is refused. Progress reports the stage (download, then prove) with `bytes` and `bytes_total`. `confirm` is the version being fetched (say it back after showing it to the person). Putting the files on a card is a separate, planned and undoable step: care_plan with only [system_software], then care_build and care_apply.",
@@ -2867,6 +2996,79 @@ impl McpServer {
                     data: to_data(&view)?,
                 })
             }
+            "own_files_status" | "own_files_plan" => {
+                let request = api::OwnFilesRequest {
+                    card: args["card"].as_str().unwrap_or("").to_string(),
+                    folder: args["folder"].as_str().map(str::to_string),
+                    replace_different: args["replace_different"].as_bool().unwrap_or(false),
+                };
+                let view = if name == "own_files_plan" {
+                    api::own_files_plan(&request, &self.options.main_label)?
+                } else {
+                    api::own_files_status(&request, &self.options.main_label)?
+                };
+                Ok(ToolOutput {
+                    text: if view.plan_hash.is_empty() {
+                        view.sentence.clone()
+                    } else {
+                        format!("{} (plan_hash {})", view.sentence, view.plan_hash)
+                    },
+                    data: to_data(&view)?,
+                })
+            }
+            "own_files_apply" => {
+                self.require_write()?;
+                let view = api::own_files_apply(
+                    &api::CareConfirmRequest {
+                        card: args["card"].as_str().unwrap_or("").to_string(),
+                        confirm: args["confirm"].as_str().unwrap_or("").to_string(),
+                        offline: false,
+                    },
+                    &self.options.main_label,
+                    progress,
+                )?;
+                Ok(ToolOutput {
+                    text: format!("{} (undo_id {})", view.summary, view.undo_id),
+                    data: to_data(&view)?,
+                })
+            }
+            "own_files_undo" => {
+                self.require_write()?;
+                let view = api::own_files_undo(
+                    &api::CareConfirmRequest {
+                        card: args["card"].as_str().unwrap_or("").to_string(),
+                        confirm: args["confirm"].as_str().unwrap_or("").to_string(),
+                        offline: false,
+                    },
+                    &self.options.main_label,
+                    progress,
+                )?;
+                Ok(ToolOutput {
+                    text: view.summary.clone(),
+                    data: to_data(&view)?,
+                })
+            }
+            "own_files_save_plan" | "own_files_save" => {
+                let request = api::OwnFilesSaveRequest {
+                    card: args["card"].as_str().unwrap_or("").to_string(),
+                    folder: args["folder"].as_str().map(str::to_string),
+                    confirm: args["confirm"].as_str().unwrap_or("").to_string(),
+                };
+                let view = if name == "own_files_save" {
+                    self.require_write()?;
+                    api::own_files_save(&request, &self.options.main_label)?
+                } else {
+                    api::own_files_save_plan(&request, &self.options.main_label)?
+                };
+                Ok(ToolOutput {
+                    text: if view.plan_hash.is_empty() || name == "own_files_save" {
+                        view.sentence.clone()
+                    } else {
+                        format!("{} (plan_hash {})", view.sentence, view.plan_hash)
+                    },
+                    data: to_data(&view)?,
+                })
+            }
             "icon_get" => {
                 let request = api::IconRequest {
                     kind: args["kind"].as_str().unwrap_or("").to_string(),
@@ -4309,6 +4511,9 @@ mod tests {
             "care_verify",
             "boot_menu_status",
             "boot_menu_plan",
+            "own_files_status",
+            "own_files_plan",
+            "own_files_save_plan",
             "firmware_latest",
             "icon_get",
             "catalog_list",
@@ -4361,6 +4566,9 @@ mod tests {
             "care_leave_alone",
             "boot_menu_apply",
             "boot_menu_undo",
+            "own_files_apply",
+            "own_files_undo",
+            "own_files_save",
             "storage_free",
             "storage_settings",
             "firmware_fetch",
@@ -4898,6 +5106,12 @@ mod tests {
         ("boot_menu_plan", "cmd_boot_menu_plan"),
         ("boot_menu_apply", "cmd_boot_menu_apply"),
         ("boot_menu_undo", "cmd_boot_menu_undo"),
+        ("own_files_status", "cmd_own_files_status"),
+        ("own_files_plan", "cmd_own_files_plan"),
+        ("own_files_apply", "cmd_own_files_apply"),
+        ("own_files_undo", "cmd_own_files_undo"),
+        ("own_files_save_plan", "cmd_own_files_save_plan"),
+        ("own_files_save", "cmd_own_files_save"),
         ("firmware_latest", "cmd_firmware_latest"),
         ("firmware_fetch", "cmd_firmware_fetch"),
         ("firmware_place", "cmd_firmware_place"),

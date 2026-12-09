@@ -50,6 +50,7 @@ import type {
   StorageKind,
 } from "./types";
 import type { BootApplyView, BootChange, BootMenuStatus, BootPlan, BootUndoView } from "./bootTypes";
+import type { OwnApplyView, OwnFilesView, OwnSaveView } from "./ownTypes";
 import type { CareApplyView, CareCardsView, CareLeaveAloneRequest, CareLeaveAloneView, CarePlan, CarePlanRequest, CareRuns, CareStatusRequest, CareStatusView, CareUndoView, CareVerifyView, IconRequest, IconView } from "./careTypes";
 import type { BackupReason, EmummcBackup, EmummcBackupPlan, EmummcBackupRecord, EmummcBackupVerify, EmummcBackups, EmummcRestore, RestoreConfirmation } from "./backupTypes";
 import type { StoragePlan, StorageOutcome, StorageRequest, StorageSettings, StorageSettingsChange, StorageStatus } from "./storageTypes";
@@ -251,6 +252,19 @@ export interface GamesApi {
   bootMenuApply(card: string, planHash: string, onProgress?: ProgressListener): Promise<BootApplyView>;
   /** Puts a boot menu change back exactly (the run id is the apply's `undo_id`). */
   bootMenuUndo(card: string, runId: string, onProgress?: ProgressListener): Promise<BootUndoView>;
+
+  /** Your own files (themes, scripts, boot pictures) in the folder you keep, set against the card: what is there, what is missing, what differs. Read-only. */
+  ownFilesStatus(card: string): Promise<OwnFilesView>;
+  /** Plans putting your files on the card (read-only): the sentence, counts, the files, what is left out and the `plan_hash`. `replaceDifferent` also puts the ones the card has with other bytes, each saved first. */
+  ownFilesPlan(card: string, replaceDifferent?: boolean): Promise<OwnFilesView>;
+  /** Puts the planned files on the card through the journaled writer and reads them back. `planHash` is the plan's hash. Never the main card without the owner's say-so. */
+  ownFilesApply(card: string, planHash: string, onProgress?: ProgressListener): Promise<OwnApplyView>;
+  /** Takes the files back off the card exactly as they were (the run id is the apply's `undo_id`). */
+  ownFilesUndo(card: string, runId: string, onProgress?: ProgressListener): Promise<CareUndoView>;
+  /** What of yours is on the card and not yet in your folder (read-only). Nothing on the card changes. */
+  ownFilesSavePlan(card: string): Promise<OwnSaveView>;
+  /** Copies those files from the card into your folder; never replaces a file already there. `planHash` is the save plan's hash. */
+  ownFilesSave(card: string, planHash: string): Promise<OwnSaveView>;
 
   /** The waiting list (work queued from the command line or elsewhere). */
   listQueue(): Promise<QueueEntry[]>;

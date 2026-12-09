@@ -50,7 +50,7 @@ describe("a card with things to update (state A)", () => {
     expect(await screen.findByRole("heading", { name: t("care.hero.behind", { count: 3 }) })).toBeTruthy();
     expect(screen.getByRole("button", { name: t("care.hero.action", { count: 3 }) })).toBeTruthy();
     const names = screen.getAllByRole("heading", { level: 3 }).map((h) => h.textContent);
-    expect(names).toEqual([t("care.group.startup"), t("care.group.system"), t("care.group.homebrew"), t("care.group.games"), t("namesdb.title"), t("care.group.checks")]);
+    expect(names).toEqual([t("care.group.startup"), t("care.group.system"), t("care.group.homebrew"), t("care.group.games"), t("ownfiles.title"), t("namesdb.title"), t("care.group.checks")]);
     const startUp = tile(t("care.group.startup"));
     expect(within(startUp).getByText(t("care.state.behind"))).toBeTruthy();
     expect(within(startUp).getByText(/Atmosphere 1\.12\.1 to 1\.12\.2, Hekate 6\.5\.5/)).toBeTruthy();
@@ -66,8 +66,8 @@ describe("a card with things to update (state A)", () => {
     expect(within(system).getByText(t("care.pill.unread"))).toBeTruthy();
     expect(within(system).getByText(t("care.tile.system.unread"))).toBeTruthy();
     expect(within(system).getByRole("button", { name: t("care.action.readSystem") })).toBeTruthy();
-    // The plan sentence is a preview in words (what it would do), and names the themes in advance. Every button is live (a card this app may change).
-    expect(screen.getByText(/^What it would do/)).toBeTruthy();
+    // The plan sentence is a preview in words (what this will do beyond the headline), and names the themes in advance. Every button is live (a card this app may change).
+    expect(screen.getByText(/^This will /)).toBeTruthy();
     expect(screen.getByText((content) => content.includes(t("care.plan.themes", { count: 2 })))).toBeTruthy();
     for (const button of screen.getAllByRole("button")) expect(button.getAttribute("aria-disabled")).toBeNull();
     // One filled button on the page: the panel's.
@@ -132,8 +132,7 @@ describe("plain words with their one-line meaning", () => {
     fireEvent.focus(card);
     expect(screen.getByRole("tooltip").textContent).toBe(t("glossary.card"));
     fireEvent.blur(card);
-    // The games line names extra content once the card is compared with the library.
-    fireEvent.click(await screen.findByRole("button", { name: t("care.games.compare") }));
+    // The games line names extra content once the card is compared with the library (the page does that by itself).
     const extra = await screen.findByRole("button", { name: t("care.games.extraTerm", { count: 2 }) });
     fireEvent.focus(extra);
     expect(screen.getByRole("tooltip").textContent).toBe(t("glossary.extra"));
@@ -186,7 +185,7 @@ describe("the other states", () => {
       return original(request, onProgress);
     };
     view(api);
-    await screen.findByRole("heading", { name: /thing/ });
+    await screen.findByRole("heading", { name: /updates? (is|are) ready/ });
     // One banner at the top, in the same words as everywhere; the header says look only too.
     const banner = screen.getByRole("heading", { level: 2, name: t("care.banner.title") }).closest("section") as HTMLElement;
     expect(within(banner).getByText(t("care.why.main"))).toBeTruthy();
@@ -282,6 +281,8 @@ describe("the model", () => {
     expect(preview).toEqual({ updates: 4, adds: 0, themes: 2 });
     expect(planSentence(preview)).toBe(t("care.plan.preview", { what: `${t("care.plan.updates", { count: 4 })}, ${t("care.plan.themes", { count: 2 })}` }));
     expect(planSentence({ updates: 0, adds: 0, themes: 0 })).toBeNull();
+    // Plain updates are not repeated under a headline that already counts them.
+    expect(planSentence({ updates: 4, adds: 0, themes: 0 })).toBeNull();
   });
 
   it("says a version change as 'from to to', and a pair that cannot be ordered without choosing one", () => {

@@ -1355,3 +1355,16 @@ A backup made without a record gets one with `emummc_backup_record`: it keeps th
 * **EdiZon-SE on GitHub** (`tomvita/EdiZon-SE`, API read 2026-12-03): latest stable `3.8.37a` (2025-12-10): `edizon.zip` (10 880 820 bytes, sha256 digest published) and `EdiZon_alt.zip` (without the dmnt title id check). Its zip layout was NOT inspected.
 * `care-packages.json` entries gain `identities` (lower case program path to `{ title, author }`).
 
+## Your own files on a real card (lab 2026-12-04, `card:SWITCHTEST`; the files are the owner's, so only counts are recorded)
+
+* A folder of 53 files (48 `.nxtheme`, 2 boot pictures, 2 TegraExplorer scripts, one 0-byte `.appstore.nro.star`) was compared with the test card by content: 51 missing, 2 scripts present with other bytes (kept), none left out.
+* Apply wrote 51 files (24 083 415 bytes) through the journaled writer, created 32 folders, and the app's own read-back matched; an independent file manifest of the card (SHA-256 of every file) showed exactly those 51 additions and nothing else. Undo removed the 51 files and the folders it had made: the manifest was identical to the one taken before (631 files, 171 folders).
+* The card was unmounted by the desktop while the first manifest ran (the writer refused with the three-part "not open on this computer" and wrote nothing); it was mounted again with `udisksctl mount -b <partition>` and the plan was made again before applying. Not proven: a console boot with these files.
+
+
+## Windows reads a card the same way (lab 2026-12-06, `card:SWITCHTEST` forwarded to a Windows Server guest)
+
+- Disk size: `IOCTL_DISK_GET_LENGTH_INFO` needs read access and fails on the no-access handle the listing uses; `IOCTL_DISK_GET_DRIVE_GEOMETRY_EX` works with no access, so `platform/windows.rs` takes `DiskSize` from it.
+- A card shows up as `\\.\PhysicalDrive1` (bus USB, 62 534 975 488 bytes), its FAT32 volume as `F:` and the emuMMC partition as a second, letterless partition; the app identifies the card by label (`card:SWITCHTEST`) exactly as on Linux.
+- Windows may leave the FAT32 volume flagged dirty after a forwarded session; the app's own checks still passed (baseline equals card before the change and after the undo), so the flag alone is not a finding.
+- `lab-run` prints its numbered steps on standard error and only the report path on standard output.

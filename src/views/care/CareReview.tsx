@@ -9,11 +9,12 @@ import { CheckCircle2, Eye, ShieldCheck } from "lucide-react";
 import { t } from "../../i18n";
 import { BackupFirstNotice } from "../backups/BackupFirstNotice";
 import { formatBytes } from "../../api/format";
-import type { CarePlan, CarePlanNote } from "../../api/careTypes";
+import type { CarePlan, CarePlanNote, CarePlanStep } from "../../api/careTypes";
 import type { SpaceCheck } from "../../api/types";
 import { Button, Disclosure, SpaceCheckBar, StatusPill } from "../../components/kit";
 import { stepLine } from "./careModel";
-import { CareChoices, NotUpdated, notUpdatedChoices } from "./CareChoices";
+import type { EmummcLayout } from "./careModel";
+import { CareChoices, NotUpdated, StepDetails, notUpdatedChoices } from "./CareChoices";
 import type { ChoiceControls } from "./CareChoices";
 
 /** The engine's space guess in the shape the shared space bar takes. */
@@ -30,12 +31,12 @@ function couldNotCount(plan: CarePlan): number {
 }
 
 /** The first sentence: what is updated (and how many of those move into their own folder), what is added, how big. With nothing to do it says so, and if things were skipped it does not say everything checks out. */
-export function reviewSentence(plan: CarePlan): string {
+export function reviewSentence(plan: CarePlan, layout: EmummcLayout = null): string {
   const { updates, adds, bytes, system, moves } = plan.sentence;
   const parts: string[] = [];
   if (updates > 0) parts.push(t("care.review.part.updates", { count: updates }) + (moves > 0 ? ` ${t("care.review.part.moved", { count: moves })}` : ""));
   if (adds > 0) parts.push(t("care.review.part.adds", { count: adds }));
-  if (system) parts.push(t(plan.firmware?.route === "emummc" ? "care.review.part.systemEmummc" : "care.review.part.system", { version: system }));
+  if (system) parts.push(t(plan.firmware?.route === "emummc" ? (layout === "files" ? "care.review.part.systemEmummc.files" : "care.review.part.systemEmummc") : "care.review.part.system", { version: system }));
   if (parts.length === 0) {
     const skipped = couldNotCount(plan);
     return skipped > 0 ? t("care.review.nothing.skipped", { count: skipped }) : t("care.review.nothing");
@@ -55,6 +56,31 @@ export function confirmWords(plan: CarePlan, label: string, choosing = false): s
   return t(adds === 0 ? "care.confirm.update" : updates === 0 ? "care.confirm.add" : "care.confirm.apply", { count });
 }
 
+/**
+ * The steps in the order they are applied (the Home Menu themes first, the start-up files, the apps, the emuMMC last), each with where it comes from and its size. With a checklist
+ * the details (files, moves, why it is safe) are under each ticked row, so here they are left out and the list is only the order, folded away.
+ */
+function StepList({ steps, details, layout }: { steps: CarePlanStep[]; details: boolean; layout: EmummcLayout }) {
+  return (
+    <ol className="care-steps">
+      {steps.map((step) => {
+        const line = stepLine(step, layout);
+        return (
+          <li key={step.id} className="care-step" data-kind={step.kind} data-action={step.action}>
+            <span className="care-step-main">
+              <span className="care-step-name">{line.title}</span>
+              <span className="care-step-sub">{line.sub}</span>
+              {step.kind === "cleanup" && step.themes.some((theme) => theme.name) ? <span className="care-step-sub">{step.themes.map((theme) => theme.name).filter(Boolean).join(", ")}</span> : null}
+              {details ? <StepDetails step={step} /> : null}
+            </span>
+            <span className="care-step-size num">{line.size}</span>
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
 function Notes({ title, notes, tone }: { title: string; notes: CarePlanNote[]; tone: "danger" | "warn" | "calm" }) {
   if (notes.length === 0) return null;
   return (
@@ -72,14 +98,18 @@ function Notes({ title, notes, tone }: { title: string; notes: CarePlanNote[]; t
 }
 
 /** What happens on the console after the files are on the card, said before anything is written: nothing changes until the person runs Daybreak. */
-export function FirmwareNext({ plan, afterwards = false }: { plan: CarePlan; afterwards?: boolean }) {
+export function FirmwareNext({ plan, afterwards = false, layout = null }: { plan: CarePlan; afterwards?: boolean; layout?: EmummcLayout }) {
   if (!plan.firmware) return null;
   if (plan.firmware.route === "emummc") {
     return (
       <div className="care-firmware" data-after={afterwards ? "true" : undefined}>
         <h3>{t("care.review.emummc.title")}</h3>
-        <p>{afterwards ? t("care.done.emummc.next") : t("care.review.emummc.intro")}</p>
-        {afterwards ? null : <p className="job-note">{t("care.review.firmware.checks")}</p>}
+        <p>{afterwards ? t(layout === "files" ? "care.done.emummc.next.files" : "care.done.emummc.next") : t(layout === "files" ? "care.review.emummc.intro.files" : "care.review.emummc.intro")}</p>
+        {afterwards ? null : (
+          <Disclosure label={t("care.review.firmware.checks.label")}>
+            <p className="job-note">{t("care.review.firmware.checks")}</p>
+          </Disclosure>
+        )}
         {afterwards ? null : <BackupFirstNotice cardRef={plan.card} />}
       </div>
     );
@@ -100,7 +130,7 @@ export function FirmwareNext({ plan, afterwards = false }: { plan: CarePlan; aft
 
 export const FIRMWARE_STEPS = ["care.review.firmware.step1", "care.review.firmware.step2", "care.review.firmware.step3", "care.review.firmware.step4", "care.review.firmware.step5", "care.review.firmware.step6"] as const;
 
-export function CareReview({ plan, confirmLabel, onConfirm, onBack, onApproveEmpty, choose }: { plan: CarePlan; confirmLabel: string; onConfirm: () => void; onBack: () => void; /** The person approves emptying the firmware folder: the plan is made again with that approval. */ onApproveEmpty?: () => void; /** The checklist: what is ticked, and what a tick does. Without it the steps are listed as they always were. */ choose?: ChoiceControls }) {
+export function CareReview({ plan, confirmLabel, onConfirm, onBack, onApproveEmpty, choose, layout = null }: { plan: CarePlan; confirmLabel: string; onConfirm: () => void; onBack: () => void; /** The person approves emptying the firmware folder: the plan is made again with that approval. */ onApproveEmpty?: () => void; /** The checklist: what is ticked, and what a tick does. Without it the steps are listed as they always were. */ choose?: ChoiceControls; /** How the card keeps its emuMMC, so the words say "files" when they are files. */ layout?: EmummcLayout }) {
   const blocked = plan.refusals.length > 0;
   const nothing = !plan.executable && !blocked;
   const busy = choose?.state.busy === true;
@@ -122,63 +152,32 @@ export function CareReview({ plan, confirmLabel, onConfirm, onBack, onApproveEmp
         <span>{t("plan.eyebrow.note")}</span>
       </p>
       <h2 className="plan-headline" id="care-review-headline">
-        {nothingTicked ? t("care.choose.nothing.headline") : reviewSentence(plan)}
+        {nothingTicked ? t("care.choose.nothing.headline") : reviewSentence(plan, layout)}
       </h2>
       {plan.left_out.some((n) => n.code === "keys_missing") || plan.refusals.some((n) => n.code === "keys_missing") ? (
         <p className="care-review-themes" data-tone="warn">
           {t("care.review.keysLeft")}
         </p>
       ) : null}
-      {themes > 0 ? (
+      {themes > 0 && !(choose && plan.steps.some((s) => s.kind === "cleanup")) ? (
         <p className="care-review-themes" data-tone="warn">
           {t(plan.sentence.themes_because === "system_software" ? "care.review.themes.system" : "care.review.themes", { count: themes })}
         </p>
       ) : null}
-      {choose ? <CareChoices plan={plan} controls={choose} /> : null}
+      {choose ? <CareChoices plan={plan} controls={choose} layout={layout} /> : null}
       {plan.steps.length > 0 ? (
-        <div className="care-review-steps">
-          <h3>{t("care.review.steps")}</h3>
-          <ol className="care-steps">
-            {plan.steps.map((step) => {
-              const line = stepLine(step);
-              return (
-                <li key={step.id} className="care-step" data-kind={step.kind} data-action={step.action}>
-                  <span className="care-step-main">
-                    <span className="care-step-name">{line.title}</span>
-                    <span className="care-step-sub">{line.sub}</span>
-                    {step.moves.map((move) => (
-                      <span key={move.from} className="care-step-sub care-step-move">
-                        {t("care.review.move", { folder: move.folder, from: move.from })}
-                      </span>
-                    ))}
-                    {step.kind === "cleanup" && step.themes.some((theme) => theme.name) ? <span className="care-step-sub">{step.themes.map((theme) => theme.name).filter(Boolean).join(", ")}</span> : null}
-                    {step.changes.length > 0 ? (
-                      <Disclosure label={t("care.review.files", { count: step.changes_total })}>
-                        <ul className="care-files">
-                          {step.changes.map((change) => (
-                            <li key={change.path}>
-                              <span className="care-file-action">{t(`care.review.file.${change.action}` as "care.review.file.create")}</span> <span className="care-name">{change.path}</span>
-                            </li>
-                          ))}
-                          {step.changes_total > step.changes.length ? <li>{t("care.review.files.more", { count: step.changes_total - step.changes.length })}</li> : null}
-                        </ul>
-                        <p className="job-note">{t("care.review.files.kept")}</p>
-                        {step.moves.map((move) => (
-                          <p key={move.from} className="job-note care-move-why">
-                            {t("care.review.move.why", { why: move.why })}
-                          </p>
-                        ))}
-                      </Disclosure>
-                    ) : null}
-                  </span>
-                  <span className="care-step-size num">{line.size}</span>
-                </li>
-              );
-            })}
-          </ol>
-        </div>
+        choose ? (
+          <Disclosure label={t("care.review.order", { count: plan.steps.length })}>
+            <StepList steps={plan.steps} details={false} layout={layout} />
+          </Disclosure>
+        ) : (
+          <div className="care-review-steps">
+            <h3>{t("care.review.steps")}</h3>
+            <StepList steps={plan.steps} details layout={layout} />
+          </div>
+        )
       ) : null}
-      {plan.firmware ? <FirmwareNext plan={plan} /> : null}
+      {plan.firmware ? <FirmwareNext plan={plan} layout={layout} /> : null}
       {!nothing ? <SpaceCheckBar check={spaceOf(plan)} /> : null}
       {plan.space.estimate && !nothing ? <p className="job-note">{t("care.review.estimate")}</p> : null}
       <Notes title={t("care.review.blocked")} notes={plan.refusals} tone="danger" />
@@ -192,11 +191,16 @@ export function CareReview({ plan, confirmLabel, onConfirm, onBack, onApproveEmp
       <Notes title={t("care.review.warnings")} notes={plan.warnings} tone="calm" />
       {!blocked && !nothing && !nothingTicked ? (
         <>
-          <p className="plan-reassure">
-            <ShieldCheck size={18} aria-hidden="true" /> {t("care.review.keep")} {t("care.review.undo")}
-          </p>
-          {plan.kept.left_alone > 0 ? <p className="job-note">{t("care.review.leftAlone", { count: plan.kept.left_alone })}</p> : null}
-          <p className="job-note">{t("care.review.games")}</p>
+          <div className="plan-reassure">
+            <ShieldCheck size={18} aria-hidden="true" />
+            <div>
+              <p>
+                {t("care.review.keep")} {t("care.review.undo")}
+              </p>
+              {plan.kept.left_alone > 0 ? <p className="job-note">{t("care.review.leftAlone", { count: plan.kept.left_alone })}</p> : null}
+              <p className="job-note">{t("care.review.games")}</p>
+            </div>
+          </div>
         </>
       ) : null}
       {plan.downloads.length > 0 ? (

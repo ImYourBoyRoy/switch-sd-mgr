@@ -45,7 +45,7 @@ export function StartUpTile({ status, ctx, openHomebrew }: { status: CardStatus;
       line={startUpLine(status)}
       action={
         ctx.canChange && behind.length > 0 ? (
-          <Button onClick={() => ctx.onChange(t("care.change.startup"), behind)}>{behind.length > 1 ? t("care.tile.updateBoth") : t("care.action.update")}</Button>
+          <Button variant="quiet" onClick={() => ctx.onChange(t("care.change.startup"), behind)}>{behind.length > 1 ? t("care.tile.updateBoth") : t("care.action.update")}</Button>
         ) : (
           <Button variant="quiet" onClick={openHomebrew}>
             {t("care.tile.open.homebrew")}
@@ -69,13 +69,13 @@ export function SystemTile({ status, ctx, onLookCloser, closerBusy, openSystem }
   let action: React.ReactNode;
   if (mustRead) {
     action = (
-      <Button busy={closerBusy} onClick={onLookCloser} disabled={closerBusy}>
+      <Button variant="quiet" busy={closerBusy} onClick={onLookCloser} disabled={closerBusy}>
         {t("care.action.readSystem")}
       </Button>
     );
   } else if (ctx.canChange && facts.getable) {
     action = (
-      <Button onClick={() => ctx.onChange(t(facts.route === "emummc" ? "care.change.emummc" : "care.change.firmware", { version: facts.getable ?? "" }), ["system_software"])}>{t("care.action.update")}</Button>
+      <Button variant="quiet" onClick={() => ctx.onChange(t(facts.route === "emummc" ? "care.change.emummc" : "care.change.firmware", { version: facts.getable ?? "" }), ["system_software"])}>{t("care.action.update")}</Button>
     );
   } else {
     action = (
@@ -110,7 +110,7 @@ export function HomebrewTile({ status, ctx, openHomebrew }: { status: CardStatus
       line={read ? appsLine(status) : t("homebrew.notRead")}
       action={
         read && ctx.canChange && c.behind > 0 ? (
-          <Button onClick={() => ctx.onChange(t("care.change.apps"), behindIds)}>{t("care.tile.updateCount", { count: c.behind })}</Button>
+          <Button variant="quiet" onClick={() => ctx.onChange(t("care.change.apps"), behindIds)}>{t("care.tile.updateCount", { count: c.behind })}</Button>
         ) : (
           <Button variant="quiet" onClick={openHomebrew}>
             {t("care.tile.open.homebrew")}

@@ -71,14 +71,14 @@ describe("StatusPill and VersionChip", () => {
 describe("SummaryPanel", () => {
   it("is a labelled region coloured by mood, with the sentence, the text and the one button", () => {
     render(
-      <SummaryPanel mood="behind" title="This card is 3 things behind." action={<Button variant="primary">Update all 3</Button>}>
-        <p>What it would do.</p>
+      <SummaryPanel mood="behind" title="3 updates are ready." action={<Button variant="primary">Update all 3</Button>}>
+        <p>You will see every change before anything is written.</p>
       </SummaryPanel>,
     );
-    const panel = screen.getByRole("region", { name: "This card is 3 things behind." });
+    const panel = screen.getByRole("region", { name: "3 updates are ready." });
     expect(panel.getAttribute("data-mood")).toBe("behind");
     expect(within(panel).getByRole("heading", { level: 2 })).toBeTruthy();
-    expect(within(panel).getByText("What it would do.")).toBeTruthy();
+    expect(within(panel).getByText("You will see every change before anything is written.")).toBeTruthy();
     expect(within(panel).getByRole("button", { name: "Update all 3" })).toBeTruthy();
   });
 

@@ -181,8 +181,12 @@ export function planPreview(status: CardStatus): PlanPreview {
   };
 }
 
-/** The plan as one plain sentence, or null when there is nothing it would do. */
+/**
+ * The plan as one plain sentence, or null when there is nothing beyond what the headline already says ("4 updates are ready"). Plain updates are not
+ * repeated; adding the starter files or switching off Home Menu themes is said in advance because it is the part nobody expects.
+ */
 export function planSentence(preview: PlanPreview): string | null {
+  if (preview.adds === 0 && preview.themes === 0) return null;
   const parts: string[] = [];
   if (preview.adds > 0) parts.push(t("care.plan.adds", { count: preview.adds }));
   if (preview.updates > 0) parts.push(t("care.plan.updates", { count: preview.updates }));
@@ -391,11 +395,21 @@ export function systemFacts(status: CardStatus): SystemFacts {
 }
 
 /** One step of a plan in words: its title, one plain line and its size (the review lists the steps, and the checklist rows use the same words). */
-export function stepLine(step: CarePlanStep): { title: string; sub: string; size: string } {
+/** How the card keeps its emuMMC: as files in a folder, or in a partition of its own. */
+export type EmummcLayout = "partition" | "files" | null;
+
+/** How this card keeps its emuMMC, read from its own files (null: none, or not known). */
+export function emummcLayoutOf(status: CardStatus): EmummcLayout {
+  const kind = status.card.facts?.emummc?.kind;
+  return kind === "partition" || kind === "files" ? kind : null;
+}
+
+/** `layout` is how the card keeps its emuMMC (`files` or a `partition`); the words follow it when it is known and stay plain "emuMMC" when it is not. */
+export function stepLine(step: CarePlanStep, layout: EmummcLayout = null): { title: string; sub: string; size: string } {
   if (step.kind === "cleanup") return { title: t("care.review.step.themes", { count: step.themes.length }), sub: t("care.review.step.themes.note"), size: "" };
   if (step.kind === "system" && step.action === "emummc_update") {
     const where = step.origin ? t("care.review.from", { host: step.origin.host }) : "";
-    return { title: t("care.review.step.system.emummc", { version: step.to ?? "" }), sub: [t("care.review.step.system.emummc.sub"), where].filter(Boolean).join(" · "), size: step.bytes !== null ? formatBytes(step.bytes) : "" };
+    return { title: t("care.review.step.system.emummc", { version: step.to ?? "" }), sub: [t(layout === "files" ? "care.review.step.system.emummc.sub.files" : "care.review.step.system.emummc.sub"), where].filter(Boolean).join(" · "), size: step.bytes !== null ? formatBytes(step.bytes) : "" };
   }
   if (step.kind === "system" && step.action === "place") {
     const where = step.origin ? t("care.review.from", { host: step.origin.host }) : "";

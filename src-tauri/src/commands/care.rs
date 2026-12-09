@@ -18,7 +18,8 @@ use crate::core::api::{
     EmummcBackupVerifyView, EmummcBackupView, EmummcBackupsRequest, EmummcBackupsView,
     EmummcFirmwareRequest, EmummcFirmwareView, EmummcRestoreRequest, EmummcRestoreView, ErrorCode,
     FirmwareFetchRequest, FirmwareFetchView, FirmwareLatestRequest, FirmwarePlaceRequest,
-    FirmwarePlaceView, FnProgress, IconRequest, IconView, ProgressEvent,
+    FirmwarePlaceView, FnProgress, IconRequest, IconView, OwnFilesApplyView, OwnFilesRequest,
+    OwnFilesSaveRequest, OwnFilesSaveView, OwnFilesView, ProgressEvent,
 };
 use crate::core::care::{CareCardsView, CareStatusView, FirmwareLatestView};
 use crate::core::carecurrent::CarePlan;
@@ -359,4 +360,60 @@ pub async fn cmd_boot_menu_undo(
         api::boot_menu_undo(&request, api::MAIN_CARD_LABEL, &progress)
     })
     .await
+}
+
+/// Your own folder compared with one card (read-only): which files are on the card, which are missing, which differ, and which are left out
+/// and why. Nothing is written and no plan is kept.
+#[tauri::command]
+pub async fn cmd_own_files_status(request: OwnFilesRequest) -> ApiResult<OwnFilesView> {
+    blocking(move || api::own_files_status(&request, api::MAIN_CARD_LABEL)).await
+}
+
+/// Plans putting your own files on a card (read-only for the card): the sentence, every file, what is left out and the plan hash.
+#[tauri::command]
+pub async fn cmd_own_files_plan(request: OwnFilesRequest) -> ApiResult<OwnFilesView> {
+    blocking(move || api::own_files_plan(&request, api::MAIN_CARD_LABEL)).await
+}
+
+/// Puts the planned files on the card through the journaled writer and reads each back. `request.confirm` is the plan hash. Progress on
+/// `games://progress` (`operation: "own_files_apply"`).
+#[tauri::command]
+pub async fn cmd_own_files_apply(
+    app: tauri::AppHandle,
+    request: CareConfirmRequest,
+) -> ApiResult<OwnFilesApplyView> {
+    blocking(move || {
+        let progress = FnProgress(move |event: &ProgressEvent| {
+            let _ = app.emit(PROGRESS_EVENT, event);
+        });
+        api::own_files_apply(&request, api::MAIN_CARD_LABEL, &progress)
+    })
+    .await
+}
+
+/// Puts a run of your own files back exactly. `request.confirm` is the run id.
+#[tauri::command]
+pub async fn cmd_own_files_undo(
+    app: tauri::AppHandle,
+    request: CareConfirmRequest,
+) -> ApiResult<CareUndoView> {
+    blocking(move || {
+        let progress = FnProgress(move |event: &ProgressEvent| {
+            let _ = app.emit(PROGRESS_EVENT, event);
+        });
+        api::own_files_undo(&request, api::MAIN_CARD_LABEL, &progress)
+    })
+    .await
+}
+
+/// Which of the things you put on a card yourself your folder does not have yet (read-only).
+#[tauri::command]
+pub async fn cmd_own_files_save_plan(request: OwnFilesSaveRequest) -> ApiResult<OwnFilesSaveView> {
+    blocking(move || api::own_files_save_plan(&request, api::MAIN_CARD_LABEL)).await
+}
+
+/// Copies those files from the card into your folder (`request.confirm` is the plan hash). The card is only read.
+#[tauri::command]
+pub async fn cmd_own_files_save(request: OwnFilesSaveRequest) -> ApiResult<OwnFilesSaveView> {
+    blocking(move || api::own_files_save(&request, api::MAIN_CARD_LABEL)).await
 }

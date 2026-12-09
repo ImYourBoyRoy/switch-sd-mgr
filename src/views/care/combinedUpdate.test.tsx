@@ -75,6 +75,7 @@ describe("one review, one confirm", () => {
     expect(headline.textContent).toContain(t("care.review.part.updates", { count: 3 }));
     expect(headline.textContent).toContain(t("care.review.part.systemEmummc", { version: "23.5.0" }));
     // The steps in the order they are applied: the themes, the start-up files, the apps, and the emuMMC LAST (after every file of the card).
+    fireEvent.click(within(dialog).getByRole("button", { name: /^The order it happens in/ }));
     const steps = within(dialog).getAllByRole("listitem").filter((li) => li.classList.contains("care-step"));
     expect(steps.map((li) => li.getAttribute("data-kind"))).toEqual(["cleanup", "startup", "app", "app", "system"]);
     expect(steps[steps.length - 1].getAttribute("data-action")).toBe("emummc_update");

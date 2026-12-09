@@ -22,13 +22,15 @@ export function systemHero(status: CardStatus, facts: SystemFacts, fresh: boolea
   return { mood: "neutral", title: t("system.hero.unknown"), detail: facts.canLookCloser ? t("system.unread.detail") : facts.line };
 }
 
-/** On the card, then the newest this card may use, then the newest released: each with its value and one quiet line, or a plain "not read yet". */
+/** On the card, then the newest this card may use, then (only when it is different) the newest released: each with its value and one quiet line, or a plain "not read yet". */
 export function systemSteps(status: CardStatus, facts: SystemFacts): Step[] {
   const v = status.firmware.verdict;
   const have = status.firmware.installed;
   const usable = v.wanted ?? v.recommended;
   const onCard = have ?? (facts.placed ? t("system.fact.card.folder", { version: facts.placed }) : null);
-  return [
+  // The newest released is only worth a cell of its own when it differs from what this card may use (then it says who is holding it back).
+  const releasedIsNews = v.official_latest !== null && (v.official_latest !== usable || v.stay_on !== null);
+  const steps: Step[] = [
     {
       id: "card",
       label: t("system.fact.card"),
@@ -49,4 +51,5 @@ export function systemSteps(status: CardStatus, facts: SystemFacts): Step[] {
       state: v.official_latest ? "done" : "unknown",
     },
   ];
+  return steps.filter((step) => step.id !== "released" || releasedIsNews || v.official_latest === null);
 }

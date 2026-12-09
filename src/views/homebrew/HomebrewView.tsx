@@ -16,10 +16,10 @@ import { CardKindNote, CareFresh, CareHeader, cardLine } from "../care/CareHeade
 import { CareRunsBar } from "../care/CareRunsBar";
 import { AppRow, ItemList, StartUpRow } from "../care/CareRows";
 import type { RowContext } from "../care/CareRows";
-import { APP_FILTERS, systemFacts } from "../care/careModel";
+import { APP_FILTERS, emummcLayoutOf, systemFacts } from "../care/careModel";
 import type { AppFilter } from "../care/careModel";
 import { useCareScreen } from "../care/useCareScreen";
-import { behindItems, filterCount, homebrewLine, rowKey, sectionsOf } from "./homebrewModel";
+import { behindItems, filterCount, homebrewLine, rowKey, updateNames, sectionsOf } from "./homebrewModel";
 import type { HomebrewRow } from "./homebrewModel";
 import { WhereFrom } from "./WhereFrom";
 
@@ -100,7 +100,7 @@ export function HomebrewView({ openSystem }: { openSystem: () => void }) {
             title={t(count > 0 ? "homebrew.hero.behind" : fresh ? "homebrew.hero.current" : "homebrew.hero.current.saved", { count })}
             action={action}
           >
-            <p>{homebrewLine(whole) || t("homebrew.hero.empty")}</p>
+            <p>{whole.updates.length > 0 ? updateNames(whole.updates) : homebrewLine(whole) || t("homebrew.hero.empty")}</p>
             {systemReady ? (
               <p>
                 {t("homebrew.hero.system")}{" "}
@@ -182,7 +182,7 @@ export function HomebrewView({ openSystem }: { openSystem: () => void }) {
           <WhereFrom status={status} view={care.view} />
         </div>
       ) : null}
-      <CareChange flow={change} confirmLabel={change.state.phase === "idle" ? "" : change.state.label} cardName={cardName} />
+      <CareChange flow={change} confirmLabel={change.state.phase === "idle" ? "" : change.state.label} cardName={cardName} layout={status ? emummcLayoutOf(status) : null} />
     </div>
   );
 }

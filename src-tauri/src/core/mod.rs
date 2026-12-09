@@ -75,6 +75,7 @@ pub mod nspfile;
 pub mod nspwrite;
 pub mod overlay;
 pub mod ovlcheck;
+pub mod ownfiles;
 pub mod payload;
 pub mod preflight;
 pub mod queue;

@@ -33,6 +33,7 @@
 @import "./styles/setup.css";
 @import "./styles/homebrew.css";
 @import "./styles/boot-menu.css";
+@import "./styles/own-files.css";
 @import "./styles/games-workspace.css";
 @import "./styles/room.css";
 @import "./styles/settings-help.css";

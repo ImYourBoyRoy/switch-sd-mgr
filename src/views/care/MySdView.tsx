@@ -19,8 +19,9 @@ import { CareFresh, CareHeader, cardLine } from "./CareHeader";
 import { CareRunsBar } from "./CareRunsBar";
 import { GamesTile } from "./CareGames";
 import { NamesDbPanel } from "../games/NamesDbPanel";
+import { OwnFilesTile } from "../own/OwnFilesTile";
 import { ChecksStrip, HomebrewTile, LookOnlyBanner, StarterPanel, StartUpTile, SystemTile } from "./CareTiles";
-import { moodOf, panelMood, planPreview, planSentence } from "./careModel";
+import { emummcLayoutOf, moodOf, panelMood, planPreview, planSentence } from "./careModel";
 import type { CareMood } from "./careModel";
 import type { CardStatus } from "../../api/careTypes";
 import { useCareScreen } from "./useCareScreen";
@@ -30,7 +31,7 @@ function panelWords(status: CardStatus, mood: CareMood, cardName: string, fresh:
   const preview = planPreview(status);
   switch (mood) {
     case "behind":
-      return { title: t("care.hero.behind", { count: preview.updates }), detail: planSentence(preview) };
+      return { title: t("care.hero.behind", { count: preview.updates }), detail: planSentence(preview) ?? t("care.hero.behind.detail") };
     case "current":
       return {
         title: t(fresh ? "care.hero.current" : "care.hero.current.saved"),
@@ -94,6 +95,7 @@ export function MySdView({ openGames, openLibrary, openHealth, openHomebrew, ope
                 <SystemTile status={status} ctx={ctx} onLookCloser={care.lookCloser} closerBusy={care.working} openSystem={openSystem} />
                 <HomebrewTile status={status} ctx={ctx} openHomebrew={openHomebrew} />
                 <GamesTile cardRef={cardRef ?? ""} cardId={card?.id ?? ""} openGames={openGames} openLibrary={openLibrary} />
+                <OwnFilesTile cardRef={cardRef ?? ""} cardName={cardName} canChange={Boolean(canChange)} />
               </div>
               <NamesDbPanel />
               <ChecksStrip status={status} openHealth={openHealth} />
@@ -119,7 +121,7 @@ export function MySdView({ openGames, openLibrary, openHealth, openHomebrew, ope
           ) : null}
         </div>
       ) : null}
-      <CareChange flow={change} confirmLabel={change.state.phase === "idle" ? "" : change.state.label} cardName={cardName} />
+      <CareChange flow={change} confirmLabel={change.state.phase === "idle" ? "" : change.state.label} cardName={cardName} layout={status ? emummcLayoutOf(status) : null} />
     </div>
   );
 }

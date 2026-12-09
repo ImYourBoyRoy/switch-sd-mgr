@@ -79,11 +79,14 @@ export type BootChangeState =
   | { phase: "undone"; label: string; result: BootUndoView }
   | { phase: "error"; label: string; error: UiError; where: "plan" | "work" | "undo"; change: BootChange | null; plan: BootPlan | null; confirm: string; applied: BootApplyView | null };
 
-/** A move of one entry happens at once (no review panel): this is the short line that says so and keeps its own "Put it back". */
+/** What a quick change did to one entry: moved it up or down, or took it out of the menu. */
+export type QuickKind = "up" | "down" | "removed";
+
+/** A move or a removal of one entry happens at once (no review panel): this is the short line that says so and keeps its own "Put it back". */
 export type QuickMove =
   | { phase: "idle" }
-  | { phase: "moving"; name: string }
-  | { phase: "moved"; name: string; direction: "up" | "down"; applied: BootApplyView }
+  | { phase: "moving"; name: string; what: QuickKind }
+  | { phase: "moved"; name: string; what: QuickKind; applied: BootApplyView }
   | { phase: "putting-back"; name: string }
   | { phase: "put-back"; name: string };
 
@@ -95,6 +98,11 @@ export interface BootChangeControls {
    * between. A plan with a warning, a refusal or nothing to do opens the usual review instead, so a riskier or surprising move is still seen first.
    */
   move: (entry: { id: string; name: string }, direction: "up" | "down") => void;
+  /**
+   * Takes one entry out of the menu now, the same way: the usual plan and apply with no review panel, and "Put it back" on the line that follows.
+   * Anything the plan warns about (the entry that starts by itself, the original firmware, the last way to start) still opens the review first.
+   */
+  remove: (entry: { id: string; name: string }) => void;
   /** Puts the last quick move back (the engine's undo) and says so on the same line. */
   putBack: () => void;
   dismissQuick: () => void;
@@ -187,15 +195,12 @@ export function useBootChange(cardRef: string | null, onChanged: () => void): Bo
     else setState({ phase: "idle" });
   }, [run, start, state, undo]);
 
-  const move = useCallback(
-    (entry: { id: string; name: string }, direction: "up" | "down") => {
+  const quickChange = useCallback(
+    (change: BootChange, label: string, confirm: string, name: string, what: QuickKind) => {
       if (!cardRef) return;
-      const change: BootChange = { action: direction === "up" ? "move_up" : "move_down", entry: entry.id };
-      const label = t("boot.title.move", { name: entry.name });
-      const confirm = t("boot.confirm.move", { name: entry.name });
       const mine = (ticket.current += 1);
       setProgress(null);
-      setQuick({ phase: "moving", name: entry.name });
+      setQuick({ phase: "moving", name, what });
       api.bootMenuPlan(cardRef, change).then(
         (plan) => {
           if (!alive.current || mine !== ticket.current) return;
@@ -209,7 +214,7 @@ export function useBootChange(cardRef: string | null, onChanged: () => void): Bo
             (applied) => {
               if (!alive.current || mine !== ticket.current) return;
               onChanged();
-              if (applied.verified.ok && applied.verified.unknown_content_preserved) setQuick({ phase: "moved", name: entry.name, direction, applied });
+              if (applied.verified.ok && applied.verified.unknown_content_preserved) setQuick({ phase: "moved", name, what, applied });
               else {
                 // Read back differently from the plan: say so in the full result, never in one quiet line.
                 setQuick({ phase: "idle" });
@@ -231,6 +236,17 @@ export function useBootChange(cardRef: string | null, onChanged: () => void): Bo
       );
     },
     [api, cardRef, onChanged, onProgress],
+  );
+
+  const move = useCallback(
+    (entry: { id: string; name: string }, direction: "up" | "down") =>
+      quickChange({ action: direction === "up" ? "move_up" : "move_down", entry: entry.id }, t("boot.title.move", { name: entry.name }), t("boot.confirm.move", { name: entry.name }), entry.name, direction),
+    [quickChange],
+  );
+
+  const remove = useCallback(
+    (entry: { id: string; name: string }) => quickChange({ action: "remove", entry: entry.id }, t("boot.title.remove", { name: entry.name }), t("boot.confirm.remove", { name: entry.name }), entry.name, "removed"),
+    [quickChange],
   );
 
   const putBack = useCallback(() => {
@@ -261,5 +277,5 @@ export function useBootChange(cardRef: string | null, onChanged: () => void): Bo
     setState({ phase: "idle" });
     setProgress(null);
   }, []);
-  return { state, quick, move, putBack, dismissQuick, progress, start, confirm, undo, retry, stop, close };
+  return { state, quick, move, remove, putBack, dismissQuick, progress, start, confirm, undo, retry, stop, close };
 }

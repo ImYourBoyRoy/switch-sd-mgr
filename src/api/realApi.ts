@@ -56,6 +56,7 @@ import type { RustStorageOutcome, RustStoragePlan, RustStorageSettings, RustStor
 import { mapClonePlan, toRustCloneRequest } from "./cloneMap";
 import type { RustClonePlan } from "./cloneMap";
 import type { BootApplyView, BootMenuStatus, BootPlan, BootUndoView } from "./bootTypes";
+import type { OwnApplyView, OwnFilesView, OwnSaveView } from "./ownTypes";
 import type { CareApplyView, CareCardsView, CareLeaveAloneView, CarePlan, CareRuns, CareStatusView, CareUndoView, CareVerifyView, IconView } from "./careTypes";
 import type { EmummcBackup, EmummcBackupPlan, EmummcBackupRecord, EmummcBackupVerify, EmummcBackups, EmummcRestore } from "./backupTypes";
 import type { AddSelection, GamesApi, ProgressListener } from "./gamesApi";
@@ -1217,6 +1218,13 @@ export function createRealApi(): GamesApi & { setKeysPath: (path: string) => voi
       });
     },
     bootMenuUndo: (card, runId, onProgress) => withProgress(onProgress, () => call<BootUndoView>("cmd_boot_menu_undo", { request: { card, confirm: runId } })),
+
+    ownFilesStatus: (card) => call<OwnFilesView>("cmd_own_files_status", { request: { card } }),
+    ownFilesPlan: (card, replaceDifferent) => call<OwnFilesView>("cmd_own_files_plan", { request: { card, replace_different: replaceDifferent === true } }),
+    ownFilesApply: (card, planHash, onProgress) => withProgress(onProgress, () => call<OwnApplyView>("cmd_own_files_apply", { request: { card, confirm: planHash } })),
+    ownFilesUndo: (card, runId, onProgress) => withProgress(onProgress, () => call<CareUndoView>("cmd_own_files_undo", { request: { card, confirm: runId } })),
+    ownFilesSavePlan: (card) => call<OwnSaveView>("cmd_own_files_save_plan", { request: { card } }),
+    ownFilesSave: (card, planHash) => call<OwnSaveView>("cmd_own_files_save", { request: { card, confirm: planHash } }),
 
     async listUndo(cardId): Promise<UndoEntry[]> {
       const journal = readJournal();

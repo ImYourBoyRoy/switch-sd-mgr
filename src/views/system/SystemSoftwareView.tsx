@@ -5,13 +5,14 @@
  * offline, inside its emuMMC; any other card gets the files in its firmware folder for Daybreak. One small "What this does" fold holds the explanation; the plan names the
  * checks and the undo before anything is written, and the result shows what was read back.
  */
+import { useEffect, useRef } from "react";
 import { t } from "../../i18n";
 import { Button, ErrorPanel, Fold, LoadingStrip, SkeletonRows, StepTrack, SummaryPanel } from "../../components/kit";
 import { LookOnlyBanner } from "../care/CareTiles";
 import { CareChange } from "../care/CareChange";
 import { CardKindNote, CareFresh, CareHeader, cardLine } from "../care/CareHeader";
 import { CareRunsBar } from "../care/CareRunsBar";
-import { systemFacts } from "../care/careModel";
+import { emummcLayoutOf, systemFacts } from "../care/careModel";
 import type { SystemFacts } from "../care/careModel";
 import { FIRMWARE_STEPS } from "../care/CareReview";
 import { useCareScreen } from "../care/useCareScreen";
@@ -44,6 +45,15 @@ export function SystemSoftwareView({ openHomebrew }: { openHomebrew: () => void 
   const hero = status && facts ? systemHero(status, facts, fresh) : null;
   const label = facts?.getable ? t(facts.route === "emummc" ? "care.change.emummc" : "care.change.firmware", { version: facts.getable }) : "";
   const finished = care.justFinished && !care.working ? t("care.loading.done") : null;
+  // Reading the card's firmware changes nothing, so the page does it by itself once per card instead of asking for a click; the button stays for when it could not be read.
+  const autoRead = useRef<string | null>(null);
+  const needsRead = Boolean(facts?.canLookCloser && facts.placed === null);
+  const lookCloser = care.lookCloser;
+  useEffect(() => {
+    if (!needsRead || care.working || !cardRef || autoRead.current === cardRef) return;
+    autoRead.current = cardRef;
+    lookCloser();
+  }, [needsRead, care.working, cardRef, lookCloser]);
   const startUpFirst = Boolean(status && status.firmware.verdict.start_up_update_first && status.firmware.verdict.code === "update_ready");
   // One button: Update when there is something to put on the card, Read it when the card's version has not been read, nothing otherwise.
   let action: React.ReactNode = null;
@@ -95,7 +105,7 @@ export function SystemSoftwareView({ openHomebrew }: { openHomebrew: () => void 
           </div>
         </div>
       ) : null}
-      <CareChange flow={change} confirmLabel={change.state.phase === "idle" ? "" : change.state.label} cardName={cardName} />
+      <CareChange flow={change} confirmLabel={change.state.phase === "idle" ? "" : change.state.label} cardName={cardName} layout={status ? emummcLayoutOf(status) : null} />
     </div>
   );
 }

@@ -113,3 +113,13 @@ export function homebrewLine(sections: HomebrewSections): string {
   if (sections.add.length > 0) parts.push(t("homebrew.line.add", { count: sections.add.length }));
   return parts.join(", ");
 }
+
+/** The hero's second line: the names of what is ready to update (up to three, then "and 2 more"), so it adds what the filter chips below cannot. */
+export function updateNames(rows: HomebrewRow[]): string {
+  const names = rows.map((row) => (row.kind === "startup" ? t(row.id === "atmosphere" ? "care.row.atmosphere" : "care.row.hekate") : row.app.name));
+  const shown = names.slice(0, 3);
+  const more = names.length - shown.length;
+  if (more > 0) return t("homebrew.names.more", { names: shown.join(", "), count: more });
+  if (shown.length < 2) return `${shown.join("")}.`;
+  return t("homebrew.names.and", { names: shown.slice(0, -1).join(", "), last: shown[shown.length - 1] });
+}

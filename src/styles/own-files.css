@@ -1,0 +1,77 @@
+/* ./src/styles/own-files.css */
+/* "Your own files": the review panel's groups, the tick for files that differ, and the file list. Tokens only. */
+.own-review {
+  gap: var(--space-4);
+}
+
+.own-block {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.own-block h3 {
+  font-size: var(--text-lead);
+}
+
+.own-groups,
+.own-files {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.own-groups li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-4);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--bg);
+}
+
+.own-groups .care-sub {
+  overflow: visible;
+  text-overflow: clip;
+  white-space: normal;
+}
+
+.own-replace {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--bg);
+  cursor: pointer;
+}
+
+.own-replace input {
+  margin-top: var(--space-1);
+}
+
+.own-replace .care-sub {
+  display: block;
+  white-space: normal;
+}
+
+.own-files {
+  max-height: 18rem;
+  overflow-y: auto;
+}
+
+.own-files li {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.own-file-path {
+  overflow-wrap: anywhere;
+}

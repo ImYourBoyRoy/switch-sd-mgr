@@ -6,8 +6,11 @@
  */
 import { createBootMock } from "./mockBoot";
 import type { BootChange } from "./bootTypes";
+import { createOwnMock } from "./mockOwn";
 
 const boot = createBootMock(() => true);
+const own = createOwnMock();
+const ownReq = (args: Record<string, unknown>) => (args.request ?? {}) as { card?: string; confirm?: string; replace_different?: boolean };
 const bootCard = (args: Record<string, unknown>) => String((args.request as { card?: string } | undefined)?.card ?? "card:SWITCHTEST");
 
 const handlers: Record<string, (args: Record<string, unknown>) => unknown> = {
@@ -29,6 +32,12 @@ const handlers: Record<string, (args: Record<string, unknown>) => unknown> = {
   },
   cmd_boot_menu_apply: (args) => boot.apply(bootCard(args), String((args.request as { confirm?: string }).confirm)),
   cmd_boot_menu_undo: (args) => boot.undo(bootCard(args), String((args.request as { confirm?: string }).confirm)),
+  cmd_own_files_status: (args) => own.status(bootCard(args), true, false),
+  cmd_own_files_plan: (args) => own.plan(bootCard(args), ownReq(args).replace_different === true),
+  cmd_own_files_apply: (args) => own.apply(bootCard(args), String(ownReq(args).confirm)),
+  cmd_own_files_undo: (args) => own.undo(bootCard(args), String(ownReq(args).confirm)),
+  cmd_own_files_save_plan: (args) => own.savePlan(bootCard(args)),
+  cmd_own_files_save: (args) => own.save(bootCard(args)),
 };
 
 /** Installs a fake Tauri bridge when the page runs in a plain browser. */

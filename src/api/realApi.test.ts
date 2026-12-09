@@ -1235,6 +1235,33 @@ describe("make this card current: plan, build, apply, undo", () => {
     expect(stages).toContain("step-0");
   });
 
+  it("asks the own files commands with the flat request the engine takes: replace only when asked, apply and undo by hash and run id", async () => {
+    handlers.cmd_own_files_status = () => ({ counts: { total: 0 } });
+    handlers.cmd_own_files_plan = () => ({ plan_hash: "own-abc", executable: true });
+    handlers.cmd_own_files_apply = () => ({ undo_id: "r7", run: "r7" });
+    handlers.cmd_own_files_undo = () => ({ run: "r7", state: "undone" });
+    handlers.cmd_own_files_save_plan = () => ({ plan_hash: "ownsave-abc", executable: true });
+    handlers.cmd_own_files_save = () => ({ added: [] });
+    const api = createRealApi();
+    await api.ownFilesStatus("card:SWITCHTEST");
+    await api.ownFilesPlan("card:SWITCHTEST");
+    expect(callOf("cmd_own_files_plan")?.args).toEqual({ request: { card: "card:SWITCHTEST", replace_different: false } });
+    calls.length = 0;
+    await api.ownFilesPlan("card:SWITCHTEST", true);
+    expect(callOf("cmd_own_files_plan")?.args).toEqual({ request: { card: "card:SWITCHTEST", replace_different: true } });
+    calls.length = 0;
+    await api.ownFilesStatus("card:SWITCHTEST");
+    await api.ownFilesApply("card:SWITCHTEST", "own-abc");
+    await api.ownFilesUndo("card:SWITCHTEST", "r7");
+    await api.ownFilesSavePlan("card:SWITCHTEST");
+    await api.ownFilesSave("card:SWITCHTEST", "ownsave-abc");
+    expect(callOf("cmd_own_files_status")?.args).toEqual({ request: { card: "card:SWITCHTEST" } });
+    expect(callOf("cmd_own_files_apply")?.args).toEqual({ request: { card: "card:SWITCHTEST", confirm: "own-abc" } });
+    expect(callOf("cmd_own_files_undo")?.args).toEqual({ request: { card: "card:SWITCHTEST", confirm: "r7" } });
+    expect(callOf("cmd_own_files_save_plan")?.args).toEqual({ request: { card: "card:SWITCHTEST" } });
+    expect(callOf("cmd_own_files_save")?.args).toEqual({ request: { card: "card:SWITCHTEST", confirm: "ownsave-abc" } });
+  });
+
   it("asks the engine to remember (or forget) leave this one alone, and plans again with exactly the ticked ids", async () => {
     handlers.cmd_care_leave_alone = () => ({ item: "checkpoint", changed: true, undo_id: "r10" });
     handlers.cmd_care_plan = () => ({ plan_hash: "0123456789abcdef", choices: [] });

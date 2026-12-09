@@ -258,6 +258,36 @@ describe("changing an entry", () => {
     await waitFor(() => expect(screen.getByText("Update my console", { selector: ".item-name" })).toBeTruthy());
   });
 
+  it("removes an ordinary entry in one click from its row: no review panel, one line says so, and Put it back restores it", async () => {
+    choose("card-test");
+    const api = mock();
+    const plan = vi.spyOn(api, "bootMenuPlan");
+    const apply = vi.spyOn(api, "bootMenuApply");
+    view(api);
+    await ready();
+    click(t("boot.row.remove", { name: "CFW - SysNAND" }));
+    expect(await screen.findByText(t("boot.moved.removed", { name: "CFW - SysNAND" }))).toBeTruthy();
+    expect(plan).toHaveBeenCalledTimes(1);
+    expect(apply).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await waitFor(() => expect(screen.queryByText("CFW - SysNAND", { selector: ".item-name" })).toBeNull());
+    click(t("boot.moved.putBack"));
+    expect(await screen.findByText(t("boot.movePutBack", { name: "CFW - SysNAND" }))).toBeTruthy();
+    await waitFor(() => expect(screen.getByText("CFW - SysNAND", { selector: ".item-name" })).toBeTruthy());
+  });
+
+  it("still shows the review before removing the entry that starts by itself, from the row too", async () => {
+    choose("card-test");
+    const api = mock();
+    const apply = vi.spyOn(api, "bootMenuApply");
+    view(api);
+    await ready();
+    click(t("boot.row.remove", { name: "CFW - emuMMC" }));
+    const panel = await screen.findByRole("dialog", { name: t("boot.title.remove", { name: "CFW - emuMMC" }) });
+    expect(within(panel).getByRole("button", { name: t("boot.confirm.remove", { name: "CFW - emuMMC" }) })).toBeTruthy();
+    expect(apply).not.toHaveBeenCalled();
+  });
+
   it("removes with a red button that names the entry, and warns that the default goes", async () => {
     choose("card-test");
     view(mock());
@@ -265,7 +295,8 @@ describe("changing an entry", () => {
     click(t("boot.row.change", { name: "CFW - emuMMC" }));
     const edit = await screen.findByRole("dialog", { name: t("boot.title.change", { name: "CFW - emuMMC" }) });
     fireEvent.click(within(edit).getByRole("button", { name: t("boot.edit.remove.button") }));
-    const plan = await screen.findByRole("dialog", { name: t("boot.title.change", { name: "CFW - emuMMC" }) });
+    // The entry that starts by itself is not removed at once: the usual review comes first.
+    const plan = await screen.findByRole("dialog", { name: t("boot.title.remove", { name: "CFW - emuMMC" }) });
     const confirm = await within(plan).findByRole("button", { name: t("boot.confirm.remove", { name: "CFW - emuMMC" }) });
     expect(confirm.className).toContain("btn-danger");
     expect(within(plan).getByText(/was the entry that starts by itself/)).toBeTruthy();

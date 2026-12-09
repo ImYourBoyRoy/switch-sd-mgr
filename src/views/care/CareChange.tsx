@@ -10,6 +10,7 @@ import type { CareApplyView, CarePlan, CareUndoView } from "../../api/careTypes"
 import type { UiError } from "../../api/types";
 import { Button, Disclosure, Drawer, ErrorPanel, ErrorParts, JobProgress, LoadingPanel, StatusPill, UndoBar } from "../../components/kit";
 import { CareReview, FirmwareNext, confirmWords } from "./CareReview";
+import type { EmummcLayout } from "./careModel";
 import { CareStageStrip, careStopState } from "./CareStageStrip";
 import type { CareChangeControls } from "./useCareChange";
 
@@ -29,7 +30,7 @@ export function CareError({ error, onRetry, retryLabel }: { error: UiError; onRe
   );
 }
 
-function Result({ applied, plan, onUndo, onClose }: { applied: CareApplyView; plan: CarePlan | null; onUndo: () => void; onClose: () => void }) {
+function Result({ applied, plan, onUndo, onClose, layout }: { applied: CareApplyView; plan: CarePlan | null; onUndo: () => void; onClose: () => void; layout: EmummcLayout }) {
   const v = applied.verify;
   const odd = v.items.filter((i) => i.state !== "current" && i.state !== "ahead");
   const changed = applied.files_written;
@@ -72,7 +73,7 @@ function Result({ applied, plan, onUndo, onClose }: { applied: CareApplyView; pl
           <FirmwareNext plan={plan} afterwards />
         </>
       ) : null}
-      {plan?.firmware?.route === "emummc" ? <FirmwareNext plan={plan} afterwards /> : null}
+      {plan?.firmware?.route === "emummc" ? <FirmwareNext plan={plan} afterwards layout={layout} /> : null}
       {system ? <p className="job-note">{t("care.done.emummc.undo")}</p> : null}
       {applied.themes_switched_off > 0 ? <p className="care-review-themes">{t("care.done.themes", { count: applied.themes_switched_off })}</p> : null}
       {odd.length > 0 || v.verify.mismatches.length > 0 ? (
@@ -105,7 +106,7 @@ function Undone({ result, onClose }: { result: CareUndoView; onClose: () => void
   );
 }
 
-export function CareChange({ flow, confirmLabel, cardName, canLeaveAlone = true }: { flow: CareChangeControls; confirmLabel: string; cardName: string; /** The card may be changed: "Leave this one alone" is offered. */ canLeaveAlone?: boolean }) {
+export function CareChange({ flow, confirmLabel, cardName, canLeaveAlone = true, layout = null }: { flow: CareChangeControls; confirmLabel: string; cardName: string; /** How the card keeps its emuMMC (`files` or `partition`), from its status: the words follow it. */ layout?: EmummcLayout; /** The card may be changed: "Leave this one alone" is offered. */ canLeaveAlone?: boolean }) {
   const { state, progress } = flow;
   if (state.phase === "idle") return null;
   const working = state.phase === "working" || state.phase === "undoing";
@@ -122,13 +123,14 @@ export function CareChange({ flow, confirmLabel, cardName, canLeaveAlone = true 
           onConfirm={flow.confirm}
           onBack={flow.close}
           onApproveEmpty={() => flow.start(state.label, ["system_software"], true)}
+          layout={layout}
           choose={state.choose ? { state: state.choose, onToggle: flow.toggle, onLeaveAlone: flow.leaveAlone, onUndoNote: flow.undoLeaveAlone, onDismissNote: flow.dismissNote, canLeaveAlone } : undefined}
         />
       ) : null}
       {state.phase === "working" && state.plan.firmware ? <CareStageStrip title={t(state.plan.firmware.route === "emummc" ? "care.work.title.emummc" : "care.work.title.firmware", { name: cardName })} progress={progress} emummc={state.plan.firmware.route === "emummc"} onCancel={flow.stop} /> : null}
       {state.phase === "working" && !state.plan.firmware ? <JobProgress title={t("care.work.title", { name: cardName })} progress={progress} steps={steps} onCancel={canStop ? flow.stop : undefined} /> : null}
       {state.phase === "undoing" ? <JobProgress title={t("care.undo.title")} progress={progress} /> : null}
-      {state.phase === "done" ? <Result applied={state.applied} plan={state.plan} onUndo={() => flow.undo(state.applied.undo_id, state.label, state.applied)} onClose={flow.close} /> : null}
+      {state.phase === "done" ? <Result layout={layout} applied={state.applied} plan={state.plan} onUndo={() => flow.undo(state.applied.undo_id, state.label, state.applied)} onClose={flow.close} /> : null}
       {state.phase === "undone" ? <Undone result={state.result} onClose={flow.close} /> : null}
       {state.phase === "error" ? (
         <>

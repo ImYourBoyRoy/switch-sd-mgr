@@ -8566,8 +8566,10 @@ pub fn emummc_firmware_with(
 
 mod appstore;
 mod backups;
+mod ownfiles;
 pub use appstore::*;
 pub use backups::*;
+pub use ownfiles::*;
 
 // ---------------------------------------------------------------------------------------------
 // Put a card's emuMMC back from a backup image, through the delta writer (`core::emmcrestore`)
@@ -9555,6 +9557,17 @@ pub fn lab_open(card: &LabCard, main_label: &str) -> ApiResult<carewrite::Writab
 pub enum LabWriteError {
     Gate(ApiError),
     Writer(carewrite::ApplyError),
+}
+
+/// The one way a child module of the API reaches the journaled care writer (the repository policy lets only this file call it). The card is
+/// already open through the guard (`open_writable`), which is what the `&WritableCard` proves.
+fn care_write_run(
+    wc: &carewrite::WritableCard,
+    stage: &carewrite::StageDir,
+    dirs: &carewrite::CareDirs,
+    progress: &mut dyn FnMut(carewrite::Step),
+) -> Result<carewrite::ApplyOutcome, carewrite::ApplyError> {
+    carewrite::apply(wc, stage, dirs, &carewrite::Hooks::none(), progress)
 }
 
 /// Applies a staged change to a lab's card (the journaled care writer).

@@ -1581,3 +1581,18 @@ Everything on a real card: the plan on SWITCH2 was only read (never built or app
 
 **Not verified.** No write has been made to `SWITCH SD`. The GUI preview's mock engine still shows a look-only main card as a scenario (the look-only screens exist for any card the app may not write).
 
+## 43. Your own files: themes, scripts and boot pictures in a folder you keep (2026-12-03)
+
+**Why.** The owner keeps a folder of personal extras (`build_portable/Custom_stuff`: 48 `.nxtheme` files, a boot logo and background, two TegraExplorer scripts and one app marker file) and copied them onto each card by hand after every update. The folder is now a planned, undoable step on every face (GUI tile on My SD, `games own-files-*`, MCP `own_files_*`, the same JSON), like every other change to a card.
+
+**Design as built.** One engine (`core/ownfiles.rs`, behind `core::api` in `core/api/ownfiles.rs`).
+* **What a file is comes from its content, never its name:** a theme is Yaz0 or SARC, a boot picture starts `BM`, an app has `NRO0` at offset 16, a TegraExplorer script is text starting `#REQUIRE` or `.te`. A file whose content disagrees with where its name would put it is left out, not guessed.
+* **Where it goes:** `Themes/` is the card's `themes/` (FAT is case-insensitive, so the card's own spelling is reused), scripts go to `scripts/`, boot pictures to `bootloader/` and `bootloader/res/`, payloads to `bootloader/payloads/`, an app's own marker file next to the app. Everything else is left out in three parts (what happened, what is still safe, what to do): symlinks, the boot menu's own file (the Boot menu screen owns it), keys, and anything outside those places.
+* **Safe by default:** only what is missing is put on the card. A file the card has with other bytes is shown as "differs" and kept; a tick ("Also replace the N files on the card that differ from mine") puts it too, and the old bytes are saved first. Nothing is ever deleted from the card.
+* **Plan, apply, undo:** `own_files_plan` is read-only and returns a hash (`own-…`); `own_files_apply` plans again, refuses when the folder or the card is not as it was, copies each file from the folder, hashes it again (a file changed in the folder after the plan is refused), writes through the care writer (journal, identity and old-bytes checks, temporary name then rename, undo record), reads every file back and reports. `own_files_undo` (or the generic Undo of the care runs bar) puts the card back byte for byte. `own_files_undo` refuses a run that was not an own files change.
+* **The other direction:** `own_files_save_plan` and `own_files_save` copy what is on the card (themes, scripts, boot pictures) into the folder and never replace a file already there; they never change the card. The folder is read-only to everything else, in particular to the engine's other steps.
+* **The folder** is Settings' `custom_stuff_root` unless a request names another. A missing folder is a calm sentence ("There is no folder of your own files yet…"), not an error.
+* **Main card:** written only by the owner's own action in the app, with the same plan, identity check, old-bytes check, saved copies and undo file as every card (section 42). Agents and tests use temporary folders and `card:SWITCHTEST`.
+
+**Not built (on purpose).** No deletion from the card, no sync of removals, no scheduled sync, and no payload or app is started or run; an `.nro` is copied only as a file already in the folder.
+

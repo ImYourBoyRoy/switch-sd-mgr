@@ -12,6 +12,9 @@ import type { CareRuns } from "../../api/careTypes";
 import { UndoBar } from "../../components/kit";
 import { ageText } from "./careModel";
 
+/** After this long the Undo is shown as one quiet line instead of the full bar. */
+const QUIET_AFTER_SECONDS = 3600;
+
 export function CareRunsBar({ cardRef, version, onUndo, onFinish }: { cardRef: string | null; version: number; onUndo: (runId: string) => void; onFinish: (planHash: string) => void }) {
   const api = useGamesApi();
   const [runs, setRuns] = useState<CareRuns | null>(null);
@@ -54,16 +57,29 @@ export function CareRunsBar({ cardRef, version, onUndo, onFinish }: { cardRef: s
   // A run that also updated the card's emuMMC says so, and its Undo puts the emuMMC back first and then the files.
   const system = latest.system_software ?? null;
   const when = seconds === null ? "" : ageText(seconds);
+  const message = system === "applied" || system === "writing" ? t("care.runs.undo.system", { when, version: latest.system_software_target ?? "" }) : t("care.runs.undo", { when });
+  // Straight after a change the full bar says what was done and how to take it back. Later it becomes one quiet line, so an old update does not keep
+  // the top of My SD; the way back stays one click away.
+  const quiet = seconds !== null && seconds > QUIET_AFTER_SECONDS;
   return (
     <div className="care-runs-undo" data-system={system ?? undefined}>
-      <UndoBar message={system === "applied" || system === "writing" ? t("care.runs.undo.system", { when, version: latest.system_software_target ?? "" }) : t("care.runs.undo", { when })} onUndo={() => onUndo(latest.run)} onDismiss={() => setDismissed(latest.run)} />
+      {quiet ? (
+        <p className="care-runs-quiet">
+          <span>{system === "applied" || system === "writing" ? t("care.runs.quiet.system", { when, version: latest.system_software_target ?? "" }) : t("care.runs.quiet", { when })}</span>
+          <button type="button" className="care-runs-quiet-undo" onClick={() => onUndo(latest.run)}>
+            {t("undo.bar.action")}
+          </button>
+        </p>
+      ) : (
+        <UndoBar message={message} onUndo={() => onUndo(latest.run)} onDismiss={() => setDismissed(latest.run)} />
+      )}
       {system === "writing" ? (
         <p className="job-note" role="alert">
           {t("care.runs.system.writing")}
         </p>
       ) : null}
       {system === "not_changed" ? <p className="job-note">{t("care.runs.system.notChanged")}</p> : null}
-      <p className="job-note">{t(system === "applied" ? "care.runs.undo.system.kept" : "care.runs.undo.kept")}</p>
+      {quiet ? null : <p className="job-note">{t(system === "applied" ? "care.runs.undo.system.kept" : "care.runs.undo.kept")}</p>}
     </div>
   );
 }

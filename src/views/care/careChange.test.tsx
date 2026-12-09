@@ -82,7 +82,9 @@ describe("the plan (say before)", () => {
     // Atmosphere, sys-patch and Ultrahand are updated: 38 MB + 0.19 MB + 1.2 MB.
     const bytes = 38 * MB + 190_000 + 1_200_000;
     expect(await within(dialog).findByRole("heading", { name: t("care.review.sentence", { what: t("care.review.part.updates", { count: 3 }), size: formatBytes(bytes) }) })).toBeTruthy();
-    expect(within(dialog).getByText(t("care.review.themes", { count: 2 }))).toBeTruthy();
+    expect(within(dialog).getByText(t("care.choose.themes.atmosphere", { count: 2 }))).toBeTruthy();
+    // The order it happens in is folded under the checklist; the details of each thing are under its own row.
+    fireEvent.click(within(dialog).getByRole("button", { name: /^The order it happens in/ }));
     const steps = within(dialog).getAllByRole("listitem").filter((li) => li.classList.contains("care-step"));
     expect(steps.map((li) => li.getAttribute("data-kind"))).toEqual(["cleanup", "startup", "app", "app"]);
     expect(within(steps[0]).getByText(t("care.review.step.themes", { count: 2 }))).toBeTruthy();
@@ -270,6 +272,40 @@ describe("a change that was stopped half way", () => {
     fireEvent.click(within(bar).getByRole("button", { name: t("care.runs.putBack") }));
     expect(await screen.findByRole("heading", { name: t("care.undo.done") })).toBeTruthy();
     expect(undone).toEqual(["20261128-180000-abcdef12"]);
+  });
+});
+
+describe("an update that is not new any more", () => {
+  const oldRun = (hoursAgo: number) => {
+    const finished = new Date(Date.now() - hoursAgo * 3600_000).toISOString();
+    return { run: "20261202-090000-abcdef12", plan_hash: "abcdef1234567890", card: "SWITCHTEST", state: "applied" as const, started_at: finished, finished_at: finished, files_changed: 12, themes_switched_off: 0, can_undo: true, system_software: null, system_software_target: null };
+  };
+
+  it("keeps its Undo as one quiet line, not the full banner, and the line still undoes it", async () => {
+    choose("card-test");
+    const api = mock();
+    api.careRuns = async (card) => ({ card, runs: [oldRun(20)], unfinished: [] });
+    const undone: string[] = [];
+    api.careUndo = async (card, run) => {
+      undone.push(run);
+      return { run, card, state: "rolled_back", files_restored: 1, files_removed: 0, themes_switched_on: 0, summary: "" };
+    };
+    view(api);
+    expect(await screen.findByText(t("care.runs.quiet", { when: t("care.age.hours", { count: 20 }) }))).toBeTruthy();
+    expect(screen.queryByText(t("care.done.undoTitle"))).toBeNull();
+    expect(screen.queryByText(t("care.runs.undo.kept"))).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: t("undo.bar.action") }));
+    expect(await screen.findByRole("heading", { name: t("care.undo.done") })).toBeTruthy();
+    expect(undone).toEqual(["20261202-090000-abcdef12"]);
+  });
+
+  it("shows the full banner for an update from the last hour", async () => {
+    choose("card-test");
+    const api = mock();
+    api.careRuns = async (card) => ({ card, runs: [oldRun(0.2)], unfinished: [] });
+    view(api);
+    expect(await screen.findByText(t("care.done.undoTitle"))).toBeTruthy();
+    expect(screen.getByText(t("care.runs.undo.kept"))).toBeTruthy();
   });
 });
 

@@ -1,8 +1,9 @@
 /**
- * The Games tile of My SD: what the game library holds and, only when the person asks, how this card compares with it (that comparison reads the
- * card's game list, which takes a while, so it is never started by opening the page). It links to the screens that do the work.
+ * The Games tile of My SD: what the game library holds and how this card compares with it. The comparison only reads the card's game list, so it
+ * starts by itself once the library is known, in the background (the rest of the page never waits for it); a failed read leaves a button to try again.
+ * It links to the screens that do the work.
  */
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { Gamepad2 } from "lucide-react";
 import { t } from "../../i18n";
@@ -43,6 +44,16 @@ export function GamesTile({ cardRef, cardId, openGames, openLibrary }: { cardRef
     );
   };
   const enabled = folders?.folders.filter((f) => f.enabled) ?? [];
+  // Once per card: reading changes nothing, so the person is not asked to press a button for it. A failed read is retried by the button, not in a loop.
+  const started = useRef<string | null>(null);
+  const canCompare = enabled.length > 0 && (folders?.packages ?? 0) > 0;
+  const runRef = useRef(run);
+  runRef.current = run;
+  useEffect(() => {
+    if (!canCompare || cardId === "" || started.current === cardRef) return;
+    started.current = cardRef;
+    runRef.current();
+  }, [canCompare, cardId, cardRef]);
   let line: ReactNode;
   let status: ReactNode = null;
   let tone: "good" | "accent" | "neutral" = "neutral";
@@ -80,9 +91,9 @@ export function GamesTile({ cardRef, cardId, openGames, openLibrary }: { cardRef
       line={failed ? t("care.games.failed") : line}
       action={
         <>
-          {enabled.length > 0 && !compare ? (
+          {enabled.length > 0 && !compare && (comparing || failed) ? (
             <Button busy={comparing} disabled={comparing} onClick={run}>
-              {comparing ? t("care.games.comparing") : t("care.games.compare")}
+              {comparing ? t("care.games.comparing") : t("common.tryAgain")}
             </Button>
           ) : null}
           <Button variant="quiet" onClick={open}>

@@ -8,10 +8,11 @@
  */
 import { t } from "../../i18n";
 import type { CarePlan, CarePlanChoice, CarePlanStep } from "../../api/careTypes";
-import { Button, StepChecklist, UndoBar } from "../../components/kit";
+import { Button, Disclosure, StepChecklist, UndoBar } from "../../components/kit";
 import type { ChecklistRow, LinkedRow } from "../../components/kit";
 import { formatBytes } from "../../api/format";
 import { stepLine, versionText } from "./careModel";
+import type { EmummcLayout } from "./careModel";
 import type { ReviewChoice } from "./useCareChange";
 
 export interface ChoiceControls {
@@ -24,15 +25,50 @@ export interface ChoiceControls {
   canLeaveAlone: boolean;
 }
 
+/**
+ * What a step does to the card's files, folded under its row: where an app moves to, the files it adds, replaces or removes (collapsed), that the person's own
+ * settings are kept, and why a move is safe. Shown once, inside the row of the thing it belongs to (or under the step when there is no checklist).
+ */
+export function StepDetails({ step }: { step: CarePlanStep }) {
+  if (step.moves.length === 0 && step.changes.length === 0) return null;
+  return (
+    <>
+      {step.moves.map((move) => (
+        <span key={move.from} className="care-step-sub care-step-move">
+          {t("care.review.move", { folder: move.folder, from: move.from })}
+        </span>
+      ))}
+      {step.changes.length > 0 ? (
+        <Disclosure label={t("care.review.files", { count: step.changes_total })}>
+          <ul className="care-files">
+            {step.changes.map((change) => (
+              <li key={change.path}>
+                <span className="care-file-action">{t(`care.review.file.${change.action}` as "care.review.file.create")}</span> <span className="care-name">{change.path}</span>
+              </li>
+            ))}
+            {step.changes_total > step.changes.length ? <li>{t("care.review.files.more", { count: step.changes_total - step.changes.length })}</li> : null}
+          </ul>
+          <p className="job-note">{t("care.review.files.kept")}</p>
+          {step.moves.map((move) => (
+            <p key={move.from} className="job-note care-move-why">
+              {t("care.review.move.why", { why: move.why })}
+            </p>
+          ))}
+        </Disclosure>
+      ) : null}
+    </>
+  );
+}
+
 /** The rows the person can tick: the engine's choices (limited to what the change was asked for), each with what its step does when it is in the plan. */
-export function choiceRows(plan: CarePlan, controls: ChoiceControls): ChecklistRow[] {
+export function choiceRows(plan: CarePlan, controls: ChoiceControls, layout: EmummcLayout = null): ChecklistRow[] {
   const { state } = controls;
   const stepOf = (id: string): CarePlanStep | undefined => plan.steps.find((s) => s.id === id && s.kind !== "cleanup");
   // A thing the engine could not plan is not a tick: it is shown once, as "not updated" (see `NotUpdated`).
   const shown = (c: CarePlanChoice) => c.applicable && (state.scope === null || state.scope.includes(c.id) || c.locked || c.selected || c.left_alone);
   return plan.choices.filter(shown).map((choice) => {
     const step = stepOf(choice.id);
-    const line = step ? stepLine(step) : null;
+    const line = step ? stepLine(step, layout) : null;
     const ticked = state.selection.includes(choice.id);
     const left = choice.left_alone && choice.left_alone_saved;
     const sub = left ? t("care.choose.leftAlone") : line ? line.sub : ticked ? versionText(choice.from, choice.to, true) : choice.unordered ? t("care.choose.unordered", { to: choice.to ?? "" }) : [t("care.choose.notIncluded"), versionText(choice.from, choice.to, true)].filter(Boolean).join(" · ");
@@ -45,6 +81,7 @@ export function choiceRows(plan: CarePlan, controls: ChoiceControls): ChecklistR
       checked: ticked && !choice.left_alone,
       locked: choice.locked ? t("care.choose.locked.system") : null,
       unavailable: choice.left_alone,
+      detail: step ? <StepDetails step={step} /> : undefined,
       extra: showLeaveAction ? (
         <Button variant="quiet" size="sm" aria-label={t(left ? "care.choose.stopLeaving.aria" : "care.choose.leaveAlone.aria", { name: choice.name })} disabled={state.busy} onClick={() => controls.onLeaveAlone(choice.id, left)}>
           {t(left ? "care.choose.stopLeaving" : "care.choose.leaveAlone")}
@@ -102,13 +139,12 @@ export function NotUpdated({ plan, controls }: { plan: CarePlan; controls: Choic
   );
 }
 
-export function CareChoices({ plan, controls }: { plan: CarePlan; controls: ChoiceControls }) {
+export function CareChoices({ plan, controls, layout = null }: { plan: CarePlan; controls: ChoiceControls; layout?: EmummcLayout }) {
   const note = controls.state.note;
   return (
     <div className="care-choices">
-      <StepChecklist idPrefix="care-choose" title={t("care.choose.title")} hint={t("care.choose.hint")} rows={choiceRows(plan, controls)} linked={linkedRows(plan)} onToggle={controls.onToggle} busy={controls.state.busy} />
+      <StepChecklist idPrefix="care-choose" title={t("care.choose.title")} hint={t("care.choose.hint")} rows={choiceRows(plan, controls, layout)} linked={linkedRows(plan)} onToggle={controls.onToggle} busy={controls.state.busy} />
       <p className="job-note">{t("care.choose.difference")}</p>
-      {controls.canLeaveAlone ? <p className="job-note">{t("care.choose.leaveAlone.about")}</p> : null}
       {note ? <UndoBar message={t(note.stop ? "care.choose.note.stopped" : "care.choose.note.left", { name: note.name })} onUndo={controls.onUndoNote} onDismiss={controls.onDismissNote} /> : null}
     </div>
   );

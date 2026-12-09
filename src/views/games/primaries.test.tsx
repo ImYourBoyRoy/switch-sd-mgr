@@ -5,7 +5,7 @@
  * a screen section has one next step, and Look again, Choose games and the rest are secondary whenever a better button is on the page.
  */
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { act, cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { GamesApiProvider } from "../../api/gamesApi";
 import type { GamesApi } from "../../api/gamesApi";
@@ -103,16 +103,16 @@ describe("one filled button per screen", () => {
     expect(filled()).toEqual(["Look again"]);
   }, 30_000);
 
-  it("Firmware: Read it is the one filled button until the card's version is read, then Update; Look again when there is nothing to do", async () => {
-    // Not read yet: reading (it changes nothing) is the one next step, on every card that can be read, the main card included.
+  it("Firmware: the page reads the card by itself, then Update is the one filled button; Look again when there is nothing to do", async () => {
+    // Reading changes nothing, so it is not a click: the page reads the card when it opens and then offers Update (the main card is look only, so Look again).
     await show("system", "card-test");
-    expect(filled()).toEqual(["Read it"]);
+    await waitFor(() => expect(filled()).toEqual(["Update"]));
     cleanup();
     await show("system", "card-test", { careEmummc: false });
-    expect(filled()).toEqual(["Read it"]);
+    await waitFor(() => expect(filled()).toEqual(["Update"]));
     cleanup();
     await show("system", "card-main");
-    expect(filled()).toEqual(["Read it"]);
+    await waitFor(() => expect(filled()).toEqual(["Look again"]));
     cleanup();
     await show("system", "card-blank");
     expect(filled()).toEqual(["Look again"]);

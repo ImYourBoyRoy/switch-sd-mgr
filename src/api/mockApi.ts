@@ -12,6 +12,7 @@ import { mapCloneError } from "./errors";
 import { cardBeats, libraryBeats, play, playGames, updateBeats } from "./mockLoading";
 import type { Narration } from "./mockLoading";
 import { createBootMock } from "./mockBoot";
+import { createOwnMock } from "./mockOwn";
 import { createStorageMock } from "./mockStorage";
 import { careBeats, mockCareCards, mockCareStatus, mockIcon, mockOnline } from "./mockCare";
 import type { CareOnline, CareScenario } from "./mockCare";
@@ -166,6 +167,13 @@ export function createMockApi(options: MockOptions = {}): GamesApi {
   const leftAloneRuns = new Map<string, { label: string; before: Set<string> }>();
   const leftSet = (label: string) => careLeftAlone.get(label) ?? new Set<string>();
   const boot = createBootMock(() => options.careEmummc !== false);
+  const own = createOwnMock();
+  const mockOwnCard = (cardRef: string) => {
+    const label = cardRef.replace(/^card:/, "");
+    const found = cards.find((c) => c.label === label);
+    if (!found) throw new UiErrorException({ kind: "card_removed", subject: label });
+    return found;
+  };
   /** The firmware a change put in a card's firmware folder (card label to version). */
   const firmwarePlaced = new Map<string, string>();
   const listeners = new Set<(c: CardInfo[]) => void>();
@@ -350,6 +358,10 @@ export function createMockApi(options: MockOptions = {}): GamesApi {
     },
     async careUndo(cardRef, runId) {
       const label = cardRef.replace(/^card:/, "");
+      if (own.owns(runId)) {
+        await sleep(options.paced ? 400 : delay);
+        return own.undo(cardRef, runId);
+      }
       const record = leftAloneRuns.get(runId);
       if (record) {
         careLeftAlone.set(record.label, record.before);
@@ -366,8 +378,9 @@ export function createMockApi(options: MockOptions = {}): GamesApi {
     async careRuns(cardRef) {
       const label = cardRef.replace(/^card:/, "");
       const done = careApplied.get(label);
+      const ownRuns = own.undoable(cardRef).map((r) => ({ run: r.run, plan_hash: r.hash, card: label, state: "applied", started_at: new Date().toISOString(), finished_at: new Date().toISOString(), files_changed: r.files, themes_switched_off: 0, can_undo: true }));
       const bootRuns = boot.undoable(cardRef).map((r) => ({ run: r.run, plan_hash: r.hash, card: label, state: "applied", started_at: new Date().toISOString(), finished_at: new Date().toISOString(), files_changed: 1, themes_switched_off: 0, can_undo: true }));
-      return { card: cardRef, runs: [...bootRuns.reverse(), ...(done ? [{ run: done.run, plan_hash: done.plan.plan_hash, card: label, state: "applied", started_at: new Date().toISOString(), finished_at: new Date().toISOString(), files_changed: 40, themes_switched_off: done.plan.themes.length, can_undo: true, system_software: done.plan.firmware?.route === "emummc" ? ("applied" as const) : null, system_software_target: done.plan.firmware?.route === "emummc" ? done.plan.firmware.version : null }] : [])], unfinished: [] };
+      return { card: cardRef, runs: [...ownRuns.reverse(), ...bootRuns.reverse(), ...(done ? [{ run: done.run, plan_hash: done.plan.plan_hash, card: label, state: "applied", started_at: new Date().toISOString(), finished_at: new Date().toISOString(), files_changed: 40, themes_switched_off: done.plan.themes.length, can_undo: true, system_software: done.plan.firmware?.route === "emummc" ? ("applied" as const) : null, system_software_target: done.plan.firmware?.route === "emummc" ? done.plan.firmware.version : null }] : [])], unfinished: [] };
     },
     async emummcBackups(cardRef) {
       await sleep(options.paced ? 300 : delay / 2);
@@ -499,6 +512,52 @@ export function createMockApi(options: MockOptions = {}): GamesApi {
       } catch {
         throw new UiErrorException({ kind: "card_changed", detail: "There is no such run to put back.", stillSafe: "Nothing was changed on your card." });
       }
+    },
+    async ownFilesStatus(cardRef) {
+      await sleep(options.paced ? 300 : delay / 2);
+      const found = mockOwnCard(cardRef);
+      return own.status(cardRef, found.writable, found.reason === "main");
+    },
+    async ownFilesPlan(cardRef, replaceDifferent = false) {
+      await sleep(options.paced ? 300 : delay / 2);
+      const found = mockOwnCard(cardRef);
+      if (!found.writable) throw new UiErrorException({ kind: "protected", subject: found.label, detail: `${found.label} is the main card, and this app does not change it while it is being tested.`, stillSafe: "Nothing was changed on your card." });
+      return own.plan(cardRef, replaceDifferent);
+    },
+    async ownFilesApply(cardRef, planHash, onProgress) {
+      const found = mockOwnCard(cardRef);
+      if (!found.writable) throw new UiErrorException({ kind: "protected", subject: found.label });
+      const narration = narrate(onProgress);
+      const names = [t("ownfiles.work.save"), t("ownfiles.work.write"), t("ownfiles.work.check")];
+      for (const [n, message] of names.entries()) {
+        narration.emit({ stage: `step-${n}`, message, done: n, total: names.length });
+        await sleep(options.paced ? 300 : 0);
+      }
+      try {
+        return own.apply(cardRef, planHash);
+      } catch {
+        throw new UiErrorException({ kind: "card_changed", detail: "There is no saved plan with that hash.", stillSafe: "Nothing was written to your card." });
+      }
+    },
+    async ownFilesUndo(cardRef, runId, onProgress) {
+      const narration = narrate(onProgress);
+      narration.emit({ stage: "restore", message: t("ownfiles.undo.working"), done: 0, total: 1 });
+      await sleep(options.paced ? 300 : 0);
+      try {
+        return own.undo(cardRef, runId);
+      } catch {
+        throw new UiErrorException({ kind: "card_changed", detail: "There is no such run to put back.", stillSafe: "Nothing was changed on your card." });
+      }
+    },
+    async ownFilesSavePlan(cardRef) {
+      await sleep(options.paced ? 300 : delay / 2);
+      mockOwnCard(cardRef);
+      return own.savePlan(cardRef);
+    },
+    async ownFilesSave(cardRef) {
+      await sleep(options.paced ? 300 : delay / 2);
+      mockOwnCard(cardRef);
+      return own.save(cardRef);
     },
     async careVerify(cardRef) {
       const label = cardRef.replace(/^card:/, "");

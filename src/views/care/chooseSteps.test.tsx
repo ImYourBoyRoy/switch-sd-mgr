@@ -170,6 +170,7 @@ describe("what follows what, in plain words", () => {
     const api = mock({ careEmummc: false });
     view(api);
     const dialog = await openPlan(3);
+    fireEvent.click(within(dialog).getByRole("button", { name: /^The order it happens in/ }));
     expect(dialog.querySelector('.care-step[data-kind="cleanup"]')).not.toBeNull();
     fireEvent.click(box(dialog, "Atmosphere"));
     await waitFor(() => expect(confirmButton(dialog, 2).disabled).toBe(false));
