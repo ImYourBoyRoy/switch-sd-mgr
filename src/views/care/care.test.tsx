@@ -155,19 +155,22 @@ describe("the other states", () => {
     expect(screen.getByText(t("care.hero.current.detail", { atmosphere: "1.12.2", hekate: "6.5.5", count: 10 }))).toBeTruthy();
   });
 
-  it("a blank card (C): says it is empty and what to do first, with no dead button and no promise about a later version", async () => {
+  it("a blank card (C): says it is empty, says what setting it up does, and offers one button for it", async () => {
     choose("card-blank");
     view(mock());
     expect(await screen.findByRole("heading", { name: t("care.hero.blank") })).toBeTruthy();
-    expect(screen.getByText(t("care.hero.blank.detail"))).toBeTruthy();
-    // Nothing on this page can change an empty card: no Set up, no Install, no disabled button pretending otherwise. Look again is the one primary.
-    expect(screen.queryByRole("button", { name: /Set up/ })).toBeNull();
+    // The sentence says before what it adds, that it makes no emuMMC and does not format, and that everything can be unticked.
+    expect(screen.getByText(t("care.hero.blank.setup"))).toBeTruthy();
+    expect(document.body.textContent).toContain("does not format the card");
+    // Set up this card is the one filled button; Look again steps back. No dead button, no promise about a later version.
+    const setUp = screen.getByRole("button", { name: t("care.hero.setup.action") });
+    expect(setUp.className).toContain("btn-primary");
+    expect(document.querySelectorAll(".btn-primary")).toHaveLength(1);
+    expect(screen.getByRole("button", { name: new RegExp(t("care.lookAgain")) }).className).not.toContain("btn-primary");
     expect(screen.queryAllByRole("button", { name: /^Install/ })).toHaveLength(0);
     expect(document.querySelectorAll("button[aria-disabled='true']")).toHaveLength(0);
-    expect(document.querySelectorAll(".btn-primary")).toHaveLength(1);
-    expect(screen.getByRole("button", { name: new RegExp(t("care.lookAgain")) }).className).toContain("btn-primary");
     expect(document.body.textContent).not.toMatch(/coming next|later version/i);
-    // What a starter card usually holds is a quiet, folded, read-only list: nothing on it installs anything.
+    // What a starter card usually holds is a quiet, folded, read-only list.
     expect(screen.getByText(/^Atmosphere, Hekate and \d+ apps/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: t("care.area.starter.name") }));
     expect(screen.getAllByRole("listitem").length).toBeGreaterThan(5);

@@ -193,7 +193,7 @@ pub struct WritableCard {
 
 impl WritableCard {
     /// The gate. Asks `guard` (the main card is refused while the testing lock is on, by the card's role and by the folder), and
-    /// refuses a card that is not a Switch card or whose folder cannot be opened.
+    /// refuses a card that is not a Switch card or a blank one (nothing on it but the operating system's own folders), or whose folder cannot be opened.
     pub fn open(handle: &CardHandle) -> Result<Self, Refusal> {
         if let Some(code) = guard::write_refusal_code(handle.is_main) {
             return Err(Refusal {
@@ -204,7 +204,8 @@ impl WritableCard {
                 ),
             });
         }
-        if handle.kind != "switch_card" {
+        // A blank card (nothing on it but the operating system's own folders) is set up like a Switch card is made current.
+        if handle.kind != "switch_card" && handle.kind != "blank" {
             return Err(Refusal {
                 code: "not_a_switch_card",
                 message: format!(
@@ -2196,13 +2197,7 @@ mod tests {
             ..handle(&root)
         };
         assert_eq!(WritableCard::open(&main).unwrap_err().code, "main_card");
-        for kind in [
-            "blank",
-            "needs_format",
-            "data_card",
-            "rcm_loader",
-            "not_mounted",
-        ] {
+        for kind in ["needs_format", "data_card", "rcm_loader", "not_mounted"] {
             let other = CardHandle {
                 kind: kind.to_string(),
                 ..handle(&root)
@@ -2219,6 +2214,22 @@ mod tests {
         };
         assert_eq!(WritableCard::open(&gone).unwrap_err().code, "not_mounted");
         assert!(WritableCard::open(&handle(&root)).is_ok());
+        // A blank card (nothing on it but the operating system's own folders) is set up like a Switch card is made current.
+        let blank = CardHandle {
+            kind: "blank".to_string(),
+            ..handle(&root)
+        };
+        assert!(WritableCard::open(&blank).is_ok());
+        // The main card stays refused whatever its kind says.
+        let blank_main = CardHandle {
+            is_main: true,
+            kind: "blank".to_string(),
+            ..handle(&root)
+        };
+        assert_eq!(
+            WritableCard::open(&blank_main).unwrap_err().code,
+            "main_card"
+        );
         let _ = fs::remove_dir_all(base);
     }
 

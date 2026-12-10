@@ -20,7 +20,8 @@ function kindOf(card: CardInfo): CareKind {
 
 /** `current`: the card was brought up to date (a change was applied, or the scenario is "current"), so what is ON it is the newer Atmosphere. */
 export function mockCareCard(card: CardInfo, now: string, current = false, emummc = true): CareCard {
-  const kind = kindOf(card);
+  // A blank card that was set up (its change was applied) is a Switch card from then on, like the real card after Atmosphere is on it.
+  const kind = current && kindOf(card) === "blank" ? "switch_card" : kindOf(card);
   const main = card.reason === "main";
   const switchy = kind === "switch_card";
   return {
@@ -178,7 +179,8 @@ export const MOCK_FIRMWARE = { version: "23.5.0", files: 238, bytes: 340_438_016
  * card's record says to leave alone (the mock engine remembers them for the session): they are not counted as behind and carry `left_alone`.
  */
 export function mockCareStatus(card: CardInfo, scenario: CareScenario, deep: boolean, now: string, placedFirmware: string | null = null, emummc = true, leftAlone: ReadonlySet<string> = new Set()): CardStatus {
-  const care = mockCareCard(card, now, false, emummc);
+  // A blank card whose set-up was applied reads as the Switch card it now is (the "current" scenario is what an applied change leaves behind).
+  const care = mockCareCard(card, now, scenario === "current" && kindOf(card) === "blank", emummc);
   const current = scenario === "current" && care.kind === "switch_card" && !care.is_main;
   const blank = care.kind === "blank";
   const nothing = !(care.kind === "switch_card" || blank);

@@ -950,6 +950,7 @@ fn every_lab_scenario_passes_on_generated_cards_from_the_command_line() {
         "care-refuse-changed",
         "care-nothing-to-do",
         "care-themes",
+        "care-set-up",
         "boot-menu",
         "care-firmware",
         "care-firmware-force",
@@ -962,7 +963,7 @@ fn every_lab_scenario_passes_on_generated_cards_from_the_command_line() {
         );
     }
     // A report is never overwritten, and the run printed one RESULT line per scenario.
-    assert_eq!(stderr.matches("RESULT: PASS").count(), 10, "{stderr}");
+    assert_eq!(stderr.matches("RESULT: PASS").count(), 11, "{stderr}");
     let again = lab(
         &dir,
         &[

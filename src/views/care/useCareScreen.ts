@@ -23,6 +23,8 @@ export interface CareScreen {
   change: CareChangeControls;
   /** This app may change the card (a Switch card that is not look only). */
   canChange: boolean;
+  /** An empty card that may be written (never the main card): the page offers to set it up. */
+  canSetUp: boolean;
   lookOnly: boolean;
   /** The one sentence that says why nothing here can change the card. */
   why: string;
@@ -83,7 +85,8 @@ export function useCareScreen(): CareScreen {
   const status = care.status;
   const lookOnly = card ? !card.writable : false;
   const canChange = Boolean(card?.writable) && status?.card.kind === "switch_card" && status.card.writable && !status.card.is_main;
+  const canSetUp = Boolean(card?.writable) && status?.card.kind === "blank" && status.card.writable && !status.card.is_main;
   const why = card?.reason === "main" || status?.card.is_main ? t("care.why.main") : lookOnly ? t("care.why.lookOnly") : t("care.why.other");
   const network = care.view ? care.view.online.state === "checked" || care.view.online.state === "partial" : false;
-  return { cardRef, cardName: card?.label ?? "", care, change, canChange, lookOnly, why, network, runsVersion, leaveAlone, leaving };
+  return { cardRef, cardName: card?.label ?? "", care, change, canChange, canSetUp, lookOnly, why, network, runsVersion, leaveAlone, leaving };
 }

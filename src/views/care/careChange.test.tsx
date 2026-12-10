@@ -60,6 +60,59 @@ async function openWholePlan() {
 /** The confirm button names what it does and how many things ("Update 3 things"), not the panel's title. */
 const CONFIRM = /^(Update \d+ things?|Add \d+ things?|Apply \d+ changes?|Make this card current)$/;
 
+describe("setting up an empty card", () => {
+  async function setUpAndConfirm(api: GamesApi) {
+    view(api);
+    fireEvent.click(await screen.findByRole("button", { name: t("care.hero.setup.action") }));
+    const dialog = await screen.findByRole("dialog", { name: t("care.action.setUp") });
+    return { dialog, confirm: await within(dialog).findByRole("button", { name: CONFIRM }) };
+  }
+
+  it("plans Atmosphere, Hekate and the starter apps as installs, writes nothing until confirmed, and the card is a Switch card afterwards", async () => {
+    choose("card-blank");
+    const api = mock();
+    const asked: CarePlanRequest[] = [];
+    const original = api.carePlan.bind(api);
+    api.carePlan = (request, onProgress) => {
+      asked.push(request);
+      return original(request, onProgress);
+    };
+    let wrote = 0;
+    const originalMake = api.careMakeCurrent.bind(api);
+    api.careMakeCurrent = (card, hash, onProgress) => {
+      wrote += 1;
+      return originalMake(card, hash, onProgress);
+    };
+    const { dialog, confirm } = await setUpAndConfirm(api);
+    // The plan asked for nothing by name: the engine sets an empty card up by itself, and the review lets the person untick.
+    expect(asked[0]?.items).toBeUndefined();
+    expect(within(dialog).getAllByText(/Atmosphere/).length).toBeGreaterThan(0);
+    expect(within(dialog).getAllByText(/Hekate/).length).toBeGreaterThan(0);
+    // An empty card has no Home Menu themes to switch off.
+    expect(within(dialog).queryByText(/Home Menu theme/)).toBeNull();
+    expect(wrote, "planning and reviewing write nothing").toBe(0);
+    fireEvent.click(confirm);
+    await screen.findByRole("heading", { name: t("care.done.headline") });
+    expect(wrote).toBe(1);
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: t("common.done") }));
+    // The page is read again: the card is not empty any more, and there is nothing left to set up.
+    await waitFor(() => expect(screen.queryByRole("heading", { name: t("care.hero.blank") })).toBeNull());
+    expect(screen.queryByRole("button", { name: t("care.hero.setup.action") })).toBeNull();
+  });
+
+  it("Undo returns the empty card, and the page offers to set it up again", async () => {
+    choose("card-blank");
+    const { confirm } = await setUpAndConfirm(mock());
+    fireEvent.click(confirm);
+    await screen.findByRole("heading", { name: t("care.done.headline") });
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: t("undo.bar.action") }));
+    expect(await screen.findByRole("heading", { name: t("care.undo.done") })).toBeTruthy();
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: t("common.done") }));
+    expect(await screen.findByRole("heading", { name: t("care.hero.blank") })).toBeTruthy();
+    expect(screen.getByRole("button", { name: t("care.hero.setup.action") })).toBeTruthy();
+  });
+});
+
 describe("the plan (say before)", () => {
   it("says what it will do in one sentence, names the themes in advance, lists the steps in order and writes nothing until it is confirmed", async () => {
     choose("card-test");

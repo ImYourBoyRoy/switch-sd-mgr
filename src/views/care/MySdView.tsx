@@ -27,7 +27,7 @@ import type { CardStatus } from "../../api/careTypes";
 import { useCareScreen } from "./useCareScreen";
 
 /** The panel's sentence and the lines under it, for each mood of the card. */
-function panelWords(status: CardStatus, mood: CareMood, cardName: string, fresh: boolean): { title: string; detail: string | null } {
+function panelWords(status: CardStatus, mood: CareMood, cardName: string, fresh: boolean, canSetUp: boolean): { title: string; detail: string | null } {
   const preview = planPreview(status);
   switch (mood) {
     case "behind":
@@ -38,7 +38,7 @@ function panelWords(status: CardStatus, mood: CareMood, cardName: string, fresh:
         detail: t(fresh ? "care.hero.current.detail" : "care.hero.current.saved.detail", { atmosphere: status.start_up.atmosphere.installed ?? t("care.all.none"), hekate: status.start_up.hekate.installed ?? t("care.all.none"), count: status.apps.counts.current }),
       };
     case "blank":
-      return { title: t("care.hero.blank"), detail: t("care.hero.blank.detail") };
+      return { title: t("care.hero.blank"), detail: canSetUp ? t("care.hero.blank.setup") : t("care.hero.blank.detail") };
     case "format":
       return { title: t("care.hero.format"), detail: t("care.hero.format.detail") };
     case "closed":
@@ -50,14 +50,14 @@ function panelWords(status: CardStatus, mood: CareMood, cardName: string, fresh:
 
 export function MySdView({ openGames, openLibrary, openHealth, openHomebrew, openSystem }: { openGames: () => void; openLibrary: () => void; openHealth: () => void; openHomebrew: () => void; openSystem: () => void }) {
   const { card, cards, selectCard } = useGames();
-  const { cardRef, cardName, care, change, canChange, lookOnly, why, network, runsVersion, leaveAlone, leaving } = useCareScreen();
+  const { cardRef, cardName, care, change, canChange, canSetUp, lookOnly, why, network, runsVersion, leaveAlone, leaving } = useCareScreen();
   const [showCards, setShowCards] = useState(false);
   const status = care.status;
   const mood = status ? moodOf(status) : null;
   const fresh = care.view?.online.state === "checked";
   const finished = care.justFinished && !care.working ? t("care.loading.done") : null;
   const ctx: RowContext = { card: cardRef ?? "", cardName, network, canChange, onChange: (label, items) => change.start(label, items), onLeaveAlone: leaveAlone, leaving };
-  const words = status && mood ? panelWords(status, mood, cardName, fresh) : null;
+  const words = status && mood ? panelWords(status, mood, cardName, fresh, canSetUp) : null;
   const behind = status ? planPreview(status).updates : 0;
   const action =
     mood === "behind" ? (
@@ -71,14 +71,19 @@ export function MySdView({ openGames, openLibrary, openHealth, openHomebrew, ope
           {t("care.hero.action", { count: behind })}
         </Button>
       )
+    ) : mood === "blank" && canSetUp ? (
+      // An empty card: the plan adds Atmosphere, Hekate and the starter apps; the review lets the person untick any of them before anything is written.
+      <Button variant="primary" size="lg" onClick={() => change.start(t("care.action.setUp"))}>
+        {t("care.hero.setup.action")}
+      </Button>
     ) : null;
   return (
     <div className="view care-view">
-      <CareHeader title={t("care.title")} subtitle={cardLine(status, cardName, t("care.subtitle"))} lookAgain={care.lookAgain} working={care.working} loading={care.loading} disabled={!cardRef} primary={mood === "behind" && Boolean(canChange)} />
+      <CareHeader title={t("care.title")} subtitle={cardLine(status, cardName, t("care.subtitle"))} lookAgain={care.lookAgain} working={care.working} loading={care.loading} disabled={!cardRef} primary={(mood === "behind" && Boolean(canChange)) || (mood === "blank" && canSetUp)} />
       <CareFresh view={care.view} />
       {care.error ? <ErrorPanel error={care.error} onRetry={care.lookAgain} /> : null}
       {status && lookOnly ? <LookOnlyBanner text={why} /> : null}
-      {canChange && change.state.phase === "idle" ? <CareRunsBar cardRef={cardRef} version={runsVersion} onUndo={(run) => change.undo(run, t("care.undo.title"))} onFinish={(hash) => change.resume(hash, t("care.action.makeCurrent"))} /> : null}
+      {(canChange || canSetUp) && change.state.phase === "idle" ? <CareRunsBar cardRef={cardRef} version={runsVersion} onUndo={(run) => change.undo(run, t("care.undo.title"))} onFinish={(hash) => change.resume(hash, t("care.action.makeCurrent"))} /> : null}
       {care.working ? <LoadingStrip snapshot={care.snapshot} title={t("care.loading.title", { name: cardName })} slowNote={t("care.loading.slow")} /> : null}
       {finished ? <LoadingStrip snapshot={care.snapshot} title="" finished={finished} onGone={care.clearFinished} /> : null}
       {care.loading && !status ? <SkeletonRows kind="areas" count={4} /> : null}

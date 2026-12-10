@@ -83,26 +83,31 @@ export function mockCarePlan(status: CardStatus, request: CarePlanRequest, now: 
   const leftOut: CarePlanNote[] = [];
   const warnings: CarePlanNote[] = [];
   const refusals: CarePlanNote[] = [];
+  // Like the engine: a blank card is set up, so everything missing is planned unless the person unticks it; on a Switch card missing things are planned only when asked for.
+  const setUp = status.card.kind === "blank";
+  const includeMissing = request.include_missing_startup === true || setUp;
+  const includeRecommended = request.include_recommended === true || setUp;
   const startUp = [
     { id: "atmosphere", name: "Atmosphere", item: status.start_up.atmosphere, to: status.start_up.atmosphere.latest },
     { id: "hekate", name: "Hekate", item: status.start_up.hekate, to: status.start_up.hekate.latest },
   ];
   for (const s of startUp) {
-    const needs = s.item.status === "behind" || (chosen !== undefined && s.item.status === "not_on_card");
-    if (s.item.status === "behind" || (wants(s.id) && needs)) addChoice({ id: s.id, name: s.name, kind: "startup", from: s.item.installed, to: s.to }, wants(s.id) && needs);
+    const needs = s.item.status === "behind" || (s.item.status === "not_on_card" && (chosen !== undefined || includeMissing));
+    if (s.item.status === "behind" || (s.item.status === "not_on_card" && includeMissing) || (wants(s.id) && needs)) addChoice({ id: s.id, name: s.name, kind: "startup", from: s.item.installed, to: s.to }, wants(s.id) && needs);
     if (!wants(s.id) || !needs || isLeft(s.id)) continue;
     steps.push(startUpStep(s.id, s.name, { installed: s.item.installed, latest: s.to }));
   }
   for (const app of status.apps.items) {
     // An order that cannot be proven is the person's own choice: listed, never ticked by "update everything", ticked when asked for by name (like the engine).
     const unordered = app.status === "different" || app.status === "version_unknown";
-    const needs = app.status === "behind" || (chosen !== undefined && app.status === "not_installed") || (unordered && chosen !== undefined && wants(app.id));
+    const wantedNew = app.status === "not_installed" && ((chosen !== undefined && wants(app.id)) || (includeRecommended && app.recommended));
+    const needs = app.status === "behind" || wantedNew || (unordered && chosen !== undefined && wants(app.id));
     // The engine's layout rules: an app kept loose in `switch/` whose newest package keeps it in a folder of its own MOVES when the old file is provably the same app; when it
     // cannot be proven, it is left out and shown once as "not updated" (the choice is not offered as a tick).
     const flat = app.installed?.path?.match(/^switch\/([^/]+\.nro)$/i) ?? null;
     const moving = flat !== null && app.status === "behind" && MOVING_APPS.has(app.id);
     const stuck = flat !== null && app.status === "behind" && STUCK_APPS.has(app.id);
-    if (app.latest && (app.status === "behind" || unordered || (wants(app.id) && needs))) {
+    if (app.latest && (app.status === "behind" || unordered || (app.status === "not_installed" && includeRecommended && app.recommended) || (wants(app.id) && needs))) {
       addChoice({ id: app.id, name: app.name, kind: "app", from: app.installed?.version ?? null, to: app.latest.version }, wants(app.id) && needs && !stuck, unordered);
       if (stuck && wants(app.id) && !isLeft(app.id)) {
         const skipped: CarePlanNote = { code: "files_elsewhere", item: app.id, name: app.name, what_happened: `${app.name} is on the card, but the newest version keeps its files somewhere else, and this app could not prove the old file is the same app (the name inside ${flat?.[1]} is not the name inside the newest file).`, still_safe: "Nothing was changed, and your copy of the app still works as it did.", what_to_do: "Leave it as it is, or remove it by hand and install the newest version." };

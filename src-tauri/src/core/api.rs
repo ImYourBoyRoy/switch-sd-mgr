@@ -12720,8 +12720,10 @@ mod tests {
         assert!(plain.what_happened.contains("main card"), "{plain:?}");
         assert_eq!(plain.still_safe, "Nothing was changed.");
         assert!(plain.what_to_do.contains("test card"), "{plain:?}");
-        let blank = open_writable(&handle(false, "blank")).unwrap_err();
-        assert_eq!(blank.plain().what_to_do, "choose a Switch card");
+        let data = open_writable(&handle(false, "data_card")).unwrap_err();
+        assert_eq!(data.plain().what_to_do, "choose a Switch card");
+        // An empty card is set up, not refused (the gate looks at the folder, which exists).
+        assert!(open_writable(&handle(false, "blank")).is_ok());
     }
 
     #[test]

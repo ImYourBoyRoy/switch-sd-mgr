@@ -89,7 +89,8 @@ Owner direction (`docs/UX_AUDIT.md`, "no Advanced, only features"): the sidebar 
 
 - **done in the working tree (not committed)** Phase A (trust sweep and the 15 quick wins) and Phase B (My SD front page: status row per area, apps folded, one primary, look-only banner, result with the eject words, All cards reload, Use this card, Term tooltips). Per-finding status is at the end of `docs/UX_AUDIT.md`.
 - **done 2026-12-01 (front end)** Phases C and D in the working tree: the legacy screens are retired and the Games workspace exists (see the section above). **next** E Card care and Recent work, F accessibility, G language, H premium features, I native verification (see `docs/UX_AUDIT.md`).
-- **needs an engine change (not done, on purpose)** "Install the starter set" for an empty card: `core::carecurrent::plan_for` and `WritableCard::open` refuse a `blank` card (`not_a_switch_card`); it belongs to the owner's blank-card setup phase. An **eject by label** command (the result says "eject it from your computer first" in words; `cmd_eject_storage_target` takes a path and is legacy).
+- **done (2026-12-10; engine, three faces, screen, generated-card lab `care-set-up`; NOT run on a real blank card):** "Set up this card" for an empty card: `make_plan` and `WritableCard::open` accept a `blank` card (nothing on it but the OS's own folders), the plan adds Atmosphere, Hekate and the recommended apps, the same apply, verify and Undo. **open (owner):** set up a spare blank card from the app and put it in the console (`docs/TESTING.md`); agents have no blank real card.
+- **open** An **eject by label** command (the result says "eject it from your computer first" in words; `cmd_eject_storage_target` takes a path and is legacy).
 
 ## Requested
 

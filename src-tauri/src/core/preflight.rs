@@ -15,7 +15,7 @@ const MIB: u64 = 1024 * 1024;
 const FAKE_MARKER: &str = ".fake-sd.json";
 
 /// Entries every OS drops on removable media that do not make a card "used".
-const IGNORED_ROOT_ENTRIES: [&str; 13] = [
+const IGNORED_ROOT_ENTRIES: [&str; 14] = [
     "system volume information",
     "$recycle.bin",
     ".trashes",
@@ -29,6 +29,8 @@ const IGNORED_ROOT_ENTRIES: [&str; 13] = [
     ".ds_store",
     "thumbs.db",
     FAKE_MARKER,
+    // The marker of a generated lab card (`labfake::MARKER`, lower case): a lab card with nothing else on it is a blank card.
+    "lab-fake-card.txt",
 ];
 
 /// True for a root entry every operating system or file system checker drops on a card, which does not make a

@@ -216,12 +216,14 @@ the recommended settings. It is *file-level only* (the card is already a FAT32 v
 console-side step in Hekate), does not partition, and does not format; it says so in one sentence and links to Help. A card that needs formatting gets the
 `needs_format` explanation instead of a plan.
 
+**Built (2026-12-10).** `carecurrent::make_plan` and `carewrite::WritableCard::open` accept a `blank` card (nothing on it but the operating system's own folders, `cardfacts::classify`); every other kind is refused as before, and the main card stays refused by `guard` whatever its kind. The plan for a blank card is the ordinary plan with `include_missing_startup` and `include_recommended` on: no theme clean-up (nothing to switch off), no firmware step, every row an install. Planning writes nothing; the apply, verify and Undo are the Make-current ones (`carewrite`: identity check, old-bytes check, journal, undo file). The scenario `care-set-up` (generated blank card, fake sources) proves plan, build, apply, verify, the next plan having nothing to add, and an Undo that returns the blank baseline. **Not proven on a real blank card** (the test card `SWITCHTEST` is not blank, and agents do not blank it): the owner runs it from the app on a spare card (`docs/TESTING.md`).
+
 ## 5. The My SD screen
 
 ### 5.1 Principles
 
 - One card, one page, one primary button. The primary button is always the next obvious step: **Make this card current**, or (nothing to
-  do) **Look again**. **Set up this card** is not offered until blank-card setup exists (the engine refuses a `blank` card on purpose, `not_a_switch_card`); an empty card says so and Look again is its primary.
+  do) **Look again**. **Set up this card** is the primary button on an empty (`blank`) card that may be written (never the main card): it opens the same plan, review and Undo as Make this card current, with Atmosphere, Hekate and the recommended apps ticked (2026-12-10, section 4.4). On a card that may not be written an empty card says so and Look again is its primary.
 - Rows are things, not packages: a name, a small real icon, "what it is" in a few words, the version and one status word with a mark.
 - Everything not needing attention is quiet and collapsed. Nothing red unless something is truly wrong.
 - Every screen string goes through `t()` (keys under `care.*`); every error is the three-part message.

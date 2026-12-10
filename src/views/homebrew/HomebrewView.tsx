@@ -90,7 +90,7 @@ export function HomebrewView({ openSystem }: { openSystem: () => void }) {
       {care.working ? <LoadingStrip snapshot={care.snapshot} title={t("care.loading.title", { name: cardName })} slowNote={t("care.loading.slow")} /> : null}
       {finished ? <LoadingStrip snapshot={care.snapshot} title="" finished={finished} onGone={care.clearFinished} /> : null}
       {care.loading && !status ? <SkeletonRows kind="care" count={4} /> : null}
-      {status && !isSwitch ? <CardKindNote status={status} cardName={cardName} blank="care.hero.blank.detail" /> : null}
+      {status && !isSwitch ? <CardKindNote status={status} cardName={cardName} blank="care.hero.blank.detail.homebrew" /> : null}
       {status && isSwitch && sections && whole ? (
         <div className="care-body" data-busy={care.working ? "true" : undefined}>
           <SummaryPanel

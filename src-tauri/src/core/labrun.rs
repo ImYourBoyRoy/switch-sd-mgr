@@ -8,6 +8,8 @@
 //! * `care-replace`: an older build is placed by the fixture; the plan says "update"; the apply replaces the file; undo returns the fixture state exactly.
 //! * `care-refuse-changed`: a program file that no longer matches the card's record is kept (`different_build`), never replaced.
 //! * `care-nothing-to-do`: after an install the next plan says there is nothing to change.
+//! * `care-set-up`: a blank card (nothing on it but the operating system's own folder) is set up: Atmosphere and Hekate are planned as installs, the card shows exactly the planned files, the next
+//!   plan has nothing left to add, and the undo returns the blank baseline (generated card only).
 //! * `care-firmware`: the verified firmware is put in the card's `firmware/` folder; the card shows exactly the planned files, a second plan says it is
 //!   already there, a changed file makes the undo refuse, and the undo returns the baseline. On a real card it runs only when named (it downloads the real release).
 //! * `care-firmware-force`: the firmware into a firmware folder that holds files: refused without approval, with approval every file is saved
@@ -637,6 +639,89 @@ fn care_nothing_to_do(c: &mut Ctx, rec: &mut Rec) -> Result<(), Stop> {
     undo_checked(c, rec, &run, "Undo the install")?;
     rec.check(
         "After the undo the card equals the baseline",
+        same_as(&*c.engine, &before, "the card"),
+    )
+}
+
+fn care_set_up(c: &mut Ctx, rec: &mut Rec) -> Result<(), Stop> {
+    let before = c.base.clone();
+    rec.check(
+        "The card is blank: nothing on it but the lab marker and the operating system's own folder",
+        if before
+            .files
+            .iter()
+            .all(|f| f.path == labfake::MARKER || f.path.starts_with("System Volume Information"))
+        {
+            Ok(format!("{} files", before.files.len()))
+        } else {
+            Err("the generated card is not blank".to_string())
+        },
+    )?;
+    let plan = {
+        let result = (|| {
+            let plan = c.engine.plan(&[]).map_err(eng)?;
+            let ids: Vec<&str> = plan.steps.iter().map(|s| s.id.as_str()).collect();
+            let installs = plan.steps.iter().all(|s| s.action == "install");
+            if !plan.executable || ids != ["atmosphere", "hekate"] || !installs {
+                return Err(format!(
+                    "expected Atmosphere and Hekate as installs and nothing else; the plan has steps {ids:?} (executable: {})",
+                    plan.executable
+                ));
+            }
+            Ok((plan.clone(), format!("steps {ids:?}, both installs")))
+        })();
+        rec.run("Plan: a blank card gets Atmosphere and Hekate", result)?
+    };
+    let build = build_untouched(c, rec, &plan.plan_hash, &before)?;
+    rec.check(
+        "The build only creates files (and the card's record)",
+        if build.paths("remove").is_empty()
+            && build.paths("switch_off").is_empty()
+            && build.paths("replace").iter().all(|p| p == RECORD_REL)
+            && build.paths("create").iter().any(|p| p == "atmosphere/package3")
+            && build.paths("create").iter().any(|p| p == "bootloader/update.bin")
+        {
+            Ok(format!("{} files to create", build.paths("create").len()))
+        } else {
+            Err(format!(
+                "a set-up only creates files, with Atmosphere's and Hekate's start-up files among them; the build lists replace {:?}, remove {:?}",
+                build.paths("replace"),
+                build.paths("remove")
+            ))
+        },
+    )?;
+    let run = apply_checked(c, rec, &plan.plan_hash, &build)?;
+    verify_checked(c, rec, &run)?;
+    let after = rec.run(
+        "Look at the card again",
+        snapshot_of(c).map(|m| {
+            let detail = format!("{} files", m.files.len());
+            (m, detail)
+        }),
+    )?;
+    rec.check(
+        "The card shows exactly the planned files and nothing else",
+        expect_changes(&before, &after, &build),
+    )?;
+    rec.check(
+        "The next plan has nothing left to add for the start-up files",
+        c.engine.plan(&[]).map_err(eng).and_then(|next| {
+            let ids: Vec<&str> = next.steps.iter().map(|s| s.id.as_str()).collect();
+            if ids.contains(&"atmosphere") || ids.contains(&"hekate") {
+                Err(format!("the next plan still has steps {ids:?}"))
+            } else {
+                Ok(format!("steps {ids:?}"))
+            }
+        }),
+    )?;
+    undo_checked(
+        c,
+        rec,
+        &run,
+        "Undo the set-up (every added file removed, folders pruned)",
+    )?;
+    rec.check(
+        "After the undo the card is blank again and equals the baseline",
         same_as(&*c.engine, &before, "the card"),
     )
 }
@@ -1509,6 +1594,15 @@ pub const SCENARIOS: &[Scenario] = &[
         run: Some(care_nothing_to_do),
     },
     Scenario {
+        name: "care-set-up",
+        about: "A blank card is set up: Atmosphere and Hekate are installed as planned, the card shows exactly the planned files, and the undo returns the blank baseline. Generated card only.",
+        real_ok: false,
+        age: CardAge::Blank,
+        fixed_item: None,
+        heavy: false,
+        run: Some(care_set_up),
+    },
+    Scenario {
         name: "care-themes",
         about: "Home Menu themes are switched off by a move (nothing deleted) and back on by the undo. Generated card only.",
         real_ok: false,
@@ -1932,6 +2026,15 @@ mod tests {
     #[test]
     fn care_nothing_to_do_passes_on_a_generated_card() {
         run("care-nothing-to-do");
+    }
+
+    #[test]
+    fn care_set_up_passes_on_a_generated_blank_card() {
+        let report = run("care-set-up");
+        assert!(report.steps.iter().any(|s| {
+            s.name
+                .starts_with("Plan: a blank card gets Atmosphere and Hekate")
+        }));
     }
 
     #[test]

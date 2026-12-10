@@ -73,7 +73,7 @@ describe("one filled button per screen", () => {
     expect(filled()).toEqual(["Look again"]);
     cleanup();
     await show("mysd", "card-blank");
-    expect(filled()).toEqual(["Look again"]);
+    expect(filled()).toEqual(["Set up this card"]);
     cleanup();
     await show("mysd", "card-main");
     expect(filled()).toEqual(["Look again"]);

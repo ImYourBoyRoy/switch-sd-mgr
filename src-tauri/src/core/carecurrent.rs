@@ -38,10 +38,10 @@ pub struct PlanOptions {
     /// Only these things (ids as My SD shows them: `atmosphere`, `hekate`, an app's id). Left out: everything on the card that is behind.
     #[serde(default)]
     pub items: Option<Vec<String>>,
-    /// With no `items`: also add Atmosphere and Hekate when they are not on the card.
+    /// With no `items`: also add Atmosphere and Hekate when they are not on the card. A blank card always does (it is set up).
     #[serde(default)]
     pub include_missing_startup: bool,
-    /// With no `items`: also add the recommended apps that are not on the card.
+    /// With no `items`: also add the recommended apps that are not on the card. A blank card always does (it is set up).
     #[serde(default)]
     pub include_recommended: bool,
     /// Things to leave alone this time.
@@ -1131,7 +1131,9 @@ pub fn make_plan(
             "Choose a test card, or use the main card's look-only page to see what is out of date.",
         ));
     }
-    if card.kind != "switch_card" {
+    // A Switch card is made current; a blank card (nothing on it but the operating system's own folders) is set up: the same plan with nothing
+    // installed yet. Every other kind is refused.
+    if card.kind != "switch_card" && card.kind != "blank" {
         return Err(refusal(
             "not_a_switch_card",
             format!(
@@ -1139,9 +1141,10 @@ pub fn make_plan(
                 card.kind.replace('_', " ")
             ),
             "Nothing was changed.",
-            "Choose a Switch card, or set this card up first.",
+            "Choose a Switch card or an empty card.",
         ));
     }
+    let set_up = card.kind == "blank";
     if !card.readable {
         return Err(refusal(
             "unreadable",
@@ -1224,6 +1227,9 @@ pub fn make_plan(
             .is_none_or(|c| c.iter().any(|w| w == &id.to_ascii_lowercase()))
     };
     let explicit = chosen.is_some();
+    // Setting up a blank card adds every start-up file and every recommended app that is missing (the review lets the person untick any of them).
+    let include_missing_startup = options.include_missing_startup || set_up;
+    let include_recommended = options.include_recommended || set_up;
 
     // Start-up files.
     for (id, name, item) in [
@@ -1233,11 +1239,11 @@ pub fn make_plan(
         let is_wanted = wanted(id);
         let needs = match item.status {
             "behind" | "unknown_version" => true,
-            "not_on_card" => explicit || options.include_missing_startup,
+            "not_on_card" => explicit || include_missing_startup,
             _ => false,
         };
         let listed = matches!(item.status, "behind" | "unknown_version")
-            || (item.status == "not_on_card" && options.include_missing_startup);
+            || (item.status == "not_on_card" && include_missing_startup);
         if listed || (is_wanted && needs) {
             choices.push(PlanChoice {
                 id: id.to_string(),
@@ -1295,15 +1301,13 @@ pub fn make_plan(
         let is_wanted = wanted(&app.id);
         let needs = match app.status {
             "behind" => true,
-            "not_installed" => {
-                (explicit && is_wanted) || (options.include_recommended && app.recommended)
-            }
+            "not_installed" => (explicit && is_wanted) || (include_recommended && app.recommended),
             // An order that cannot be proven is the person's call: it is planned only when asked for by name.
             "different" | "version_unknown" => explicit && is_wanted,
             _ => false,
         };
         let listed = matches!(app.status, "behind" | "different" | "version_unknown")
-            || (app.status == "not_installed" && options.include_recommended && app.recommended);
+            || (app.status == "not_installed" && include_recommended && app.recommended);
         if listed || (is_wanted && needs) {
             choices.push(PlanChoice {
                 id: app.id.clone(),
@@ -2528,6 +2532,29 @@ mod tests {
     }
 
     /// A fake card folder shaped like a Switch card: Atmosphere 1.12.1, Hekate 6.5.4, one theme.
+    /// Every file and folder under a root with its size: what a card holds, for "nothing was written".
+    fn snapshot(root: &Path) -> Vec<(String, u64)> {
+        fn walk(dir: &Path, root: &Path, out: &mut Vec<(String, u64)>) {
+            let Ok(entries) = fs::read_dir(dir) else {
+                return;
+            };
+            for entry in entries.filter_map(Result::ok) {
+                let path = entry.path();
+                let rel = path.strip_prefix(root).unwrap().display().to_string();
+                if path.is_dir() {
+                    out.push((format!("{rel}/"), 0));
+                    walk(&path, root, out);
+                } else {
+                    out.push((rel, entry.metadata().map(|m| m.len()).unwrap_or(0)));
+                }
+            }
+        }
+        let mut out = Vec::new();
+        walk(root, root, &mut out);
+        out.sort();
+        out
+    }
+
     fn fake_card(base: &Path) -> PathBuf {
         let root = base.join("card");
         put(
@@ -2777,11 +2804,12 @@ mod tests {
                 .code,
             "main_card"
         );
-        let blank_root = base.join("blank");
-        fs::create_dir_all(blank_root.join("System Volume Information")).unwrap();
-        let blank = card_of(&blank_root, "EMPTY", false);
+        // A card that holds somebody's own files is not a Switch card and is not blank: it is left alone.
+        let data_root = base.join("data");
+        put(&data_root, "Photos/holiday.jpg", b"not a game");
+        let data = card_of(&data_root, "PHOTOS", false);
         assert_eq!(
-            plan_for(&blank_root, &blank, &sources, &PlanOptions::default())
+            plan_for(&data_root, &data, &sources, &PlanOptions::default())
                 .unwrap_err()
                 .code,
             "not_a_switch_card"
@@ -2793,6 +2821,50 @@ mod tests {
                 .unwrap_err()
                 .code,
             "unfinished_run"
+        );
+        let _ = fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn a_blank_card_is_set_up_with_the_start_up_files_and_nothing_is_written_by_planning() {
+        let _lock = crate::core::guard::lock_on_for_test();
+        let base = temp("plan-set-up");
+        let blank_root = base.join("blank");
+        fs::create_dir_all(blank_root.join("System Volume Information")).unwrap();
+        let blank = card_of(&blank_root, "EMPTY", false);
+        let sources = sources_with_releases(&ams_zip(), &hekate_zip());
+        let before = snapshot(&blank_root);
+        let (plan, _) = plan_for(&blank_root, &blank, &sources, &PlanOptions::default()).unwrap();
+        assert!(plan.executable, "{:?}", plan.refusals);
+        let ids: Vec<&str> = plan.steps.iter().map(|s| s.id.as_str()).collect();
+        assert_eq!(
+            ids,
+            ["atmosphere", "hekate"],
+            "a blank card gets both start-up files and no theme clean-up"
+        );
+        for step in &plan.steps {
+            assert_eq!(step.action, "install", "{}", step.id);
+            assert_eq!(step.from, None, "{}", step.id);
+            assert_eq!(step.proof, Some("sha256"), "{}", step.id);
+        }
+        assert!(
+            plan.choices.iter().all(|c| c.selected),
+            "everything is ticked, and the review lets the person untick"
+        );
+        assert_eq!(
+            snapshot(&blank_root),
+            before,
+            "planning writes nothing to the card"
+        );
+        // Choosing only one thing plans only that thing.
+        let only = PlanOptions {
+            items: Some(vec!["hekate".to_string()]),
+            ..PlanOptions::default()
+        };
+        let (plan, _) = plan_for(&blank_root, &blank, &sources, &only).unwrap();
+        assert_eq!(
+            plan.steps.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(),
+            ["hekate"]
         );
         let _ = fs::remove_dir_all(base);
     }
