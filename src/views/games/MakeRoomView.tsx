@@ -3,7 +3,7 @@
  * summary beside it. Every row is ticked in the same list; the summary (a rail on a wide window, a bar at the foot of a narrow one) says what the ticks
  * free and holds the one button, in the same place whatever is ticked, so nothing jumps. Nothing is removed without a plan the person confirms: games
  * go through the remove flow, the empty folders through the tidy plan, one after the other. A card whose games live in the console's own storage
- * (`facts.games`) shows the space only, with one plain line and no button. The leftovers the app does not remove are listed below, read only.
+ * (`facts.games`) shows the space only, with one plain line and no button. The leftovers that are not ticked here are listed below, read only, with one line that says where they are looked at and fixed (Card health).
  */
 import { useMemo, useState } from "react";
 import { t } from "../../i18n";
@@ -51,7 +51,7 @@ export function selectionLines(sel: RoomSelection): { total: string; parts: stri
   return { total: sel.bytes > 0 ? t("room.rail.frees", { size: formatBytes(sel.bytes) }) : t("room.rail.frees.zero"), parts };
 }
 
-export function MakeRoomView() {
+export function MakeRoomView({ openHealth }: { openHealth?: () => void } = {}) {
   const api = useGamesApi();
   const { card, cardGames } = useGames();
   const { data, loading, error, reload } = useCardData((id) => api.spaceReport(id));
@@ -178,6 +178,14 @@ export function MakeRoomView() {
                     </li>
                   ))}
                 </ul>
+                <div className="room-next">
+                  <p className="care-quiet">{t("room.left.next")}</p>
+                  {openHealth ? (
+                    <Button size="sm" onClick={openHealth}>
+                      {t("room.left.open")}
+                    </Button>
+                  ) : null}
+                </div>
               </ListSection>
             ) : null}
           </div>

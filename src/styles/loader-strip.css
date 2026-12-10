@@ -40,6 +40,8 @@
   color: var(--text);
   font-size: var(--text-body);
   font-weight: var(--weight-medium);
+  line-height: var(--leading-tight);
+  letter-spacing: normal;
 }
 
 .loading-strip[data-state="done"] .ls-title {

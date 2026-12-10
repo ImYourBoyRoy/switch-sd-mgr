@@ -138,14 +138,14 @@ export function LiveLoader({ scene, snapshot, title, note, size = "md", stages, 
   return (
     <section className={className ? `live-loader ${className}` : "live-loader"} data-scene={scene} data-size={size} data-state={state} data-badge={attrs["data-motion"]} aria-busy={!settled} aria-labelledby={titleId} {...attrs} data-motion={settled ? "still" : attrs["data-motion"]}>
       <header className="ll-head">
-        <h3 className="ll-title" id={titleId}>
+        <h2 className="ll-title" id={titleId}>
           {settled ? (
             <span className="ll-state-badge" data-state={state} aria-hidden="true">
               {state === "done" ? <Check size={15} strokeWidth={2.5} /> : state === "error" ? <CircleAlert size={15} strokeWidth={2.25} /> : <CirclePause size={15} strokeWidth={2.25} />}
             </span>
           ) : null}
           {title}
-        </h3>
+        </h2>
         {counter ? <span className="ll-count num">{counter}</span> : null}
       </header>
       {scene === "stages" ? (

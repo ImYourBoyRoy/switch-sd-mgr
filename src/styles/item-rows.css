@@ -86,7 +86,7 @@
 /* A row's second choice ("Leave this one alone") is a small quiet line under the one button, not a second button. */
 .item-action > .btn-quiet {
   height: auto;
-  min-height: 0;
+  min-height: 1.5rem; /* at least 24 px tall, the smallest comfortable click target */
   padding: 0.125rem var(--space-2);
   color: var(--muted);
   font-size: var(--text-caption);

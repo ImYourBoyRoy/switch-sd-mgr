@@ -75,7 +75,7 @@ export function GamesRoutes({ tab, setTab }: { tab: GameTab; setTab: (tab: Activ
       {tab === "homebrew" ? <HomebrewView key={key} openSystem={() => setTab("system")} /> : null}
       {tab === "boot" ? <BootMenuView key={key} openHomebrew={() => setTab("homebrew")} /> : null}
       {tab === "system" ? <SystemSoftwareView key={key} openHomebrew={() => setTab("homebrew")} /> : null}
-      {tab === "makeroom" ? <MakeRoomView key={key} /> : null}
+      {tab === "makeroom" ? <MakeRoomView key={key} openHealth={() => setTab("cardhealth")} /> : null}
       {tab === "cardhealth" ? <CardHealthView key={key} /> : null}
       {tab === "backups" ? <BackupsView key={key} openGames={() => openGames("card")} /> : null}
       {tab === "queue" ? <QueueView key={key} /> : null}

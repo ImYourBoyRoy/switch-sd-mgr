@@ -53,9 +53,9 @@ export function LoadingStrip({ snapshot, title, finished = null, onGone, lingerM
         <span className="ls-mark" aria-hidden="true">
           {working ? <InlineLoader hideLabel size="sm" /> : <Check size={16} strokeWidth={2.5} />}
         </span>
-        <h3 className="ls-title" id={titleId}>
+        <h2 className="ls-title" id={titleId}>
           {working ? title : finished}
-        </h3>
+        </h2>
         {working ? <span className="ls-message">{message}</span> : null}
         {working && counter ? <span className="ls-count num">{counter}</span> : null}
         {working && chips.length > 0 ? (

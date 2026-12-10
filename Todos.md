@@ -25,6 +25,7 @@ Owner report (SWITCH2, read-only): five apps stayed behind (`files_elsewhere` x4
 - **done:** command palette (Ctrl or Command + K), shortcuts registry and help window (`?`), "g then a letter" for every screen, `/` for the search box; screens other than My SD load on demand and warm while idle (main file 978 kB to 764 kB). docs/UX.md 8.14.
 - **open (owner):** try Ctrl+K, `?` and `g` then `b` in the native window (a webview may keep Ctrl+K for itself).
 - **done (2026-12-09, bundle):** the one 978 kB file is now several (largest 245 kB, no build warning): screens on demand, the mock engine loaded only for the preview (`src/api/previewApi.ts`), third-party code in a `vendor` file.
+- **done (2026-12-10, review of all screens, `docs/UX.md` 8.15):** Make room's Leftovers got a next step ("Look in Card health"), the loader headings are `h2`, the "Leave this one alone" lines are 24 px tall. A screen-reader listening pass and the native window are still open.
 - **open (later):** palette commands that start a plan (for example "Put my files on the card") are deliberately not offered; a palette entry for "Look at my card again" per screen; NXVault's journaled-apply Stop and time-left ideas were not needed (this app's writer already journals and reads back); the string catalogue (144 kB) is still loaded up front: loading it on demand would need `t()` to wait for it.
 
 ## Your own files (2026-12-03; temporary folders and the mock preview only; no real card was written, no console boot)

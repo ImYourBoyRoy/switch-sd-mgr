@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // ./src/views/games/flows.test.tsx
 /** End-to-end flows against the mock engine: the screens a person actually uses. */
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { t } from "../../i18n";
@@ -616,6 +616,18 @@ describe("Update, room, health and backups", () => {
     expect(await screen.findByRole("heading", { name: t("room.space.title") })).toBeTruthy();
     expect(screen.getAllByRole("img").length).toBeGreaterThan(0);
     expect(screen.getByText(t("room.left.unused_content"))).toBeTruthy();
+  });
+
+  it("says where the leftovers it does not remove are looked at, and goes there", async () => {
+    const openHealth = vi.fn();
+    render(
+      <Providers api={mock()}>
+        <MakeRoomView openHealth={openHealth} />
+      </Providers>,
+    );
+    expect(await screen.findByText(t("room.left.next"))).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: t("room.left.open") }));
+    expect(openHealth).toHaveBeenCalledTimes(1);
   });
 
   it("lists card health findings and fixes one", async () => {

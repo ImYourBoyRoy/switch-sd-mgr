@@ -141,6 +141,19 @@
   border-top: 1px solid var(--border);
 }
 
+/* The line under the leftovers and the one button that goes to where they are looked at, left aligned with the list above. */
+.room-next {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-1) 0;
+}
+
+.room-next p {
+  margin: 0;
+}
+
 .room-fact-name {
   font-size: var(--text-lead);
   font-weight: var(--weight-medium);

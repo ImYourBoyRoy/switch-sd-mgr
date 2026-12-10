@@ -39,6 +39,7 @@
   font-size: var(--text-lead);
   font-weight: var(--weight-strong);
   line-height: var(--leading-tight);
+  letter-spacing: normal;
 }
 
 .ll-count {
