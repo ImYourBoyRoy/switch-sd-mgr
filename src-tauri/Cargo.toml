@@ -34,7 +34,7 @@ sha2 = "0.11.2"
 chrono = { version = "0.4.45", features = ["serde"] }
 tracing = "0.1.44"
 futures-util = "0.3.34"
-walkdir = "2.5.1"
+walkdir = "3.1.0"
 anyhow = "1.0.105"
 thiserror = "2.0.21"
 hex = "0.4.3"
