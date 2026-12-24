@@ -134,7 +134,7 @@ describe("a card with things to update (state A)", () => {
     expect(line.textContent).toMatch(/Try again at \d/);
     expect(line.textContent).toContain("3 hours ago");
     // The verdict still works from the last answers.
-    expect(screen.getByRole("heading", { name: t("care.hero.behind", { count: 3 }) })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: t("care.hero.behind", { count: 3 }) })).toBeTruthy();
   });
 
   it("reads the console software of the emuMMC by itself after the first look, then offers the one Update", async () => {

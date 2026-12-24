@@ -190,9 +190,8 @@ describe("the Firmware row on a card with an emuMMC", () => {
     const api = mockEmummc();
     view(api);
     const title = t("care.change.emummc", { version: "23.5.0" });
-    // The version inside the emuMMC has not been read: the tile says so and offers "Read it"; then it offers the update.
+    // The version inside the emuMMC may not be read yet: the tile then offers "Read it" (systemUpdate presses it when it is there; the app also reads it by itself after the first look), and then it offers the update.
     await screen.findByRole("heading", { name: /updates? (is|are) ready/ });
-    fireEvent.click(within(systemTile()).getByRole("button", { name: t("care.action.readSystem") }));
     fireEvent.click(await systemUpdate());
     const dialog = await screen.findByRole("dialog", { name: title });
     // The card's Atmosphere is too old to start the new firmware, so it goes in FIRST with it (the engine's dependency rule): the sentence counts both.

@@ -8,6 +8,7 @@
 //!   the labs, the image tools. There is no exception list.
 //!
 //! The walk skips build output and local scratch (`node_modules`, `target`, `scratch`, `.git`, `dist`).
+#![allow(clippy::pedantic)]
 use std::path::{Path, PathBuf};
 
 const SKIPPED_DIRS: [&str; 7] = [

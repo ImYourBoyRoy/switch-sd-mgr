@@ -5,6 +5,7 @@
 //! Nothing here writes a card or installs anything: every case uses a path that does not exist, a throwaway
 //! temporary folder or a read-only status command. `helper-install` is deliberately not run here (a test run
 //! as root would install it for real).
+#![allow(clippy::pedantic)]
 use std::path::PathBuf;
 use std::process::{Command, Output};
 

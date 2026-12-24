@@ -88,7 +88,7 @@ write.
 | Front end | Typecheck, lint, styles, component tests | `make ci-frontend` | build server |
 | Real-card lab | What only hardware can prove: a real FAT card, the real sources, then the owner's check on the console | `make lab-real LABEL=... ITEM=...` | laptop, with the card |
 
-`make ci` runs fmt, clippy (warnings are errors), all Rust tests, the fake-card scenarios and the front end, in that order. Every
+`make ci` runs fmt, clippy (all targets, `-W clippy::pedantic -D warnings`, the same command as the GitHub workflow; the crate opts out of pedantic in `lib.rs`, `main.rs` and the two integration tests that predate it), all Rust tests, the fake-card scenarios and the front end, in that order. Every
 layer except the last needs no card, no network and no keys, so it runs the same everywhere and by itself: there are no hand-made steps.
 
 ### Laptop rules

@@ -32,7 +32,7 @@ ci-build:
 	cd src-tauri && $(CARGO) build -j $(JOBS) --bin switch-sd-mgr
 
 ci-clippy:
-	cd src-tauri && $(CARGO) clippy -j $(JOBS) --all-targets -- -D warnings
+	cd src-tauri && $(CARGO) clippy -j $(JOBS) --all-targets --locked --keep-going -- -W clippy::pedantic -D warnings
 
 ci-test:
 	cd src-tauri && $(CARGO) test -j $(JOBS)
