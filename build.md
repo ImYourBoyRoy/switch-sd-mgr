@@ -84,7 +84,7 @@ Never test card-level features on a real console card. `node scripts/make-fake-s
 
 ```text
 node .\scripts\check-release-metadata.mjs
-{"status":"ok","version":"7.0.0"}
+{"status":"ok","version":"7.1.0"}
 ```
 
 The exact portable smoke JSON includes the machine-specific absolute build path, so the verifier is the source of truth for that path while the final `status`, executable, seed directories, and required files are stable.

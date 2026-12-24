@@ -1123,7 +1123,9 @@ The lead's read-only run on `SWITCHTEST` found two kinds of wrong claim, and the
    `decide()` now replaces a differing program file only when (a) the install record proves the card's bytes are what this app installed, or (b) a trusted comparable version proves the card's is older (a readable version of the same
    scheme: the file's own label, the record, the Homebrew App Store's record; Atmosphere's `package3` and Hekate's `ICTC` for those two), or (c) there is no such file (an install). Otherwise it is kept and the plan says
    `different_build` ("Your card has a different build of X ... so it is kept", three parts). Boot files (`atmosphere/contents/**`, `bootloader/**`, `sept/**`, `atmosphere/*.bin|*.kip|package3`, root `*.bin`) are replaced only
-   for Atmosphere or Hekate themselves with a proven older version, or when the record proves the bytes are the app's own. A sysmodule's own title or version is never trusted. On an **update**, a file the card lacks is added only when
+   for Atmosphere or Hekate themselves with a proven older version, or when the record proves the bytes are the app's own, or (2026-12-19) for an app whose older version came from the card's own content (the module's
+   own `toolbox.json`, or its files byte for byte: `Facts.trusted_version`; a record's version is not enough, since it says what was installed, not the bytes now) or whose differing file is exactly an older remembered version's own bytes (`StageItem.proven_files`). The person can also choose "Use the newest build" (`replace`),
+   which forces the replacement with the usual saved copies and Undo; a file's date is shown as a clue (`clue`) and decides nothing. A sysmodule's own title or version read from a label or a title id is never trusted. On an **update**, a file the card lacks is added only when
    the install record shows the package newly introduced it (a path the record lists and the card lacks was removed by the person); with no record nothing missing is added (sample files such as `example.ovl` are never re-created);
    a fresh install adds everything. The numbers shown come from the staged package: the real size of each download (measured while staging, cached with the file list) replaces the host's or the store's hint, and a plan
    says "estimate" only when some item was not staged. A card version that cannot be read reads "version not readable, newest X".
@@ -1597,4 +1599,18 @@ Everything on a real card: the plan on SWITCH2 was only read (never built or app
 * **Main card:** written only by the owner's own action in the app, with the same plan, identity check, old-bytes check, saved copies and undo file as every card (section 42). Agents and tests use temporary folders and `card:SWITCHTEST`.
 
 **Not built (on purpose).** No deletion from the card, no sync of removals, no scheduled sync, and no payload or app is started or run; an `.nro` is copied only as a file already in the folder.
+
+## 44. Taking an app off a card (2026-12-21)
+
+**Why.** The Homebrew screen needs bulk "Remove" for apps on a card. It is one more kind of step of the care plan (`care_plan` with `remove: [ids]`), so the safety is the existing one: plan (read-only), build, apply with saved copies, identity and old-bytes checks, an undo file, verify.
+
+**What goes.** Only files PROVEN to be the app's, in this order of evidence: the card's install record (the checksum the card must still have), the Homebrew App Store's `manifest.install` for the app (and its own record folder under `switch/.get/packages/<name>/`, or the store would still list the app), byte for byte a file of one of the app's remembered packages, the app's own program file the scan found it by (`.nro`, `.ovl`, a boot payload `.bin`), a background module's own `exefs.nsp`, `flags/boot2.flag` and `toolbox.json` under `atmosphere/contents/<its own title id>/`, and the companion files the app is known to ship. A file another app that stays also claims (its record, its store list, its remembered packages) is shared and stays. An app with no provable file is refused (`remove_unprovable`: "I cannot tell which files belong to X, so nothing was removed."); nothing is guessed from a file name.
+
+**What stays, and why.** Settings (`G` files of a manifest, configuration and data files, `config/<app>/`), saves and any folder of the app that still holds something, because they are the person's and a reinstall picks them up again; a file the person changed since the install (its bytes differ from the record or the package); every other app; Atmosphere, Hekate, the system software, Home Menu themes, boot-menu entries, games, the start-up files and console data (`remove_not_allowed`, with what to use instead). The step lists what stays in `kept` and says it in `note`. Empty folders are not removed (the writer has no folder step); they are harmless.
+
+**What would stop working.** Removing the Overlay Loader (`nx_ovlloader`) or the overlay menu (`switch/.overlays/ovlmenu.ovl`: Tesla Menu or Ultrahand) while other overlays stay is not refused (the person may mean it) but is a `remove_breaks_dependants` warning in plain words and the step's `why`.
+
+**Apply and verify.** The build turns each file into the same `Op::Remove` an update's stale old files use (the plan's checksum is checked again) and drops the app from `switch/switch-sd-mgr/installed.json`; the writer saves each file first and undo restores them byte for byte. Verify says `removed` or `still_there` per app and checks the kept settings are still there unchanged.
+
+**Not verified.** Nothing here was compiled or run in this session (no Rust build on the laptop); the plan, build, apply and undo tests are in `core/carecurrent.rs` and `core/careremove.rs`. No removal was made on any real card; a lab on `SWITCHTEST` is open.
 

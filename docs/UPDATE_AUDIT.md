@@ -1,4 +1,11 @@
-# Update audit (latest refresh: 2026-12-01)
+# Update audit (latest refresh: 2026-12-19)
+
+## 2026-12-19 refresh (owner: "perform all the updates")
+
+- npm: every minor and patch release applied (vite 8.4.4, eslint 10.17, typescript-eslint 8.76, jsdom 31.3, lucide-react 1.94, `@tauri-apps/cli` 2.13.1 and others). `npm audit`: 0 vulnerabilities.
+- Cargo: `cargo upgrade --incompatible` and `cargo update` (tauri 2.13.1, serde 1.0.230, tokio 1.54.2, zip 9.10, tracing 0.1.45 and the lockfile). **`serde_json` 1.0.154 had three advisories** (RUSTSEC-2026-0649, -0650 stack overflow on untrusted JSON, -0659), fixed by 1.0.157; `cargo audit` then showed only "unmaintained" notices, both cleared below.
+- **Holds:** TypeScript stays on 6.x (`^6.0.3`, so nothing at 7 or above): `typescript-eslint` 8.76.0 still declares `typescript <6.1.0`. `walkdir` stays on 2.5.1: 3.0 (2026-12-07) is a complete rewrite that now walks with `openat`; it is used by the backup planner and the lab file capture, so it waits until a hardware backup and the lab scenarios have run on it.
+- **Unmaintained notices, both cleared by removing the dependency, not by a version bump:** `chrono` (RUSTSEC-2026-0543, "all versions") is replaced by **`jiff` 1.1.1** (crates.io `max_stable_version`, 2026-12-09; the `serde` feature on). `jiff` was chosen over `time` 0.3.55 (already in the tree through tauri and zip) because the program formats local time for display and file names: `time`'s local offset lookup refuses to run in a multi-threaded program on Linux, `jiff` reads the system time zone safely, and its `Timestamp` also parses any RFC 3339 offset, RFC 2822 dates and serde. Every time is read and written through one module, `core/clock.rs`, which keeps the exact bytes that were saved before (RFC 3339 in UTC ending `+00:00` with 0, 3, 6 or 9 fraction digits for records, `Z` to the second for backup records, `YYYYMMDD-HHMMSS` for names) and has tests that old saved values (`Z`, `+00:00`, other offsets, fractions) still read and that a date alone or a time without an offset is still refused, as before. `fatfs` pulled `chrono` through its default `chrono` feature; it is now built with `default-features = false, features = ["std", "alloc"]` and gets the computer's own clock from `clock::fat_options()` so files written into a card's FAT volume keep their real times. `cargo tree -i chrono` finds nothing and `cargo audit` reports no advisory and no warning. `zbus_names`, `zvariant`, `zvariant_derive` (RUSTSEC-2026-0370, -0371, -0372) came only through `tauri-plugin-opener` on Linux and are gone with the removal of that plugin.
 
 Read this section first. The sections after it keep the 2026-11-27 and 2026-11-30 audits as history; where they
 disagree with this section (the Tauri Rust 2.12 hold, the `windows-sys` hold), this section wins.
@@ -26,13 +33,13 @@ There was no `src-tauri/target/release` and no `target/lab-ci` on this machine.
 | npm | `@tauri-apps/plugin-dialog` | 2.8.4 | 2.9.0 | matches the Rust crate (fixes the `tauri dev` mismatch warning) |
 | npm | `lucide-react` | 1.84.0 | 1.85.0 | |
 | npm | `@tauri-apps/api`, `@tauri-apps/cli` | 2.13.0 | 2.13.0 | current |
-| npm | `@tauri-apps/plugin-opener` | 2.7.3 | 2.7.3 | current |
+| npm | `@tauri-apps/plugin-opener` | removed 2026-12-19 | n/a | nothing used it (see the 2026-12-19 refresh) |
 | npm | react, react-dom, vite, vitest, `@vitest/coverage-v8`, jsdom, `@vitejs/plugin-react`, `@testing-library/*`, `@types/react*`, `typescript-eslint`, `eslint-plugin-react-hooks` | current | current | latest stable already |
 | npm | `typescript` | 6.0.3 | 6.0.3 | held, see below (7.0.2 exists) |
 | npm | `eslint`, `@eslint/js` | 9.39.5 / 9.39.5 | 10.16.0 / 10.0.1 | major taken, see below |
 | npm | `eslint-plugin-react`, `eslint-plugin-jsx-a11y` | 7.37.5 / 6.10.2 | removed | replaced by `@eslint-react/eslint-plugin` 5.30.7 and `eslint-plugin-jsx-a11y-x` 0.2.0 (both declare ESLint 10) |
 | Cargo | `windows-sys` (Windows only) | 0.61 | 0.101 | major (see below) |
-| Cargo | `tauri` / `tauri-build` / `tauri-plugin-dialog` / `-opener` / `-log` | 2.13.0 / 2.8.0 / 2.9.0 / 2.7.3 / 2.10.2 | same | all on crates.io `max_stable_version`; the npm side has the same minors |
+| Cargo | `tauri` / `tauri-build` / `tauri-plugin-dialog` / `-log` | 2.13.0 / 2.8.0 / 2.9.0 / 2.10.2 | same | all on crates.io `max_stable_version`; the npm side has the same minors |
 | Cargo | every other direct crate | latest | latest | `cargo upgrade --incompatible` reported only `windows-sys` |
 | Lock | transitive | 558 crates, 401 npm packages | | `target-lexicon` stays 0.13.5 because `cfg-expr` 0.20.11 pins `=0.13.5` (build-time only, not ours to override) |
 | Toolchain | Rust | stable, `rust-version` 1.100 | 1.100.1 is the latest stable (2026-11-25) | minimum kept at 1.100 (the code and every dependency build on it; the toolchain file floats on `stable`) |

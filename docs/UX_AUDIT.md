@@ -1,5 +1,82 @@
 # UX audit and premium roadmap
 
+## Current review — 2026-12-21
+
+The product has moved substantially since the November audit. Games now has one
+workspace, a card and folder view, contextual selection and update flows, and a
+folder manager with a searchable contents window. My SD offers a reviewed setup
+for an empty card. The keyboard palette, shared progress panels and on-demand
+screens give the app a more consistent shape.
+
+**Assessment:** the preview has a clear, restrained visual language and useful
+workflows. The next gains are accuracy, shorter reviews and proof with real
+data. The desktop experience is still unscored until it is checked in Tauri.
+
+### What changed from the original findings
+
+| Original finding | Current evidence and status |
+| --- | --- |
+| SSH offered as a Switch connection | The remote screen is gone from the current navigation and source views. The accepted FTP flow is still unimplemented. |
+| Offline status looked current | The offline mock says “Can't check online. Showing what was found 3 hours ago.” Native failure behavior remains to be checked. |
+| Static firmware selector | `SystemSoftwareView` now derives its action from care facts and the reviewed change flow. Real compatibility and console outcomes need separate evidence. |
+| Product story and Help | The sidebar now names features directly and Help uses task cards. README still describes the Games merge as a future direction and should be synchronized. |
+| Separate Games destinations | Implemented in `GamesWorkspace`: On your card, In your folders, Add games and Update my games. The folder list and game rows are searchable. |
+| Ambiguous refresh labels | The card picker now says “Refresh the card list”. Some screens still use “Look again”; the surrounding text needs to explain what is refreshed. |
+| Narrow layouts | At 375 px the menu and tabs adapt and the document width matched the viewport. Expanded folder management and multi-item reviews still consume substantial vertical space. |
+| Inconsistent fixture totals | Still visible in the Games preview, with a source-level ambiguity in the summary. See the first current finding below. |
+| Real library and artwork | Still open for the current GUI. The 520-game preview uses generated art. Prior scan counts do not establish current path coverage or real covers. |
+| Create work in the waiting list | The list still runs or clears jobs created by the command line or an assistant. A GUI enqueue action remains open. |
+
+### Current findings
+
+P1 means a demonstrated break in the safety contract, P2 means a material trust or
+workflow issue, and P3 means polish. No P1 was demonstrated in this pass.
+
+| Priority | Evidence | Recommended change |
+| --- | --- | --- |
+| P2 | **Games totals have unclear scope.** The card preview showed “15 games on SWITCHTEST · 76.7 GB used” while the card tile showed 62.5 GB total. `MyGamesView` sums all non-archived games, including console storage, under a card-labelled heading. | Compute card and console totals from their parts and label each scope. Keep the fixture internally consistent. Check games split across both locations. |
+| P2 | **Changed folders can be treated as ready in Add games.** `LibraryFolders` uses the engine's `changed` hint, while `addWhereModel` only treats `not_scanned` as needing a look. A changed folder can therefore lead to Choose games without a freshness warning. | Surface the changed hint in Add games and Update my games. Offer a scan as the primary action, with a clear option to use the saved index. The hint is approximate, so preserve manual refresh. |
+| P2 | **The space check can lag selection.** In `AddGamesView`, a new selection leaves the previous `space` and `selection` values visible until the next asynchronous check finishes. Clearing the selection also does not advance `spaceRun`. | Mark the check pending immediately when selection or destination changes, invalidate older requests, and enable Next only for the matching result. The final engine plan still needs its own checks. This is a code finding, not a demonstrated write failure. |
+| P2 | **Empty-card review is long.** The 1920 px mock review uses a narrow side panel with 15 selectable rows, repeated “Leave this one alone” controls and a 15-step disclosure. The action stays visible, but comparison is cumbersome. | Group startup files and optional apps, show a compact summary and make the difference between skipping this run and leaving a thing alone explicit. Keep individual files and sources expandable. |
+| P2 | **The first-run wizard cannot be reviewed in the browser preview.** Clicking Run setup again in Settings did nothing. `App.tsx` gates the modal with `!shouldUseMock()` and `setupApi` calls Tauri. | Supply a preview setup controller and allow the modal in mock mode. Then review first-run, skip, retry and focus in the native window. |
+| P2 | **Real-source and native proof remains open.** Generated covers and mock scans do not establish real artwork coverage, network enumeration, native dialogs or platform accessibility. | Run a read-only GUI scan against the owner's source, compare exact paths and errors to the baseline, record timing and cover provenance. Review native first-run, scaling and assistive technology. |
+| P3 | **Mobile hierarchy needs a final pass.** At 375 px the four Games tabs occupy two rows, and expanded folder controls push the list below the first viewport. The palette search hint is clipped. | Keep the two collection views prominent, keep folder management collapsed by default and shorten the palette hint. Preserve keyboard access and a visible current tab. |
+| P3 | **Names are used as identity in plan summaries.** `planGames` and `planHeadline` count distinct `gameName` values. Two different titles with the same display name can be counted as one. | Carry a stable game identifier through plan items and count by it. Keep names for display. |
+| P3 | **Small copy defects remain.** The My SD mock says “1 file on the card differ”; the sentence is assembled in `mockOwn.ts`. | Use singular and plural forms and check the engine's equivalent text. Keep short language consistent across both paths. |
+
+### Evidence and scope
+
+The browser pass used the current working tree with Vite and `?mock=1` on port
+1422. Screenshots show [Games on the card](ux-audit/2026-12-21/games-card-1280.png),
+[folder view](ux-audit/2026-12-21/games-folders-1280.png),
+[dark narrow layout](ux-audit/2026-12-21/games-folders-dark-375.png),
+[update review](ux-audit/2026-12-21/update-games-dark-375.png),
+[empty-card review](ux-audit/2026-12-21/empty-card-review-light-1920.png) and
+[keyboard palette](ux-audit/2026-12-21/palette-dark-375.png).
+The pass exercised folder scanning and contents, update navigation, the empty
+card review, the palette and an offline state. At 375 px the document width was
+375 px with reduced motion enabled. No browser errors appeared in the sampled
+session. The setup button in the browser preview could not open the native flow.
+
+This review used mock data and inspected source for the code findings. It did
+not run the test suites, build Tauri, measure contrast or target sizes anew,
+exercise a screen reader, scan the real share or write to a card. Windows and
+macOS behavior and native first-run remain unverified. The working tree contains
+uncommitted changes, so the screenshots describe this local state.
+
+### Suggested order
+
+1. Correct the Games totals and selection freshness, then add focused checks.
+2. Use the changed-folder hint and make the setup review easier to scan.
+3. Add a preview setup controller and run the native and real-source reviews.
+4. Refine narrow layouts and copy. Evaluate GUI queue creation after the core
+   flows are proven, and keep FTP as a separately scoped feature.
+
+## Historical audits and implementation notes
+
+The material below records earlier passes. Findings and proposed work may have
+been superseded. Use the current review above for present status.
+
 **Started:** 2026-11-29 · **Reviewed:** 2026-11-30
 **Status:** Preliminary browser audit and first frontend design pass complete. Real-engine, real-card and full accessibility validation remain open.
 **Part 2 (agent audit 2, 2026-11-30):** a second, deeper browser audit is appended below ("Part 2"). It keeps the ten findings above unchanged and continues the numbering at 11. It adds the screens x viewports x themes matrix, measured contrast and target sizes, the hard-coded-string inventory, a glossary, a simplification list, ranked missing features, per-screen notes, a phased backlog and quick wins. Nothing in the source tree was changed by it.

@@ -1099,6 +1099,23 @@ removal, but no lab has removed an archived entry (with a patch and add-ons) and
 a package of it is a normal add; the writer already reuses an existing ns record (it appends or replaces the storage records) and the
 existing ticket. A move is refused for an archived game (nothing to move). Not yet run on a console.
 
+**Installing an archived part again, found on the test card (2026-12-20): the storage of the entry matters.** No Man's Sky on the test card
+runs from the console storage, and its update (`0100853015e86800`, release 77) is an archived part whose entry is on the memory card
+(`storage` `sd card`, `in_content_db` false, ticket slot kept). A plan onto the console storage (`to_sd` false) read only the console's
+content list, so the memory card's entries had `in_content_db` null (never hollow) and the update looked installed at the same version:
+action `skip`, 0 bytes, no refusal, and the build refused with a bare "nothing to install". Now (`api::install_inventory`) a plan or build
+onto the console storage reads the memory card's content list too when the card is mounted, so the entry is hollow and the package is an
+`add` with `restores_archived: true` and `entry_storage: "card"`. Where the files go is the caller's choice (`to_sd`): the library
+selection and the library plan send an archived part to the storage its entry is on (`CardApp.hollow`, `InstalledApp.hollow`), which
+keeps the entry in place (the writer's `upsert` rewrites the same storage record, `es_install` overwrites the ticket's own slot, `vlist_set`
+and `req_set` set the same version). Sending it to the other storage is allowed and the plan says "the entry moves from the memory card to
+the console storage" (the storage record flips, as a move does). Content already registered on the *other* storage is no longer counted as
+already there (a file on the memory card is not a file on the console storage), so it is copied. A title whose entry is on a storage whose
+content list could not be read is skipped with a warning, and a plan with nothing to write carries `nothing_to_install` with the
+titles named. **Proven on a generated card (unit tests of the planner, the library and the selection), not yet on a console:** no lab has
+brought an archived update back and looked at the Home screen; the app-record counter byte at 0x72 goes up by one for an update that is
+added again (the same as any added update; a reinstall keeps it), which is UNCONFIRMED like the rest of that byte.
+
 ## Names of extras (DLC): what the card does and does not know (`core/titlenames.rs`)
 
 **The card stores no names for extra content.** A game's name, publisher and icon come from its Control NCA (or, for an archived game, the console's cache); an
@@ -1183,10 +1200,13 @@ the reader enforces: at most 4 MiB and 5000 items; unknown fields are ignored (a
 
 * *Staged update* (`<cache>/care/stage/<plan hash>/stage.json` and `files/<card path>`): `{ version: 1, plan_hash, card: { label, size_bytes, model }, created_at, ops, bytes_new, bytes_needed, notes, steps,
   stage_hash }`. `ops` are `{ "op": "put", path, item, stage_file, new: { sha256, size }, old: { sha256, size } | null, mode: "U"|"G" }`, `{ "op": "remove", path, item, old, reason }` (only a file the install
-  record proves old) and `{ "op": "quarantine", title_id, name, tree }` (a Home Menu theme: `tree` is the hash of the folder's listing). `path` uses the card's own spelling of every part that exists (FAT ignores case:
+  record proves old), `{ "op": "remove_dir", path, item, reason, holds: [path] }` (an EMPTY folder a card tidy-up removes, 2026-12-23: `holds` is everything inside it that the same run removes first, files and
+  folders, below the card root; the folder is only removed when it holds nothing else at plan time, at apply time and right before the removal, and only a folder the writer's own allow-list names:
+  `emuMMC/<x>/Nintendo*/Contents/registered/<8 hex digits>` and anything at or below `atmosphere/exefs_patches` or `atmosphere/kip_patches`; never the card root, a top-level system folder, `Nintendo/`,
+  `Contents/registered` itself or `switch/`) and `{ "op": "quarantine", title_id, name, tree }` (a Home Menu theme: `tree` is the hash of the folder's listing). `path` uses the card's own spelling of every part that exists (FAT ignores case:
   `Switch/App/APP.NRO` is `switch/app/app.nro`); names over 255 characters are refused; `Nintendo/` and `emuMMC/` are never named. `bytes_needed` = growth + the largest file + 4 MiB. `stage_hash` is the SHA-256 of
   the canonical list, so an edited stage is not used.
-* *Run record* (on this computer, `~/switch-sd-backups/care/<run>/run.json`, the undo record): `{ version: 1, run, plan_hash, card, state, started_at, finished_at, ops: [{ op, readonly }], new_dirs, stage_hash, steps }`.
+* *Run record* (on this computer, `~/switch-sd-backups/care/<run>/run.json`, the undo record; `version` is 2 for a run that removes folders (a `remove_dir` operation, undone by making the empty folder again) and 1 for every other run, so a run record of this app still opens in an older build unless it removed folders, which an older build refuses as "written by a newer version of this app" rather than undoing wrongly): `{ version: 1, run, plan_hash, card, state, started_at, finished_at, ops: [{ op, readonly }], new_dirs, stage_hash, steps }`.
   `run` is `YYYYMMDD-HHMMSS-<first 8 of the plan hash>`. `state`: `applying` (before the first write, and while it runs), `applied`, `rolled_back` (a handled error put the card back, or a stopped run was put back),
   `rollback_failed`, `undoing` (an undo stopped half way), `undone`. The old bytes of every replaced or removed file are `blobs/<operation number>`, hash-checked when saved and again before they are used.
 * *Journal* (on the card, only while a run is in progress or was stopped: `switch/switch-sd-mgr/journal/<run>.jsonl`, one JSON object per line, flushed after every line): `{"t":"start","run","plan_hash","at",
@@ -1368,3 +1388,60 @@ A backup made without a record gets one with `emummc_backup_record`: it keeps th
 - A card shows up as `\\.\PhysicalDrive1` (bus USB, 62 534 975 488 bytes), its FAT32 volume as `F:` and the emuMMC partition as a second, letterless partition; the app identifies the card by label (`card:SWITCHTEST`) exactly as on Linux.
 - Windows may leave the FAT32 volume flagged dirty after a forwarded session; the app's own checks still passed (baseline equals card before the change and after the undo), so the flag alone is not a finding.
 - `lab-run` prints its numbered steps on standard error and only the report path on standard output.
+
+## Apps shipped under other names (read 2026-12-19, `card:SWITCHTEST`, read-only)
+
+- Ultrahand ships as the overlay `switch/.overlays/ovlmenu.ovl` (NACP version `2.5.4`); the store entry names `switch/Ultrahand-Reload/Ultrahand-Reload.nro` (its own version `1.0.1`) as the binary, so the overlay is found by `KNOWN_FILES` and the companion app is claimed by `COMPANIONS`, not listed as an app of the owner's own.
+- ldn_mitm's version line (`1.22.2`) is read from the overlay `switch/.overlays/ldnmitm_config.ovl`; the configuration app `switch/ldnmitm_config/ldnmitm_config.nro` has a number of its own (`v2.2.1`), so it is a companion of the module and never compared with the store's `1.22.x`.
+- The store writes dates with slashes (`12/02/2025`, `updated` as `17/03/2023`) where JKSV's own file says `12.02.2025`; the two are the same date, so `compare_versions` reads a slash-only number as dots. The store's `updated` stays text.
+- A store entry can trail its project by years (Sysmodules Manager lists `1.3.1` from 2023 while the card holds `1.5.3`): when the file is newer than the list, the app's own GitHub releases are asked once as a second opinion before it says "newer than the list".
+
+## Versions proven by content, Breeze's package and Ultrahand's own overlay loader (read 2026-12-19, `card:SWITCHTEST`, read-only; files hashed with SHA-256 against the remembered package lists in `care-packages.json`)
+
+- A version proven by files: every one of the 96 files of the remembered `mission_control@0.16.1` is on the card byte for byte (the app is a background module with no readable label, and the newest, `0.16.2`, is not remembered), and all 43 files of `breeze_beta@beta108.4c` are too. `carecontent::refine_apps` takes such a version as the installed one (`read_from: files`) only when every file of one remembered version matches (the highest of several identical ones) and only when the card's own record or libget does not state a version; a partial match proves nothing.
+- Breeze's package (`breeze_beta`) is not one program: it fills `switch/breeze/` (`Breeze.nro`, `hbmenu.nro`, templates, zips, `.focus` and `.txt` files and `reeze/` with `Breeze.nro` (an older copy), `Breezehelper.nro`, `ftpexe.nro` (ftpsrv), `hbmenu.nro` and `switch_il2cpp_metadata.nro`), `switch/reboot_to_hekate.nro`, three `atmosphere/contents/*/exefs.nsp` modules (its sys-ftpd variants) and `config/sys-ftpd-10k/config.ini`. None of those `.nro` files is an app of its own, so they are claimed by Breeze (by every remembered version of its package, else by the fixed folder `switch/breeze/` and `switch/reboot_to_hekate.nro` once Breeze itself is on the card).
+- A word before the numbers (`beta108.4c`, `beta129.09`) is ordered by the numbers after it when both sides use the same word; `beta108.4c` is older than `beta129.09`, and different words or a word on one side only are never ordered.
+- Ultrahand ships its own overlay loader: `ultrahand_overlay@2.5.4` and `@2.6.5` both contain `atmosphere/contents/420000000007E51A/{exefs.nsp,flags/boot2.flag,toolbox.json}`, the same title id as the stand-alone nx-ovlloader. The loader on the card is byte-identical to the one in `2.5.4`, not to the store's `nx_ovlloader@1.0.7` (another project's build); `2.6.5` ships a different `exefs.nsp` and `toolbox.json`. A module whose own files that differ from its package are all files another installed app ships is shown as coming with that app (`reason.code: comes_with`).
+- A background module may state its version in `atmosphere/contents/<title id>/toolbox.json` (`"version"`), and most do not: on this card only SaltyNX (`2.1.4`) and the Overlay Loader (`2.0.3`) do; Mission Control, sys-ftpd, sys-patch, ldn_mitm and pad-macro have a name and nothing else. The app reads it as `read_from: toolbox` and says plainly when there is none.
+- Observed, not explained: the card's `ovlmenu.ovl` is the `2.6.5` file (and the card's record says `2.6.5`), while most other files of the `2.6.5` package (loader, themes, language files) are still the `2.5.4` ones, so Ultrahand's package is only partly applied.
+- A version proven by content counts for boot files too (2026-12-19): an app whose version was read from the card's own content, that is its own `toolbox.json` or files that are byte for byte one remembered package (`read_from` `toolbox`, `files`), and is older than the newest has its `atmosphere/contents/<title id>/exefs.nsp` replaced like any other program file; a version read from an install record or the store's records (they say what was installed, not what the bytes are now: the lab `care-refuse-changed` changes one byte of an installed file and expects it kept), from a file's own label or from a title id does not, and neither does a date (a file's modified time is shown as a clue only, since tools that copy files give them new dates). A differing file whose bytes are exactly the same path in an older remembered version of the same app also counts. The person can still choose "Use the newest build" for any app (`replace`).
+
+## Boot payloads kept as apps (read 2026-12-20, `card:SWITCHTEST`, read-only; sizes only, files hashed against `care-packages.json`)
+
+- Six apps of the starter list are on the card as payloads in `bootloader/payloads/`, not as `.nro` files: `CommonProblemResolver.bin` (86 085 bytes), `FuseCheck.bin` (87 779), `Lockpick_RCM_Pro.bin` (112 451), `LockSmith-RCM.bin` (125 782), `prodinfo_gen.bin` (83 776) and `TegraExplorer-Ext.bin` (123 304). Four more payloads sit beside them that are no app of the list: `fusee.bin`, `hekate_ctcaer_6.5.5.bin`, `reboot_payload.bin` and `ultrahand_updater.bin`. The Homebrew screen said "not on card" for all six because the app scan only looked at `.nro` and `.ovl` files, background modules and records.
+- A payload has no name, author or version inside it (no NACP), so only its file name says what it is. The names that match are the ones the starter list already gives: the id, the display name, and the repository names including the alternative build (`TegraExplorer-Ext` is `sthetix/TegraExplorer-Ext`, `Lockpick_RCM_Pro` is `sthetix/Lockpick_RCM_Pro`). The store (`repo.json`) lists TegraExplorer 4.2.0 with `binary: "none"` and none of the other five; none of the 519 packages has a `.bin` as its main file.
+- `TegraExplorer-Ext.bin` (123 304 bytes) is not the 124 954-byte `TegraExplorer.bin` of the remembered `tegra_explorer@4.2.0` package: a different build, so its version cannot be told from the files.
+- The remembered package lists named an app's loose `.bin` at the card's top level (`tegra_explorer@4.2.0` lists `TegraExplorer.bin`), because the release's archive carries it loose at its top. The app now stages an app's loose top-level `.bin` in `bootloader/payloads/` (where the card's own payloads are, and where a loose `.bin` release already went); Atmosphere's and Hekate's own archives keep their layout, and a list remembered before this is read with the same change.
+- sys-ftpd on the same card is an Atmosphere module (`atmosphere/contents/420000000000000E/` with `exefs.nsp`, `flags/boot2.flag` and `toolbox.json` naming it `sys-ftpd`; no install record), while the newest package remembered for it is a `.kip` (`modules/sysftpd/sys-ftpd.kip`) with `bootloader/ini/FTP_Server.ini` and `ftpd/*.mp3`: none of its files is on the card, so the update cannot be proven to be the same app. The person may choose the newest build, which replaces the module's `exefs.nsp` and `boot2.flag` (saved first); `toolbox.json` is a settings-like file and is kept. A `.kip` is loaded by Hekate's boot list, not by Atmosphere on its own; the app says so before the choice. Not applied on a card.
+
+## Two packagings of one module: the store's `sys-ftpd` against the project's own release (2026-12-20, read-only: the cached store list, the remembered package lists and the card's module folder)
+
+- The starter list's FTP Server is `cathery/sys-ftpd` (alternative `JohnDeved/sys-ftpd`, title id `420000000000000E`). Its latest release (1.0.5, 2024-11-06) ships `atmosphere/contents/420000000000000E/{exefs.nsp,flags/boot2.flag,toolbox.json}` and `config/sys-ftpd/config.ini`: the same layout the card has (the card's `toolbox.json` is `{name, tid, requires_reboot: false}` with no version, and its `exefs.nsp` is neither 1.0.5 nor the older 1.0.4-light, so the version cannot be read from the files).
+- The Homebrew App Store's package named `sys-ftpd` is a different thing: jakibaki's project page, version "not listed", category legacy, and a package of `modules/sysftpd/sys-ftpd.kip`, `bootloader/ini/FTP_Server.ini` and `ftpd/*.mp3`. A `.kip` is a Hekate kernel-initial-process that only runs when that Hekate boot entry is chosen; it is not an Atmosphere module and does not start by itself. The merge matched it with the starter by NAME (no store page names `cathery/sys-ftpd`; the store's `sys-ftpd-light` page is `cathery/sys-ftpd-light`).
+- The rule that follows (`carecontent::store_package_fit`, `AppEntry::store_lists_another_project`): an entry with title ids is an Atmosphere module, so a store package may stand for it only when it ships files in `atmosphere/contents/<one of those ids>/`; otherwise the entry's own release is the newest version and the update is an ordinary one of the same files. A chosen "Use the newest build" never puts a `.kip` in an Atmosphere module's place (`other_packaging`).
+- Layouts read from the remembered lists and kept store zips: the module folder is shipped by the store packages of nx-ovlloader, sys-clk, ldn_mitm, SaltyNX, padmacro and MissionControl; not by `sys-ftpd` (a `.kip`) and not by `NXthemes_Installer` (the theme installer: only an `.nro`; its title id `00FF007468656D65` is not a module, so the plan uses its own release, which has the same files).
+
+## Signature patches: which folders are "static" (2026-12-23, `core/cardfacts.rs`; sources read 2026-12-23, the card read-only)
+
+Signature patches (sigpatches) are the old way to let the console run unsigned content: patch files for `es`, `nifm` and `fs` placed on the card. sys-patch (title id `420000000000000B`) makes the same patches
+in memory at boot, so when it is installed the static files are redundant, and next to it they can fight it (a static file for an older firmware). **Only a documented list of names counts as a static signature patch;
+a patch folder's presence alone does not.** The card of the owner's test card (SWITCHTEST) has `atmosphere/exefs_patches/bluetooth_patches`, `btm_patches`, `hid_patches`, `audio_mastervolume` and `SaltyNX_Fixes`: other
+people's patches (Bluetooth, HID, volume, SaltyNX), none of them a signature patch, and an earlier version of this app wrongly called them "static signature patches" and advised deleting them.
+
+| Where | Names (compared without regard to case) | What they patch |
+| --- | --- | --- |
+| `atmosphere/exefs_patches/` | `es_patches` | `es`, the ticket service (unsigned and fake tickets) |
+| `atmosphere/exefs_patches/` | `nfim_ctest`, `nifm_ctest` (a spelling variant seen) | `nifm`, the network check |
+| `atmosphere/exefs_patches/` | `nim-prodinfo-blank-fix` | `nim`, blank PRODINFO |
+| `atmosphere/kip_patches/` | `fs_patches` | `fs` (signature checks on content) |
+| `atmosphere/kip_patches/` | `loader_patches` | the loader (unsigned program files) |
+| `bootloader/` | file `patches.ini` | Hekate's own patch list for `fs` and `loader` |
+
+A folder counts only when it holds something (an empty folder is not a patch). `Sigpatches.kind` is `static` (a listed name, no sys-patch), `sys_patch`, `both` (a listed name and sys-patch: the case that gets the
+`sigpatches_both` finding and the `static_patches` tidy-up) or `none`; `Sigpatches.folders` lists the listed folder names found and `Sigpatches.paths` their paths with `bootloader/patches.ini`. Everything else in
+`exefs_patches` or `kip_patches` is the person's own and is never removed (`caretidy`).
+
+Sources (web research 2026-12-23): the GBAtemp guide "Hacking Sigpatches for Atmosphere" lists `es_patches`, `nfim_ctest`, `nim-prodinfo-blank-fix` (in `atmosphere/exefs_patches`), `fs_patches`, `loader_patches` (in `atmosphere/kip_patches`) and
+`bootloader/patches.ini` as the signature patch locations and tells people who use sys-patch to delete them; the GameBrew page "IPS Patch Creator Switch" names `es_patches`, `nfim_ctest`, `fs_patches`, `loader_patches` and
+`patches.ini`; the sys-patch README names the services it patches in memory (`fs`, `es`, `ldr`, `nifm`, `nim`) and has no folder list. The ITotalJustice/patches repository (the usual source of the
+files) answered HTTP 451, so its README could not be read; `nifm_ctest` is a spelling variant, not found in a source. Not proven on a real card: the removal itself (`care-tidy` is proven on generated cards only).
