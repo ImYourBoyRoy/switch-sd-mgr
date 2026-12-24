@@ -3184,7 +3184,7 @@ fn export_before_uninstall(
             progress,
         )
         .map_err(|e| fail(e.message.clone()))?;
-        verify_export(&keys, &packages, &job.titles).map_err(&fail)?;
+        verify_export(&keys, &packages, &job.titles).map_err(fail)?;
         done.push(serde_json::json!({
             "application_id": job.application_id,
             "name": job.name,
