@@ -50,7 +50,12 @@ fn long_about(tool: &Tool) -> String {
         .flatten()
         .filter_map(Value::as_str)
         .collect();
-    let mut example = format!("switch-sd-mgr games {}", kebab(tool.name));
+    let shown_name = if tool.name == "games_check" {
+        "check".to_string()
+    } else {
+        kebab(tool.name)
+    };
+    let mut example = format!("switch-sd-mgr games {shown_name}");
     for key in &required {
         let kind = props.and_then(|p| p.get(*key)).map(|d| d["type"].clone());
         match kind.as_ref().and_then(Value::as_str) {
@@ -111,6 +116,10 @@ fn tool_command(tool: &Tool) -> Command {
     let mut command = Command::new(kebab(tool.name))
         .about(about(tool))
         .long_about(long_about(tool));
+    // The short spelling people type: `games check` is the games check (the tool is `games_check`).
+    if tool.name == "games_check" {
+        command = command.visible_alias("check");
+    }
     let required: Vec<&str> = tool.schema["required"]
         .as_array()
         .into_iter()
@@ -154,6 +163,8 @@ fn tool_command(tool: &Tool) -> Command {
             arg = match key.as_str() {
                 "overwrite" => arg.visible_alias("force"),
                 "dry_run" => arg.visible_alias("plan-only"),
+                // `games check --game ID` is the short way to name one game (the argument is `only`; `--only` is its name everywhere).
+                "only" if tool.name == "games_check" => arg.visible_alias("game"),
                 _ => arg,
             };
             if is_required && key != "items" && def["type"] != "boolean" {
@@ -241,6 +252,21 @@ pub struct StderrProgress;
 
 impl Progress for StderrProgress {
     fn report(&self, event: &ProgressEvent) {
+        // The games check reports many times a second: one line per game, with the percentage of the bytes read so far.
+        if event.operation == "games_check" {
+            static LAST: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+            let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+            if *last == event.message {
+                return;
+            }
+            last.clone_from(&event.message);
+            if let (Some(done), Some(total)) = (event.done, event.total)
+                && total > 0
+            {
+                eprintln!("[games_check] {}% - {}", done * 100 / total, event.message);
+                return;
+            }
+        }
         eprintln!("[{}] {}: {}", event.operation, event.stage, event.message);
     }
 }
@@ -285,7 +311,7 @@ pub fn problem_in(tool: &str, data: &Value) -> bool {
         "move_plan" => data["plan"]["refusals"]
             .as_array()
             .is_some_and(|r| !r.is_empty()),
-        "card_health" => data["overall"] == json!("problem"),
+        "card_health" | "games_check" => data["overall"] == json!("problem"),
         // Something on a card is wrong (a finding with severity `problem`); things that are only missing or out of date
         // are the normal answer of a look, not a failure.
         "care_status" => data["cards"].as_array().is_some_and(|cards| {
@@ -636,6 +662,39 @@ mod tests {
             &json!({"executable": false})
         ));
         assert!(!problem_in("cards", &json!({})));
+    }
+
+    #[test]
+    fn games_check_is_typed_as_check_with_game_flags_and_a_damaged_game_is_exit_1() {
+        let matches = command()
+            .try_get_matches_from([
+                "games",
+                "check",
+                "--image",
+                "card:SWITCHTEST",
+                "--game",
+                "0100000000001000",
+                "--game",
+                "0100000000002000",
+            ])
+            .unwrap();
+        let (name, sub) = matches.subcommand().unwrap();
+        assert_eq!(name, "games-check", "the alias runs the one tool");
+        let tools = mcp::all_tools();
+        let tool = tools.iter().find(|t| t.name == "games_check").unwrap();
+        let args = args_of(tool, sub).unwrap();
+        assert_eq!(
+            args["only"],
+            json!(["0100000000001000", "0100000000002000"])
+        );
+        assert_eq!(args["image"], json!("card:SWITCHTEST"));
+        assert!(problem_in("games_check", &json!({"overall": "problem"})));
+        assert!(!problem_in("games_check", &json!({"overall": "good"})));
+        assert!(!problem_in(
+            "games_check",
+            &json!({"overall": "not_checked"})
+        ));
+        assert!(long_about(tool).contains("  switch-sd-mgr games check --image card:SWITCHTEST"));
     }
 
     #[test]

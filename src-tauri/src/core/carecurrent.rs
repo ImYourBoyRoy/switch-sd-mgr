@@ -16,12 +16,15 @@ use super::care::{CardStatus, CareCard};
 use super::carecontent::{self, PackageCache};
 use super::carefirmware;
 use super::careonline::OnlineState;
+use super::careremove::{self, StageRemoval};
 use super::carestage::{
     self, BuildInput, BuildReport, DownloadSpec, ItemReport, Proof, ReleaseQuery, SourceError,
     Sources, StageError, StageItem, ThemeStep,
 };
+use super::caretidy;
 use super::carewrite::{self, CardIdentity, CareDirs, StageManifest, WritableCard};
 use super::catalog::{self, CatalogPackage, Catalogue, VersionOrder};
+use super::clock;
 use super::downloader::{self, Source};
 use super::firmware::FirmwareRelease;
 use super::guard;
@@ -47,6 +50,11 @@ pub struct PlanOptions {
     /// Things to leave alone this time.
     #[serde(default)]
     pub leave_alone: Vec<String>,
+    /// Apps (ids as My SD shows them) whose program files the person chose to replace with the newest build, whatever the status says: the
+    /// plan wants them and replaces every differing program file of the package (the person's settings are kept). Every replaced file is saved
+    /// first and Undo puts it back. Never for Atmosphere, Hekate or the firmware (their versions are proven by their own files).
+    #[serde(default)]
+    pub replace: Vec<String>,
     /// Firmware: `folder` always takes the Daybreak route (the files go in `firmware/`); left out, the route is discovered from the card
     /// (an emuMMC partition takes the offline emuMMC route).
     #[serde(default)]
@@ -61,6 +69,21 @@ pub struct PlanOptions {
     /// plan leave the firmware out (`firmware_folder_not_empty`, in three parts); with it every file in the folder is saved and removed.
     #[serde(default)]
     pub replace_firmware_folder: bool,
+    /// Apps (ids as My SD and the Homebrew screen show them; one entry may hold several ids, comma separated) to TAKE OFF the card: the program
+    /// files that are proven to be the app's are removed (each saved first, Undo puts them back) and its settings and saves stay (`careremove`).
+    /// Never Atmosphere, Hekate, the system software, themes, boot-menu entries or games (`remove_not_allowed`). With no `items`, a plan that asks
+    /// for removals plans ONLY the removals (the default updates are not added to it); an id that is also in `items` or `replace` refuses the plan
+    /// (`remove_and_change`).
+    #[serde(default)]
+    pub remove: Vec<String>,
+    /// Card tidy-ups to plan (one entry may hold several values, comma separated): `static_patches` (the old signature patch folders, only the
+    /// known ones and only while sys-patch is installed; the person's own patches stay) and `empty_folders` (the empty folders left by removed games
+    /// in an emuMMC's own Nintendo folder; only on a card whose games this app may change). Like `remove`, with no `items` a plan that asks for a tidy-up
+    /// plans ONLY the tidy-up; the plan lists each as a step with the same id, every removed file is saved first and Undo puts everything back (the
+    /// folders empty). An unknown value refuses the plan (`tidy_unknown`); a tidy-up together with `items`, `replace` or `remove` refuses it too
+    /// (`tidy_and_change`): a tidy-up and a change to the card's apps are two separate things.
+    #[serde(default)]
+    pub tidy: Vec<String>,
 }
 
 /// A refusal of the whole plan, in the three plain parts.
@@ -91,6 +114,12 @@ pub struct PlanNote {
     pub what_happened: String,
     pub still_safe: String,
     pub what_to_do: String,
+    /// On a `different_build` or `files_elsewhere` note about an app: the id to put in the plan request's `replace` to use the newest build instead (the person's choice).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replace_id: Option<String>,
+    /// A plain sentence about the dates of the card's files, a clue only (files copied by other tools get new dates): never a proof.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clue: Option<String>,
 }
 
 fn note(
@@ -108,6 +137,8 @@ fn note(
         what_happened: what.into(),
         still_safe: safe.to_string(),
         what_to_do: todo.to_string(),
+        replace_id: None,
+        clue: None,
     }
 }
 
@@ -137,7 +168,7 @@ pub struct PlanStep {
     pub name: String,
     /// `startup`, `app`, `system`, `cleanup`.
     pub kind: &'static str,
-    /// `update`, `install`, `place` (firmware put in the card's firmware folder), `quarantine`, `none`.
+    /// `update`, `install`, `remove` (an app taken off the card), `place` (firmware put in the card's firmware folder), `quarantine`, `none`.
     pub action: &'static str,
     pub from: Option<String>,
     pub to: Option<String>,
@@ -162,8 +193,12 @@ pub struct PlanStep {
     /// `system_software` when only the firmware changes); Atmosphere and Hekate follow `system_software` when the firmware
     /// cannot start without them.
     pub required_by: Vec<String>,
-    /// Why, in plain words, when `required_by` is not empty.
+    /// Why, in plain words, when `required_by` is not empty; for a removal, what would stop working without the app (see `remove_breaks_dependants`).
     pub why: Option<String>,
+    /// For a removal: the settings and folders that STAY on the card (a path ending in `/` is a folder), at most 80.
+    pub kept: Vec<String>,
+    /// How many things stay (`kept` may be shorter).
+    pub kept_total: usize,
 }
 
 /// A layout move in the plan: the newest package keeps the app somewhere else than where the card has it, so its files go to the new place and
@@ -179,7 +214,8 @@ pub struct PlanMove {
     pub to: String,
     /// The folder the app now lives in (`switch/Checkpoint/`).
     pub folder: String,
-    /// How the old file was proven to be this app: `record` or `nacp`.
+    /// How the old file was proven to be this app: `record` or `nacp`; `chosen` when nothing could prove it and the person chose to use the newest
+    /// build (the files the app knows belong to it are replaced, each saved first).
     pub proof: String,
     /// The proof in plain words.
     pub why: String,
@@ -243,6 +279,10 @@ pub struct Sentence {
     pub adds: usize,
     /// How many of the updates move an app into the folder its newest package uses.
     pub moves: usize,
+    /// How many apps the plan takes off the card.
+    pub removes: usize,
+    /// What the removals free on the card, in bytes.
+    pub freed_bytes: u64,
     pub bytes: u64,
     pub themes_switched_off: usize,
     /// The firmware version the plan puts in the card's firmware folder (None: not part of this plan).
@@ -369,6 +409,9 @@ pub struct SavedPlan {
     pub plan_hash: String,
     pub card: CardIdentity,
     pub items: Vec<StageItem>,
+    /// The apps taken off the card, with the exact files and the checksums the plan saw.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub removals: Vec<StageRemoval>,
     pub themes: Vec<ThemeStep>,
     pub steps: Vec<serde_json::Value>,
     pub allow_unproven: bool,
@@ -499,6 +542,7 @@ fn spec_of(asset: &downloader::Asset) -> DownloadSpec {
 }
 
 /// What one thing to change is, before its download is found.
+#[derive(Clone)]
 struct Want {
     id: String,
     name: String,
@@ -511,8 +555,10 @@ struct Want {
     prefer: &'static str,
     /// The card's version is proven older (a start-up item that is behind).
     proven_older: bool,
-    /// Asked for by name where the order of the versions cannot be proven.
+    /// Asked for by name where the order of the versions cannot be proven, or chosen to be replaced (`PlanOptions::replace`).
     force: bool,
+    /// The card's version was read from a trusted source (`carestage::trusted_version_source`).
+    trusted_version: bool,
 }
 
 /// The firmware the firmware source offers for this card: the newest version that Atmosphere and Hekate both support and that has a
@@ -559,7 +605,7 @@ const CHANGES_SHOWN: usize = 80;
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct PlanChange {
     pub path: String,
-    /// `create` or `replace`.
+    /// `create`, `replace` or `remove`.
     pub action: &'static str,
 }
 
@@ -590,8 +636,38 @@ fn asked_by_name_note(item: &StageItem) -> PlanNote {
     )
 }
 
-fn different_build_note(item: &StageItem, files: &str) -> PlanNote {
+/// The person chose to use the newest build of an app (`PlanOptions::replace`): said before, in three parts.
+fn replace_chosen_note(item: &StageItem) -> PlanNote {
     note(
+        "replace_chosen",
+        Some(item.id.as_str()),
+        Some(item.name.as_str()),
+        format!(
+            "You chose to use the newest build of {} ({}), so its program files are replaced with that build's (your own settings are kept).",
+            item.name, item.to
+        ),
+        "Every file that is replaced is saved first, and Undo puts each one back exactly.",
+        "Nothing to do. If you would rather keep what is on the card, untick it.",
+    )
+}
+
+/// The note for an item whose program files are replaced on the person's say-so: their choice to replace, or an order that cannot be proven.
+fn force_note(item: &StageItem, options: &PlanOptions) -> PlanNote {
+    if options
+        .replace
+        .iter()
+        .any(|r| r.trim().eq_ignore_ascii_case(&item.id))
+    {
+        replace_chosen_note(item)
+    } else {
+        asked_by_name_note(item)
+    }
+}
+
+/// "A different build is on your card", with the way out: for an app the person may choose to replace it (`replace_id`), and a clue from the
+/// dates of the files when there is one (never a proof).
+fn different_build_note(item: &StageItem, files: &str, clue: Option<String>) -> PlanNote {
+    let mut found = note(
         "different_build",
         Some(item.id.as_str()),
         Some(item.name.as_str()),
@@ -600,8 +676,167 @@ fn different_build_note(item: &StageItem, files: &str) -> PlanNote {
             item.name
         ),
         "Nothing was changed, and what you have keeps working.",
-        "Leave it as it is. To use the store's build instead, remove yours by hand first and install it.",
+        "Leave it as it is, or choose Use the newest build to replace it: your file is saved first and Undo puts it back.",
+    );
+    if item.kind == "app" {
+        found.replace_id = Some(item.id.clone());
+    }
+    found.clue = clue;
+    found
+}
+
+/// The modification times of the card's own copies of these files (UTC), those that can be read.
+fn card_file_times(root: &Path, paths: &[String]) -> Vec<clock::Timestamp> {
+    paths
+        .iter()
+        .filter_map(|path| {
+            let rel = match carewrite::resolve_existing(root, path) {
+                carewrite::Resolved::Path(p) => p,
+                carewrite::Resolved::Ambiguous(_) => return None,
+            };
+            let modified = std::fs::metadata(root.join(rel)).ok()?.modified().ok()?;
+            clock::from_system_time(modified)
+        })
+        .collect()
+}
+
+/// A plain sentence about the dates of the card's differing files against the release's own date. A clue only: files that other tools copy get
+/// new dates, so it is never used to decide anything. `None` when no file's date can be read.
+fn file_dates_clue(times: &[clock::Timestamp], published: Option<&str>) -> Option<String> {
+    let newest = clock::date_of_utc(times.iter().max().copied()?);
+    let file_text = clock::long_date(newest);
+    let subject = if times.len() == 1 {
+        "Your file is"
+    } else {
+        "Your newest file here is"
+    };
+    Some(match published.and_then(clock::parse_release_day) {
+        None => format!("{subject} dated {file_text}."),
+        Some(release) => {
+            let release_text = clock::long_date(release);
+            if newest < release {
+                format!(
+                    "{subject} dated {file_text}; the newest release is from {release_text}, so yours was made before it."
+                )
+            } else if newest > release {
+                format!(
+                    "{subject} dated {file_text}; the newest release is from {release_text}, so yours is dated after the release, so it may be a newer or a copied build."
+                )
+            } else {
+                format!(
+                    "{subject} dated {file_text}, the same day as the newest release ({release_text}), so it could be from either side of it."
+                )
+            }
+        }
+    })
+}
+
+/// The folders of an app's own background modules (`atmosphere/contents/<title id>`) that are on the card: the title ids its starter names, leaving
+/// out an id that another entry of the list names too (a module two apps ship is not either one's to replace).
+fn module_dirs_of(entries: &[catalog::AppEntry], id: &str, root: &Path) -> Vec<String> {
+    let Some(ids) = entries
+        .iter()
+        .find(|e| e.id.eq_ignore_ascii_case(id))
+        .and_then(|e| e.starter.as_ref())
+        .map(|s| &s.title_ids)
+    else {
+        return Vec::new();
+    };
+    ids.iter()
+        .filter(|tid| {
+            !entries.iter().any(|other| {
+                !other.id.eq_ignore_ascii_case(id)
+                    && other
+                        .starter
+                        .as_ref()
+                        .is_some_and(|s| s.title_ids.iter().any(|t| t.eq_ignore_ascii_case(tid)))
+            })
+        })
+        .map(|tid| format!("atmosphere/contents/{tid}"))
+        .filter(|dir| root.join(dir).is_dir() || root.join(dir.to_ascii_lowercase()).is_dir())
+        .collect()
+}
+
+/// "The newest package is another packaging of this module": a Hekate `.kip` (or a package with no module folder of its own) against a module that
+/// Atmosphere starts by itself from `atmosphere/contents/<title id>/`. Never offered as a replacement, so it has no `replace_id`.
+fn other_packaging_note(id: &str, name: &str, detail: &str, kip: bool) -> PlanNote {
+    let how = if kip {
+        "installs this a different way (a Hekate KIP) that does not start by itself"
+    } else {
+        "is not this module's own package (it has no module folder of its own)"
+    };
+    note(
+        "other_packaging",
+        Some(id),
+        Some(name),
+        format!(
+            "{name} is on the card as a module that Atmosphere starts by itself, but the newest package {how}: {detail}."
+        ),
+        "Nothing was changed, and your copy of the module still starts and works as it did.",
+        if kip {
+            "Leave it as it is. This app never swaps a module Atmosphere starts for a package that only runs when Hekate boots it."
+        } else {
+            "Leave it as it is. This app never swaps a module Atmosphere starts for a package that is not its own."
+        },
     )
+}
+
+/// "The newest version keeps its files somewhere else, and nothing proves the old file is this app." With `offer` (the old files the app knows
+/// belong to it) the note carries `replace_id`, the person's way out: use the newest build, the old files are saved first and Undo puts them back.
+/// Without any file of its own to replace it says so and offers nothing.
+fn files_elsewhere_note(
+    item: &StageItem,
+    package: &[carecontent::ManifestFile],
+    detail: &str,
+    offer: Option<&[carestage::StageMove]>,
+) -> PlanNote {
+    let program = |f: &&carecontent::ManifestFile| {
+        let lower = f.path.to_ascii_lowercase();
+        [".nro", ".ovl", ".kip", ".bin", ".nsp"]
+            .iter()
+            .any(|e| lower.ends_with(e))
+    };
+    let new_place = package
+        .iter()
+        .find(program)
+        .or_else(|| package.first())
+        .map(|f| {
+            f.path
+                .rsplit_once('/')
+                .map_or(f.path.clone(), |(dir, _)| format!("{dir}/"))
+        })
+        .unwrap_or_else(|| "another folder".to_string());
+    let what = format!(
+        "{} is on the card, but the newest version keeps its files somewhere else ({new_place}), and this app could not prove the old file is the same app ({detail}).",
+        item.name
+    );
+    let safe = "Nothing was changed, and your copy of the app still works as it did.";
+    let Some(moves) = offer else {
+        return note(
+            "files_elsewhere",
+            Some(item.id.as_str()),
+            Some(item.name.as_str()),
+            what,
+            safe,
+            &format!(
+                "Leave it as it is. This app found no file on the card that it can show belongs to {}, so it has nothing safe to replace.",
+                item.name
+            ),
+        );
+    };
+    let mut found = note(
+        "files_elsewhere",
+        Some(item.id.as_str()),
+        Some(item.name.as_str()),
+        what,
+        safe,
+        &format!(
+            "Leave it as it is, or choose Use the newest build: the newest files are put in their new place, your old files for it ({}) are saved first and Undo puts them back.",
+            kept_builds_text(&moves.iter().map(|m| m.from.clone()).collect::<Vec<_>>()),
+        ),
+    );
+    found.replace_id = Some(item.id.clone());
+    found
 }
 
 fn plan_error(code: &str, want: &Want, what: String, safe: &str, todo: &str) -> Box<PlanNote> {
@@ -738,6 +973,8 @@ fn resolve_github(
         route: String::new(),
         proven_older: want.proven_older,
         force: want.force,
+        trusted_version: want.trusted_version,
+        proven_files: BTreeMap::new(),
         moves: Vec::new(),
     })
 }
@@ -806,6 +1043,8 @@ fn resolve_store(want: &Want, package: &CatalogPackage) -> Result<StageItem, Box
         route: String::new(),
         proven_older: want.proven_older,
         force: want.force,
+        trusted_version: want.trusted_version,
+        proven_files: BTreeMap::new(),
         moves: Vec::new(),
     })
 }
@@ -822,11 +1061,12 @@ fn blob_hash(root: &Path, rel: &str) -> serde_json::Value {
 }
 
 /// One digest of the card's own bytes the plan relied on: the install record, every file the record names for the chosen items, the files
-/// that carry the versions, and the theme folders' listings.
+/// that carry the versions, the files proven to be an older build's own bytes, and the theme folders' listings.
 pub fn card_digest(
     root: &Path,
     record: &FullRecord,
-    item_ids: &[String],
+    items: &[StageItem],
+    removals: &[StageRemoval],
     themes: &[ThemeStep],
 ) -> String {
     let mut parts: Vec<serde_json::Value> = Vec::new();
@@ -835,7 +1075,7 @@ pub fn card_digest(
         record.state,
         blob_hash(root, carewrite::RECORD_REL)
     ]));
-    let mut ids: Vec<&String> = item_ids.iter().collect();
+    let mut ids: Vec<&String> = items.iter().map(|i| &i.id).collect();
     ids.sort();
     for id in ids {
         // The firmware's files are hashed by the build and the apply; the plan relies on a fingerprint of the folder (names and sizes).
@@ -858,6 +1098,23 @@ pub fn card_digest(
             })
             .unwrap_or_default();
         parts.push(serde_json::json!(["item", id, files]));
+        // The files the plan replaces because the card's bytes are an older build's own (`StageItem::proven_files`).
+        if let Some(item) = items.iter().find(|i| &i.id == id)
+            && !item.proven_files.is_empty()
+        {
+            let proven: Vec<serde_json::Value> = item
+                .proven_files
+                .iter()
+                .map(|(path, sha)| {
+                    let rel = match carewrite::resolve_existing(root, path) {
+                        carewrite::Resolved::Path(p) => p,
+                        carewrite::Resolved::Ambiguous(_) => path.clone(),
+                    };
+                    serde_json::json!([path, sha, blob_hash(root, &rel)])
+                })
+                .collect();
+            parts.push(serde_json::json!(["proven", id, proven]));
+        }
     }
     parts.push(serde_json::json!([
         "package3",
@@ -867,6 +1124,31 @@ pub fn card_digest(
         "hekate",
         blob_hash(root, "bootloader/update.bin")
     ]));
+    // The files an app removal takes off (the bytes the writer will save) and the settings that must stay as they are.
+    for removal in removals {
+        let files: Vec<serde_json::Value> = removal
+            .files
+            .iter()
+            .map(|f| serde_json::json!([f.path, blob_hash(root, &f.path)]))
+            .collect();
+        let kept: Vec<serde_json::Value> = removal
+            .kept
+            .iter()
+            .filter(|k| k.sha256.is_some())
+            .map(|k| serde_json::json!([k.path, blob_hash(root, &k.path)]))
+            .collect();
+        parts.push(serde_json::json!(["remove", removal.id, files, kept]));
+    }
+    // The folders a tidy-up removes: what is inside each one now (left out when there are none, so every other plan keeps its hash).
+    for removal in removals {
+        for dir in &removal.dirs {
+            parts.push(serde_json::json!([
+                "dir",
+                dir.path,
+                carewrite::folder_listing(root, &dir.path)
+            ]));
+        }
+    }
     for theme in themes {
         parts.push(serde_json::json!(["theme", theme.title_id, theme.tree]));
     }
@@ -889,22 +1171,36 @@ fn sentence_text(
     updates: usize,
     adds: usize,
     moves: usize,
+    chosen: usize,
     system: Option<(&str, bool)>,
     bytes: u64,
     themes: usize,
     themes_because: &str,
     left_out: usize,
+    removes: usize,
+    freed: u64,
+    tidy: &[String],
 ) -> String {
     let mut parts = Vec::new();
     let thing = |n: usize| if n == 1 { "thing" } else { "things" };
     if updates > 0 {
         parts.push(if moves > 0 {
-            format!(
-                "updates {updates} {} ({moves} moved into {} own folder{})",
-                thing(updates),
-                if moves == 1 { "its" } else { "their" },
-                if moves == 1 { "" } else { "s" }
-            )
+            // `chosen` of the `moves` are the build the person chose where nothing proved the old files were the app's.
+            let moved = moves.saturating_sub(chosen);
+            let mut said = Vec::new();
+            if moved > 0 {
+                said.push(format!(
+                    "{moved} moved into {} own folder{}",
+                    if moved == 1 { "its" } else { "their" },
+                    if moved == 1 { "" } else { "s" }
+                ));
+            }
+            if chosen > 0 {
+                said.push(format!(
+                    "{chosen} put in the new place of the build you chose"
+                ));
+            }
+            format!("updates {updates} {} ({})", thing(updates), said.join(", "))
         } else {
             format!("updates {updates} {}", thing(updates))
         });
@@ -912,6 +1208,13 @@ fn sentence_text(
     if adds > 0 {
         parts.push(format!("adds {adds}"));
     }
+    if removes > 0 {
+        parts.push(format!(
+            "removes {removes} app{}",
+            if removes == 1 { "" } else { "s" }
+        ));
+    }
+    parts.extend(tidy.iter().cloned());
     if let Some((version, to_emummc)) = system {
         parts.push(if to_emummc {
             format!("updates this card's emuMMC to firmware {version}, offline")
@@ -929,7 +1232,13 @@ fn sentence_text(
             "Nothing to change: everything checks out.".to_string()
         };
     }
-    let mut text = format!("This {} ({}).", parts.join(" and "), human_bytes(bytes));
+    // A removal downloads nothing: its size is what it frees.
+    let size = if bytes == 0 && (removes > 0 || !tidy.is_empty()) {
+        format!("frees {}", human_bytes(freed))
+    } else {
+        human_bytes(bytes)
+    };
+    let mut text = format!("This {} ({size}).", parts.join(" and "));
     match system {
         Some((_, true)) => text.push_str(
             " Put the card back in your console and start it afterwards. The firmware goes in last, and every change can be undone.",
@@ -951,9 +1260,13 @@ fn sentence_text(
             if left_out == 1 { " was" } else { "s were" }
         ));
     }
-    text.push_str(
-        " Nothing else changes, and every file that is replaced is saved first so you can undo it.",
-    );
+    text.push_str(if removes > 0 {
+        " The settings and saves of a removed app stay on the card, nothing else changes, and every file that is replaced or removed is saved first so you can undo it."
+    } else if !tidy.is_empty() {
+        " Your own patches, settings, saves and games stay, nothing else changes, and every removed file is saved first so you can undo it."
+    } else {
+        " Nothing else changes, and every file that is replaced is saved first so you can undo it."
+    });
     text
 }
 
@@ -1048,6 +1361,8 @@ fn system_item(
             route: carefirmware::ROUTE_EMUMMC.to_string(),
             proven_older: false,
             force: false,
+            trusted_version: false,
+            proven_files: BTreeMap::new(),
             moves: Vec::new(),
         });
     }
@@ -1109,8 +1424,87 @@ fn system_item(
         route: String::new(),
         proven_older: false,
         force: false,
+        trusted_version: false,
+        proven_files: BTreeMap::new(),
         moves: Vec::new(),
     })
+}
+
+/// The step of a card tidy-up (`caretidy`): the files that go and the folders that go (a path ending in `/` is a folder), and what stays. The same
+/// `remove` action the review already renders; the kind is `cleanup` (the card is tidied, no app is touched).
+fn tidy_step(removal: &StageRemoval) -> PlanStep {
+    let plural = |n: usize, one: &str, many: &str| {
+        if n == 1 {
+            one.to_string()
+        } else {
+            many.to_string()
+        }
+    };
+    let files = removal.files.len();
+    let folders = removal.dirs.len();
+    let kept_paths: Vec<String> = removal.kept.iter().map(|k| k.path.clone()).collect();
+    let note_text = if removal.id == caretidy::STATIC_PATCHES {
+        let stays = if kept_paths.is_empty() {
+            "nothing else was in those folders".to_string()
+        } else {
+            format!(
+                "your other patches stay ({})",
+                kept_builds_text(&kept_paths)
+            )
+        };
+        format!(
+            "Removes {files} {} and {folders} {} of the old signature patches ({} freed); sys-patch keeps doing their job and {stays}. Every removed file is saved first, so Undo puts it all back.",
+            plural(files, "file", "files"),
+            plural(folders, "folder", "folders"),
+            human_bytes(removal.bytes())
+        )
+    } else {
+        format!(
+            "Removes {folders} empty {} the console left behind under the emuMMC's Nintendo folder. They hold nothing, your games are not touched, and Undo makes the folders again.",
+            plural(folders, "folder", "folders")
+        )
+    };
+    let mut changes: Vec<PlanChange> = removal
+        .dirs
+        .iter()
+        .map(|d| PlanChange {
+            path: format!("{}/", d.path),
+            action: "remove",
+        })
+        .collect();
+    // Files first (what is in the folders), then the folders.
+    let mut listed: Vec<PlanChange> = removal
+        .files
+        .iter()
+        .map(|f| PlanChange {
+            path: f.path.clone(),
+            action: "remove",
+        })
+        .collect();
+    listed.append(&mut changes);
+    PlanStep {
+        order: 0,
+        id: removal.id.clone(),
+        name: removal.name.clone(),
+        kind: "cleanup",
+        action: "remove",
+        from: None,
+        to: None,
+        bytes: None,
+        origin: None,
+        proof: None,
+        asset: None,
+        note: Some(note_text),
+        themes: Vec::new(),
+        recorded_files: 0,
+        changes_total: listed.len(),
+        changes: listed.into_iter().take(CHANGES_SHOWN).collect(),
+        moves: Vec::new(),
+        required_by: Vec::new(),
+        why: None,
+        kept: kept_paths.iter().take(CHANGES_SHOWN).cloned().collect(),
+        kept_total: kept_paths.len(),
+    }
 }
 
 /// Makes the plan for one card. Read-only: the card, the catalogue and the release answers are only read.
@@ -1185,6 +1579,69 @@ pub fn make_plan(
         ));
     }
 
+    // Apps to take off the card: the ids asked for (one flag may hold several, comma separated), each once. An id that is also installed or updated
+    // by this same plan is a contradiction, so the plan is refused before anything else is looked at.
+    let mut remove_ids: Vec<String> = Vec::new();
+    for raw in &options.remove {
+        for part in raw.split(',') {
+            let id = part.trim();
+            if !id.is_empty() && !remove_ids.iter().any(|r| r.eq_ignore_ascii_case(id)) {
+                remove_ids.push(id.to_string());
+            }
+        }
+    }
+    let both: Vec<&str> = remove_ids
+        .iter()
+        .filter(|id| {
+            options
+                .items
+                .iter()
+                .flatten()
+                .chain(options.replace.iter())
+                .any(|other| other.trim().eq_ignore_ascii_case(id))
+        })
+        .map(String::as_str)
+        .collect();
+    if !both.is_empty() {
+        return Err(refusal(
+            "remove_and_change",
+            format!(
+                "{} {} asked to be removed and to be installed or updated in the same plan.",
+                both.join(", "),
+                if both.len() == 1 { "was" } else { "were" }
+            ),
+            "Nothing was changed, and the card is exactly as it was.",
+            "Choose one for each: remove it, or install or update it. Then plan again.",
+        ));
+    }
+
+    // Card tidy-ups: every value must be one this app knows, and a tidy-up is never mixed with a change to apps (it removes what a package could be
+    // putting back in the same run).
+    let tidy_ids: Vec<&'static str> = caretidy::parse(&options.tidy).map_err(|value| {
+        refusal(
+            "tidy_unknown",
+            format!(
+                "\"{value}\" is not something this app tidies up (it tidies {} and {}).",
+                caretidy::STATIC_PATCHES,
+                caretidy::EMPTY_FOLDERS
+            ),
+            "Nothing was changed, and the card is exactly as it was.",
+            "Ask for static_patches (the old signature patches) or empty_folders (the empty folders left by removed games), then plan again.",
+        )
+    })?;
+    if !tidy_ids.is_empty()
+        && (options.items.iter().flatten().any(|i| !i.trim().is_empty())
+            || !options.replace.is_empty()
+            || !remove_ids.is_empty())
+    {
+        return Err(refusal(
+            "tidy_and_change",
+            "A tidy-up was asked for together with installing, updating, replacing or removing apps in the same plan.",
+            "Nothing was changed, and the card is exactly as it was.",
+            "Plan the tidy-up on its own, and the app changes in another plan.",
+        ));
+    }
+
     let status = ctx.status;
     let mut left_out: Vec<PlanNote> = Vec::new();
     let mut warnings: Vec<PlanNote> = Vec::new();
@@ -1193,10 +1650,12 @@ pub fn make_plan(
         left_alone: 0,
         current: 0,
     };
-    let chosen: Option<Vec<String>> = options
-        .items
-        .as_ref()
-        .map(|list| list.iter().map(|s| s.trim().to_ascii_lowercase()).collect());
+    // Asking only for removals plans only the removals: the default updates are not added behind the person's back.
+    let chosen: Option<Vec<String>> = match &options.items {
+        Some(list) => Some(list.iter().map(|s| s.trim().to_ascii_lowercase()).collect()),
+        None if !remove_ids.is_empty() || !tidy_ids.is_empty() => Some(Vec::new()),
+        None => None,
+    };
     let record_item = |id: &str| {
         status
             .record
@@ -1293,13 +1752,23 @@ pub fn make_plan(
             prefer: "github",
             proven_older: item.status == "behind",
             force: false,
+            trusted_version: false,
         });
     }
     // Apps.
     let entries = catalog::merge(ctx.starters, ctx.catalogue);
     for app in &status.apps.items {
-        let is_wanted = wanted(&app.id);
+        // The person chose to use the newest build of this app: it is wanted whatever the status says (an app that is not on the card, one that is
+        // newer than the list and one found by hand have nothing to replace). Left alone still wins.
+        let replace_chosen = app.installed.is_some()
+            && !matches!(app.status, "not_installed" | "ahead" | "by_hand")
+            && options
+                .replace
+                .iter()
+                .any(|r| r.trim().eq_ignore_ascii_case(&app.id));
+        let is_wanted = wanted(&app.id) || replace_chosen;
         let needs = match app.status {
+            _ if replace_chosen => true,
             "behind" => true,
             "not_installed" => (explicit && is_wanted) || (include_recommended && app.recommended),
             // An order that cannot be proven is the person's call: it is planned only when asked for by name.
@@ -1368,8 +1837,46 @@ pub fn make_plan(
             present: app.installed.is_some(),
             prefer,
             proven_older: false,
-            force: explicit && is_wanted && matches!(app.status, "different" | "version_unknown"),
+            force: replace_chosen
+                || (explicit && is_wanted && matches!(app.status, "different" | "version_unknown")),
+            trusted_version: app
+                .installed
+                .as_ref()
+                .is_some_and(|i| carestage::trusted_version_source(i.read_from)),
         });
+    }
+    // Atmosphere, Hekate and the firmware are never replaced on the person's say-so: their versions are proven by their own files.
+    for id in &options.replace {
+        let id = id.trim();
+        let is_startup_or_firmware = id.eq_ignore_ascii_case("atmosphere")
+            || id.eq_ignore_ascii_case("hekate")
+            || id.eq_ignore_ascii_case(carefirmware::ITEM_ID);
+        if is_startup_or_firmware {
+            warnings.push(note(
+                "replace_not_allowed",
+                Some(id),
+                None,
+                format!(
+                    "Atmosphere, Hekate and the system software are never replaced by choice (\"{id}\" was asked for): their versions are read from their own files, so they are updated only when those files say they are older."
+                ),
+                "Nothing was changed by this, and the rest of the plan is as it was.",
+                "Nothing to do. To update one of them, tick it in the list instead.",
+            ));
+        } else if !status
+            .apps
+            .items
+            .iter()
+            .any(|a| a.id.eq_ignore_ascii_case(id))
+        {
+            left_out.push(note(
+                "unknown_item",
+                Some(id),
+                None,
+                format!("\"{id}\" is not something this app knows how to put on the card."),
+                "Nothing was changed.",
+                "Pick it from the list on the My SD page.",
+            ));
+        }
     }
     if let Some(chosen) = &chosen {
         for id in chosen {
@@ -1493,6 +2000,7 @@ pub fn make_plan(
                 prefer: "github",
                 proven_older: true,
                 force: false,
+                trusted_version: false,
             });
             pulled_in.push(id);
             warnings.push(note(
@@ -1511,6 +2019,8 @@ pub fn make_plan(
     // Find each download.
     let mut items: Vec<StageItem> = Vec::new();
     let mut from_cache = false;
+    let wants_by_id: BTreeMap<String, Want> =
+        wants.iter().map(|w| (w.id.clone(), w.clone())).collect();
     for want in wants {
         let entry = entries.iter().find(|e| e.id.eq_ignore_ascii_case(&want.id));
         let def = source_def(&want.id, ctx.source_defs);
@@ -1557,6 +2067,90 @@ pub fn make_plan(
     let mut sizes_of: BTreeMap<String, Vec<u64>> = BTreeMap::new();
     let mut moves_of: BTreeMap<String, Vec<PlanMove>> = BTreeMap::new();
     let mut cache_changed = false;
+    // IDENTITY OF A STORE PACKAGE. A store package may only stand for a catalogue entry when it can be the same thing: an entry with title ids is a
+    // module Atmosphere starts from `atmosphere/contents/<title id>/`, so its store package must ship files there. A package that does not (the
+    // store's FTP server is a Hekate `.kip` from another project) is never the entry's newest version: the entry's own release is used instead, as
+    // an ordinary update of the same files, and an entry with no release of its own is left out in three parts.
+    let mut gated: Vec<StageItem> = Vec::new();
+    for item in std::mem::take(&mut items) {
+        let title_ids: Vec<String> = entries
+            .iter()
+            .find(|e| e.id.eq_ignore_ascii_case(&item.id))
+            .map(|e| e.title_ids().to_vec())
+            .unwrap_or_default();
+        if item.kind != "app" || item.origin.kind != "appstore" || title_ids.is_empty() {
+            gated.push(item);
+            continue;
+        }
+        let mut layout = cache
+            .get(&item.id, &item.to)
+            .filter(|p| !p.files.is_empty())
+            .map(|p| p.files.clone());
+        let limit = if item.action == "update" {
+            PROBE_LIMIT_BYTES
+        } else {
+            INSTALL_PROBE_LIMIT_BYTES
+        };
+        if layout.is_none()
+            && item.main.shown_bytes().is_none_or(|b| b <= limit)
+            && let Ok(report) = carestage::probe_item(
+                &item,
+                &identity,
+                ctx.root,
+                ctx.sources,
+                ctx.dirs,
+                options.allow_unproven,
+            )
+        {
+            let found = carecontent::files_of(&report.files);
+            cache.put(
+                &item.id,
+                &item.to,
+                found.clone(),
+                report.download_sizes.clone(),
+            );
+            cache.put_identities(&item.id, &item.to, report.identities.clone());
+            cache_changed = true;
+            layout = Some(found);
+        }
+        // A layout that could not be read is not a misfit: the package is checked file by file as before.
+        let Some(Err(misfit)) =
+            layout.map(|files| carecontent::store_package_fit(&title_ids, &files))
+        else {
+            gated.push(item);
+            continue;
+        };
+        let Some(want) = wants_by_id.get(&item.id) else {
+            gated.push(item);
+            continue;
+        };
+        match source_def(&item.id, ctx.source_defs)
+            .map(|def| resolve_github(want, &def, ctx.sources, options, &mut from_cache))
+        {
+            Some(Ok(own)) => {
+                warnings.push(note(
+                    "store_other_packaging",
+                    Some(item.id.as_str()),
+                    Some(item.name.as_str()),
+                    format!(
+                        "The Homebrew App Store's {} package is another packaging ({}), so the newest version is taken from the project's own release ({}) instead.",
+                        item.name, misfit.detail, own.to
+                    ),
+                    "Nothing was changed. The files of the module on the card are replaced like any update: saved first, and Undo puts them back.",
+                    "Nothing to do.",
+                ));
+                gated.push(own);
+            }
+            Some(Err(n)) => left_out.push(*n),
+            None => left_out.push(other_packaging_note(
+                &item.id,
+                &item.name,
+                &misfit.detail,
+                misfit.kip,
+            )),
+        }
+    }
+    items = gated;
     let mut kept_items: Vec<StageItem> = Vec::new();
     for mut item in std::mem::take(&mut items) {
         let present = item.action == "update";
@@ -1608,8 +2202,21 @@ pub fn make_plan(
                 carestage::facts_of(&item.kind, item.from.as_deref(), &item.to, present);
             facts.older_proven |= item.proven_older;
             facts.forced = item.force;
-            let mut verdict =
-                carecontent::verdict(ctx.root, &item.id, &found, &record_for_content, &facts);
+            facts.trusted_version = item.trusted_version;
+            // Files the card has byte for byte as an older remembered version of this app shipped them count like files the record proves.
+            item.proven_files = if present && item.kind == "app" {
+                carecontent::older_build_files(ctx.root, &item.id, &item.to, &found, &cache)
+            } else {
+                BTreeMap::new()
+            };
+            let mut verdict = carecontent::verdict_with(
+                ctx.root,
+                &item.id,
+                &found,
+                &record_for_content,
+                &facts,
+                &item.proven_files,
+            );
             if present && verdict.overlap == 0 {
                 // None of the package's files is on the card: the installed app lives somewhere else (an older release kept it loose in
                 // `switch/`, the newest keeps it in a folder of its own). When its one program file is provably this app the update MOVES it;
@@ -1649,63 +2256,120 @@ pub fn make_plan(
                         &package,
                         &record_for_content,
                     )
+                    .map(|mv| vec![mv])
                 } else {
                     Err(carecontent::MoveRefusal {
                         code: "no_file",
                         detail: "start-up files are never moved".to_string(),
                     })
                 };
+                // Where nothing proves the old file is this app, the person may choose to use the newest build: the files this app knows belong
+                // to the app are replaced (saved first). Without that choice the plan only offers it.
+                let proved = match proved {
+                    Ok(moves) => Ok(moves),
+                    Err(why) => {
+                        let chosen = options
+                            .replace
+                            .iter()
+                            .any(|r| r.trim().eq_ignore_ascii_case(&item.id));
+                        let old = if item.kind == "app" {
+                            carecontent::plan_chosen_replace(
+                                ctx.root,
+                                &item.id,
+                                installed_path.as_deref(),
+                                &module_dirs_of(&entries, &item.id, ctx.root),
+                                &package,
+                                &record_for_content,
+                            )
+                        } else {
+                            Err(why.clone())
+                        };
+                        match old {
+                            // A Hekate `.kip` never takes the place of an Atmosphere module, chosen or not.
+                            Err(refused) if refused.code == "kip_swap" => Err(Box::new(
+                                other_packaging_note(&item.id, &item.name, &refused.detail, true),
+                            )),
+                            Ok(moves) if chosen => Ok(moves),
+                            Ok(moves) => Err(Box::new(files_elsewhere_note(
+                                &item,
+                                &found,
+                                &why.detail,
+                                Some(moves.as_slice()),
+                            ))),
+                            Err(_) => Err(Box::new(files_elsewhere_note(
+                                &item,
+                                &found,
+                                &why.detail,
+                                None,
+                            ))),
+                        }
+                    }
+                };
                 match proved {
-                    Ok(mv) => {
+                    Ok(moves) => {
                         // The package goes in at its new places like a fresh install (the card has none of its files), and the old file goes.
                         facts.update = false;
-                        verdict = carecontent::verdict(
+                        verdict = carecontent::verdict_with(
                             ctx.root,
                             &item.id,
                             &found,
                             &record_for_content,
                             &facts,
+                            &item.proven_files,
                         );
-                        let folder = mv
-                            .to
-                            .rsplit_once('/')
-                            .map_or(String::new(), |(dir, _)| format!("{dir}/"));
-                        moves_of.entry(item.id.clone()).or_default().push(PlanMove {
-                            item: item.id.clone(),
-                            name: item.name.clone(),
-                            from: mv.from.clone(),
-                            to: mv.to.clone(),
-                            folder: folder.clone(),
-                            proof: mv.proof.clone(),
-                            why: mv.why.clone(),
-                            text: format!(
-                                "{} {} -> {}: moves to {} and removes {}",
+                        for mv in &moves {
+                            let folder = mv
+                                .to
+                                .rsplit_once('/')
+                                .map_or(String::new(), |(dir, _)| format!("{dir}/"));
+                            let before = format!(
+                                "{} {} -> {}",
                                 item.name,
                                 item.from.clone().unwrap_or_else(|| "(unknown)".to_string()),
-                                item.to,
-                                folder,
-                                mv.from
-                            ),
-                        });
-                        item.moves = vec![mv];
+                                item.to
+                            );
+                            moves_of.entry(item.id.clone()).or_default().push(PlanMove {
+                                item: item.id.clone(),
+                                name: item.name.clone(),
+                                from: mv.from.clone(),
+                                to: mv.to.clone(),
+                                folder: folder.clone(),
+                                proof: mv.proof.clone(),
+                                why: mv.why.clone(),
+                                text: if mv.proof == "chosen" {
+                                    format!(
+                                        "{before}: puts the newest files in {folder} and replaces {} (saved first)",
+                                        mv.from
+                                    )
+                                } else {
+                                    format!(
+                                        "{before}: moves to {folder} and removes {}",
+                                        mv.from
+                                    )
+                                },
+                            });
+                        }
+                        item.moves = moves;
                     }
-                    Err(why) => {
-                        left_out.push(note(
-                            "files_elsewhere",
-                            Some(item.id.as_str()),
-                            Some(item.name.as_str()),
-                            format!(
-                                "{} is on the card, but the newest version keeps its files somewhere else, and this app could not prove the old file is the same app ({}).",
-                                item.name, why.detail
-                            ),
-                            "Nothing was changed, and your copy of the app still works as it did.",
-                            "Leave it as it is, or remove it by hand and install the newest version.",
-                        ));
+                    Err(n) => {
+                        left_out.push(*n);
                         continue;
                     }
                 }
             }
             let others = kept_builds_text(&verdict.kept_builds);
+            let clue = if verdict.kept_builds.is_empty() {
+                None
+            } else {
+                let published = status
+                    .apps
+                    .items
+                    .iter()
+                    .find(|a| a.id.eq_ignore_ascii_case(&item.id))
+                    .and_then(|a| a.latest.as_ref())
+                    .and_then(|l| l.updated.as_deref());
+                file_dates_clue(&card_file_times(ctx.root, &verdict.kept_builds), published)
+            };
             if verdict.identical() {
                 if verdict.kept_builds.is_empty() {
                     left_out.push(note(
@@ -1720,14 +2384,13 @@ pub fn make_plan(
                         "Nothing to do.",
                     ));
                 } else {
-                    left_out.push(different_build_note(&item, &others));
+                    left_out.push(different_build_note(&item, &others, clue));
                 }
                 continue;
             }
             if !verdict.kept_builds.is_empty() {
-                let mut kept_note = different_build_note(&item, &others);
-                kept_note.what_to_do =
-                    "The rest of the update goes ahead; those files stay as they are.".to_string();
+                let mut kept_note = different_build_note(&item, &others, clue);
+                kept_note.what_to_do = "The rest of the update goes ahead; those files stay as they are. To replace them too, choose Use the newest build: they are saved first and Undo puts them back.".to_string();
                 warnings.push(kept_note);
             }
             if !sizes.is_empty() {
@@ -1754,7 +2417,7 @@ pub fn make_plan(
                     .collect(),
             );
             if item.force {
-                warnings.push(asked_by_name_note(&item));
+                warnings.push(force_note(&item, options));
             }
             kept_items.push(item);
             continue;
@@ -1779,7 +2442,7 @@ pub fn make_plan(
                 ));
             }
             if item.force {
-                warnings.push(asked_by_name_note(&item));
+                warnings.push(force_note(&item, options));
             }
             kept_items.push(item);
         } else {
@@ -1802,6 +2465,144 @@ pub fn make_plan(
         kept_items.push(system);
     }
     items = kept_items;
+
+    // Apps taken off the card (`PlanOptions::remove`): each is checked against what may never go, then its files are proven (`careremove`).
+    let mut removals: Vec<StageRemoval> = Vec::new();
+    let mut remove_whys: BTreeMap<String, String> = BTreeMap::new();
+    if !remove_ids.is_empty() {
+        let remove_refusal = |id: &str, name: Option<&str>, why: careremove::RemoveRefusal| {
+            note(why.code, Some(id), name, why.what, &why.safe, &why.todo)
+        };
+        let mut asked: Vec<&crate::core::careapps::AppItem> = Vec::new();
+        for id in &remove_ids {
+            if let Some(why) = careremove::not_allowed(id) {
+                left_out.push(remove_refusal(id, None, why));
+                continue;
+            }
+            let Some(app) = status
+                .apps
+                .items
+                .iter()
+                .find(|a| a.id.eq_ignore_ascii_case(id))
+            else {
+                left_out.push(note(
+                    "remove_unknown",
+                    Some(id.as_str()),
+                    None,
+                    format!("\"{id}\" is not an app this app knows on this card, so it cannot be removed."),
+                    "Nothing was changed.",
+                    "Pick the app from the Homebrew list.",
+                ));
+                continue;
+            };
+            if is_left_alone(&app.id) {
+                left_out.push(note(
+                    "remove_left_alone",
+                    Some(app.id.as_str()),
+                    Some(app.name.as_str()),
+                    format!(
+                        "{} is marked \"leave alone\", so it is not removed.",
+                        app.name
+                    ),
+                    "Nothing was changed.",
+                    "Stop leaving it alone first, then plan the removal again.",
+                ));
+                continue;
+            }
+            asked.push(app);
+        }
+        let removing: Vec<String> = asked.iter().map(|a| a.id.to_ascii_lowercase()).collect();
+        let libget = cardrecord::read_libget(ctx.root);
+        // Every app this app knows (the starters and the catalogue), for title ids and the store's package names.
+        let remove_entries = catalog::merged_all(ctx.starters, ctx.catalogue);
+        let remove_ctx = careremove::RemoveContext {
+            root: ctx.root,
+            entries: &remove_entries,
+            apps: &status.apps.items,
+            record: &record_for_content,
+            libget: &libget,
+            cache: &cache,
+            removing: &removing,
+        };
+        for app in &asked {
+            match careremove::plan_removal(&remove_ctx, app) {
+                Ok(removal) => removals.push(removal),
+                Err(why) => left_out.push(remove_refusal(&app.id, Some(&app.name), why)),
+            }
+        }
+        // A file two of the removed apps share goes with the first one only (it is one operation on the card).
+        let mut taken: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+        for removal in removals.iter_mut() {
+            removal
+                .files
+                .retain(|f| taken.insert(f.path.to_ascii_lowercase()));
+        }
+        removals.retain(|r| !r.files.is_empty());
+        // What would stop working without it: said, never silent.
+        let removing: Vec<String> = removals.iter().map(|r| r.id.to_ascii_lowercase()).collect();
+        for removal in &removals {
+            let Some(app) = status.apps.items.iter().find(|a| a.id == removal.id) else {
+                continue;
+            };
+            let entry = remove_entries
+                .iter()
+                .find(|e| e.id.eq_ignore_ascii_case(&removal.id));
+            if let Some((names, why)) =
+                careremove::dependants(app, entry, &status.apps.items, &removing)
+            {
+                warnings.push(note(
+                    "remove_breaks_dependants",
+                    Some(removal.id.as_str()),
+                    Some(removal.name.as_str()),
+                    why.clone(),
+                    "Nothing is removed until you confirm, and every removed file is saved first, so Undo puts it back.",
+                    &format!(
+                        "Leave {} on the card, or remove {} as well.",
+                        removal.name,
+                        if names.len() == 1 { "that app" } else { "those apps" }
+                    ),
+                ));
+                remove_whys.insert(removal.id.clone(), why);
+            }
+        }
+    }
+    // Card tidy-ups (`PlanOptions::tidy`): the same removals, with folders. A tidy-up that cannot be done is left out with its three parts.
+    if !tidy_ids.is_empty() {
+        let card_name = label.clone();
+        for id in &tidy_ids {
+            let planned = if *id == caretidy::STATIC_PATCHES {
+                caretidy::plan_static_patches(ctx.root, &card_name)
+            } else {
+                match card.facts.as_ref() {
+                    Some(facts) => caretidy::plan_empty_folders(ctx.root, &facts.games, &card_name),
+                    None => Err(careremove::refused(
+                        "tidy_games_unknown",
+                        format!("This app could not read where the games on {card_name} live."),
+                        "Nothing was changed, and your games are exactly as they were.",
+                        "Look at the card again, then plan again.",
+                    )),
+                }
+            };
+            match planned {
+                Ok(removal) => removals.push(removal),
+                Err(why) => {
+                    let name = if *id == caretidy::STATIC_PATCHES {
+                        caretidy::STATIC_PATCHES_NAME
+                    } else {
+                        caretidy::EMPTY_FOLDERS_NAME
+                    };
+                    left_out.push(note(
+                        why.code,
+                        Some(*id),
+                        Some(name),
+                        why.what,
+                        &why.safe,
+                        &why.todo,
+                    ));
+                }
+            }
+        }
+    }
     let unmeasured: Vec<&str> = items
         .iter()
         .filter(|i| i.kind != carefirmware::KIND && !sizes_of.contains_key(&i.id))
@@ -1890,6 +2691,7 @@ pub fn make_plan(
     let is_pulled = |id: &str| pulled_in.contains(&id);
     // Said, not silent: Atmosphere was left out of this plan while the card has themes that an Atmosphere update would have switched off.
     if explicit
+        && ((remove_ids.is_empty() && tidy_ids.is_empty()) || !items.is_empty())
         && !atmosphere_changes
         && !system_in_plan
         && options.switch_off_themes != Some(true)
@@ -1966,6 +2768,61 @@ pub fn make_plan(
                     item.name
                 )
             }),
+            kept: Vec::new(),
+            kept_total: 0,
+        });
+    }
+    // Apps taken off the card: one step each, with every file that goes (saved first) and what stays.
+    for removal in &removals {
+        if removal.tidy {
+            steps.push(tidy_step(removal));
+            continue;
+        }
+        let recorded_files = record_item(&removal.id).map_or(0, |r| r.files);
+        let kept_paths: Vec<String> = removal.kept.iter().map(|k| k.path.clone()).collect();
+        let stays = if kept_paths.is_empty() {
+            "it has no settings or saves on the card".to_string()
+        } else {
+            format!(
+                "its settings and saves stay on the card ({})",
+                kept_builds_text(&kept_paths)
+            )
+        };
+        steps.push(PlanStep {
+            order: 0,
+            id: removal.id.clone(),
+            name: removal.name.clone(),
+            kind: "app",
+            action: "remove",
+            from: removal.version.clone(),
+            to: None,
+            bytes: None,
+            origin: None,
+            proof: None,
+            asset: None,
+            note: Some(format!(
+                "The program is removed ({} file{}, {} freed); {stays}. Every removed file is saved first, so Undo puts the app back exactly.",
+                removal.files.len(),
+                if removal.files.len() == 1 { "" } else { "s" },
+                human_bytes(removal.bytes())
+            )),
+            themes: Vec::new(),
+            recorded_files,
+            changes: removal
+                .files
+                .iter()
+                .take(CHANGES_SHOWN)
+                .map(|f| PlanChange {
+                    path: f.path.clone(),
+                    action: "remove",
+                })
+                .collect(),
+            changes_total: removal.files.len(),
+            moves: Vec::new(),
+            required_by: Vec::new(),
+            why: remove_whys.get(&removal.id).cloned(),
+            kept: kept_paths.iter().take(CHANGES_SHOWN).cloned().collect(),
+            kept_total: kept_paths.len(),
         });
     }
     let mut firmware_plan: Option<FirmwarePlan> = None;
@@ -2016,6 +2873,8 @@ pub fn make_plan(
             moves: Vec::new(),
             required_by: Vec::new(),
             why: None,
+            kept: Vec::new(),
+            kept_total: 0,
         });
         if to_emummc {
             warnings.push(note(
@@ -2145,6 +3004,8 @@ pub fn make_plan(
             moves: Vec::new(),
             required_by: Vec::new(),
             why: None,
+            kept: Vec::new(),
+            kept_total: 0,
         });
     }
 
@@ -2182,6 +3043,8 @@ pub fn make_plan(
             } else {
                 "It is not a choice of its own: the themes are switched off first whenever the firmware changes, and kept on the card.".to_string()
             }),
+            kept: Vec::new(),
+            kept_total: 0,
         });
     }
     // Order: themes go first (before anything that changes the version), then the rest in order.
@@ -2250,10 +3113,37 @@ pub fn make_plan(
         "system_software"
     };
     let move_count = app_items.iter().filter(|i| !i.moves.is_empty()).count();
+    // Apps taken off count apart from the card tidy-ups (`tidy_text` says those in the sentence).
+    let app_removals = removals.iter().filter(|r| !r.tidy).count();
+    let freed_bytes: u64 = removals.iter().map(StageRemoval::bytes).sum();
+    let tidy_text: Vec<String> = removals
+        .iter()
+        .filter(|r| r.tidy)
+        .map(|r| {
+            let plural = |n: usize| if n == 1 { "" } else { "s" };
+            if r.id == caretidy::STATIC_PATCHES {
+                format!(
+                    "removes the old signature patches ({} file{}, {} folder{})",
+                    r.files.len(),
+                    plural(r.files.len()),
+                    r.dirs.len(),
+                    plural(r.dirs.len())
+                )
+            } else {
+                format!(
+                    "removes {} empty folder{} left by removed games",
+                    r.dirs.len(),
+                    plural(r.dirs.len())
+                )
+            }
+        })
+        .collect();
     let sentence = Sentence {
         updates,
         adds,
         moves: move_count,
+        removes: app_removals,
+        freed_bytes,
         bytes: download_bytes,
         themes_switched_off: theme_steps.len(),
         system: system_version.clone(),
@@ -2262,6 +3152,10 @@ pub fn make_plan(
             updates,
             adds,
             move_count,
+            app_items
+                .iter()
+                .filter(|i| i.moves.iter().any(|m| m.proof == "chosen"))
+                .count(),
             system_version.as_deref().map(|v| (v, system_to_emummc)),
             download_bytes,
             theme_steps.len(),
@@ -2283,13 +3177,15 @@ pub fn make_plan(
                     )
                 })
                 .count(),
+            app_removals,
+            freed_bytes,
+            &tidy_text,
         ),
     };
 
     // The hash and the digest.
     let record_full = cardrecord::read_full_record(ctx.root);
-    let item_ids: Vec<String> = items.iter().map(|i| i.id.clone()).collect();
-    let digest = card_digest(ctx.root, &record_full, &item_ids, &theme_steps);
+    let digest = card_digest(ctx.root, &record_full, &items, &removals, &theme_steps);
     let step_values: Vec<serde_json::Value> = steps
         .iter()
         .map(|s| serde_json::json!({"id": s.id, "action": s.action, "from": s.from, "to": s.to, "bytes": s.bytes, "origin": s.origin.as_ref().map(|o| (&o.kind, &o.repo, &o.name)), "proof": s.proof, "asset": s.asset, "changes": s.changes.iter().map(|c| (&c.path, c.action)).collect::<Vec<_>>()}))
@@ -2324,10 +3220,44 @@ pub fn make_plan(
     if !move_values.is_empty() {
         hashed["moves"] = serde_json::Value::Array(move_values);
     }
+    // An app removal is part of what the plan promises: every file it takes off, by checksum, and what must stay (left out when there is none).
+    if !removals.is_empty() {
+        hashed["removals"] = serde_json::Value::Array(
+            removals
+                .iter()
+                .map(|r| {
+                    let mut entry = serde_json::json!([
+                        r.id,
+                        r.files
+                            .iter()
+                            .map(|f| (&f.path, &f.sha256))
+                            .collect::<Vec<_>>(),
+                        r.kept
+                            .iter()
+                            .map(|k| (&k.path, &k.sha256))
+                            .collect::<Vec<_>>()
+                    ]);
+                    // The folders a tidy-up removes are part of what the plan promises (left out when there are none).
+                    if !r.dirs.is_empty() {
+                        entry
+                            .as_array_mut()
+                            .expect("an array")
+                            .push(serde_json::json!(
+                                r.dirs
+                                    .iter()
+                                    .map(|d| (&d.path, &d.holds))
+                                    .collect::<Vec<_>>()
+                            ));
+                    }
+                    entry
+                })
+                .collect(),
+        );
+    }
     let plan_hash = hash16(&hashed);
     let executable = !steps.iter().all(|s| s.action == "none")
         && refusals.is_empty()
-        && (!items.is_empty() || !theme_steps.is_empty());
+        && (!items.is_empty() || !theme_steps.is_empty() || !removals.is_empty());
     // What is behind but was not planned: a thing the files prove current is not a choice at all; a thing that could not be planned is shown once,
     // as "not updated" with its reason, and is not ticked.
     const QUIET_CODES: [&str; 5] = [
@@ -2407,17 +3337,34 @@ pub fn make_plan(
         online: ctx.online.clone(),
         looked_at: ctx.now.to_string(),
     };
+    // The saved steps also carry what must still be on the card after a removal (the checksums of the settings that stay): the verify reads them.
+    let steps_json: Vec<serde_json::Value> = plan
+        .steps
+        .iter()
+        .map(|s| {
+            let mut value = serde_json::to_value(s).unwrap_or_default();
+            if s.action == "remove"
+                && let Some(removal) = removals.iter().find(|r| r.id == s.id)
+            {
+                value["kept_check"] = serde_json::json!(
+                    removal
+                        .kept
+                        .iter()
+                        .map(|k| (&k.path, &k.sha256))
+                        .collect::<Vec<_>>()
+                );
+            }
+            value
+        })
+        .collect();
     let saved = SavedPlan {
         version: PLAN_VERSION,
         plan_hash,
         card: identity,
         items,
+        removals,
         themes: theme_steps,
-        steps: plan
-            .steps
-            .iter()
-            .map(|s| serde_json::to_value(s).unwrap_or_default())
-            .collect(),
+        steps: steps_json,
         allow_unproven: options.allow_unproven,
         digest,
         created_at: ctx.now.to_string(),
@@ -2465,8 +3412,14 @@ pub fn build_plan(
         });
     }
     let record = cardrecord::read_full_record(wc.root());
-    let ids: Vec<String> = saved.items.iter().map(|i| i.id.clone()).collect();
-    if card_digest(wc.root(), &record, &ids, &saved.themes) != saved.digest {
+    if card_digest(
+        wc.root(),
+        &record,
+        &saved.items,
+        &saved.removals,
+        &saved.themes,
+    ) != saved.digest
+    {
         return Err(BuildFailure::Refused {
             code: "card_changed",
             message:
@@ -2482,6 +3435,7 @@ pub fn build_plan(
             card_root: wc.root(),
             free_bytes: wc.free_bytes(),
             items: &saved.items,
+            removals: &saved.removals,
             themes: &saved.themes,
             steps: saved.steps.clone(),
             allow_unproven: saved.allow_unproven,
@@ -3753,7 +4707,14 @@ mod tests {
         )];
         let plan = app_plan(&root, &card, &sources, apps, &["padmacro"]);
         assert!(plan.steps.is_empty(), "{:?}", plan.steps);
-        assert!(plan.left_out.iter().any(|n| n.code == "files_elsewhere"));
+        let said = plan
+            .left_out
+            .iter()
+            .find(|n| n.code == "files_elsewhere")
+            .expect("said");
+        // The app's file is not on the card (it was found some other way): nothing of its own to replace, so nothing is offered and nobody is
+        // told to remove anything by hand.
+        assert!(said.replace_id.is_none() && !said.what_to_do.contains("by hand"));
         let _ = fs::remove_dir_all(base);
     }
 
@@ -3841,6 +4802,7 @@ mod tests {
                 carewrite::Op::Put { path, .. } => ("put", path.clone()),
                 carewrite::Op::Remove { path, .. } => ("remove", path.clone()),
                 carewrite::Op::Quarantine { .. } => ("quarantine", String::new()),
+                carewrite::Op::RemoveDir { path, .. } => ("remove_dir", path.clone()),
             })
             .collect();
         assert_eq!(
@@ -3956,6 +4918,16 @@ mod tests {
         let choice = plan.choices.iter().find(|c| c.id == "padmacro").unwrap();
         assert!(!choice.applicable && !choice.selected);
         assert_eq!(choice.skipped.as_ref().unwrap().code, "files_elsewhere");
+        // Where the app cannot prove it, the person is offered the newest build (the old file is saved first and Undo puts it back), never told
+        // to remove it by hand.
+        assert_eq!(skipped.replace_id.as_deref(), Some("padmacro"));
+        assert!(
+            skipped.what_to_do.contains("Use the newest build")
+                && skipped.what_to_do.contains("Undo puts them back")
+                && !skipped.what_to_do.contains("by hand"),
+            "{}",
+            skipped.what_to_do
+        );
         assert_eq!(fs::read(root.join("switch/Checkpoint.nro")).unwrap(), other);
         assert_eq!(carewrite::tree_hash(&root), before);
         let _ = fs::remove_dir_all(base);
@@ -4089,6 +5061,495 @@ mod tests {
             b"nx-ovlloader+ by ppkantorski"
         );
         assert!(!root.join("switch/.overlays/example.ovl").exists());
+        let _ = fs::remove_dir_all(base);
+    }
+
+    // ---- a boot module the card has in another build: trusted proof, the person's choice to replace it, and the clue ----
+
+    const LOADER_PATH: &str = "atmosphere/contents/420000000007E51A/exefs.nsp";
+
+    /// A card with an old Overlay Loader module (`module 1.0.6`) and the release `1.0.7` of it.
+    fn boot_module_card(base: &Path) -> (PathBuf, Card, FakeSources) {
+        let root = fake_card(base);
+        let card = card_of(&root, "SWITCHTEST", false);
+        put(&root, LOADER_PATH, b"module 1.0.6");
+        put(
+            &root,
+            "atmosphere/contents/420000000007E51A/flags/boot2.flag",
+            b"",
+        );
+        let zip = zip_of(&[
+            (LOADER_PATH, b"module 1.0.7"),
+            ("atmosphere/contents/420000000007E51A/flags/boot2.flag", b""),
+        ]);
+        let sources = FakeSources::default();
+        release_of(&sources, "o/padmacro", "1.0.7", "padmacro.zip", &zip);
+        (root, card, sources)
+    }
+
+    fn loader_app(
+        state: &'static str,
+        have: &str,
+        read_from: &'static str,
+    ) -> Vec<crate::core::careapps::AppItem> {
+        let mut app = fake_app("padmacro", "Overlay Loader", state, have, "1.0.7");
+        app.installed.as_mut().unwrap().read_from = read_from;
+        vec![app]
+    }
+
+    fn plan_of_apps(
+        root: &Path,
+        card: &Card,
+        sources: &FakeSources,
+        apps: Vec<crate::core::careapps::AppItem>,
+        options: &PlanOptions,
+        packages_path: Option<&Path>,
+    ) -> (CarePlan, SavedPlan) {
+        let latest = latest((1, 12, 2), (6, 5, 5));
+        let mut status = status_of(card, &latest);
+        status.apps.items = apps;
+        let defs = vec![source_of("padmacro", "o/padmacro")];
+        let dirs = dirs_in(root.parent().unwrap());
+        make_plan(
+            &PlanContext {
+                status: &status,
+                firmware: None,
+                starters: &[],
+                source_defs: &defs,
+                catalogue: None,
+                sources,
+                online: latest.online.clone(),
+                root,
+                now: "2026-11-28T10:00:00Z",
+                dirs: &dirs,
+                packages_path,
+                keys_found: true,
+            },
+            options,
+        )
+        .unwrap()
+    }
+
+    fn changes_of_step(plan: &CarePlan, id: &str) -> Vec<(String, &'static str)> {
+        plan.steps
+            .iter()
+            .find(|s| s.id == id)
+            .map(|s| {
+                s.changes
+                    .iter()
+                    .map(|c| (c.path.clone(), c.action))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    fn set_mtime(path: &Path, seconds: u64) {
+        let file = fs::OpenOptions::new().write(true).open(path).unwrap();
+        file.set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(seconds))
+            .unwrap();
+    }
+
+    /// 2026-06-17 12:00 UTC and 2026-12-22 12:00 UTC.
+    const JUNE_17: u64 = 1_781_697_600;
+    const DECEMBER_22: u64 = 1_797_940_800;
+
+    #[test]
+    fn a_boot_module_is_replaced_in_a_bulk_update_when_its_older_version_came_from_a_trusted_source_and_the_old_file_is_saved()
+     {
+        let base = temp("plan-trusted-boot");
+        let (root, card, sources) = boot_module_card(&base);
+        for read_from in ["toolbox", "files"] {
+            let (plan, saved) = plan_of_apps(
+                &root,
+                &card,
+                &sources,
+                loader_app("behind", "1.0.6", read_from),
+                &PlanOptions::default(),
+                None,
+            );
+            assert!(plan.executable, "{read_from}: {:?}", plan.left_out);
+            assert_eq!(
+                changes_of_step(&plan, "padmacro"),
+                vec![(LOADER_PATH.to_string(), "replace")],
+                "{read_from}"
+            );
+            assert!(
+                !plan
+                    .left_out
+                    .iter()
+                    .chain(plan.warnings.iter())
+                    .any(|n| n.code == "different_build"),
+                "{read_from}"
+            );
+            let item = &saved.items[0];
+            assert!(item.trusted_version && !item.force, "{read_from}");
+        }
+        // The build puts the new module and saves what the card has now (the old bytes), as for any replaced file.
+        let (_, saved) = plan_of_apps(
+            &root,
+            &card,
+            &sources,
+            loader_app("behind", "1.0.6", "toolbox"),
+            &PlanOptions::default(),
+            None,
+        );
+        let (manifest, _) = fw_build(&root, &saved, &sources, Some(40_000_000_000)).unwrap();
+        let put = manifest
+            .ops
+            .iter()
+            .find_map(|o| match o {
+                carewrite::Op::Put { path, old, .. } if path == LOADER_PATH => Some(old.clone()),
+                _ => None,
+            })
+            .expect("the module is put");
+        assert_eq!(put.unwrap().sha256, sha256_hex(b"module 1.0.6"));
+        let _ = fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn a_boot_module_whose_older_version_was_only_a_label_is_kept_and_the_note_offers_the_choice_to_replace_it()
+     {
+        let base = temp("plan-untrusted-boot");
+        let (root, card, sources) = boot_module_card(&base);
+        for read_from in ["nro", "title_id", "file_name"] {
+            let (plan, saved) = plan_of_apps(
+                &root,
+                &card,
+                &sources,
+                loader_app("behind", "1.0.6", read_from),
+                &PlanOptions::default(),
+                None,
+            );
+            assert!(!plan.executable && plan.steps.is_empty(), "{read_from}");
+            assert!(saved.items.is_empty());
+            let note = plan
+                .left_out
+                .iter()
+                .find(|n| n.code == "different_build")
+                .expect("kept, and said in three parts");
+            assert_eq!(note.item.as_deref(), Some("padmacro"));
+            assert!(
+                note.what_happened
+                    .contains("different build of Overlay Loader")
+                    && note.what_happened.contains(LOADER_PATH)
+                    && note.what_happened.contains("nothing proves yours is older"),
+                "{}",
+                note.what_happened
+            );
+            assert_eq!(
+                note.still_safe,
+                "Nothing was changed, and what you have keeps working."
+            );
+            assert!(
+                note.what_to_do.contains("Use the newest build")
+                    && note.what_to_do.contains("Undo puts it back")
+                    && !note.what_to_do.contains("by hand"),
+                "{}",
+                note.what_to_do
+            );
+            // The id to choose the replacement with, and a clue (the file's date): in the JSON under exactly these names.
+            assert_eq!(note.replace_id.as_deref(), Some("padmacro"));
+            assert!(
+                note.clue
+                    .as_deref()
+                    .is_some_and(|c| c.starts_with("Your file is dated ")),
+                "{:?}",
+                note.clue
+            );
+            let json = serde_json::to_value(note).unwrap();
+            assert_eq!(json["replace_id"], "padmacro");
+            assert!(json["clue"].is_string());
+        }
+        // A note with neither carries no such keys at all.
+        let plain = serde_json::to_value(note("x", None, None, "a", "b", "c")).unwrap();
+        assert!(plain.get("replace_id").is_none() && plain.get("clue").is_none());
+        let _ = fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn the_clue_compares_the_date_of_the_file_with_the_date_of_the_release_and_is_never_a_proof() {
+        let base = temp("plan-clue");
+        let (root, card, sources) = boot_module_card(&base);
+        let clue_for = |apps: Vec<crate::core::careapps::AppItem>| {
+            let (plan, _) =
+                plan_of_apps(&root, &card, &sources, apps, &PlanOptions::default(), None);
+            plan.left_out
+                .iter()
+                .find(|n| n.code == "different_build")
+                .and_then(|n| n.clue.clone())
+                .expect("a clue")
+        };
+        let dated = |when: &str| {
+            let mut apps = loader_app("behind", "1.0.6", "nro");
+            apps[0].latest.as_mut().unwrap().updated = Some(when.to_string());
+            apps
+        };
+        set_mtime(&root.join(LOADER_PATH), JUNE_17);
+        assert_eq!(
+            clue_for(dated("2026-12-19T10:00:00Z")),
+            "Your file is dated 17 June 2026; the newest release is from 19 December 2026, so yours was made before it."
+        );
+        // The store writes its dates day first.
+        assert_eq!(
+            clue_for(dated("19/12/2026")),
+            "Your file is dated 17 June 2026; the newest release is from 19 December 2026, so yours was made before it."
+        );
+        set_mtime(&root.join(LOADER_PATH), DECEMBER_22);
+        assert_eq!(
+            clue_for(dated("2026-12-19T10:00:00Z")),
+            "Your file is dated 22 December 2026; the newest release is from 19 December 2026, so yours is dated after the release, so it may be a newer or a copied build."
+        );
+        // Whatever the clue says, the file is kept: a date never authorises a replacement.
+        let (plan, saved) = plan_of_apps(
+            &root,
+            &card,
+            &sources,
+            dated("2026-12-19T10:00:00Z"),
+            &PlanOptions::default(),
+            None,
+        );
+        assert!(plan.steps.is_empty() && saved.items.is_empty());
+        let _ = fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn the_clue_sentence_handles_one_file_several_files_the_same_day_and_no_release_date() {
+        let at = |seconds| clock::from_unix_seconds(seconds).unwrap();
+        assert_eq!(file_dates_clue(&[], Some("2026-12-19")), None);
+        assert_eq!(
+            file_dates_clue(&[at(JUNE_17 as i64)], None).as_deref(),
+            Some("Your file is dated 17 June 2026.")
+        );
+        assert_eq!(
+            file_dates_clue(
+                &[at(JUNE_17 as i64), at(DECEMBER_22 as i64)],
+                Some("2026-12-22T01:00:00Z")
+            )
+            .as_deref(),
+            Some(
+                "Your newest file here is dated 22 December 2026, the same day as the newest release (22 December 2026), so it could be from either side of it."
+            )
+        );
+        // A date nobody can read is no date.
+        assert_eq!(
+            file_dates_clue(&[at(JUNE_17 as i64)], Some("last tuesday")).as_deref(),
+            Some("Your file is dated 17 June 2026.")
+        );
+    }
+
+    #[test]
+    fn choosing_to_replace_plans_the_app_whatever_its_status_and_saves_the_old_file_first() {
+        let base = temp("plan-replace-chosen");
+        let (root, card, sources) = boot_module_card(&base);
+        let options = PlanOptions {
+            replace: vec!["padmacro".into()],
+            ..Default::default()
+        };
+        // Kept as another build (a label proves nothing), and the person chose the newest build: it is planned and its boot file replaced.
+        for (state, have) in [
+            ("behind", "1.0.6"),
+            ("current", "1.0.7"),
+            ("different", "rolling"),
+        ] {
+            let (plan, saved) = plan_of_apps(
+                &root,
+                &card,
+                &sources,
+                loader_app(state, have, "nro"),
+                &options,
+                None,
+            );
+            assert!(plan.executable, "{state}: {:?}", plan.left_out);
+            assert_eq!(
+                changes_of_step(&plan, "padmacro"),
+                vec![(LOADER_PATH.to_string(), "replace")],
+                "{state}"
+            );
+            assert!(saved.items[0].force, "{state}");
+            let chosen = plan
+                .warnings
+                .iter()
+                .find(|n| n.code == "replace_chosen")
+                .expect("said before, in three parts");
+            assert!(
+                chosen
+                    .what_happened
+                    .contains("You chose to use the newest build of Overlay Loader (1.0.7)")
+                    && chosen.still_safe.contains("saved first")
+                    && chosen.still_safe.contains("Undo puts each one back")
+                    && chosen.what_to_do.contains("untick"),
+                "{chosen:?}"
+            );
+            assert!(!plan.warnings.iter().any(|n| n.code == "asked_by_name"));
+            assert!(
+                !plan
+                    .left_out
+                    .iter()
+                    .chain(plan.warnings.iter())
+                    .any(|n| n.code == "different_build")
+            );
+            let choice = plan.choices.iter().find(|c| c.id == "padmacro").unwrap();
+            assert!(choice.selected, "{state}");
+        }
+        // It is wanted even when the plan was asked for other things only.
+        let narrowed = PlanOptions {
+            items: Some(vec!["hekate".into()]),
+            replace: vec!["padmacro".into()],
+            ..Default::default()
+        };
+        let (plan, _) = plan_of_apps(
+            &root,
+            &card,
+            &sources,
+            loader_app("behind", "1.0.6", "nro"),
+            &narrowed,
+            None,
+        );
+        assert!(plan.steps.iter().any(|s| s.id == "padmacro"));
+        // Left alone still wins: nothing is replaced.
+        let alone = PlanOptions {
+            leave_alone: vec!["padmacro".into()],
+            ..options.clone()
+        };
+        let (plan, saved) = plan_of_apps(
+            &root,
+            &card,
+            &sources,
+            loader_app("behind", "1.0.6", "nro"),
+            &alone,
+            None,
+        );
+        assert!(plan.steps.is_empty() && saved.items.is_empty());
+        // The same safety as any replaced file: the build puts the new module with the card's old bytes recorded to be saved.
+        let (_, saved) = plan_of_apps(
+            &root,
+            &card,
+            &sources,
+            loader_app("behind", "1.0.6", "nro"),
+            &options,
+            None,
+        );
+        let (manifest, _) = fw_build(&root, &saved, &sources, Some(40_000_000_000)).unwrap();
+        let old = manifest
+            .ops
+            .iter()
+            .find_map(|o| match o {
+                carewrite::Op::Put { path, old, .. } if path == LOADER_PATH => Some(old.clone()),
+                _ => None,
+            })
+            .expect("put");
+        assert_eq!(old.unwrap().sha256, sha256_hex(b"module 1.0.6"));
+        // Nothing was written by planning or building the stage: the card still has the old module.
+        assert_eq!(fs::read(root.join(LOADER_PATH)).unwrap(), b"module 1.0.6");
+        let _ = fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn replace_is_never_taken_for_atmosphere_hekate_or_the_firmware_and_an_unknown_id_is_said() {
+        let base = temp("plan-replace-refused");
+        let (root, card, sources) = boot_module_card(&base);
+        let options = PlanOptions {
+            replace: vec![
+                "atmosphere".into(),
+                "Hekate".into(),
+                "system_software".into(),
+                "nothing_like_it".into(),
+            ],
+            ..Default::default()
+        };
+        let (plan, saved) = plan_of_apps(&root, &card, &sources, Vec::new(), &options, None);
+        let refused: Vec<&PlanNote> = plan
+            .warnings
+            .iter()
+            .filter(|n| n.code == "replace_not_allowed")
+            .collect();
+        assert_eq!(refused.len(), 3, "{:?}", plan.warnings);
+        for n in refused {
+            assert!(
+                !n.what_happened.is_empty()
+                    && n.still_safe.starts_with("Nothing was changed")
+                    && !n.what_to_do.is_empty()
+            );
+        }
+        assert!(
+            plan.left_out
+                .iter()
+                .any(|n| n.code == "unknown_item" && n.item.as_deref() == Some("nothing_like_it"))
+        );
+        // They are never forced: the start-up files are planned (or not) by their own proof, exactly as without `replace`.
+        assert!(saved.items.iter().all(|i| !i.force));
+        let (plain, _) = plan_of_apps(
+            &root,
+            &card,
+            &sources,
+            Vec::new(),
+            &PlanOptions::default(),
+            None,
+        );
+        let ids = |p: &CarePlan| p.steps.iter().map(|s| s.id.clone()).collect::<Vec<_>>();
+        assert_eq!(ids(&plan), ids(&plain));
+        let _ = fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn the_exact_bytes_of_an_older_remembered_build_replace_a_boot_module_and_the_plan_relies_on_them()
+     {
+        let base = temp("plan-older-bytes");
+        let (root, card, sources) = boot_module_card(&base);
+        // The card has the module exactly as 1.0.5 shipped it (the label inside says nothing the app can trust), and this app remembers that
+        // package (which also has a file this card lacks, so the card is not "all of 1.0.5" and no version is adopted).
+        put(&root, LOADER_PATH, b"module 1.0.5");
+        let mut cache = PackageCache::default();
+        let manifest_file = |path: &str, bytes: &[u8]| carecontent::ManifestFile {
+            path: path.to_string(),
+            sha256: carewrite::sha256_bytes(bytes),
+            size: bytes.len() as u64,
+            mode: "U".to_string(),
+        };
+        cache.put(
+            "padmacro",
+            "1.0.5",
+            vec![
+                manifest_file(LOADER_PATH, b"module 1.0.5"),
+                manifest_file("switch/loader/extra.nro", b"extra"),
+            ],
+            vec![],
+        );
+        let packages = base.join("care-packages.json");
+        cache.save(&packages);
+        let (plan, saved) = plan_of_apps(
+            &root,
+            &card,
+            &sources,
+            loader_app("behind", "1.0.5", "nro"),
+            &PlanOptions::default(),
+            Some(packages.as_path()),
+        );
+        assert!(plan.executable, "{:?}", plan.left_out);
+        assert_eq!(
+            changes_of_step(&plan, "padmacro"),
+            vec![(LOADER_PATH.to_string(), "replace")]
+        );
+        let item = &saved.items[0];
+        assert!(!item.trusted_version && !item.force);
+        assert_eq!(
+            item.proven_files.get(&LOADER_PATH.to_ascii_lowercase()),
+            Some(&sha256_hex(b"module 1.0.5"))
+        );
+        // The build agrees with the plan, and a card whose file changed after the plan is refused before anything is staged.
+        assert!(fw_build(&root, &saved, &sources, Some(40_000_000_000)).is_ok());
+        put(&root, LOADER_PATH, b"changed after the plan");
+        let refused = fw_build(&root, &saved, &sources, Some(40_000_000_000));
+        assert!(
+            matches!(
+                refused,
+                Err(BuildFailure::Refused {
+                    code: "card_changed",
+                    ..
+                })
+            ),
+            "{refused:?}"
+        );
         let _ = fs::remove_dir_all(base);
     }
 
@@ -5129,6 +6590,1711 @@ mod tests {
         let (plan, _) = emummc_plan_with(&root, &card, &offer, &sources, &free).unwrap();
         assert!(!choice(&plan, "atmosphere").locked);
         assert!(!choice(&plan, "system_software").selected);
+        let _ = fs::remove_dir_all(base);
+    }
+
+    // ---- boot payloads and apps whose old files this app cannot prove are the app's ----
+
+    fn plan_full(
+        root: &Path,
+        card: &Card,
+        sources: &FakeSources,
+        apps: Vec<crate::core::careapps::AppItem>,
+        starters: &[catalog::Starter],
+        options: &PlanOptions,
+    ) -> (CarePlan, SavedPlan) {
+        let latest = latest((1, 12, 2), (6, 5, 5));
+        let mut status = status_of(card, &latest);
+        status.apps.items = apps;
+        let defs = vec![source_of("padmacro", "o/padmacro")];
+        let dirs = dirs_in(root.parent().unwrap());
+        make_plan(
+            &PlanContext {
+                status: &status,
+                firmware: None,
+                starters,
+                source_defs: &defs,
+                catalogue: None,
+                sources,
+                online: latest.online.clone(),
+                root,
+                now: "2026-11-28T10:00:00Z",
+                dirs: &dirs,
+                packages_path: None,
+                keys_found: true,
+            },
+            options,
+        )
+        .unwrap()
+    }
+
+    fn payload_item(
+        state: &'static str,
+        path: &str,
+        have: Option<&str>,
+    ) -> crate::core::careapps::AppItem {
+        let mut app = fake_app(
+            "padmacro",
+            "Lockpick RCM",
+            state,
+            have.unwrap_or("0"),
+            "1.7",
+        );
+        app.kind = "payload";
+        let installed = app.installed.as_mut().unwrap();
+        installed.version = have.map(str::to_string);
+        installed.read_from = if have.is_some() {
+            "libget"
+        } else {
+            "file_name"
+        };
+        installed.path = Some(path.to_string());
+        app
+    }
+
+    fn by_name(ids: &[&str], replace: &[&str]) -> PlanOptions {
+        PlanOptions {
+            items: Some(ids.iter().map(|s| s.to_string()).collect()),
+            replace: replace.iter().map(|s| s.to_string()).collect(),
+            ..Default::default()
+        }
+    }
+
+    /// Builds the plan's stage and applies it to the (fake) card, as the app does.
+    fn apply_saved(
+        root: &Path,
+        saved: &SavedPlan,
+        sources: &FakeSources,
+        base: &Path,
+    ) -> (WritableCard, carewrite::ApplyOutcome) {
+        fw_build(root, saved, sources, Some(40_000_000_000)).unwrap();
+        let dirs = dirs_in(base);
+        let wc = writable(root, saved, Some(40_000_000_000));
+        let stage = carewrite::StageDir::new(dirs.stage_dir(&saved.plan_hash));
+        let outcome =
+            carewrite::apply(&wc, &stage, &dirs, &carewrite::Hooks::none(), &mut |_| {}).unwrap();
+        (wc, outcome)
+    }
+
+    const NEW_PAYLOAD: &[u8] = b"lockpick 1.7 as the store builds it";
+    const OLD_PAYLOAD: &[u8] = b"Lockpick_RCM_Pro as the person has it";
+
+    #[test]
+    fn a_payload_kept_under_another_name_is_offered_the_newest_build_and_a_chosen_replace_puts_it_in_the_payload_folder_and_undo_puts_the_old_file_back()
+     {
+        let base = temp("plan-payload-chosen");
+        let root = fake_card(&base);
+        let card = card_of(&root, "SWITCHTEST", false);
+        put(
+            &root,
+            "bootloader/payloads/Lockpick_RCM_Pro.bin",
+            OLD_PAYLOAD,
+        );
+        put(
+            &root,
+            "bootloader/payloads/fusee.bin",
+            b"atmosphere payload",
+        );
+        // The release's archive carries the payload loose at its top; the app puts it with the card's own payloads.
+        let zip = zip_of(&[
+            ("Lockpick_RCM.bin", NEW_PAYLOAD),
+            ("README.txt", b"read me"),
+        ]);
+        let sources = FakeSources::default();
+        release_of(&sources, "o/padmacro", "1.7", "padmacro.zip", &zip);
+        let apps = || {
+            vec![payload_item(
+                "version_unknown",
+                "bootloader/payloads/Lockpick_RCM_Pro.bin",
+                None,
+            )]
+        };
+        let before = carewrite::tree_hash(&root);
+        // Asked for by name, nothing proves the old file is the same app: the note offers the newest build and writes nothing.
+        let (plan, _) = plan_full(
+            &root,
+            &card,
+            &sources,
+            apps(),
+            &[],
+            &by_name(&["padmacro"], &[]),
+        );
+        assert!(
+            !plan.executable && plan.steps.is_empty(),
+            "{:?}",
+            plan.steps
+        );
+        let offer = plan
+            .left_out
+            .iter()
+            .find(|n| n.code == "files_elsewhere")
+            .expect("the offer");
+        assert_eq!(offer.replace_id.as_deref(), Some("padmacro"));
+        assert!(
+            offer.what_happened.contains("bootloader/payloads/")
+                && offer.what_happened.contains("boot payload"),
+            "{}",
+            offer.what_happened
+        );
+        assert!(offer.still_safe.contains("Nothing was changed"));
+        assert!(
+            offer.what_to_do.contains("Use the newest build")
+                && offer.what_to_do.contains("Undo puts them back")
+                && offer
+                    .what_to_do
+                    .contains("bootloader/payloads/Lockpick_RCM_Pro.bin")
+                && !offer.what_to_do.contains("by hand"),
+            "{}",
+            offer.what_to_do
+        );
+        let choice = plan.choices.iter().find(|c| c.id == "padmacro").unwrap();
+        assert_eq!(
+            choice.skipped.as_ref().unwrap().replace_id.as_deref(),
+            Some("padmacro")
+        );
+        assert_eq!(
+            carewrite::tree_hash(&root),
+            before,
+            "planning writes nothing"
+        );
+        // Chosen: the newest file goes in the payload folder, the old file the app found it by goes after it, saved first.
+        let (plan, saved) = plan_full(
+            &root,
+            &card,
+            &sources,
+            apps(),
+            &[],
+            &by_name(&["padmacro"], &["padmacro"]),
+        );
+        assert!(plan.executable, "{:?}", plan.left_out);
+        assert!(plan.left_out.iter().all(|n| n.code != "files_elsewhere"));
+        let mv = &plan.steps[0].moves[0];
+        assert_eq!(mv.proof, "chosen");
+        assert_eq!(mv.from, "bootloader/payloads/Lockpick_RCM_Pro.bin");
+        assert_eq!(mv.to, "bootloader/payloads/Lockpick_RCM.bin");
+        assert!(
+            mv.text
+                .contains("replaces bootloader/payloads/Lockpick_RCM_Pro.bin (saved first)"),
+            "{}",
+            mv.text
+        );
+        assert_eq!(plan.moves, plan.steps[0].moves);
+        assert_eq!(plan.sentence.moves, 1);
+        assert!(
+            plan.sentence.text.contains("the build you chose"),
+            "{}",
+            plan.sentence.text
+        );
+        assert_eq!(
+            plan.steps[0].changes,
+            vec![PlanChange {
+                path: "bootloader/payloads/Lockpick_RCM.bin".to_string(),
+                action: "create"
+            }]
+        );
+        assert!(plan.warnings.iter().any(|n| n.code == "replace_chosen"));
+        let (wc, outcome) = apply_saved(&root, &saved, &sources, &base);
+        assert_eq!(
+            fs::read(root.join("bootloader/payloads/Lockpick_RCM.bin")).unwrap(),
+            NEW_PAYLOAD
+        );
+        assert!(
+            !root
+                .join("bootloader/payloads/Lockpick_RCM_Pro.bin")
+                .exists()
+        );
+        assert!(
+            !root.join("Lockpick_RCM.bin").exists(),
+            "never at the card's top level"
+        );
+        assert_eq!(
+            fs::read(root.join("bootloader/payloads/fusee.bin")).unwrap(),
+            b"atmosphere payload",
+            "other payloads are never touched"
+        );
+        carewrite::undo_run(
+            &wc,
+            &dirs_in(&base),
+            &outcome.run,
+            &carewrite::Hooks::none(),
+            &mut |_| {},
+        )
+        .unwrap();
+        assert_eq!(
+            fs::read(root.join("bootloader/payloads/Lockpick_RCM_Pro.bin")).unwrap(),
+            OLD_PAYLOAD
+        );
+        assert_eq!(carewrite::tree_hash(&root), before);
+        let _ = fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn a_payload_of_the_same_name_with_other_bytes_is_kept_with_the_offer_and_a_chosen_replace_saves_it_first()
+     {
+        let base = temp("plan-payload-same-name");
+        let root = fake_card(&base);
+        let card = card_of(&root, "SWITCHTEST", false);
+        put(&root, "bootloader/payloads/Lockpick_RCM.bin", OLD_PAYLOAD);
+        let zip = zip_of(&[("Lockpick_RCM.bin", NEW_PAYLOAD)]);
+        let sources = FakeSources::default();
+        release_of(&sources, "o/padmacro", "1.7", "padmacro.zip", &zip);
+        let apps = || {
+            vec![payload_item(
+                "behind",
+                "bootloader/payloads/Lockpick_RCM.bin",
+                Some("1.0"),
+            )]
+        };
+        // A version label from a record proves nothing about a boot file's bytes: another build is kept, with the offer.
+        let (plan, _) = plan_full(&root, &card, &sources, apps(), &[], &PlanOptions::default());
+        assert!(plan.steps.is_empty());
+        let kept = plan
+            .left_out
+            .iter()
+            .find(|n| n.code == "different_build")
+            .expect("kept");
+        assert_eq!(kept.replace_id.as_deref(), Some("padmacro"));
+        assert!(kept.what_to_do.contains("Use the newest build"));
+        let options = PlanOptions {
+            replace: vec!["padmacro".to_string()],
+            ..Default::default()
+        };
+        let (plan, saved) = plan_full(&root, &card, &sources, apps(), &[], &options);
+        assert!(plan.executable, "{:?}", plan.left_out);
+        assert_eq!(
+            changes_of_step(&plan, "padmacro"),
+            vec![(
+                "bootloader/payloads/Lockpick_RCM.bin".to_string(),
+                "replace"
+            )]
+        );
+        assert!(plan.moves.is_empty(), "the same place: nothing moves");
+        let (manifest, _) = fw_build(&root, &saved, &sources, Some(40_000_000_000)).unwrap();
+        let old = manifest
+            .ops
+            .iter()
+            .find_map(|o| match o {
+                carewrite::Op::Put { path, old, .. }
+                    if path == "bootloader/payloads/Lockpick_RCM.bin" =>
+                {
+                    Some(old.clone())
+                }
+                _ => None,
+            })
+            .expect("put");
+        assert_eq!(old.unwrap().sha256, sha256_hex(OLD_PAYLOAD));
+        // The same bytes as the newest build: nothing to do.
+        put(&root, "bootloader/payloads/Lockpick_RCM.bin", NEW_PAYLOAD);
+        let (plan, _) = plan_full(&root, &card, &sources, apps(), &[], &PlanOptions::default());
+        assert!(!plan.executable);
+        assert!(plan.left_out.iter().any(|n| n.code == "files_identical"));
+        let _ = fs::remove_dir_all(base);
+    }
+
+    const FTP_TID: &str = "atmosphere/contents/420000000000000E";
+
+    fn ftpd_card(base: &Path) -> PathBuf {
+        let root = fake_card(base);
+        put(&root, &format!("{FTP_TID}/exefs.nsp"), b"sys-ftpd module");
+        put(&root, &format!("{FTP_TID}/flags/boot2.flag"), b"");
+        put(
+            &root,
+            &format!("{FTP_TID}/toolbox.json"),
+            b"{\"name\":\"sys-ftpd\"}",
+        );
+        root
+    }
+
+    fn ftpd_starters() -> Vec<catalog::Starter> {
+        vec![
+            catalog::Starter {
+                id: "padmacro".to_string(),
+                name: "FTP Server".to_string(),
+                note: None,
+                repo: Some("o/padmacro".to_string()),
+                alt_repo: None,
+                title_ids: vec!["420000000000000E".to_string()],
+            },
+            catalog::Starter {
+                id: "other".to_string(),
+                name: "Other".to_string(),
+                note: None,
+                repo: None,
+                alt_repo: None,
+                title_ids: vec!["4200000000000010".to_string()],
+            },
+        ]
+    }
+
+    fn ftpd_app() -> crate::core::careapps::AppItem {
+        let mut app = fake_app("padmacro", "FTP Server", "version_unknown", "0", "1.0");
+        app.kind = "module";
+        let installed = app.installed.as_mut().unwrap();
+        installed.version = None;
+        installed.read_from = "title_id";
+        installed.path = None;
+        app
+    }
+
+    #[test]
+    fn a_module_whose_newest_version_keeps_its_files_elsewhere_is_offered_the_newest_build_and_a_chosen_replace_moves_it_without_touching_its_settings()
+     {
+        let base = temp("plan-ftpd");
+        let root = ftpd_card(&base);
+        let card = card_of(&root, "SWITCHTEST", false);
+        // sys-ftpd as the owner's card has it (an Atmosphere module), against a newest version that keeps its program in a folder of its own.
+        let zip = zip_of(&[
+            ("switch/sys-ftpd/sys-ftpd.nro", b"nro"),
+            ("ftpd/connect.mp3", b"mp3"),
+            ("bootloader/ini/FTP_Server.ini", b"[FTP]"),
+        ]);
+        let sources = FakeSources::default();
+        release_of(&sources, "o/padmacro", "1.0", "padmacro.zip", &zip);
+        let starters = ftpd_starters();
+        let before = carewrite::tree_hash(&root);
+        let (plan, _) = plan_full(
+            &root,
+            &card,
+            &sources,
+            vec![ftpd_app()],
+            &starters,
+            &by_name(&["padmacro"], &[]),
+        );
+        assert!(!plan.executable);
+        let offer = plan
+            .left_out
+            .iter()
+            .find(|n| n.code == "files_elsewhere")
+            .expect("the offer");
+        assert_eq!(offer.replace_id.as_deref(), Some("padmacro"));
+        assert!(
+            offer.what_happened.contains("switch/sys-ftpd/")
+                && offer.what_happened.contains("could not prove"),
+            "{}",
+            offer.what_happened
+        );
+        assert!(
+            offer.what_to_do.contains("Use the newest build")
+                && offer.what_to_do.contains("Undo puts them back")
+                && !offer.what_to_do.contains(".kip")
+                && !offer.what_to_do.contains("by hand"),
+            "{}",
+            offer.what_to_do
+        );
+        assert_eq!(carewrite::tree_hash(&root), before);
+        // Chosen: the new files go in, the module's own files (not its settings file) go after them, saved first.
+        let (plan, saved) = plan_full(
+            &root,
+            &card,
+            &sources,
+            vec![ftpd_app()],
+            &starters,
+            &by_name(&["padmacro"], &["padmacro"]),
+        );
+        assert!(plan.executable, "{:?}", plan.left_out);
+        let removed: Vec<&str> = plan.moves.iter().map(|m| m.from.as_str()).collect();
+        assert_eq!(
+            removed,
+            vec![
+                format!("{FTP_TID}/exefs.nsp").as_str(),
+                format!("{FTP_TID}/flags/boot2.flag").as_str()
+            ]
+        );
+        assert!(plan.moves.iter().all(|m| m.proof == "chosen"));
+        assert_eq!(
+            plan.steps[0].changes.len(),
+            3,
+            "{:?}",
+            plan.steps[0].changes
+        );
+        let (wc, outcome) = apply_saved(&root, &saved, &sources, &base);
+        assert!(root.join("switch/sys-ftpd/sys-ftpd.nro").is_file());
+        assert!(!root.join(format!("{FTP_TID}/exefs.nsp")).exists());
+        assert!(!root.join(format!("{FTP_TID}/flags/boot2.flag")).exists());
+        assert_eq!(
+            fs::read(root.join(format!("{FTP_TID}/toolbox.json"))).unwrap(),
+            b"{\"name\":\"sys-ftpd\"}",
+            "a settings file is never touched"
+        );
+        carewrite::undo_run(
+            &wc,
+            &dirs_in(&base),
+            &outcome.run,
+            &carewrite::Hooks::none(),
+            &mut |_| {},
+        )
+        .unwrap();
+        assert_eq!(carewrite::tree_hash(&root), before);
+        let _ = fs::remove_dir_all(base);
+    }
+
+    // ---- the identity of a store package (FTP Server: the store's `sys-ftpd` is a Hekate .kip from another project) ----
+
+    /// The store's `sys-ftpd`: a Hekate `.kip` with its own boot entry and sounds, not an Atmosphere module.
+    fn ftpd_kip_zip() -> Vec<u8> {
+        zip_of(&[
+            ("modules/sysftpd/sys-ftpd.kip", b"kip"),
+            ("ftpd/connect.mp3", b"mp3"),
+            ("bootloader/ini/FTP_Server.ini", b"[FTP]"),
+        ])
+    }
+
+    /// The project's own release: the module's own layout, the one the card has.
+    fn ftpd_module_zip(exefs: &[u8]) -> Vec<u8> {
+        zip_of(&[
+            (&format!("{FTP_TID}/exefs.nsp"), exefs),
+            (&format!("{FTP_TID}/flags/boot2.flag"), b""),
+            (
+                &format!("{FTP_TID}/toolbox.json"),
+                b"{\"name\":\"sys-ftpd\"}",
+            ),
+            ("config/sys-ftpd/config.ini", b"package settings"),
+        ])
+    }
+
+    fn store_of_ftpd(zip: &[u8]) -> catalog::Catalogue {
+        catalog::Catalogue {
+            packages: vec![catalog::CatalogPackage {
+                name: "sys-ftpd".to_string(),
+                title: "sys-ftpd".to_string(),
+                author: None,
+                category: None,
+                version: "not listed".to_string(),
+                license: None,
+                summary: None,
+                url: Some("https://github.com/jakibaki/sys-ftpd/releases".to_string()),
+                binary: None,
+                md5: Some(format!("{:x}", md5::compute(zip))),
+                bytes: None,
+                updated: None,
+                downloads: None,
+            }],
+        }
+    }
+
+    fn ftpd_starter() -> Vec<catalog::Starter> {
+        vec![catalog::Starter {
+            id: "sys_ftpd".to_string(),
+            name: "FTP Server".to_string(),
+            note: None,
+            repo: Some("cathery/sys-ftpd".to_string()),
+            alt_repo: Some("JohnDeved/sys-ftpd".to_string()),
+            title_ids: vec!["420000000000000E".to_string()],
+        }]
+    }
+
+    /// FTP Server as My SD shows it: a module found by its title id (its version cannot be read), the newest version taken from `from`.
+    fn ftpd_app_from(from: &'static str, newest: &str) -> crate::core::careapps::AppItem {
+        let mut app = ftpd_app();
+        app.id = "sys_ftpd".to_string();
+        let latest = app.latest.as_mut().unwrap();
+        latest.from = from;
+        latest.version = newest.to_string();
+        app
+    }
+
+    fn plan_store(
+        root: &Path,
+        card: &Card,
+        sources: &FakeSources,
+        apps: Vec<crate::core::careapps::AppItem>,
+        catalogue: Option<&catalog::Catalogue>,
+        with_release_source: bool,
+        options: &PlanOptions,
+    ) -> (CarePlan, SavedPlan) {
+        let latest = latest((1, 12, 2), (6, 5, 5));
+        let mut status = status_of(card, &latest);
+        status.apps.items = apps;
+        let defs = if with_release_source {
+            vec![source_of("sys_ftpd", "cathery/sys-ftpd")]
+        } else {
+            Vec::new()
+        };
+        let starters = ftpd_starter();
+        let dirs = dirs_in(root.parent().unwrap());
+        make_plan(
+            &PlanContext {
+                status: &status,
+                firmware: None,
+                starters: &starters,
+                source_defs: &defs,
+                catalogue,
+                sources,
+                online: latest.online.clone(),
+                root,
+                now: "2026-11-28T10:00:00Z",
+                dirs: &dirs,
+                packages_path: None,
+                keys_found: true,
+            },
+            options,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn a_store_package_of_another_packaging_never_stands_for_a_module_and_its_own_release_updates_it_like_any_update()
+     {
+        let base = temp("plan-ftpd-store");
+        let root = ftpd_card(&base);
+        put(&root, "config/sys-ftpd/config.ini", b"my settings");
+        let card = card_of(&root, "SWITCHTEST", false);
+        let kip = ftpd_kip_zip();
+        let sources = FakeSources::default();
+        sources
+            .files
+            .borrow_mut()
+            .insert(catalog::zip_url("sys-ftpd").unwrap(), kip.clone());
+        release_of(
+            &sources,
+            "cathery/sys-ftpd",
+            "v1.0.5",
+            "sys-ftpd.zip",
+            &ftpd_module_zip(b"sys-ftpd 1.0.5"),
+        );
+        let catalogue = store_of_ftpd(&kip);
+        let before = carewrite::tree_hash(&root);
+        // The status still names the store as the newest (the version it lists is "not listed"): the plan checks the package's layout.
+        for from in ["appstore", "github"] {
+            let (plan, saved) = plan_store(
+                &root,
+                &card,
+                &sources,
+                vec![ftpd_app_from(from, "not listed")],
+                Some(&catalogue),
+                true,
+                &by_name(&["sys_ftpd"], &[]),
+            );
+            assert!(plan.executable, "{from}: {:?}", plan.left_out);
+            assert!(plan.moves.is_empty(), "an ordinary update moves nothing");
+            let step = plan.steps.iter().find(|s| s.id == "sys_ftpd").unwrap();
+            // The newest comes from the app's own project (an entry of the built-in list is reported as `builtin`), never from the store's KIP package.
+            let origin = step.origin.as_ref().unwrap();
+            assert!(
+                matches!(origin.kind.as_str(), "github" | "builtin"),
+                "{from}: {}",
+                origin.kind
+            );
+            assert_eq!(origin.repo.as_deref(), Some("cathery/sys-ftpd"), "{from}");
+            assert_eq!(step.to.as_deref(), Some("v1.0.5"));
+            assert!(step.moves.is_empty());
+            // The same files from the same project: the module's program is replaced, its settings and the person's file stay.
+            assert_eq!(
+                changes_of_step(&plan, "sys_ftpd"),
+                vec![(format!("{FTP_TID}/exefs.nsp"), "replace")],
+                "{from}"
+            );
+            assert!(
+                plan.left_out
+                    .iter()
+                    .all(|n| n.code != "files_elsewhere" && n.replace_id.is_none()),
+                "{:?}",
+                plan.left_out
+            );
+            if from == "appstore" {
+                assert!(
+                    plan.warnings
+                        .iter()
+                        .any(|n| n.code == "store_other_packaging"
+                            && n.what_happened.contains("Hekate")),
+                    "{:?}",
+                    plan.warnings
+                );
+            }
+            // Applied: the new program is in, the person's settings are not touched, and Undo puts the old module back exactly.
+            if from == "appstore" {
+                let (wc, outcome) = apply_saved(&root, &saved, &sources, &base);
+                assert_eq!(
+                    fs::read(root.join(format!("{FTP_TID}/exefs.nsp"))).unwrap(),
+                    b"sys-ftpd 1.0.5"
+                );
+                assert_eq!(
+                    fs::read(root.join("config/sys-ftpd/config.ini")).unwrap(),
+                    b"my settings"
+                );
+                assert!(
+                    !root.join("modules").exists(),
+                    "no .kip was put on the card"
+                );
+                carewrite::undo_run(
+                    &wc,
+                    &dirs_in(&base),
+                    &outcome.run,
+                    &carewrite::Hooks::none(),
+                    &mut |_| {},
+                )
+                .unwrap();
+                assert_eq!(carewrite::tree_hash(&root), before);
+            }
+        }
+        // Chosen "Use the newest build": still the module's own release, an ordinary replace, never the .kip.
+        let (plan, _) = plan_store(
+            &root,
+            &card,
+            &sources,
+            vec![ftpd_app_from("appstore", "not listed")],
+            Some(&catalogue),
+            true,
+            &by_name(&["sys_ftpd"], &["sys_ftpd"]),
+        );
+        assert!(plan.executable, "{:?}", plan.left_out);
+        assert!(plan.moves.is_empty());
+        assert_eq!(
+            changes_of_step(&plan, "sys_ftpd"),
+            vec![(format!("{FTP_TID}/exefs.nsp"), "replace")]
+        );
+        let _ = fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn a_module_with_only_the_stores_kip_package_is_left_out_in_three_parts_and_a_chosen_replace_never_swaps_it()
+     {
+        let base = temp("plan-ftpd-kip-only");
+        let root = ftpd_card(&base);
+        let card = card_of(&root, "SWITCHTEST", false);
+        let kip = ftpd_kip_zip();
+        let sources = FakeSources::default();
+        sources
+            .files
+            .borrow_mut()
+            .insert(catalog::zip_url("sys-ftpd").unwrap(), kip.clone());
+        let catalogue = store_of_ftpd(&kip);
+        let before = carewrite::tree_hash(&root);
+        // Nothing of its own to fall back to (no release source): refused in three parts, with no way to choose it.
+        for replace in [&[][..], &["sys_ftpd"][..]] {
+            let (plan, _) = plan_store(
+                &root,
+                &card,
+                &sources,
+                vec![ftpd_app_from("appstore", "not listed")],
+                Some(&catalogue),
+                false,
+                &by_name(&["sys_ftpd"], replace),
+            );
+            assert!(!plan.executable);
+            let refused = plan
+                .left_out
+                .iter()
+                .find(|n| n.code == "other_packaging")
+                .unwrap_or_else(|| panic!("{:?}", plan.left_out));
+            assert!(refused.replace_id.is_none());
+            assert!(
+                refused.what_happened.contains("Hekate KIP")
+                    && refused.what_happened.contains("does not start by itself"),
+                "{}",
+                refused.what_happened
+            );
+            assert!(
+                refused.still_safe.contains("still starts")
+                    && !refused.what_to_do.is_empty()
+                    && !refused.what_to_do.contains("by hand"),
+                "{refused:?}"
+            );
+            assert_eq!(carewrite::tree_hash(&root), before);
+        }
+        let _ = fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn a_chosen_replace_never_puts_a_hekate_kip_in_an_atmosphere_modules_place() {
+        let base = temp("plan-ftpd-kip-release");
+        let root = ftpd_card(&base);
+        let card = card_of(&root, "SWITCHTEST", false);
+        // The module's own release is itself a `.kip` package (no store involved): offered to nobody, chosen or not.
+        let sources = FakeSources::default();
+        release_of(
+            &sources,
+            "o/padmacro",
+            "1.0",
+            "padmacro.zip",
+            &ftpd_kip_zip(),
+        );
+        let before = carewrite::tree_hash(&root);
+        for replace in [&[][..], &["padmacro"][..]] {
+            let (plan, _) = plan_full(
+                &root,
+                &card,
+                &sources,
+                vec![ftpd_app()],
+                &ftpd_starters(),
+                &by_name(&["padmacro"], replace),
+            );
+            assert!(!plan.executable);
+            assert!(plan.moves.is_empty());
+            let refused = plan
+                .left_out
+                .iter()
+                .find(|n| n.code == "other_packaging")
+                .unwrap_or_else(|| panic!("{:?}", plan.left_out));
+            assert!(refused.replace_id.is_none());
+            assert!(
+                plan.left_out.iter().all(|n| n.code != "files_elsewhere"),
+                "{:?}",
+                plan.left_out
+            );
+            assert_eq!(carewrite::tree_hash(&root), before);
+        }
+        let _ = fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn a_store_package_that_ships_the_modules_own_folder_keeps_being_used() {
+        let base = temp("plan-ftpd-store-fits");
+        let root = ftpd_card(&base);
+        let card = card_of(&root, "SWITCHTEST", false);
+        // The store's package is the module's own layout: it stands for the entry, and the project's own release is not even asked for.
+        let store_zip = ftpd_module_zip(b"sys-ftpd from the store");
+        let sources = FakeSources::default();
+        sources
+            .files
+            .borrow_mut()
+            .insert(catalog::zip_url("sys-ftpd").unwrap(), store_zip.clone());
+        let catalogue = store_of_ftpd(&store_zip);
+        let (plan, _) = plan_store(
+            &root,
+            &card,
+            &sources,
+            vec![ftpd_app_from("appstore", "not listed")],
+            Some(&catalogue),
+            true,
+            &by_name(&["sys_ftpd"], &[]),
+        );
+        assert!(plan.executable, "{:?}", plan.left_out);
+        let step = plan.steps.iter().find(|s| s.id == "sys_ftpd").unwrap();
+        assert_eq!(step.origin.as_ref().unwrap().kind, "appstore");
+        assert_eq!(step.to.as_deref(), Some("not listed"));
+        assert!(
+            plan.warnings
+                .iter()
+                .all(|n| n.code != "store_other_packaging"),
+            "{:?}",
+            plan.warnings
+        );
+        assert_eq!(
+            changes_of_step(&plan, "sys_ftpd"),
+            vec![(format!("{FTP_TID}/exefs.nsp"), "replace")]
+        );
+        let _ = fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn an_app_with_no_file_of_its_own_to_replace_is_told_so_and_is_offered_nothing() {
+        let base = temp("plan-ftpd-nothing");
+        let root = fake_card(&base);
+        let card = card_of(&root, "SWITCHTEST", false);
+        let zip = zip_of(&[
+            ("modules/sysftpd/sys-ftpd.kip", b"kip"),
+            ("bootloader/ini/FTP_Server.ini", b"[FTP]"),
+        ]);
+        let sources = FakeSources::default();
+        release_of(&sources, "o/padmacro", "1.0", "padmacro.zip", &zip);
+        // Found by a record only: no module folder, no program file.
+        let (plan, _) = plan_full(
+            &root,
+            &card,
+            &sources,
+            vec![ftpd_app()],
+            &ftpd_starters(),
+            &by_name(&["padmacro"], &["padmacro"]),
+        );
+        assert!(!plan.executable);
+        let note = plan
+            .left_out
+            .iter()
+            .find(|n| n.code == "files_elsewhere")
+            .unwrap();
+        assert!(note.replace_id.is_none());
+        assert!(
+            note.what_to_do.contains("nothing safe to replace")
+                && !note.what_to_do.contains("by hand"),
+            "{}",
+            note.what_to_do
+        );
+        // A title id that another app of the list names too is not either one's to replace.
+        let shared = vec![
+            ftpd_starters().remove(0),
+            catalog::Starter {
+                id: "twin".to_string(),
+                name: "Twin".to_string(),
+                note: None,
+                repo: None,
+                alt_repo: None,
+                title_ids: vec!["420000000000000E".to_string()],
+            },
+        ];
+        let root2 = ftpd_card(&temp("plan-ftpd-shared"));
+        assert!(module_dirs_of(&catalog::merge(&shared, None), "padmacro", &root2).is_empty());
+        assert_eq!(
+            module_dirs_of(&catalog::merge(&ftpd_starters(), None), "padmacro", &root2),
+            vec![FTP_TID.to_string()]
+        );
+        let _ = fs::remove_dir_all(base);
+        let _ = fs::remove_dir_all(root2.parent().unwrap());
+    }
+    // ---- taking an app off the card (`PlanOptions::remove`) ----
+
+    fn remove_starters() -> Vec<catalog::Starter> {
+        let starter = |id: &str, name: &str, tid: &str| catalog::Starter {
+            id: id.to_string(),
+            name: name.to_string(),
+            note: None,
+            repo: None,
+            alt_repo: None,
+            title_ids: vec![tid.to_string()],
+        };
+        vec![
+            starter("sys_ftpd", "sys-ftpd", "420000000000000E"),
+            starter("nx_ovlloader", "Overlay Loader", "420000000007E51A"),
+        ]
+    }
+
+    fn remove_app(
+        id: &str,
+        name: &str,
+        kind: &'static str,
+        path: Option<&str>,
+    ) -> crate::core::careapps::AppItem {
+        let mut app = fake_app(id, name, "current", "1.0.0", "1.0.0");
+        app.kind = kind;
+        app.installed.as_mut().unwrap().path = path.map(str::to_string);
+        app
+    }
+
+    fn remove_plan(
+        root: &Path,
+        card: &Card,
+        apps: Vec<crate::core::careapps::AppItem>,
+        options: &PlanOptions,
+    ) -> Result<(CarePlan, SavedPlan), PlanRefusal> {
+        let latest = latest((1, 12, 2), (6, 5, 5));
+        let mut status = status_of(card, &latest);
+        status.apps.items = apps;
+        let starters = remove_starters();
+        let dirs = dirs_in(root.parent().unwrap());
+        make_plan(
+            &PlanContext {
+                status: &status,
+                firmware: None,
+                starters: &starters,
+                source_defs: &[],
+                catalogue: None,
+                sources: &FakeSources::default(),
+                online: latest.online.clone(),
+                root,
+                now: "2026-11-28T10:00:00Z",
+                dirs: &dirs,
+                packages_path: None,
+                keys_found: true,
+            },
+            options,
+        )
+    }
+
+    fn remove_only(ids: &[&str]) -> PlanOptions {
+        PlanOptions {
+            remove: ids.iter().map(|s| s.to_string()).collect(),
+            ..Default::default()
+        }
+    }
+
+    /// Every file of a card folder with its bytes (a stronger "nothing changed" than names and sizes).
+    fn card_bytes(root: &Path) -> BTreeMap<String, Vec<u8>> {
+        walkdir::WalkDir::new(root)
+            .into_iter()
+            .filter_map(Result::ok)
+            .filter(|e| e.file_type().is_file())
+            .map(|e| {
+                (
+                    e.path().strip_prefix(root).unwrap().display().to_string(),
+                    fs::read(e.path()).unwrap(),
+                )
+            })
+            .collect()
+    }
+
+    fn removable_card(base: &Path) -> PathBuf {
+        let root = ftpd_card(base);
+        put(&root, "config/sys-ftpd/config.ini", b"port=5000");
+        put(
+            &root,
+            "switch/Checkpoint/Checkpoint.nro",
+            b"checkpoint program",
+        );
+        put(&root, "switch/Checkpoint/saves/slot1.sav", b"my save");
+        put(&root, "switch/Other/Other.nro", b"another app");
+        root
+    }
+
+    fn removable_apps() -> Vec<crate::core::careapps::AppItem> {
+        let mut ftpd = remove_app("sys_ftpd", "sys-ftpd", "module", None);
+        ftpd.installed.as_mut().unwrap().read_from = "title_id";
+        vec![
+            ftpd,
+            remove_app(
+                "checkpoint",
+                "Checkpoint",
+                "app",
+                Some("switch/Checkpoint/Checkpoint.nro"),
+            ),
+            remove_app("other", "Other", "app", Some("switch/Other/Other.nro")),
+        ]
+    }
+
+    #[test]
+    fn removing_a_module_and_a_program_app_lists_only_proven_files_and_keeps_the_settings() {
+        let base = temp("remove-plan");
+        let root = removable_card(&base);
+        let card = card_of(&root, "SWITCHTEST", false);
+        let before = card_bytes(&root);
+        let (plan, saved) = remove_plan(
+            &root,
+            &card,
+            removable_apps(),
+            &remove_only(&["sys_ftpd", "checkpoint"]),
+        )
+        .unwrap();
+        assert!(plan.executable, "{:?} {:?}", plan.refusals, plan.left_out);
+        assert_eq!(plan.sentence.removes, 2);
+        assert!(plan.sentence.freed_bytes > 0);
+        assert!(
+            plan.sentence.text.contains("removes 2 apps"),
+            "{}",
+            plan.sentence.text
+        );
+        assert!(
+            plan.sentence.text.contains("frees"),
+            "{}",
+            plan.sentence.text
+        );
+        assert_eq!(
+            plan.steps.len(),
+            2,
+            "no default update is added to a removal: {:?}",
+            plan.steps
+        );
+        let ftpd = plan.steps.iter().find(|s| s.id == "sys_ftpd").unwrap();
+        assert_eq!((ftpd.kind, ftpd.action), ("app", "remove"));
+        assert_eq!(ftpd.from.as_deref(), Some("1.0.0"));
+        assert!(ftpd.to.is_none() && ftpd.bytes.is_none());
+        assert!(ftpd.changes.iter().all(|c| c.action == "remove"));
+        let mut paths: Vec<&str> = ftpd.changes.iter().map(|c| c.path.as_str()).collect();
+        paths.sort();
+        assert_eq!(
+            paths,
+            [
+                "atmosphere/contents/420000000000000E/exefs.nsp",
+                "atmosphere/contents/420000000000000E/flags/boot2.flag",
+                "atmosphere/contents/420000000000000E/toolbox.json",
+            ]
+        );
+        assert_eq!(ftpd.changes_total, 3);
+        assert!(
+            ftpd.kept.iter().any(|k| k == "config/sys-ftpd/"),
+            "{:?}",
+            ftpd.kept
+        );
+        assert_eq!(ftpd.kept_total, ftpd.kept.len());
+        assert!(
+            ftpd.note
+                .as_deref()
+                .unwrap_or_default()
+                .contains("settings and saves stay")
+        );
+        let checkpoint = plan.steps.iter().find(|s| s.id == "checkpoint").unwrap();
+        assert_eq!(
+            checkpoint.changes,
+            vec![PlanChange {
+                path: "switch/Checkpoint/Checkpoint.nro".to_string(),
+                action: "remove"
+            }]
+        );
+        assert!(
+            checkpoint.kept.iter().any(|k| k == "switch/Checkpoint/"),
+            "{:?}",
+            checkpoint.kept
+        );
+        // Another app and the saves are nowhere in the plan, and the plan wrote nothing.
+        let everything: Vec<&str> = plan
+            .steps
+            .iter()
+            .flat_map(|s| s.changes.iter().map(|c| c.path.as_str()))
+            .collect();
+        assert!(
+            !everything
+                .iter()
+                .any(|p| p.contains("Other") || p.contains("saves") || p.contains("config/"))
+        );
+        assert_eq!(saved.removals.len(), 2);
+        assert_eq!(card_bytes(&root), before, "planning writes nothing");
+        // The plan's hash follows the card: a changed file the plan would remove is a different plan.
+        let (same, _) = remove_plan(
+            &root,
+            &card,
+            removable_apps(),
+            &remove_only(&["sys_ftpd", "checkpoint"]),
+        )
+        .unwrap();
+        assert_eq!(same.plan_hash, plan.plan_hash);
+        put(
+            &root,
+            "switch/Checkpoint/Checkpoint.nro",
+            b"checkpoint program, edited",
+        );
+        let (changed, _) = remove_plan(
+            &root,
+            &card,
+            removable_apps(),
+            &remove_only(&["sys_ftpd", "checkpoint"]),
+        )
+        .unwrap();
+        assert_ne!(changed.plan_hash, plan.plan_hash);
+        let _ = fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn what_cannot_be_removed_is_left_out_in_three_parts_and_the_rest_of_the_plan_stands() {
+        let base = temp("remove-refuse");
+        let root = removable_card(&base);
+        let card = card_of(&root, "SWITCHTEST", false);
+        let mut apps = removable_apps();
+        let mut ghost = remove_app("ghost", "Ghost", "app", None);
+        ghost.status = "not_installed";
+        ghost.installed = None;
+        apps.push(ghost);
+        // Installed, but nothing on the card can be proven to be its own.
+        apps.push(remove_app("orphan", "Orphan", "app", None));
+        let (plan, _) = remove_plan(
+            &root,
+            &card,
+            apps,
+            &remove_only(&[
+                "atmosphere",
+                "hekate",
+                "system_software",
+                "themes",
+                "0100000000001000",
+                "no_such_app",
+                "ghost",
+                "orphan",
+                "other",
+            ]),
+        )
+        .unwrap();
+        let code_of = |id: &str| {
+            plan.left_out
+                .iter()
+                .find(|n| n.item.as_deref() == Some(id))
+                .unwrap_or_else(|| panic!("{id} is left out: {:?}", plan.left_out))
+                .code
+                .clone()
+        };
+        for id in [
+            "atmosphere",
+            "hekate",
+            "system_software",
+            "themes",
+            "0100000000001000",
+        ] {
+            assert_eq!(code_of(id), "remove_not_allowed", "{id}");
+        }
+        assert_eq!(code_of("no_such_app"), "remove_unknown");
+        assert_eq!(code_of("ghost"), "remove_not_installed");
+        assert_eq!(code_of("orphan"), "remove_unprovable");
+        let orphan = plan
+            .left_out
+            .iter()
+            .find(|n| n.item.as_deref() == Some("orphan"))
+            .unwrap();
+        assert_eq!(
+            orphan.what_happened,
+            "I cannot tell which files belong to Orphan, so nothing was removed."
+        );
+        for note in &plan.left_out {
+            assert!(
+                !note.what_happened.is_empty()
+                    && !note.still_safe.is_empty()
+                    && !note.what_to_do.is_empty(),
+                "{note:?}"
+            );
+        }
+        // The one that can be removed still is.
+        assert!(plan.executable);
+        assert_eq!(plan.steps.len(), 1);
+        assert_eq!(plan.steps[0].id, "other");
+        // Nothing removable at all: not executable, said in words.
+        let (none, saved) = remove_plan(
+            &root,
+            &card,
+            removable_apps(),
+            &remove_only(&["atmosphere"]),
+        )
+        .unwrap();
+        assert!(!none.executable && none.steps.is_empty() && saved.removals.is_empty());
+        let _ = fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn an_app_that_is_removed_and_installed_or_updated_in_one_plan_refuses_the_plan() {
+        let base = temp("remove-conflict");
+        let root = removable_card(&base);
+        let card = card_of(&root, "SWITCHTEST", false);
+        for options in [
+            PlanOptions {
+                remove: vec!["checkpoint".into()],
+                items: Some(vec!["Checkpoint".into()]),
+                ..Default::default()
+            },
+            PlanOptions {
+                remove: vec!["other, checkpoint".into()],
+                replace: vec!["checkpoint".into()],
+                ..Default::default()
+            },
+        ] {
+            let refused = remove_plan(&root, &card, removable_apps(), &options).unwrap_err();
+            assert_eq!(refused.code, "remove_and_change");
+            assert!(
+                !refused.what_happened.is_empty()
+                    && !refused.still_safe.is_empty()
+                    && !refused.what_to_do.is_empty()
+            );
+        }
+        // A remove list and an unrelated `items` list can be mixed.
+        let (plan, _) = remove_plan(
+            &root,
+            &card,
+            removable_apps(),
+            &PlanOptions {
+                remove: vec!["other".into()],
+                items: Some(vec![]),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(plan.steps.len(), 1);
+        let _ = fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn removing_the_overlay_loader_warns_about_the_overlays_that_start_through_it() {
+        let base = temp("remove-dependants");
+        let root = fake_card(&base);
+        put(
+            &root,
+            "atmosphere/contents/420000000007E51A/exefs.nsp",
+            b"loader",
+        );
+        put(
+            &root,
+            "atmosphere/contents/420000000007E51A/flags/boot2.flag",
+            b"",
+        );
+        put(&root, "switch/.overlays/x.ovl", b"an overlay");
+        let card = card_of(&root, "SWITCHTEST", false);
+        let mut loader = remove_app("nx_ovlloader", "Overlay Loader", "module", None);
+        loader.installed.as_mut().unwrap().read_from = "title_id";
+        let overlay = remove_app(
+            "sys_clk",
+            "sys-clk",
+            "overlay",
+            Some("switch/.overlays/x.ovl"),
+        );
+        let (plan, _) = remove_plan(
+            &root,
+            &card,
+            vec![loader.clone(), overlay.clone()],
+            &remove_only(&["nx_ovlloader"]),
+        )
+        .unwrap();
+        assert!(plan.executable, "{:?}", plan.left_out);
+        let warning = plan
+            .warnings
+            .iter()
+            .find(|n| n.code == "remove_breaks_dependants")
+            .unwrap_or_else(|| panic!("{:?}", plan.warnings));
+        assert!(
+            warning.what_happened.contains("sys-clk"),
+            "{}",
+            warning.what_happened
+        );
+        assert!(!warning.still_safe.is_empty() && !warning.what_to_do.is_empty());
+        assert!(
+            plan.steps[0]
+                .why
+                .as_deref()
+                .unwrap_or_default()
+                .contains("sys-clk")
+        );
+        // Removed together with the overlay, nothing is left that would stop working.
+        let (both, _) = remove_plan(
+            &root,
+            &card,
+            vec![loader, overlay],
+            &remove_only(&["nx_ovlloader", "sys_clk"]),
+        )
+        .unwrap();
+        assert!(
+            both.warnings
+                .iter()
+                .all(|n| n.code != "remove_breaks_dependants"),
+            "{:?}",
+            both.warnings
+        );
+        let _ = fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn a_removal_is_built_applied_verified_and_undone_byte_for_byte_with_the_settings_untouched() {
+        let base = temp("remove-apply");
+        let root = removable_card(&base);
+        let card = card_of(&root, "SWITCHTEST", false);
+        // The card's record knows Checkpoint (as an app installed by this app would be).
+        let program = b"checkpoint program";
+        let mut record = cardrecord::InstalledRecord {
+            version: cardrecord::RECORD_VERSION,
+            ..Default::default()
+        };
+        record.items.insert(
+            "checkpoint".to_string(),
+            cardrecord::RecordItem {
+                version: Some("1.0.0".to_string()),
+                files: vec![
+                    cardrecord::RecordFile {
+                        path: "switch/Checkpoint/Checkpoint.nro".to_string(),
+                        sha256: Some(sha256_hex(program)),
+                        mode: Some("U".to_string()),
+                    },
+                    cardrecord::RecordFile {
+                        path: "config/sys-ftpd/config.ini".to_string(),
+                        sha256: Some(sha256_hex(b"port=5000")),
+                        mode: Some("G".to_string()),
+                    },
+                ],
+                ..Default::default()
+            },
+        );
+        let record_text = cardrecord::record_text(&record);
+        put(&root, carewrite::RECORD_REL, record_text.as_bytes());
+        let before = card_bytes(&root);
+        let (plan, saved) = remove_plan(
+            &root,
+            &card,
+            removable_apps(),
+            &remove_only(&["checkpoint", "sys_ftpd"]),
+        )
+        .unwrap();
+        assert!(plan.executable, "{:?} {:?}", plan.refusals, plan.left_out);
+        let step = plan.steps.iter().find(|s| s.id == "checkpoint").unwrap();
+        assert_eq!(step.recorded_files, 2);
+        let sources = FakeSources::default();
+        // Build: one `Remove` per file, then the record without the app; the card is untouched.
+        let (manifest, report) = fw_build(&root, &saved, &sources, Some(40_000_000_000)).unwrap();
+        let removed: Vec<&str> = manifest
+            .ops
+            .iter()
+            .filter_map(|o| match o {
+                carewrite::Op::Remove { path, .. } => Some(path.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(removed.len(), 4, "{removed:?}");
+        assert!(removed.contains(&"switch/Checkpoint/Checkpoint.nro"));
+        assert!(!manifest.ops.iter().any(
+            |o| matches!(o, carewrite::Op::Put { path, .. } if path != carewrite::RECORD_REL)
+        ));
+        assert_eq!(
+            report.items.iter().map(|i| i.files_removed).sum::<usize>(),
+            4
+        );
+        assert_eq!(card_bytes(&root), before, "building writes nothing");
+        // Apply.
+        let dirs = dirs_in(&base);
+        let wc = writable(&root, &saved, Some(40_000_000_000));
+        let stage = carewrite::StageDir::new(dirs.stage_dir(&saved.plan_hash));
+        let outcome =
+            carewrite::apply(&wc, &stage, &dirs, &carewrite::Hooks::none(), &mut |_| {}).unwrap();
+        assert_eq!(outcome.files_removed, 4);
+        assert!(!root.join("switch/Checkpoint/Checkpoint.nro").exists());
+        assert!(
+            !root
+                .join("atmosphere/contents/420000000000000E/exefs.nsp")
+                .exists()
+        );
+        // The settings, the saves and every other app are exactly as they were.
+        for kept in [
+            "config/sys-ftpd/config.ini",
+            "switch/Checkpoint/saves/slot1.sav",
+            "switch/Other/Other.nro",
+            "hbmenu.nro",
+        ] {
+            assert_eq!(fs::read(root.join(kept)).unwrap(), before[kept], "{kept}");
+        }
+        // The record no longer lists the app.
+        let record = cardrecord::read_full_record(&root).record.unwrap();
+        assert!(!record.items.contains_key("checkpoint"));
+        // Verify: the run's operations read back from the card (every file gone).
+        let run = carewrite::RunRecord::load(&dirs, &outcome.run).unwrap();
+        let ops: Vec<carewrite::Op> = run.ops.iter().map(|o| o.op.clone()).collect();
+        let verify = carewrite::verify_ops(&root, &ops);
+        assert!(verify.mismatches.is_empty(), "{:?}", verify.mismatches);
+        // A stale plan is refused: the card changed after the plan was made.
+        // (the same plan applied again finds nothing to remove and the build's identity check refuses it)
+        assert!(fw_build(&root, &saved, &sources, Some(40_000_000_000)).is_err());
+        // Undo returns every file byte for byte, the record included.
+        carewrite::undo_run(
+            &wc,
+            &dirs,
+            &outcome.run,
+            &carewrite::Hooks::none(),
+            &mut |_| {},
+        )
+        .unwrap();
+        assert_eq!(card_bytes(&root), before);
+        let _ = fs::remove_dir_all(base);
+    }
+
+    fn tidy_only(values: &[&str]) -> PlanOptions {
+        PlanOptions {
+            tidy: values.iter().map(|s| s.to_string()).collect(),
+            ..Default::default()
+        }
+    }
+
+    /// Every folder of a card folder (names below the root), so "the folders came back" is checked too.
+    fn card_dirs(root: &Path) -> Vec<String> {
+        let mut dirs: Vec<String> = walkdir::WalkDir::new(root)
+            .min_depth(1)
+            .into_iter()
+            .filter_map(Result::ok)
+            .filter(|e| e.file_type().is_dir())
+            .map(|e| e.path().strip_prefix(root).unwrap().display().to_string())
+            .collect();
+        dirs.sort();
+        dirs
+    }
+
+    /// A card with sys-patch, old signature patches beside the person's own patch, and an emuMMC kept as small sparse files with empty hash
+    /// folders beside one that holds a file.
+    fn tidy_card(base: &Path) -> PathBuf {
+        let root = fake_card(base);
+        // A real card always has its `switch` folder (the writer's journal lives below it and is cleaned up, the folder stays).
+        fs::create_dir_all(root.join("switch")).unwrap();
+        put(
+            &root,
+            "atmosphere/contents/420000000000000B/exefs.nsp",
+            b"sys-patch",
+        );
+        put(&root, "atmosphere/exefs_patches/es_patches/x.ips", b"es");
+        put(&root, "atmosphere/exefs_patches/nfim_ctest/y.ips", b"nfim");
+        put(
+            &root,
+            "atmosphere/exefs_patches/bluetooth_patches/keep.ips",
+            b"mine",
+        );
+        put(&root, "atmosphere/kip_patches/fs_patches/z.ips", b"fs");
+        put(
+            &root,
+            "emuMMC/emummc.ini",
+            b"[emummc]\nenabled=1\nsector=0x0\npath=emuMMC/SD00\nnintendo_path=emuMMC/SD00/Nintendo\n",
+        );
+        put(&root, "emuMMC/SD00/file_based", b"");
+        for (name, len) in [("BOOT0", 4u64 << 20), ("BOOT1", 4 << 20), ("00", 1 << 20)] {
+            let path = root.join("emuMMC/SD00/eMMC").join(name);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::File::create(&path).unwrap().set_len(len).unwrap();
+        }
+        let registered = "emuMMC/SD00/Nintendo/Contents/registered";
+        for n in 0..3 {
+            fs::create_dir_all(root.join(format!("{registered}/{:08X}", 0x20 + n))).unwrap();
+        }
+        put(&root, &format!("{registered}/0000007F/aa.nca"), b"a game");
+        root
+    }
+
+    #[test]
+    fn a_tidy_plan_lists_only_the_signature_patches_and_the_empty_folders_and_is_applied_verified_and_undone_exactly()
+     {
+        let base = temp("tidy-apply");
+        let root = tidy_card(&base);
+        let card = card_of(&root, "SWITCHTEST", false);
+        let before = card_bytes(&root);
+        let dirs_before = card_dirs(&root);
+        let (plan, saved) = remove_plan(
+            &root,
+            &card,
+            Vec::new(),
+            &tidy_only(&["static_patches,empty_folders"]),
+        )
+        .unwrap();
+        assert!(plan.executable, "{:?} {:?}", plan.refusals, plan.left_out);
+        let ids: Vec<&str> = plan.steps.iter().map(|s| s.id.as_str()).collect();
+        assert_eq!(ids, vec!["static_patches", "empty_folders"]);
+        assert!(
+            plan.steps
+                .iter()
+                .all(|s| s.kind == "cleanup" && s.action == "remove")
+        );
+        let statics = &plan.steps[0];
+        assert_eq!(statics.name, "Old signature patch folders");
+        let listed: Vec<&str> = statics.changes.iter().map(|c| c.path.as_str()).collect();
+        assert!(listed.contains(&"atmosphere/exefs_patches/es_patches/x.ips"));
+        assert!(listed.contains(&"atmosphere/kip_patches/"), "{listed:?}");
+        assert!(!listed.iter().any(|p| p.contains("bluetooth")));
+        assert!(!listed.contains(&"atmosphere/exefs_patches/"));
+        assert_eq!(
+            statics.kept,
+            vec!["atmosphere/exefs_patches/bluetooth_patches/".to_string()]
+        );
+        let empties = &plan.steps[1];
+        assert_eq!(empties.name, "Empty folders left by removed games");
+        assert_eq!(empties.changes_total, 3);
+        assert!(empties.changes.iter().all(|c| c.path.ends_with('/')));
+        assert_eq!(plan.sentence.removes, 0, "no app is removed");
+        assert!(
+            plan.sentence.text.contains("old signature patches")
+                && plan.sentence.text.contains("empty folders"),
+            "{}",
+            plan.sentence.text
+        );
+        assert_eq!(card_bytes(&root), before, "planning writes nothing");
+        // Build: one Remove per file, one RemoveDir per folder, no record and no put.
+        let sources = FakeSources::default();
+        let (manifest, report) = fw_build(&root, &saved, &sources, Some(40_000_000_000)).unwrap();
+        let files: Vec<&str> = manifest
+            .ops
+            .iter()
+            .filter_map(|o| match o {
+                carewrite::Op::Remove { path, .. } => Some(path.as_str()),
+                _ => None,
+            })
+            .collect();
+        let folders: Vec<&str> = manifest
+            .ops
+            .iter()
+            .filter_map(|o| match o {
+                carewrite::Op::RemoveDir { path, .. } => Some(path.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(files.len(), 3, "{files:?}");
+        assert_eq!(folders.len(), 4 + 3, "{folders:?}");
+        assert!(
+            !manifest
+                .ops
+                .iter()
+                .any(|o| matches!(o, carewrite::Op::Put { .. }))
+        );
+        assert_eq!(
+            report
+                .items
+                .iter()
+                .map(|i| i.folders_removed)
+                .sum::<usize>(),
+            7
+        );
+        assert_eq!(card_bytes(&root), before, "building writes nothing");
+        // Apply.
+        let dirs = dirs_in(&base);
+        let wc = writable(&root, &saved, Some(40_000_000_000));
+        let stage = carewrite::StageDir::new(dirs.stage_dir(&saved.plan_hash));
+        let outcome =
+            carewrite::apply(&wc, &stage, &dirs, &carewrite::Hooks::none(), &mut |_| {}).unwrap();
+        assert_eq!((outcome.files_removed, outcome.folders_removed), (3, 7));
+        for gone in [
+            "atmosphere/exefs_patches/es_patches",
+            "atmosphere/exefs_patches/nfim_ctest",
+            "atmosphere/kip_patches",
+            "emuMMC/SD00/Nintendo/Contents/registered/00000020",
+        ] {
+            assert!(!root.join(gone).exists(), "{gone}");
+        }
+        for stays in [
+            "atmosphere/exefs_patches/bluetooth_patches/keep.ips",
+            "emuMMC/SD00/Nintendo/Contents/registered/0000007F/aa.nca",
+            "atmosphere/contents/420000000000000B/exefs.nsp",
+        ] {
+            assert!(root.join(stays).is_file(), "{stays}");
+        }
+        let run = carewrite::RunRecord::load(&dirs, &outcome.run).unwrap();
+        let ops: Vec<carewrite::Op> = run.ops.iter().map(|o| o.op.clone()).collect();
+        let verify = carewrite::verify_ops(&root, &ops);
+        assert!(verify.mismatches.is_empty(), "{:?}", verify.mismatches);
+        // Undo: every file byte for byte and every folder made again.
+        let undone = carewrite::undo_run(
+            &wc,
+            &dirs,
+            &outcome.run,
+            &carewrite::Hooks::none(),
+            &mut |_| {},
+        )
+        .unwrap();
+        assert_eq!(undone.folders_restored, 7);
+        assert_eq!(card_bytes(&root), before);
+        assert_eq!(card_dirs(&root), dirs_before);
+        let _ = fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn a_folder_that_gains_a_file_after_the_tidy_plan_refuses_the_build_and_the_apply() {
+        let base = temp("tidy-stale");
+        let root = tidy_card(&base);
+        let card = card_of(&root, "SWITCHTEST", false);
+        let (_, saved) =
+            remove_plan(&root, &card, Vec::new(), &tidy_only(&["empty_folders"])).unwrap();
+        let sources = FakeSources::default();
+        let (manifest, _) = fw_build(&root, &saved, &sources, Some(40_000_000_000)).unwrap();
+        assert_eq!(manifest.ops.len(), 3);
+        // The console puts a game in one of the folders between the build and the apply.
+        put(
+            &root,
+            "emuMMC/SD00/Nintendo/Contents/registered/00000021/new.nca",
+            b"a game arrived",
+        );
+        let before = card_bytes(&root);
+        let dirs = dirs_in(&base);
+        let wc = writable(&root, &saved, Some(40_000_000_000));
+        let stage = carewrite::StageDir::new(dirs.stage_dir(&saved.plan_hash));
+        let refused = carewrite::apply(&wc, &stage, &dirs, &carewrite::Hooks::none(), &mut |_| {});
+        assert!(
+            matches!(refused, Err(carewrite::ApplyError::CardChanged { .. })),
+            "{refused:?}"
+        );
+        assert_eq!(card_bytes(&root), before, "nothing was written");
+        for n in 0..3 {
+            assert!(
+                root.join(format!(
+                    "emuMMC/SD00/Nintendo/Contents/registered/{:08X}",
+                    0x20 + n
+                ))
+                .is_dir()
+            );
+        }
+        // A new plan only offers the two that are still empty.
+        let (plan, _) =
+            remove_plan(&root, &card, Vec::new(), &tidy_only(&["empty_folders"])).unwrap();
+        assert_eq!(plan.steps[0].changes_total, 2);
+        let _ = fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn tidy_refusals_are_in_three_parts_and_an_unknown_or_mixed_request_refuses_the_plan() {
+        let base = temp("tidy-refuse");
+        let root = tidy_card(&base);
+        let card = card_of(&root, "SWITCHTEST", false);
+        let unknown =
+            remove_plan(&root, &card, Vec::new(), &tidy_only(&["everything"])).unwrap_err();
+        assert_eq!(unknown.code, "tidy_unknown");
+        assert!(
+            !unknown.what_happened.is_empty()
+                && !unknown.still_safe.is_empty()
+                && !unknown.what_to_do.is_empty()
+        );
+        let mixed = remove_plan(
+            &root,
+            &card,
+            removable_apps(),
+            &PlanOptions {
+                tidy: vec!["static_patches".to_string()],
+                remove: vec!["checkpoint".to_string()],
+                ..Default::default()
+            },
+        )
+        .unwrap_err();
+        assert_eq!(mixed.code, "tidy_and_change");
+        let mixed_only = remove_plan(
+            &root,
+            &card,
+            Vec::new(),
+            &PlanOptions {
+                tidy: vec!["static_patches".to_string()],
+                items: Some(vec!["atmosphere".to_string()]),
+                ..Default::default()
+            },
+        )
+        .unwrap_err();
+        assert_eq!(mixed_only.code, "tidy_and_change");
+        // Without sys-patch the signature patches are the card's only ones.
+        fs::remove_dir_all(root.join("atmosphere/contents/420000000000000B")).unwrap();
+        let (plan, _) =
+            remove_plan(&root, &card, Vec::new(), &tidy_only(&["static_patches"])).unwrap();
+        assert!(!plan.executable && plan.steps.is_empty());
+        let note = plan
+            .left_out
+            .iter()
+            .find(|n| n.item.as_deref() == Some("static_patches"))
+            .unwrap();
+        assert_eq!(note.code, "tidy_no_sys_patch");
+        assert!(
+            note.what_happened.contains("sys-patch")
+                && !note.still_safe.is_empty()
+                && !note.what_to_do.is_empty()
+        );
+        let _ = fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn a_card_whose_games_live_in_the_console_storage_refuses_the_empty_folders_tidy_up() {
+        let base = temp("tidy-sysnand");
+        let root = fake_card(&base);
+        put(
+            &root,
+            "Nintendo/Contents/registered/00000001/aa.nca",
+            b"game",
+        );
+        fs::create_dir_all(root.join("Nintendo/Contents/registered/00000002")).unwrap();
+        let card = card_of(&root, "SWITCHTEST", false);
+        let before = card_dirs(&root);
+        let (plan, saved) =
+            remove_plan(&root, &card, Vec::new(), &tidy_only(&["empty_folders"])).unwrap();
+        assert!(!plan.executable && plan.steps.is_empty() && saved.removals.is_empty());
+        let note = plan
+            .left_out
+            .iter()
+            .find(|n| n.item.as_deref() == Some("empty_folders"))
+            .unwrap();
+        assert_eq!(note.code, "tidy_console_storage");
+        assert!(note.what_happened.contains("console's own storage"));
+        assert!(
+            note.what_happened
+                .contains("does not change games it cannot reach")
+        );
+        assert!(!note.still_safe.is_empty() && !note.what_to_do.is_empty());
+        assert_eq!(card_dirs(&root), before);
+        let _ = fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn a_removal_build_is_refused_when_a_file_changed_after_the_plan_was_made() {
+        let base = temp("remove-stale");
+        let root = removable_card(&base);
+        let card = card_of(&root, "SWITCHTEST", false);
+        let (_, saved) = remove_plan(
+            &root,
+            &card,
+            removable_apps(),
+            &remove_only(&["checkpoint"]),
+        )
+        .unwrap();
+        put(
+            &root,
+            "switch/Checkpoint/Checkpoint.nro",
+            b"changed after the plan",
+        );
+        let refused =
+            fw_build(&root, &saved, &FakeSources::default(), Some(40_000_000_000)).unwrap_err();
+        assert!(
+            matches!(
+                &refused,
+                BuildFailure::Refused {
+                    code: "card_changed",
+                    ..
+                }
+            ),
+            "{refused:?}"
+        );
+        assert_eq!(
+            fs::read(root.join("switch/Checkpoint/Checkpoint.nro")).unwrap(),
+            b"changed after the plan"
+        );
         let _ = fs::remove_dir_all(base);
     }
 }

@@ -10,6 +10,7 @@ import type { CareApplyView, CarePlan, CareUndoView } from "../../api/careTypes"
 import type { UiError } from "../../api/types";
 import { Button, Disclosure, Drawer, ErrorPanel, ErrorParts, JobProgress, LoadingPanel, StatusPill, UndoBar } from "../../components/kit";
 import { CareReview, FirmwareNext, confirmWords } from "./CareReview";
+import { isRemovalOnly, isTidyPlan, removalsIn, tidyCount, tidyName } from "./careModel";
 import type { EmummcLayout } from "./careModel";
 import { CareStageStrip, careStopState } from "./CareStageStrip";
 import type { CareChangeControls } from "./useCareChange";
@@ -32,16 +33,36 @@ export function CareError({ error, onRetry, retryLabel }: { error: UiError; onRe
 
 function Result({ applied, plan, onUndo, onClose, layout }: { applied: CareApplyView; plan: CarePlan | null; onUndo: () => void; onClose: () => void; layout: EmummcLayout }) {
   const v = applied.verify;
-  const odd = v.items.filter((i) => i.state !== "current" && i.state !== "ahead");
+  // A removal is told as what it was, after it happened: the apps taken off, with the files that went and the settings that stayed. An app the check still finds on the card is the one thing to look at.
+  // A tidy-up from Card health (old signature patches, empty folders) is told as what was taken off, not as apps.
+  const tidy = plan !== null && isTidyPlan(plan);
+  const removal = plan !== null && isRemovalOnly(plan) && !tidy;
+  const taking = removal || tidy;
+  const removed = plan && taking ? (tidy ? plan.steps : removalsIn(plan)) : [];
+  const stillThere = (id: string) => v.items.some((i) => i.id === id && (i.state === "still_there" || i.state === "current"));
+  const odd = taking ? v.items.filter((i) => stillThere(i.id)) : v.items.filter((i) => i.state !== "current" && i.state !== "ahead" && i.state !== "removed");
   const changed = applied.files_written;
   const system = applied.emummc;
   return (
     <section className="care-result" aria-labelledby="care-result-title">
       <StatusPill tone={v.now_current ? "good" : "warn"}>{t(v.now_current ? "care.done.eyebrow" : "care.done.eyebrow.differs")}</StatusPill>
       <h2 className="plan-headline" id="care-result-title">
-        {v.now_current ? t("care.done.headline") : t("care.done.headline.differs")}
+        {v.now_current ? (tidy ? t("care.done.headline.tidy") : removal ? t("care.done.headline.remove", { count: removed.length }) : t("care.done.headline")) : t("care.done.headline.differs")}
       </h2>
-      {v.items.length > 0 || system ? (
+      {taking ? (
+        <ul className="care-after">
+          {removed.map((step) => (
+            <li key={step.id} data-state={stillThere(step.id) ? "behind" : "current"}>
+              <span className="care-after-main">
+                <span className="care-name">{tidy ? tidyName(step) : step.name}</span>
+                <span className="care-sub">{stillThere(step.id) ? t("care.done.item.still_there") : tidy ? t("care.done.tidy.row", { count: tidyCount(step) }) : t("care.done.removed.row", { count: step.changes_total })}</span>
+              </span>
+              <StatusPill tone={stillThere(step.id) ? "warn" : "good"}>{t(stillThere(step.id) ? "result.step.look" : "result.step.ok")}</StatusPill>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      {!taking && (v.items.length > 0 || system) ? (
         <ul className="care-after">
           {v.items.map((item) => (
             <li key={item.id} data-state={item.state}>
@@ -49,7 +70,7 @@ function Result({ applied, plan, onUndo, onClose, layout }: { applied: CareApply
                 <span className="care-name">{item.name}</span>
                 <span className="care-sub">{[item.found ?? item.expected, t(`care.done.item.${item.state}` as StringKey)].filter(Boolean).join(" · ")}</span>
               </span>
-              <StatusPill tone={item.state === "current" || item.state === "ahead" ? "good" : "warn"}>{t(item.state === "current" || item.state === "ahead" ? "result.step.ok" : "result.step.look")}</StatusPill>
+              <StatusPill tone={item.state === "current" || item.state === "ahead" || item.state === "removed" ? "good" : "warn"}>{t(item.state === "current" || item.state === "ahead" || item.state === "removed" ? "result.step.ok" : "result.step.look")}</StatusPill>
             </li>
           ))}
           {system ? (
@@ -64,8 +85,8 @@ function Result({ applied, plan, onUndo, onClose, layout }: { applied: CareApply
         </ul>
       ) : null}
       <p>
-        {t("care.done.files", { count: changed, removed: applied.files_removed })}
-        {v.now_current && v.verify.mismatches.length === 0 ? ` ${t("care.done.checked")}` : ""}
+        {tidy ? t("care.done.files.tidy", { count: removed.reduce((n, step) => n + tidyCount(step), 0) }) : removal ? t("care.done.files.remove", { count: applied.files_removed }) : t("care.done.files", { count: changed, removed: applied.files_removed })}
+        {v.now_current && v.verify.mismatches.length === 0 ? ` ${t(tidy ? "care.done.checked.tidy" : "care.done.checked")}` : ""}
       </p>
       {plan?.firmware && plan.firmware.route !== "emummc" ? (
         <>
@@ -81,7 +102,7 @@ function Result({ applied, plan, onUndo, onClose, layout }: { applied: CareApply
           <pre className="details-box">{[...odd.map((i) => `${i.name}: ${i.state}`), ...v.verify.mismatches.map((m) => `${m.path}: ${m.problem}`)].join("\n")}</pre>
         </Disclosure>
       ) : null}
-      <UndoBar message={t(system ? "care.done.undoMessage.system" : "care.done.undoMessage")} onUndo={onUndo} onDismiss={onClose} />
+      <UndoBar message={t(system ? "care.done.undoMessage.system" : tidy ? "care.done.undoMessage.tidy" : removal ? "care.done.undoMessage.remove" : "care.done.undoMessage")} onUndo={onUndo} onDismiss={onClose} />
       <p className="job-note">{t("care.done.undoKept")}</p>
       <p className="care-eject">{t("care.done.eject")}</p>
       <Button variant="primary" size="lg" onClick={onClose}>
@@ -123,8 +144,9 @@ export function CareChange({ flow, confirmLabel, cardName, canLeaveAlone = true,
           onConfirm={flow.confirm}
           onBack={flow.close}
           onApproveEmpty={() => flow.start(state.label, ["system_software"], true)}
+          onReplace={flow.replaceWithNewest}
           layout={layout}
-          choose={state.choose ? { state: state.choose, onToggle: flow.toggle, onLeaveAlone: flow.leaveAlone, onUndoNote: flow.undoLeaveAlone, onDismissNote: flow.dismissNote, canLeaveAlone } : undefined}
+          choose={state.choose ? { state: state.choose, onToggle: flow.toggle, onLeaveAlone: flow.leaveAlone, onReplace: flow.replaceWithNewest, onUndoNote: flow.undoLeaveAlone, onDismissNote: flow.dismissNote, canLeaveAlone } : undefined}
         />
       ) : null}
       {state.phase === "working" && state.plan.firmware ? <CareStageStrip title={t(state.plan.firmware.route === "emummc" ? "care.work.title.emummc" : "care.work.title.firmware", { name: cardName })} progress={progress} emummc={state.plan.firmware.route === "emummc"} onCancel={flow.stop} /> : null}

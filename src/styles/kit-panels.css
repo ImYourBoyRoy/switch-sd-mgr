@@ -138,33 +138,53 @@
   cursor: not-allowed;
 }
 
-/* ---- Stat tile: one area of the card ---- */
+/* ---- Stat tile: one area of the card, a real tile (surface, edge, hover, pressed and focus states); the whole tile leads to its page ---- */
 .stat-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 0 var(--space-6);
+  gap: var(--space-4);
   margin: 0;
   padding: 0;
   list-style: none;
 }
 
 .stat-tile {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
   min-width: 0;
-  padding: var(--space-4) 0 var(--space-5);
-  border-top: 1px solid var(--border);
+  min-height: var(--tile-h);
+  padding: var(--space-4);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  box-shadow: var(--shadow-card);
+}
+
+.stat-tile[data-open="true"]:hover {
+  border-color: var(--control-border);
+  background: var(--sunken);
+}
+
+.stat-tile[data-open="true"]:active {
+  border-color: var(--accent);
+  background: var(--tint);
+}
+
+.stat-tile[data-open="true"]:has(.stat-open:focus-visible) {
+  box-shadow: var(--focus-ring);
 }
 
 .stat-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-3);
+  gap: var(--space-1) var(--space-3);
 }
 
 .stat-head h3 {
-  flex: 1;
+  flex: 1 1 6rem;
   min-width: 0;
   font-size: var(--text-lead);
   line-height: var(--leading-heading);
@@ -173,6 +193,28 @@
 .stat-head .tile-icon {
   width: var(--tile-icon);
   height: auto;
+}
+
+/* The title is the one button that presses the whole tile: it is stretched over it, and the tile's own buttons sit above that. */
+.stat-open {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.stat-open::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+}
+
+.stat-open:focus-visible {
+  box-shadow: none;
 }
 
 .stat-status {
@@ -202,9 +244,12 @@
 .stat-line {
   margin: 0;
   color: var(--muted);
+  font-size: var(--text-small);
 }
 
 .stat-action {
+  position: relative;
+  z-index: 1;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -390,20 +435,6 @@
   font-size: var(--text-caption);
 }
 
-/* A quiet button inside a tile is a link: accent text, no padding, so it lines up with the text above it. */
-.stat-action .btn-quiet,
-.check-strip .btn-quiet {
-  padding-inline: var(--space-1);
-  color: var(--accent);
-}
-
-.stat-action .btn-quiet:hover:not(:disabled),
-.check-strip .btn-quiet:hover:not(:disabled) {
-  background: transparent;
-  color: var(--accent-hover);
-  text-decoration: underline;
-}
-
 @media (max-width: 46rem) {
   .summary-panel {
     grid-template-columns: auto minmax(0, 1fr);
@@ -439,7 +470,7 @@
   }
 
   .stat-tile {
-    padding: var(--space-3) 0 var(--space-4);
+    padding: var(--space-3) var(--space-4);
   }
 
   .step-track {

@@ -2,6 +2,7 @@
 /** Deterministic, realistic demo data for the mock engine: 40 games, cards, sources, health findings. */
 import { t } from "../i18n";
 import { shortId } from "./realMap";
+import { rememberedParts } from "./mockArchived";
 import type { CardGames, CardInfo, Game, GamePart, HealthReport, LibrarySource, StorageKind } from "./types";
 
 const GB = 1_000_000_000;
@@ -156,6 +157,8 @@ const ARCHIVED_TITLES: Array<[string | null, string]> = [
 export function buildArchivedGames(count = ARCHIVED_TITLES.length): Game[] {
   return ARCHIVED_TITLES.slice(0, count).map(([name, publisher], index) => {
     const id = `0100${(0x5a6b7c8d + index * 0x2222).toString(16).padStart(8, "0")}${(index * 3 % 16).toString(16)}000`.slice(0, 16);
+    // What the console remembers: the game, and for most an update and add-ons; one entry lives in the console's own storage (mockArchived.ts).
+    const remembered = rememberedParts(id, index);
     return {
       id,
       name: name ?? t("games.archived.name", { id: shortId(id) }),
@@ -163,8 +166,8 @@ export function buildArchivedGames(count = ARCHIVED_TITLES.length): Game[] {
       displayVersion: name ? "1.0.0" : "",
       iconUrl: name ? artwork(name, index + 3) : undefined, // the console's cache keeps the picture of a named game
       sizeBytes: 0,
-      storage: "card" as StorageKind,
-      parts: [part(id, "base", 0, "1.0.0", "card", 0)],
+      storage: remembered.storage,
+      parts: remembered.parts,
       extraMissing: 0,
       problems: [],
       archived: true,
@@ -187,6 +190,17 @@ export function buildPartlyArchivedGame(): Game {
     extraMissing: 0,
     problems: [],
   };
+}
+
+/**
+ * The same game with an archived update: it runs, the console keeps the update's entry, its files are gone. Used for a game that none of the made-up
+ * game folders has a file for, so "Install the update again" shows the three-part "not in your folders" answer.
+ */
+export function withArchivedUpdate(game: Game): Game {
+  const update: GamePart = { ...part(game.id.slice(0, 13) + "800", "update", 65536 * 9, "9", "card", 0), archived: true };
+  const [base, ...rest] = game.parts.filter((p) => p.kind !== "update");
+  const parts = [base, update, ...rest];
+  return { ...game, parts, update: undefined, sizeBytes: parts.reduce((sum, p) => sum + p.sizeBytes, 0) };
 }
 
 /**
@@ -386,11 +400,11 @@ export function buildHealth(): HealthReport {
     headline: "A few things to look at",
     notChecked: [],
     // One set of tidy-up numbers for every screen: 6 empty folders found (4 on the console storage, which the clean-up removes; 2 on the memory card, which it leaves).
-    tidy: { emptyFoldersFound: 6, emptyFoldersRemovable: 4, archiveMarkers: 2 },
+    tidy: { emptyFoldersFound: 6, emptyFoldersRemovable: 4, emptyFoldersRemovableOnCard: 2, archiveMarkers: 2 },
     findings: [
       { id: "f1", code: "files_verified", severity: "ok", title: "Your files are all in the right places", whatHappened: "We read the files of every game and they all look right.", stillSafe: "Your games were not changed.", whatToDo: "Nothing to do." },
-      { id: "f2", code: "empty_folders", severity: "advice", count: 4, fixCount: 4, fixId: "fix-folders", safeFix: true, title: "Empty folders on the console storage", whatHappened: "4 empty folders are left over from removed games.", stillSafe: "They are harmless; the console leaves some behind itself.", whatToDo: "You can tidy them up (a safe clean-up).", details: ["Contents/registered/ab12", "Contents/registered/cd34"] },
-      { id: "f2b", code: "empty_folders", severity: "info", count: 2, fixCount: 0, title: "Empty folders on the memory card", whatHappened: "2 empty folders are left over from removed games.", stillSafe: "They are harmless; the console leaves some behind itself.", whatToDo: "Nothing to do: the clean-up works on the console storage only.", details: ["Contents/registered/ef56", "Contents/registered/gh78"] },
+      { id: "f2", code: "empty_folders", severity: "advice", count: 4, fixCount: 4, fixId: "fix-folders", fixKind: "console_tidy", safeFix: true, title: "Empty folders on the console storage", whatHappened: "4 empty folders are left over from removed games.", stillSafe: "They are harmless; the console leaves some behind itself.", whatToDo: "You can tidy them up (a safe clean-up).", details: ["Contents/registered/ab12", "Contents/registered/cd34"] },
+      { id: "f2b", code: "empty_folders", severity: "advice", count: 2, fixCount: 2, fixKind: "card_tidy", title: "Empty folders on the memory card", whatHappened: "2 empty folders are left over from removed games.", stillSafe: "They are harmless; the console leaves some behind itself.", whatToDo: "You can tidy them up (a safe clean-up).", details: ["Contents/registered/ef56", "Contents/registered/gh78"] },
       { id: "f3", code: "leftover_files", severity: "warning", count: 3, fixId: "fix-unused", safeFix: true, bytes: 900_000_000, title: "Some files are not used by any game", whatHappened: "3 files take up 900 MB and no game needs them.", stillSafe: "Your games were not changed.", whatToDo: "Tidy them away to get the space back." },
       { id: "f4", code: "broken_games", severity: "problem", count: 1, title: "One game is broken", whatHappened: "One game has its entry but some of its files are missing.", stillSafe: "Your other games are fine.", whatToDo: "Removing the game and adding it again usually does it." },
     ],

@@ -5,17 +5,18 @@
  * with where each file comes from, the space check, what was left out and why (the engine's own three parts), what is kept, and that Undo is
  * available. One primary button confirms; nothing happens until it is pressed.
  */
-import { CheckCircle2, Eye, ShieldCheck } from "lucide-react";
+import { CheckCircle2, Eye, ShieldCheck, Trash2 } from "lucide-react";
 import { t } from "../../i18n";
 import { BackupFirstNotice } from "../backups/BackupFirstNotice";
 import { formatBytes } from "../../api/format";
 import type { CarePlan, CarePlanNote, CarePlanStep } from "../../api/careTypes";
 import type { SpaceCheck } from "../../api/types";
 import { Button, Disclosure, SpaceCheckBar, StatusPill } from "../../components/kit";
-import { stepLine } from "./careModel";
+import { isRemovalOnly, isTidyPlan, removalsIn, stepLine } from "./careModel";
 import type { EmummcLayout } from "./careModel";
-import { CareChoices, NotUpdated, StepDetails, notUpdatedChoices } from "./CareChoices";
+import { CareChoices, NoteClue, NotUpdated, ReplaceButton, ReplaceSafe, StepDetails, notUpdatedChoices } from "./CareChoices";
 import type { ChoiceControls } from "./CareChoices";
+import { tidyWhat } from "./CareTidy";
 
 /** The engine's space guess in the shape the shared space bar takes. */
 export function spaceOf(plan: CarePlan): SpaceCheck {
@@ -33,15 +34,25 @@ function couldNotCount(plan: CarePlan): number {
 /** The first sentence: what is updated (and how many of those move into their own folder), what is added, how big. With nothing to do it says so, and if things were skipped it does not say everything checks out. */
 export function reviewSentence(plan: CarePlan, layout: EmummcLayout = null): string {
   const { updates, adds, bytes, system, moves } = plan.sentence;
+  // A tidy-up (Card health) is told as what goes, in the app's own words and the engine's counts: never as apps taken off.
+  if (isTidyPlan(plan)) return t("care.review.tidy.sentence", { what: tidyWhat(plan) });
+  const removes = plan.sentence.removes ?? removalsIn(plan).length;
   const parts: string[] = [];
+  if (removes > 0) parts.push(t("care.review.part.removes", { count: removes }));
   if (updates > 0) parts.push(t("care.review.part.updates", { count: updates }) + (moves > 0 ? ` ${t("care.review.part.moved", { count: moves })}` : ""));
   if (adds > 0) parts.push(t("care.review.part.adds", { count: adds }));
   if (system) parts.push(t(plan.firmware?.route === "emummc" ? (layout === "files" ? "care.review.part.systemEmummc.files" : "care.review.part.systemEmummc") : "care.review.part.system", { version: system }));
   if (parts.length === 0) {
     const skipped = couldNotCount(plan);
+    // A removal that could not be planned says so in its own words (the reasons are in the notes below).
+    if (skipped > 0 && plan.left_out.some((n) => n.code.startsWith("remove_"))) return t("care.review.nothing.remove", { count: skipped });
     return skipped > 0 ? t("care.review.nothing.skipped", { count: skipped }) : t("care.review.nothing");
   }
-  return t("care.review.sentence", { what: parts.join(` ${t("common.and")} `), size: formatBytes(bytes) });
+  // A removal downloads nothing: no size to give. Its settings and saves stay, said once in its own line.
+  const what = parts.join(` ${t("common.and")} `);
+  const freed = plan.sentence.freed_bytes ?? 0;
+  if (bytes > 0) return t("care.review.sentence", { what, size: formatBytes(bytes) });
+  return freed > 0 ? t("care.review.sentence.freed", { what, size: formatBytes(freed) }) : t("care.review.sentence.nosize", { what });
 }
 
 /**
@@ -81,7 +92,7 @@ function StepList({ steps, details, layout }: { steps: CarePlanStep[]; details: 
   );
 }
 
-function Notes({ title, notes, tone }: { title: string; notes: CarePlanNote[]; tone: "danger" | "warn" | "calm" }) {
+function Notes({ title, notes, tone, onReplace, busy = false }: { title: string; notes: CarePlanNote[]; tone: "danger" | "warn" | "calm"; /** "Use the newest build" for a note that offers it. */ onReplace?: (id: string) => void; busy?: boolean }) {
   if (notes.length === 0) return null;
   return (
     <div className="plan-notes" data-tone={tone} role={tone === "danger" ? "alert" : undefined}>
@@ -89,7 +100,14 @@ function Notes({ title, notes, tone }: { title: string; notes: CarePlanNote[]; t
       <ul>
         {notes.map((note) => (
           <li key={`${note.code}-${note.item ?? ""}`}>
-            <span className="care-note-what">{note.what_happened}</span> <span className="care-note-todo">{note.what_to_do}</span>
+            <span className="care-note-what">{note.what_happened}</span> <span className="care-note-safe">{note.still_safe}</span> <span className="care-note-todo">{note.what_to_do}</span>
+            <NoteClue note={note} />
+            {note.replace_id && onReplace ? (
+              <span className="step-extra">
+                <ReplaceButton note={note} busy={busy} onReplace={onReplace} />
+              </span>
+            ) : null}
+            <ReplaceSafe note={note} onReplace={onReplace} />
           </li>
         ))}
       </ul>
@@ -130,7 +148,7 @@ export function FirmwareNext({ plan, afterwards = false, layout = null }: { plan
 
 export const FIRMWARE_STEPS = ["care.review.firmware.step1", "care.review.firmware.step2", "care.review.firmware.step3", "care.review.firmware.step4", "care.review.firmware.step5", "care.review.firmware.step6"] as const;
 
-export function CareReview({ plan, confirmLabel, onConfirm, onBack, onApproveEmpty, choose, layout = null }: { plan: CarePlan; confirmLabel: string; onConfirm: () => void; onBack: () => void; /** The person approves emptying the firmware folder: the plan is made again with that approval. */ onApproveEmpty?: () => void; /** The checklist: what is ticked, and what a tick does. Without it the steps are listed as they always were. */ choose?: ChoiceControls; /** How the card keeps its emuMMC, so the words say "files" when they are files. */ layout?: EmummcLayout }) {
+export function CareReview({ plan, confirmLabel, onConfirm, onBack, onApproveEmpty, onReplace, choose, layout = null }: { plan: CarePlan; confirmLabel: string; onConfirm: () => void; onBack: () => void; /** "Use the newest build" for an app whose version cannot be proven: the plan is made again with it chosen. */ onReplace?: (id: string) => void; /** The person approves emptying the firmware folder: the plan is made again with that approval. */ onApproveEmpty?: () => void; /** The checklist: what is ticked, and what a tick does. Without it the steps are listed as they always were. */ choose?: ChoiceControls; /** How the card keeps its emuMMC, so the words say "files" when they are files. */ layout?: EmummcLayout }) {
   const blocked = plan.refusals.length > 0;
   const nothing = !plan.executable && !blocked;
   const busy = choose?.state.busy === true;
@@ -143,6 +161,10 @@ export function CareReview({ plan, confirmLabel, onConfirm, onBack, onApproveEmp
   // A thing that is behind but cannot be updated is shown once, in "Not updated" (with a checklist); the plain list below has the other findings only.
   const shownAbove = new Set(choose ? notUpdatedChoices(plan, choose).map((c) => c.id) : []);
   const needsApproval = plan.left_out.some((n) => n.code === "firmware_folder_not_empty");
+  const tidyPlan = isTidyPlan(plan);
+  // A tidy-up takes things off like a removal (no downloads, no space check) but is a quiet, safe clean-up: its button is the usual one.
+  const removal = isRemovalOnly(plan) && !tidyPlan;
+  const quiet = removal || tidyPlan;
   return (
     <section className="plan-review care-review" aria-labelledby="care-review-headline" data-busy={busy ? "true" : undefined}>
       <p className="plan-eyebrow">
@@ -178,8 +200,8 @@ export function CareReview({ plan, confirmLabel, onConfirm, onBack, onApproveEmp
         )
       ) : null}
       {plan.firmware ? <FirmwareNext plan={plan} layout={layout} /> : null}
-      {!nothing ? <SpaceCheckBar check={spaceOf(plan)} /> : null}
-      {plan.space.estimate && !nothing ? <p className="job-note">{t("care.review.estimate")}</p> : null}
+      {!nothing && !quiet ? <SpaceCheckBar check={spaceOf(plan)} /> : null}
+      {plan.space.estimate && !nothing && !quiet ? <p className="job-note">{t("care.review.estimate")}</p> : null}
       <Notes title={t("care.review.blocked")} notes={plan.refusals} tone="danger" />
       {identical.length > 0 ? (
         <p className="job-note care-identical">
@@ -187,7 +209,7 @@ export function CareReview({ plan, confirmLabel, onConfirm, onBack, onApproveEmp
         </p>
       ) : null}
       {choose ? <NotUpdated plan={plan} controls={choose} /> : null}
-      <Notes title={t("care.review.leftOut")} notes={plan.left_out.filter((n) => !QUIET.has(n.code) && !shownAbove.has(n.item ?? ""))} tone="warn" />
+      <Notes title={t("care.review.leftOut")} notes={plan.left_out.filter((n) => !QUIET.has(n.code) && !shownAbove.has(n.item ?? ""))} tone="warn" onReplace={choose?.onReplace ?? onReplace} busy={busy} />
       <Notes title={t("care.review.warnings")} notes={plan.warnings} tone="calm" />
       {!blocked && !nothing && !nothingTicked ? (
         <>
@@ -195,7 +217,7 @@ export function CareReview({ plan, confirmLabel, onConfirm, onBack, onApproveEmp
             <ShieldCheck size={18} aria-hidden="true" />
             <div>
               <p>
-                {t("care.review.keep")} {t("care.review.undo")}
+                {t(tidyPlan ? "care.review.keep.tidy" : removal ? "care.review.keep.remove" : "care.review.keep")} {t("care.review.undo")}
               </p>
               {plan.kept.left_alone > 0 ? <p className="job-note">{t("care.review.leftAlone", { count: plan.kept.left_alone })}</p> : null}
               <p className="job-note">{t("care.review.games")}</p>
@@ -226,7 +248,7 @@ export function CareReview({ plan, confirmLabel, onConfirm, onBack, onApproveEmp
           </Button>
         ) : null}
         {nothing && !choose ? null : (
-          <Button variant="primary" size="lg" icon={<CheckCircle2 size={18} aria-hidden="true" />} onClick={onConfirm} disabled={blocked || busy || nothingTicked || (choose !== undefined && nothing)} aria-describedby={why ? "care-confirm-why" : undefined}>
+          <Button variant={removal ? "danger" : "primary"} size="lg" icon={removal ? <Trash2 size={18} aria-hidden="true" /> : <CheckCircle2 size={18} aria-hidden="true" />} onClick={onConfirm} disabled={blocked || busy || nothingTicked || (choose !== undefined && nothing)} aria-describedby={why ? "care-confirm-why" : undefined}>
             {confirmLabel}
           </Button>
         )}

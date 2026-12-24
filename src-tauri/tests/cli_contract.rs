@@ -624,6 +624,34 @@ fn the_care_writing_commands_refuse_in_three_parts_and_write_nothing_without_a_s
             "--leave-alone",
             "checkpoint",
         ],
+        // The person's choice to use the newest build of an app (repeatable) is accepted the same way.
+        vec![
+            "care-plan",
+            "--card",
+            "card:NO-SUCH-CARD-ZZ9",
+            "--replace",
+            "mission_control",
+            "--replace",
+            "nx_ovlloader",
+        ],
+        // Taking apps off a card (repeatable) is accepted the same way: a card that is not there is said in three parts before anything is looked at.
+        vec![
+            "care-plan",
+            "--card",
+            "card:NO-SUCH-CARD-ZZ9",
+            "--remove",
+            "sys_ftpd",
+            "--remove",
+            "ftpd_legacy",
+        ],
+        // Tidying the card (repeatable, or comma separated) is accepted the same way.
+        vec![
+            "care-plan",
+            "--card",
+            "card:NO-SUCH-CARD-ZZ9",
+            "--tidy",
+            "static_patches,empty_folders",
+        ],
         vec![
             "care-leave-alone",
             "--card",
@@ -719,12 +747,34 @@ fn the_care_writing_commands_refuse_in_three_parts_and_write_nothing_without_a_s
         Some(2)
     );
     assert_eq!(care(&dir, &["care-plan"]).status.code(), Some(2));
+    // `--remove` takes an app id: without one it is a usage error, and nothing is looked at.
+    assert_eq!(
+        care(&dir, &["care-plan", "--card", "card:X", "--remove"])
+            .status
+            .code(),
+        Some(2)
+    );
+    // `--tidy` takes a name too.
+    assert_eq!(
+        care(&dir, &["care-plan", "--card", "card:X", "--tidy"])
+            .status
+            .code(),
+        Some(2)
+    );
     // Leaving something alone names the card and the thing; either missing is a usage error, and the help says how to stop.
     assert_eq!(
         care(&dir, &["care-leave-alone", "--card", "card:X"])
             .status
             .code(),
         Some(2)
+    );
+    let plan_help = text(&care(&dir, &["care-plan", "--help"]).stdout);
+    assert!(
+        plan_help.contains("--replace")
+            && plan_help.contains("--leave-alone")
+            && plan_help.contains("--remove")
+            && plan_help.contains("--tidy"),
+        "{plan_help}"
     );
     let help = care(&dir, &["care-leave-alone", "--help"]);
     let words = text(&help.stdout);
@@ -782,7 +832,7 @@ fn title_names_works_offline_names_from_the_cached_list_and_never_asks_the_netwo
     let cache = serde_json::json!({
         "version": 1,
         "source": "https://raw.githubusercontent.com/blawar/titledb/master/US.en.json",
-        "fetched_at": chrono::Utc::now().to_rfc3339(),
+        "fetched_at": switch_sd_mgr_lib::core::clock::now_rfc3339(),
         "names": { "01005d100807b001": "Expansion Pass" }
     });
     std::fs::write(cache_dir.join("title-names.json"), cache.to_string()).unwrap();
@@ -892,6 +942,147 @@ fn the_library_commands_report_folders_and_an_empty_library_read_only_and_refuse
     let _ = std::fs::remove_dir_all(dir);
 }
 
+#[test]
+fn the_folder_manager_commands_read_one_folder_open_by_label_rename_it_and_refuse_in_three_parts() {
+    let dir = scratch("library-folder-manager");
+    let games = dir.join("games");
+    let firmware = dir.join("firmware");
+    std::fs::create_dir_all(&games).unwrap();
+    std::fs::create_dir_all(&firmware).unwrap();
+    std::fs::create_dir_all(dir.join("config/switch-sd-mgr")).unwrap();
+    let config = serde_json::json!({
+        "version": 1,
+        "sources": [
+            { "label": "Games", "path": games, "priority": 2, "enabled": true },
+            { "label": "Firmware", "path": firmware, "priority": 1, "enabled": true, "purpose": "firmware" },
+            { "label": "Gone", "path": dir.join("no-such-share"), "priority": 0, "enabled": true }
+        ]
+    });
+    let config_file = dir.join("config/switch-sd-mgr/library.json");
+    std::fs::write(&config_file, serde_json::to_vec_pretty(&config).unwrap()).unwrap();
+    let three_parts = |out: &Output| {
+        for part in ["What happened:", "What is still safe:", "What to do:"] {
+            assert!(text(&out.stderr).contains(part), "{}", text(&out.stderr));
+        }
+    };
+
+    // A folder never looked through holds nothing yet, and says so; the folder row carries the new facts.
+    let out = library(&dir, &["library-folder-contents", "--folder", "Games"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let json: serde_json::Value = serde_json::from_slice(&out.stdout).expect("JSON");
+    assert_eq!(json["folder"]["label"], "Games");
+    assert_eq!(json["folder"]["state"], "not_scanned");
+    assert_eq!(json["counts"]["rows"], 0);
+    assert_eq!(json["matched"], 0);
+    assert!(json["rows"].as_array().unwrap().is_empty());
+    assert!(json["folder"]["size_bytes"].is_u64());
+    // A word the screens do not offer is a usage error; a folder that is not on the list, or is not for games, is refused.
+    let out = library(
+        &dir,
+        &[
+            "library-folder-contents",
+            "--folder",
+            "Games",
+            "--filter",
+            "moon",
+        ],
+    );
+    // Like every wrong argument of this tool, it exits 2 with the command line's own message naming the values that exist.
+    assert_eq!(out.status.code(), Some(2), "{}", text(&out.stderr));
+    assert!(
+        text(&out.stderr).contains("invalid value 'moon'")
+            && text(&out.stderr).contains("unrecognised"),
+        "{}",
+        text(&out.stderr)
+    );
+    for folder in ["Nowhere", "Firmware"] {
+        let out = library(&dir, &["library-folder-contents", "--folder", folder]);
+        assert_eq!(
+            out.status.code(),
+            Some(1),
+            "{folder}: {}",
+            text(&out.stderr)
+        );
+        three_parts(&out);
+    }
+    // Opening takes a label, never a path: an unknown label (and a path in its place) is refused, a folder that does not answer is refused.
+    for folder in ["Nowhere", "/etc"] {
+        let out = library(&dir, &["library-folder-open", "--folder", folder]);
+        assert_eq!(
+            out.status.code(),
+            Some(1),
+            "{folder}: {}",
+            text(&out.stderr)
+        );
+        three_parts(&out);
+    }
+    let out = library(&dir, &["library-folder-open", "--folder", "Gone"]);
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
+    three_parts(&out);
+
+    // Renaming changes the app's own list only and the folder keeps its place; a bad name is refused and changes nothing.
+    for bad in ["", "Firmware", "gone"] {
+        let out = library(
+            &dir,
+            &[
+                "library-folder-rename",
+                "--folder",
+                "Games",
+                "--new-label",
+                bad,
+            ],
+        );
+        assert_eq!(out.status.code(), Some(2), "{bad:?}: {}", text(&out.stderr));
+        three_parts(&out);
+    }
+    let out = library(
+        &dir,
+        &[
+            "library-folder-rename",
+            "--folder",
+            "Nowhere",
+            "--new-label",
+            "Other",
+        ],
+    );
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
+    let out = library(
+        &dir,
+        &[
+            "library-folder-rename",
+            "--folder",
+            "Games",
+            "--new-label",
+            "Server games",
+        ],
+    );
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let json: serde_json::Value = serde_json::from_slice(&out.stdout).expect("JSON");
+    assert_eq!(
+        json,
+        serde_json::json!({ "renamed": true, "from": "Games", "label": "Server games" })
+    );
+    let saved: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&config_file).unwrap()).unwrap();
+    let labels: Vec<&str> = saved["sources"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["label"].as_str().unwrap())
+        .collect();
+    let mut labels = labels;
+    labels.sort_unstable();
+    assert_eq!(labels, ["Firmware", "Gone", "Server games"]);
+    let out = library(
+        &dir,
+        &["library-folder-contents", "--folder", "Server games"],
+    );
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    // The folder on the computer was not touched.
+    assert!(games.is_dir());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 // ---------------------------------------------------------------------------------------------
 // The hardware-lab commands (docs/TESTING.md): they run on generated lab cards here, never on a card.
 
@@ -951,6 +1142,7 @@ fn every_lab_scenario_passes_on_generated_cards_from_the_command_line() {
         "care-nothing-to-do",
         "care-themes",
         "care-set-up",
+        "care-tidy",
         "boot-menu",
         "care-firmware",
         "care-firmware-force",
@@ -963,7 +1155,7 @@ fn every_lab_scenario_passes_on_generated_cards_from_the_command_line() {
         );
     }
     // A report is never overwritten, and the run printed one RESULT line per scenario.
-    assert_eq!(stderr.matches("RESULT: PASS").count(), 11, "{stderr}");
+    assert_eq!(stderr.matches("RESULT: PASS").count(), 12, "{stderr}");
     let again = lab(
         &dir,
         &[
@@ -1927,4 +2119,33 @@ fn emummc_restore_names_who_the_backup_came_from_and_asks_for_more_unless_it_is_
     assert!(the_three_parts_of_a_games_error(&out).contains("kept as files"));
     assert_eq!(std::fs::read(&copy).unwrap(), card_bytes);
     let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn games_check_is_typed_as_check_says_it_only_reads_and_names_a_missing_card_in_three_parts() {
+    let help = run(&["games", "check", "--help"]);
+    assert_eq!(help.status.code(), Some(0));
+    let help = text(&help.stdout);
+    for word in [
+        "Read-only",
+        "--keys",
+        "Example:",
+        "switch-sd-mgr games check --image card:SWITCHTEST",
+    ] {
+        assert!(help.contains(word), "{word:?} is missing from: {help}");
+    }
+    // The generated name works too, and the command shows in the list of `games` commands.
+    assert_eq!(
+        run(&["games", "games-check", "--help"]).status.code(),
+        Some(0)
+    );
+    assert!(text(&run(&["games", "--help"]).stdout).contains("Check that the installed games"));
+    // A card that is not plugged in is a plain refusal (exit 1) with the three parts, and prints no result.
+    let out = run(&["games", "check", "--image", "card:NO-SUCH-CARD-ZZ9"]);
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
+    the_three_parts_of_a_games_error(&out);
+    assert!(text(&out.stdout).trim().is_empty());
+    // Leaving out the card is a usage error (exit 2).
+    let out = run(&["games", "check"]);
+    assert_eq!(out.status.code(), Some(2));
 }

@@ -181,7 +181,7 @@ impl<'a> Image<'a> {
     /// Free bytes in the USER partition (read-only look at the FAT).
     pub fn user_free_bytes(&self) -> Result<u64> {
         let volume = nand::open_partition_rw(self.open_ro()?, self.base, self.keys, "USER")?;
-        let fs = fatfs::FileSystem::new(volume, fatfs::FsOptions::new())
+        let fs = fatfs::FileSystem::new(volume, crate::core::clock::fat_options())
             .map_err(|e| anyhow!("USER is not a readable FAT volume: {e:?}"))?;
         let stats = fs.stats().map_err(|e| anyhow!("USER statistics: {e:?}"))?;
         Ok(u64::from(stats.free_clusters()) * u64::from(stats.cluster_size()))
@@ -680,7 +680,7 @@ pub(crate) fn edit_save(
     edit: impl FnOnce(&SaveContainer) -> Result<Vec<EditOp>>,
 ) -> Result<usize> {
     let volume = nand::open_partition_rw(image.open_rw()?, image.base, image.keys, "SYSTEM")?;
-    let fs = fatfs::FileSystem::new(volume, fatfs::FsOptions::new())
+    let fs = fatfs::FileSystem::new(volume, crate::core::clock::fat_options())
         .map_err(|e| anyhow!("SYSTEM is not a readable FAT volume: {e:?}"))?;
     let mut file = fs
         .root_dir()
@@ -728,7 +728,7 @@ pub(crate) fn edit_save(
 /// Reads one system save (read-only, through the overlay when there is one) and parses it.
 pub(crate) fn read_save(image: &Image, save_path: &str) -> Result<SaveContainer> {
     let volume = nand::open_partition_rw(image.open_ro()?, image.base, image.keys, "SYSTEM")?;
-    let fs = fatfs::FileSystem::new(volume, fatfs::FsOptions::new())
+    let fs = fatfs::FileSystem::new(volume, crate::core::clock::fat_options())
         .map_err(|e| anyhow!("SYSTEM is not a readable FAT volume: {e:?}"))?;
     let mut file = fs
         .root_dir()
@@ -938,7 +938,7 @@ pub fn apply_install(image: &Image, work: &[TitleWork], timestamp: u32) -> Resul
         // 1. Content files.
         {
             let volume = nand::open_partition_rw(image.open_rw()?, image.base, image.keys, "USER")?;
-            let fs = fatfs::FileSystem::new(volume, fatfs::FsOptions::new())
+            let fs = fatfs::FileSystem::new(volume, crate::core::clock::fat_options())
                 .map_err(|e| anyhow!("USER is not a readable FAT volume: {e:?}"))?;
             let registered = fs
                 .root_dir()
@@ -1000,7 +1000,7 @@ pub fn apply_install(image: &Image, work: &[TitleWork], timestamp: u32) -> Resul
                 .flat_map(|r| r.contents.iter().map(|c| c.content_id.as_str()))
                 .collect();
             let volume = nand::open_partition_rw(image.open_rw()?, image.base, image.keys, "USER")?;
-            let fs = fatfs::FileSystem::new(volume, fatfs::FsOptions::new())
+            let fs = fatfs::FileSystem::new(volume, crate::core::clock::fat_options())
                 .map_err(|e| anyhow!("USER is not a readable FAT volume: {e:?}"))?;
             let registered = fs
                 .root_dir()
@@ -1336,7 +1336,7 @@ pub fn apply_uninstall(
         }
         let mut removed_files = 0;
         let volume = nand::open_partition_rw(image.open_rw()?, image.base, image.keys, "USER")?;
-        let fs = fatfs::FileSystem::new(volume, fatfs::FsOptions::new())
+        let fs = fatfs::FileSystem::new(volume, crate::core::clock::fat_options())
             .map_err(|e| anyhow!("USER is not a readable FAT volume: {e:?}"))?;
         let registered = fs
             .root_dir()

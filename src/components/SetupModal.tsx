@@ -1,12 +1,15 @@
 // ./src/components/SetupModal.tsx
 /**
- * The live first-run setup: a short walk (card, keys, folders, sources, ready) in which every choice is applied the moment it is made.
- * Steps that are already satisfied are skipped on the first run (all five show when it is run again from Settings). Every step has Back
- * and Skip. Console keys are found by the engine and shown as counts only: no key is ever displayed, copied or sent anywhere.
+ * The live first-run setup, in ONE window: a checklist of the four things the app needs (card, keys, folders, sources). Each line has a check and
+ * one short sentence about where it stands ("SWITCHTEST", "found on your card", "49 sources"); a line that is done stays shut, the first line that still
+ * needs the person opens by itself with its controls, and any line can be opened with Change. Every choice is applied the moment it is made, and
+ * there is no second screen to read a summary on. The one filled button is always the next thing: Use the picked card, then Look at my card.
+ * The card is asked as radio rows with the card in use (or the only card) already picked; a folder on this computer is the quiet alternative.
+ * Console keys are found by the engine and shown as counts only: no key is ever displayed, copied or sent anywhere.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
-import { CheckCircle2, FolderOpen, HardDrive, KeyRound } from "lucide-react";
+import { CheckCircle2, Circle, FolderOpen, HardDrive, KeyRound, X } from "lucide-react";
 import { t } from "../i18n";
 import type { StringKey } from "../i18n";
 import { mapSetupError } from "../api/errors";
@@ -17,12 +20,14 @@ import type { UiError } from "../api/types";
 import { ErrorPanel, LiveLoader, Modal, snapshotOf } from "./kit";
 import { StarterChoices } from "./StarterChoices";
 
-type StepId = "card" | "keys" | "folders" | "sources" | "ready";
-const ALL_STEPS: StepId[] = ["card", "keys", "folders", "sources", "ready"];
+type ItemId = "card" | "keys" | "folders" | "sources";
+const ITEMS: ItemId[] = ["card", "keys", "folders", "sources"];
+/** What the person decided for a line: left to the status (a line that is done is shut, one that is not is open), or forced open or shut. */
+type View = "auto" | "open" | "closed";
 
 interface SetupModalProps {
   open: boolean;
-  /** Run again from Settings: every step is shown, even the ones already set. */
+  /** Run again from Settings: the same window (every line is there, done ones shut); kept so the caller says why it opened it. */
   rerun: boolean;
   controller: SetupController;
   /** Asks for a folder (the native dialog). */
@@ -35,7 +40,7 @@ interface SetupModalProps {
   onScan: () => void;
   /** Something was changed: the app reloads what it shows. */
   onChanged?: () => void;
-  /** How often to look for a plugged-in card or a keys file while those steps show (0 turns it off). */
+  /** How often to look for a plugged-in card or a keys file while one of those lines is open (0 turns it off). */
   pollMs?: number;
 }
 
@@ -64,62 +69,83 @@ function keysWhere(status: SetupStatus): string {
   return used ? t(`setup.keys.where.${used.source}` as StringKey) : "";
 }
 
-export function SetupModal({ open, rerun, controller, browse, useStarter, importFile, onFinish, onScan, onChanged, pollMs = 4000 }: SetupModalProps) {
+/** The one sentence a line shows while it is shut: where it stands, in the person's words. */
+function valueOf(id: ItemId, status: SetupStatus): string {
+  switch (id) {
+    case "card": {
+      const chosen = status.cards.find((c) => c.selected);
+      if (chosen) return chosen.freeBytes !== null ? `${cardName(chosen)} · ${t("setup.card.free", { free: formatBytes(chosen.freeBytes), size: formatBytes(chosen.sizeBytes) })}` : cardName(chosen);
+      return status.satisfied.card ? status.folders.card.path : t("setup.value.card.none");
+    }
+    case "keys": {
+      const used = status.keys.locations.find((k) => k.inUse);
+      return used ? `${t("setup.value.keys.found", { where: keysWhere(status) })} · ${t("setup.keys.counts", { count: used.masterKeys })}` : t("setup.value.keys.none");
+    }
+    case "folders":
+      return status.satisfied.folders ? t("setup.value.folders.ok") : t("setup.ready.folders.notReady");
+    case "sources":
+      return status.sources.count > 0 ? t("setup.ready.sources.count", { count: status.sources.count }) : t("setup.value.sources.none");
+  }
+}
+
+export function SetupModal({ open, controller, browse, useStarter, importFile, onFinish, onScan, onChanged, pollMs = 4000 }: SetupModalProps) {
   const loadingSnapshot = useMemo(() => snapshotOf({ stage: "setup", message: t("setup.loading") }), []);
   const [status, setStatus] = useState<SetupStatus | null>(null);
   const [loadError, setLoadError] = useState<UiError | null>(null);
-  const [steps, setSteps] = useState<StepId[] | null>(null);
-  const [index, setIndex] = useState(0);
+  const [views, setViews] = useState<Record<ItemId, View>>({ card: "auto", keys: "auto", folders: "auto", sources: "auto" });
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [actionError, setActionError] = useState<UiError | null>(null);
-  const planned = useRef(false);
+  // The card the person has picked (a mount path); the card in use, or the only card, is picked already.
+  const [pick, setPick] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try {
-      const next = await controller.load();
-      setStatus(next);
+      setStatus(await controller.load());
       setLoadError(null);
-      if (!planned.current) {
-        planned.current = true;
-        setSteps(rerun ? ALL_STEPS : ALL_STEPS.filter((id) => id === "ready" || !next.satisfied[id]));
-      }
     } catch (failure) {
       setLoadError(errorOf(failure));
     }
-  }, [controller, rerun]);
+  }, [controller]);
 
+  const opened = useRef(false);
   useEffect(() => {
     if (open) {
+      opened.current = true;
       void load();
       return;
     }
-    // Closed: the next opening starts again from the first step with a fresh look.
-    planned.current = false;
-    setSteps(null);
+    // Closed: the next opening starts again with a fresh look.
+    if (!opened.current) return;
+    opened.current = false;
     setStatus(null);
-    setIndex(0);
+    setViews({ card: "auto", keys: "auto", folders: "auto", sources: "auto" });
     setNotice(null);
     setActionError(null);
+    setPick(null);
   }, [open, load]);
 
-  const stepId: StepId | null = steps ? steps[Math.min(index, steps.length - 1)] : null;
+  const waiting = status !== null && (!status.satisfied.card || !status.satisfied.keys);
   useEffect(() => {
-    if (!open || pollMs <= 0 || (stepId !== "card" && stepId !== "keys")) return;
+    if (!open || pollMs <= 0 || !waiting) return;
     const timer = window.setInterval(() => void load(), pollMs);
     return () => window.clearInterval(timer);
-  }, [open, pollMs, stepId, load]);
+  }, [open, pollMs, waiting, load]);
 
   if (!open) return null;
 
-  const go = (to: number) => {
+  // Only the first line that still needs the person opens by itself, so the window stays short; the rest say where they stand and offer "Set up".
+  const firstTodo = status ? ITEMS.find((id) => !status.satisfied[id]) : undefined;
+  const isOpen = (id: ItemId): boolean => views[id] === "open" || (views[id] === "auto" && id === firstTodo);
+  const toggle = (id: ItemId) => {
     setNotice(null);
     setActionError(null);
-    setIndex(to);
+    setViews((current) => ({ ...current, [id]: isOpen(id) ? "closed" : "open" }));
   };
+  const setView = (id: ItemId, view: View) => setViews((current) => ({ ...current, [id]: view }));
 
   /** Applies one choice at once, then looks again so the screen shows what is now true. */
-  const apply = async (work: () => Promise<string | void>) => {
+  const apply = async (work: () => Promise<string | void>): Promise<boolean> => {
     setBusy(true);
     setActionError(null);
     try {
@@ -127,27 +153,34 @@ export function SetupModal({ open, rerun, controller, browse, useStarter, import
       setNotice(message ?? null);
       await load();
       onChanged?.();
+      return true;
     } catch (failure) {
       setActionError(errorOf(failure));
+      return false;
     } finally {
       setBusy(false);
     }
   };
 
-  const chooseFolder = async (key: SetupFolderKey) => {
+  /** Asks for a folder and applies it; true when one was chosen and saved. */
+  const chooseFolder = async (key: SetupFolderKey): Promise<boolean> => {
     const picked = await browse();
-    if (!picked) return;
-    await apply(async () => {
+    if (!picked) return false;
+    return apply(async () => {
       await controller.setFolder(key, picked);
       return t("setup.folders.changed", { path: picked });
     });
   };
 
-  const chooseCard = (card: SetupCard) =>
-    apply(async () => {
+  const chooseCard = async (card: SetupCard): Promise<boolean> => {
+    const ok = await apply(async () => {
       await controller.setFolder("card", card.mount);
       return t(card.isMain ? "setup.card.chosen.main" : "setup.card.chosen", { name: cardName(card) });
     });
+    // The line shuts itself once the card is in use (back to the status); a card picked from Change goes back to the status too.
+    if (ok) setView("card", "auto");
+    return ok;
+  };
 
   const makeKeysFolder = () =>
     apply(async () => {
@@ -155,63 +188,59 @@ export function SetupModal({ open, rerun, controller, browse, useStarter, import
       return t(made.created ? "setup.keys.made" : "setup.keys.folderExists", { path: made.path });
     });
 
-  const body = (): ReactNode => {
-    if (loadError) return <ErrorPanel error={loadError} onRetry={() => void load()} />;
-    if (!status || !stepId) {
-      return <LiveLoader scene="card" size="sm" snapshot={loadingSnapshot} title={t("loader.title.card")} />;
-    }
-    switch (stepId) {
+  const cardPick = pick ?? status?.cards.find((c) => c.selected)?.mount ?? (status?.cards.length === 1 ? status.cards[0].mount : null);
+  const cardTarget = status?.cards.find((c) => c.mount === cardPick) ?? null;
+
+  const bodyOf = (id: ItemId, current: SetupStatus): ReactNode => {
+    switch (id) {
       case "card":
-        return (
+        return current.cards.length === 0 ? (
           <>
-            <h3>{t("setup.card.title")}</h3>
+            <p className="job-note">{t("setup.card.none")}</p>
+            <p className="setup-folder-now">{t("setup.card.folder.current", { path: current.folders.card.path })}</p>
+          </>
+        ) : (
+          <>
             <p>{t("setup.card.lead")}</p>
-            {status.satisfied.card ? <p className="job-note">{t("setup.alreadySet")}</p> : null}
-            {status.cards.length === 0 ? (
-              <p className="job-note">{t("setup.card.none")}</p>
-            ) : (
-              <ul className="setup-list">
-                {status.cards.map((card) => (
-                  <li key={card.mount} className="setup-row" data-selected={card.selected}>
-                    <HardDrive size={20} aria-hidden="true" />
-                    <div className="setup-row-main">
-                      <strong>{cardName(card)}</strong>
-                      <span>{roleText(card)}</span>
-                      <small>
-                        {card.freeBytes !== null ? t("setup.card.free", { free: formatBytes(card.freeBytes), size: formatBytes(card.sizeBytes) }) : formatBytes(card.sizeBytes)}
-                        {card.hasKeys ? ` · ${t("setup.card.hasKeys")}` : ""}
-                      </small>
-                    </div>
-                    <button type="button" className="btn-secondary" disabled={busy || card.selected} onClick={() => void chooseCard(card)} aria-label={`${card.selected ? t("setup.card.inUse") : t("setup.card.use")}: ${cardName(card)}`}>
-                      {card.selected ? t("setup.card.inUse") : t("setup.card.use")}
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            )}
-            <div className="setup-row">
-              <FolderOpen size={20} aria-hidden="true" />
-              <div className="setup-row-main">
-                <strong>{t("setup.card.folder")}</strong>
-                <small>{t("setup.card.folder.current", { path: status.folders.card.path })}</small>
-              </div>
-              <button type="button" className="btn-secondary" disabled={busy} onClick={() => void chooseFolder("card")}>
-                {t("setup.folders.browse")}
+            <fieldset className="setup-cards" disabled={busy}>
+              <legend className="sr-only">{t("setup.card.title")}</legend>
+              {current.cards.map((card) => (
+                <label key={card.mount} className="setup-row setup-card" data-selected={card.mount === cardTarget?.mount}>
+                  <input type="radio" name="setup-card" checked={card.mount === cardTarget?.mount} onChange={() => setPick(card.mount)} />
+                  <HardDrive size={20} aria-hidden="true" />
+                  <span className="setup-row-main">
+                    <strong>{cardName(card)}</strong>
+                    <span>{roleText(card)}</span>
+                    <small>
+                      {card.freeBytes !== null ? t("setup.card.free", { free: formatBytes(card.freeBytes), size: formatBytes(card.sizeBytes) }) : formatBytes(card.sizeBytes)}
+                      {card.hasKeys ? ` · ${t("setup.card.hasKeys")}` : ""}
+                    </small>
+                  </span>
+                  {card.selected ? (
+                    <span className="setup-badge" data-tone="good">
+                      {t("setup.card.inUse")}
+                    </span>
+                  ) : null}
+                </label>
+              ))}
+            </fieldset>
+            <div>
+              <button type="button" className="btn-ghost setup-link" disabled={busy} onClick={() => void chooseFolder("card").then((ok) => ok && setView("card", "auto"))}>
+                <FolderOpen size={16} aria-hidden="true" /> {t("setup.card.folder.use")}
               </button>
             </div>
           </>
         );
       case "keys": {
-        const used = status.keys.locations.find((k) => k.inUse);
+        const used = current.keys.locations.find((k) => k.inUse);
         return (
           <>
-            <h3>{t("setup.keys.title")}</h3>
             <p>{t("setup.keys.lead")}</p>
             {used ? (
               <div className="setup-found" role="status">
                 <KeyRound size={20} aria-hidden="true" />
                 <div className="setup-row-main">
-                  <strong>{t("setup.keys.found", { where: keysWhere(status) })}</strong>
+                  <strong>{t("setup.keys.found", { where: keysWhere(current) })}</strong>
                   <span>
                     {t("setup.keys.counts", { count: used.masterKeys })} {used.completeForGames ? t("setup.keys.ready") : t("setup.keys.partial")}
                   </span>
@@ -229,6 +258,11 @@ export function SetupModal({ open, rerun, controller, browse, useStarter, import
               </div>
             )}
             <div className="button-row compact-row">
+              {used ? null : (
+                <button type="button" className="btn-secondary" disabled={busy} onClick={() => void load()}>
+                  {t("setup.checkAgain")}
+                </button>
+              )}
               <button type="button" className="btn-secondary" disabled={busy} onClick={() => void makeKeysFolder()}>
                 {t("setup.keys.make")}
               </button>
@@ -238,14 +272,13 @@ export function SetupModal({ open, rerun, controller, browse, useStarter, import
       }
       case "folders": {
         const rows: Array<{ key: string; label: string; help: string; folder: SetupFolder; change?: SetupFolderKey }> = [
-          { key: "workspace", label: t("setup.folders.workspace"), help: t("setup.folders.workspace.help"), folder: status.folders.workspace },
-          { key: "data", label: t("setup.folders.data"), help: t("setup.folders.data.help"), folder: status.folders.data, change: "data" },
-          { key: "custom", label: t("setup.folders.custom"), help: t("setup.folders.custom.help"), folder: status.folders.custom, change: "custom" },
-          { key: "backups", label: t("setup.folders.backups"), help: t("setup.folders.backups.help"), folder: status.folders.backups },
+          { key: "workspace", label: t("setup.folders.workspace"), help: t("setup.folders.workspace.help"), folder: current.folders.workspace },
+          { key: "data", label: t("setup.folders.data"), help: t("setup.folders.data.help"), folder: current.folders.data, change: "data" },
+          { key: "custom", label: t("setup.folders.custom"), help: t("setup.folders.custom.help"), folder: current.folders.custom, change: "custom" },
+          { key: "backups", label: t("setup.folders.backups"), help: t("setup.folders.backups.help"), folder: current.folders.backups },
         ];
         return (
           <>
-            <h3>{t("setup.folders.title")}</h3>
             <p>{t("setup.folders.lead")}</p>
             <ul className="setup-list">
               {rows.map((row) => (
@@ -271,73 +304,86 @@ export function SetupModal({ open, rerun, controller, browse, useStarter, import
       case "sources":
         return (
           <>
-            <h3>{t("setup.sources.title")}</h3>
             <p>{t("setup.sources.lead")}</p>
-            {status.sources.count > 0 ? <p className="job-note">{t("setup.sources.have", { count: status.sources.count })}</p> : null}
+            {current.sources.count > 0 ? <p className="job-note">{t("setup.sources.have", { count: current.sources.count })}</p> : null}
             <StarterChoices
-              starterCount={status.sources.starterCount}
+              starterCount={current.sources.starterCount}
               useStarter={useStarter}
               importFile={importFile}
-              startFresh={() => go(index + 1)}
+              startFresh={() => setView("sources", "closed")}
               onAdded={() => {
+                // Keep the line open so the result ("Added 48 sources.") stays on the screen.
+                setView("sources", "open");
                 void load();
                 onChanged?.();
               }}
             />
           </>
         );
-      case "ready": {
-        const used = status.keys.locations.find((k) => k.inUse);
-        const chosen = status.cards.find((c) => c.selected);
-        const lines: Array<[StringKey, string]> = [
-          ["setup.ready.card", status.satisfied.card ? (chosen ? cardName(chosen) : status.folders.card.path) : t("setup.ready.notSet")],
-          ["setup.ready.keys", used ? t("setup.ready.keys.found", { where: keysWhere(status) }) : t("setup.ready.notSet")],
-          ["setup.ready.folders", status.satisfied.folders ? t("setup.ready.folders.ok") : t("setup.ready.folders.notReady")],
-          ["setup.ready.sources", status.sources.count > 0 ? t("setup.ready.sources.count", { count: status.sources.count }) : t("setup.ready.notSet")],
-        ];
-        return (
-          <>
-            <h3>
-              <CheckCircle2 size={20} aria-hidden="true" /> {t("setup.ready.title")}
-            </h3>
-            {steps && steps.length === 1 ? <p className="job-note">{t("setup.allDone")}</p> : null}
-            <p>{t("setup.ready.lead")}</p>
-            <ul className="setup-summary">
-              {lines.map(([key, value]) => (
-                <li key={key}>{t(key, { value })}</li>
-              ))}
-            </ul>
-            <p>{t("setup.ready.next")}</p>
-            <small>{t("setup.ready.again")}</small>
-          </>
-        );
-      }
     }
   };
 
-  const last = steps ? index >= steps.length - 1 : false;
-  const keysFound = status?.keys.locations.some((k) => k.inUse) ?? false;
+  const allSet = status !== null && ITEMS.every((id) => status.satisfied[id]);
+  const cardSet = status?.satisfied.card === true;
+  const needsApply = cardTarget !== null && !cardTarget.selected;
+  const noCards = status !== null && status.cards.length === 0;
+
+  /** The one filled button is always the next thing: use the picked card (or a folder when there is no card), then look at the card. */
+  const primary = (): { label: string; disabled: boolean; run: () => void } => {
+    if (!status) return { label: t("setup.ready.scan"), disabled: true, run: () => undefined };
+    if (!cardSet && noCards) return { label: t("setup.card.folder.use"), disabled: busy, run: () => void chooseFolder("card") };
+    if (needsApply) return { label: t("setup.card.useNamed", { name: cardName(cardTarget as SetupCard) }), disabled: busy, run: () => void chooseCard(cardTarget as SetupCard) };
+    if (!cardSet) return { label: t("setup.card.pickOne"), disabled: true, run: () => undefined };
+    return { label: t("setup.ready.scan"), disabled: busy, run: onScan };
+  };
+  const next = primary();
+
+  const body = (): ReactNode => {
+    if (loadError) return <ErrorPanel error={loadError} onRetry={() => void load()} />;
+    if (!status) return <LiveLoader scene="card" size="sm" snapshot={loadingSnapshot} title={t("loader.title.card")} />;
+    return (
+      <ul className="setup-checks">
+        {ITEMS.map((id) => {
+          const done = status.satisfied[id];
+          const shown = isOpen(id);
+          const title = t(`setup.step.${id}` as StringKey);
+          return (
+            <li key={id} className="setup-check" data-state={done ? "done" : "todo"} data-open={shown ? "true" : "false"}>
+              <div className="setup-check-head">
+                <span className="setup-check-mark" aria-hidden="true">
+                  {done ? <CheckCircle2 size={22} /> : <Circle size={22} />}
+                </span>
+                <span className="setup-check-text">
+                  <strong>{title}</strong>
+                  <span className="setup-check-value">{valueOf(id, status)}</span>
+                </span>
+                <button type="button" className="btn-ghost setup-check-toggle" aria-expanded={shown} aria-controls={`setup-body-${id}`} aria-label={`${shown ? t("setup.hide") : done ? t("setup.change") : t("setup.set")}: ${title}`} onClick={() => toggle(id)}>
+                  {shown ? t("setup.hide") : done ? t("setup.change") : t("setup.set")}
+                </button>
+              </div>
+              {shown ? (
+                <div className="setup-check-body" id={`setup-body-${id}`}>
+                  {bodyOf(id, status)}
+                </div>
+              ) : null}
+            </li>
+          );
+        })}
+      </ul>
+    );
+  };
 
   return (
     <Modal label={t("modal.setup")} onClose={onFinish} className="setup-modal">
-      <div className="panel-header">
+      <header className="setup-head">
         <div>
           <h2>{t("setup.title")}</h2>
-          {steps ? <small>{t("setup.step", { current: Math.min(index, steps.length - 1) + 1, total: steps.length })}</small> : null}
+          <p>{allSet ? t("setup.subtitle.done") : t("setup.subtitle")}</p>
         </div>
-        <button type="button" className="btn-ghost" onClick={onFinish}>
-          {t("setup.close")}
+        <button type="button" className="btn-ghost icon-only" onClick={onFinish} aria-label={t("setup.close")} title={t("setup.close")}>
+          <X size={18} aria-hidden="true" />
         </button>
-      </div>
-      {steps ? (
-        <ol className="setup-dots" aria-label={t("setup.title")}>
-          {steps.map((id, position) => (
-            <li key={id} className={position === index ? "active" : position < index ? "past" : ""} aria-current={position === index ? "step" : undefined}>
-              {t(`setup.step.${id}` as StringKey)}
-            </li>
-          ))}
-        </ol>
-      ) : null}
+      </header>
       <div className="setup-step">
         {body()}
         {notice ? (
@@ -347,35 +393,17 @@ export function SetupModal({ open, rerun, controller, browse, useStarter, import
         ) : null}
         {actionError ? <ErrorPanel error={actionError} onRetry={() => setActionError(null)} /> : null}
       </div>
-      <div className="button-row compact-row end-row">
-        <button type="button" className="btn-secondary" disabled={index === 0} onClick={() => go(Math.max(index - 1, 0))}>
-          {t("setup.back")}
-        </button>
-        {last ? (
-          <>
-            <button type="button" className="btn-secondary" onClick={onFinish}>
-              {t("setup.done")}
-            </button>
-            <button type="button" className="btn-primary" onClick={onScan}>
-              {t("setup.ready.scan")}
-            </button>
-          </>
-        ) : (
-          <>
-            <button type="button" className="btn-ghost" onClick={() => go(index + 1)}>
-              {t("setup.skip")}
-            </button>
-            {stepId === "keys" && !keysFound ? (
-              <button type="button" className="btn-primary" disabled={busy} onClick={() => void load()}>
-                {t("setup.checkAgain")}
-              </button>
-            ) : (
-              <button type="button" className="btn-primary" disabled={!steps || !status} onClick={() => go(index + 1)}>
-                {stepId === "keys" ? t("setup.keys.use") : t("setup.next")}
-              </button>
-            )}
-          </>
-        )}
+      <div className="setup-footer">
+        <div className="bar-group bar-secondary">
+          <button type="button" className={cardSet ? "btn-secondary" : "btn-ghost"} onClick={onFinish}>
+            {cardSet ? t("setup.done") : t("setup.skip")}
+          </button>
+        </div>
+        <div className="bar-group bar-primary">
+          <button type="button" className="btn-primary" disabled={next.disabled} onClick={next.run}>
+            {next.label}
+          </button>
+        </div>
       </div>
     </Modal>
   );

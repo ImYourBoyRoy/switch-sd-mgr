@@ -4,12 +4,12 @@
  * nothing is chosen for the person. Each choice is named by where the game ends up and says in one sentence what it does;
  * the chosen one goes through the usual review (PlanReview), progress and checks, like a move.
  */
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { t } from "../../i18n";
 import { toUiError, useGamesApi } from "../../api/gamesApi";
 import type { StringKey } from "../../i18n";
 import type { RepairChoice, RepairPlan, UiError } from "../../api/types";
-import { Disclosure, Drawer, ErrorPanel, JobProgress, PlanReview, LoadingPanel } from "../../components/kit";
+import { Disclosure, DoneBurst, Drawer, ErrorPanel, JobProgress, PlanReview, LoadingPanel } from "../../components/kit";
 import { useGames, useJob } from "./GamesContext";
 
 function outcome(game: string, choice: RepairChoice): string {
@@ -26,11 +26,21 @@ export function RepairFlow({ gameId, onClose }: { gameId: string; onClose: () =>
   const [reviewing, setReviewing] = useState(false);
   const loaded = useRef(false);
 
+  // Reads the two ways out again (the first look, "Try again" after a failure, and a plan the card has outgrown).
+  const load = useCallback(() => {
+    if (!card) return;
+    setError(null);
+    setRepair(null);
+    setPicked(null);
+    setReviewing(false);
+    api.planMoveRepair(card.id, gameId).then(setRepair, (raw) => setError(toUiError(raw)));
+  }, [api, card, gameId]);
+
   useEffect(() => {
     if (!card || loaded.current) return;
     loaded.current = true;
-    api.planMoveRepair(card.id, gameId).then(setRepair, (raw) => setError(toUiError(raw)));
-  }, [api, card, gameId]);
+    load();
+  }, [card, load]);
 
   const choice = repair?.choices.find((c) => c.id === picked) ?? null;
   const run = async () => {
@@ -40,18 +50,14 @@ export function RepairFlow({ gameId, onClose }: { gameId: string; onClose: () =>
   const retry = () => {
     const stale = job.error?.kind === "card_changed";
     job.reset();
-    if (stale) {
-      loaded.current = false;
-      setRepair(null);
-      setPicked(null);
-      setReviewing(false);
-    } else void run();
+    if (stale) load();
+    else void run();
   };
 
   const idle = job.state === "idle";
   return (
     <Drawer label={t("repair.title")} onClose={onClose} locked={job.state === "running"}>
-      {error ? <ErrorPanel error={error} onRetry={onClose} /> : null}
+      {error ? <ErrorPanel error={error} onRetry={load} /> : null}
       {!repair && !error ? <LoadingPanel scene="card" size="sm" topic="repair" /> : null}
       {repair && idle && !reviewing ? (
         <>
@@ -87,7 +93,10 @@ export function RepairFlow({ gameId, onClose }: { gameId: string; onClose: () =>
       {job.state === "error" && job.error ? <ErrorPanel error={job.error} onRetry={retry} /> : null}
       {job.state === "done" ? (
         <>
-          <p className="plan-reassure">{job.result?.summary ?? t("run.done")}</p>
+          <div className="done-head">
+            <DoneBurst />
+            <p className="plan-reassure">{job.result?.summary ?? t("run.done")}</p>
+          </div>
           <div className="wizard-footer">
             <button type="button" className="btn-primary" onClick={onClose}>
               {t("common.done")}

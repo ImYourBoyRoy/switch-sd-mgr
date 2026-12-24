@@ -55,8 +55,11 @@ describe("games that live in the console's own storage", () => {
       </Providers>,
     );
     const note = await screen.findByRole("note", { name: t("games.sysnand.title") });
-    expect(note.textContent).toContain(t("games.sysnand.title"));
-    expect(note.textContent).toContain(t("games.sysnand.body"));
+    // The engine's own three parts, in order: what happened, what is still safe, what to do.
+    const why = (await mock().cardGames("card-switch2")).why!;
+    expect(note.textContent).toContain(why.whatHappened);
+    expect(note.textContent).toContain(why.stillSafe);
+    expect(note.textContent).toContain(why.whatToDo);
     expect(note.textContent).toContain("Manage Software");
     expect(note.textContent).toContain("4D2B-A07E");
     // The list: games are named, sized, and the two without a name say so (never "Unnamed game" and never 0 B).
@@ -66,7 +69,9 @@ describe("games that live in the console's own storage", () => {
     // Nothing that changes a game: no "Select" toggle, and no "Update my games" tab.
     expect(screen.queryByRole("button", { name: t("select.toggle") })).toBeNull();
     const tabs = within(screen.getByRole("tablist", { name: t("games.views") })).getAllByRole("tab");
-    expect(tabs.map((b) => b.textContent)).toEqual([t("games.view.card"), t("games.view.folders"), t("games.view.add")]);
+    expect(tabs.map((b) => b.textContent)).toEqual([t("games.view.card"), t("games.view.folders")]);
+    const tasks = within(document.querySelector(".page-bar-actions") as HTMLElement).getAllByRole("button");
+    expect(tasks.map((b) => b.textContent)).toEqual([t("games.view.add")]);
   });
 
   it("offers no move, no removal of the game, its update or its extras in the detail panel, and says why a name is not known", async () => {
@@ -154,5 +159,25 @@ describe("the engine's words become the screens' shapes", () => {
     expect(mapped.overall).toBe("not_checked");
     expect(mapped.unchecked).toEqual([{ id: "games_unreadable:0", code: "games_unreadable", title: "The games on the card", whatHappened: "a", stillSafe: "b", whatToDo: "c" }]);
     expect(splitFindings(mapped.findings)).toEqual({ good: [], look: [], problems: [] });
+  });
+});
+
+describe("the note never guesses where the games live", () => {
+  it("uses the engine's words for a card it could not place, and falls back to the SysNAND sentence only for a SysNAND card", async () => {
+    const { SysnandNote } = await import("./SysnandNote");
+    const base = await mock().cardGames("card-switch2");
+    const unknown = { ...base, home: "unknown" as const, canInstall: false, why: { whatHappened: "The app could not tell where the games on this card live.", stillSafe: "Nothing was changed.", whatToDo: "Look again after installing a game." } };
+    const { unmount } = render(<SysnandNote games={unknown} />);
+    const note = screen.getByRole("note", { name: t("games.unknown.title") });
+    expect(note.textContent).toContain(unknown.why.whatHappened);
+    expect(note.textContent).not.toContain("console's own storage");
+    unmount();
+    // An older engine says nothing: an unknown card gets the neutral sentence, a SysNAND card the SysNAND one.
+    render(<SysnandNote games={{ ...unknown, why: null }} />);
+    expect(screen.getByText(t("games.unknown.body"))).toBeTruthy();
+    expect(screen.queryByText(t("games.sysnand.title"))).toBeNull();
+    cleanup();
+    render(<SysnandNote games={{ ...base, why: null }} />);
+    expect(screen.getByText(t("games.sysnand.title"))).toBeTruthy();
   });
 });

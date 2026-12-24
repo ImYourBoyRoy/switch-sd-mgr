@@ -185,7 +185,7 @@ describe("making a backup", () => {
     const total = 31_305_236_480;
     run.play({ stage: "backup_copy", message: "Copying", done: total / 2, total });
     const stages = within(screen.getByRole("dialog")).getByRole("list", { name: t("care.stage.steps") });
-    expect(within(stages).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["Copying", "Checking"]);
+    expect(within(stages).getAllByRole("listitem").map((li) => (li.textContent ?? "").replace(/ \([^)]*\)$/, ""))).toEqual(["Copying", "Checking"]);
     expect(within(screen.getByRole("dialog")).getByText(t("care.stage.bytes", { done: formatBytes(total / 2), total: formatBytes(total) }))).toBeTruthy();
     expect(within(screen.getByRole("dialog")).getByRole("button", { name: t("progress.cancel") })).toBeTruthy();
     expect(screen.getByRole("dialog").getAttribute("aria-busy")).toBe("true");
@@ -338,7 +338,7 @@ describe("putting a backup back", () => {
     const total = 31_305_236_480;
     plan.play({ stage: "compare", message: "Comparing", done: total / 4, total });
     const stages = within(dialog).getByRole("list", { name: t("care.stage.steps") });
-    expect(within(stages).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["Comparing", "Preparing", "Writing", "Checking"]);
+    expect(within(stages).getAllByRole("listitem").map((li) => (li.textContent ?? "").replace(/ \([^)]*\)$/, ""))).toEqual(["Comparing", "Preparing", "Writing", "Checking"]);
     expect(within(dialog).getByText(t("restore.hint.compare"))).toBeTruthy();
     expect(within(dialog).getByRole("button", { name: t("progress.cancel") })).toBeTruthy();
     plan.fail(new UiErrorException({ kind: "cancelled", detail: "The comparison was stopped.", stillSafe: "Nothing was written.", hint: "Compare again whenever you like." }));

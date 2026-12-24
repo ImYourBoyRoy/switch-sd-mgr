@@ -3,7 +3,8 @@
 //! Operational Notes: phase 3 of docs/DESIGN_SD_CARE.md (sections 7.1, 7.3 and 7.5). Everything here is a plain file operation on the
 //! card's mounted folder, so the platform needs no elevation (the card is open for the person's own files, like the folder the card-side
 //! installer writes). The module is a state machine over a staged, hash-checked list of operations (`StageManifest`): put a file, remove a
-//! file the install record proved old, switch a Home Menu theme off. Rules that make it safe:
+//! file the install record proved old, switch a Home Menu theme off, remove one EMPTY folder (`Op::RemoveDir`: the folders a removal leaves
+//! behind and the empty hash folders the console leaves under an emuMMC's `Contents/registered`). Rules that make it safe:
 //! * A card is written only through `WritableCard::open`, which asks `guard` (the one main-card switch) and refuses a card that is not a
 //!   Switch card; every writing function here takes a `&WritableCard`, and a repository test fails if one does not.
 //! * Nothing is written until every operation's OLD state matches what the plan saw (identity of the card, old bytes of every file, the
@@ -35,7 +36,9 @@ pub const JOURNAL_DIR: &str = "switch/switch-sd-mgr/journal";
 /// Where files are written before they are renamed into place.
 pub const TMP_DIR: &str = "switch/switch-sd-mgr/tmp";
 const STAGE_VERSION: u32 = 1;
-const RUN_VERSION: u32 = 1;
+/// The newest run record this build reads. A run that removed a folder (`Op::RemoveDir`) is written as version 2, so an older build, which does
+/// not know the step, says the record is not for it instead of undoing half of the run; every other run is still written as version 1.
+const RUN_VERSION: u32 = 2;
 /// Room left on the card beyond what the files need (FAT rounds every file up to a cluster).
 pub const SPACE_MARGIN_BYTES: u64 = 4 * 1024 * 1024;
 
@@ -148,7 +151,7 @@ pub fn tree_hash(dir: &Path) -> String {
 }
 
 fn now() -> String {
-    chrono::Utc::now().to_rfc3339()
+    crate::core::clock::now_rfc3339()
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -304,6 +307,17 @@ pub enum Op {
         /// The theme folder's listing hash when the plan was made.
         tree: String,
     },
+    /// Remove ONE folder that is empty by the time it is removed. `holds` lists (below the card root) everything that may still be inside when
+    /// the apply starts because an earlier operation of the same run removes it (files, and folders removed first); a folder that holds
+    /// anything else, or that has gained content since the plan, refuses the whole apply before any write. Undo makes the (empty) folder again.
+    /// Only the folders `dir_removal_allowed` names can be removed.
+    RemoveDir {
+        path: String,
+        item: String,
+        reason: String,
+        #[serde(default)]
+        holds: Vec<String>,
+    },
 }
 
 impl Op {
@@ -311,6 +325,7 @@ impl Op {
     pub fn label(&self) -> String {
         match self {
             Op::Put { path, .. } | Op::Remove { path, .. } => path.clone(),
+            Op::RemoveDir { path, .. } => format!("{path}/"),
             Op::Quarantine { title_id, name, .. } => name
                 .clone()
                 .map_or_else(|| format!("theme {title_id}"), |n| format!("theme {n}")),
@@ -319,7 +334,7 @@ impl Op {
 
     pub fn item(&self) -> &str {
         match self {
-            Op::Put { item, .. } | Op::Remove { item, .. } => item,
+            Op::Put { item, .. } | Op::Remove { item, .. } | Op::RemoveDir { item, .. } => item,
             Op::Quarantine { .. } => "themes",
         }
     }
@@ -451,6 +466,9 @@ impl StageDir {
             return Err("the staged update does not match its own checksum".to_string());
         }
         for op in &manifest.ops {
+            if let Op::RemoveDir { path, .. } = op {
+                dir_removal_allowed(path)?;
+            }
             if let Op::Put {
                 path,
                 stage_file,
@@ -500,6 +518,97 @@ pub fn file_state(root: &Path, rel: &str) -> Result<Option<Blob>, String> {
     }
 }
 
+/// The folders `Op::RemoveDir` may remove, and nothing else: an emuMMC's own `Nintendo*/Contents/registered/<8 hex digits>` folder (the
+/// empty hash folders the console leaves behind; never the console's own root `Nintendo` folder, never `registered` itself) and the folders
+/// at or below `atmosphere/exefs_patches` and `atmosphere/kip_patches` (the signature-patch folders and what is left of them). The card's
+/// root, every top-level folder and every other system folder are refused here, whatever a plan says.
+pub fn dir_removal_allowed(relative: &str) -> Result<(), String> {
+    let path =
+        utils::safe_relative_path(relative.trim_end_matches('/')).map_err(|e| e.to_string())?;
+    let parts: Vec<String> = path
+        .components()
+        .map(|c| c.as_os_str().to_string_lossy().to_ascii_lowercase())
+        .collect();
+    let hash_folder = |name: &str| name.len() == 8 && name.chars().all(|c| c.is_ascii_hexdigit());
+    let emummc_hash = parts.len() == 6
+        && parts[0] == "emummc"
+        && parts[2].starts_with("nintendo")
+        && parts[3] == "contents"
+        && parts[4] == "registered"
+        && hash_folder(&parts[5]);
+    let patch_folder = parts.len() >= 2
+        && parts[0] == "atmosphere"
+        && matches!(parts[1].as_str(), "exefs_patches" | "kip_patches");
+    if emummc_hash || patch_folder {
+        Ok(())
+    } else {
+        Err(format!("{relative} is not a folder this app removes"))
+    }
+}
+
+/// The folder at `rel` below the card folder, for removing it: validated by `dir_removal_allowed` and never through a link.
+fn dir_path(root: &Path, relative: &str) -> Result<PathBuf, String> {
+    dir_removal_allowed(relative)?;
+    let rel =
+        utils::safe_relative_path(relative.trim_end_matches('/')).map_err(|e| e.to_string())?;
+    utils::safe_join(root, &rel).map_err(|e| e.to_string())
+}
+
+/// Everything below a folder (files and folders, paths below the card root with `/`), without following links. Read-only.
+fn entries_below(root: &Path, dir: &Path) -> io::Result<Vec<String>> {
+    let mut found = Vec::new();
+    for entry in walkdir::WalkDir::new(dir)
+        .follow_links(false)
+        .min_depth(1)
+        .into_iter()
+    {
+        let entry = entry.map_err(io::Error::other)?;
+        if let Ok(rel) = entry.path().strip_prefix(root) {
+            found.push(rel.to_string_lossy().replace('\\', "/"));
+        }
+    }
+    Ok(found)
+}
+
+/// What is inside the folder `relative` (files and folders, paths below the card root, sorted): the fingerprint a plan relies on for a folder it removes.
+/// Empty when the folder is not there or is not one this app may remove. Read-only.
+pub fn folder_listing(root: &Path, relative: &str) -> Vec<String> {
+    let Ok(dir) = dir_path(root, relative) else {
+        return Vec::new();
+    };
+    let mut found = entries_below(root, &dir).unwrap_or_default();
+    found.sort();
+    found
+}
+
+/// The state of a folder removal: `New` when the folder is gone, `Old` when it is there and holds nothing but what the run itself removes
+/// first (`holds`), otherwise `Other` (it gained content, or it is not a folder).
+fn dir_state(root: &Path, path: &str, holds: &[String]) -> Result<OpState, String> {
+    let dir = dir_path(root, path)?;
+    match fs::symlink_metadata(&dir) {
+        Ok(meta) if meta.is_dir() => {
+            let entries = entries_below(root, &dir)
+                .map_err(|e| format!("{path} could not be looked at: {e}"))?;
+            let extra: Vec<&String> = entries
+                .iter()
+                .filter(|e| !holds.iter().any(|h| h.eq_ignore_ascii_case(e)))
+                .collect();
+            Ok(if extra.is_empty() {
+                OpState::Old
+            } else {
+                OpState::Other(format!(
+                    "{path} has gained content ({} thing{}) since the update was prepared",
+                    extra.len(),
+                    if extra.len() == 1 { "" } else { "s" }
+                ))
+            })
+        }
+        Ok(_) => Ok(OpState::Other(format!("{path} is not a folder"))),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(OpState::New),
+        Err(e) => Err(format!("{path} could not be looked at: {e}")),
+    }
+}
+
 fn theme_dirs(root: &Path, title_id: &str) -> (PathBuf, PathBuf) {
     let id = title_id.to_ascii_uppercase();
     (
@@ -538,6 +647,7 @@ pub fn state_of(root: &Path, op: &Op) -> Result<OpState, String> {
                 }
             })
         }
+        Op::RemoveDir { path, holds, .. } => dir_state(root, path, holds),
         Op::Quarantine { title_id, tree, .. } => {
             let (live, moved) = theme_dirs(root, title_id);
             Ok(match (live.is_dir(), moved.is_dir()) {
@@ -597,7 +707,14 @@ impl RunRecord {
         }
         let text = fs::read_to_string(Self::path(dirs, run))
             .map_err(|_| format!("there is no saved run {run} on this computer"))?;
-        serde_json::from_str(&text).map_err(|e| format!("the saved run {run} is not readable: {e}"))
+        let record: Self = serde_json::from_str(&text)
+            .map_err(|e| format!("the saved run {run} is not readable: {e}"))?;
+        if record.version > RUN_VERSION {
+            return Err(format!(
+                "the saved run {run} was written by a newer version of this app"
+            ));
+        }
+        Ok(record)
     }
 
     fn save(&self, dirs: &CareDirs) -> Result<(), String> {
@@ -688,7 +805,7 @@ pub fn list_runs(dirs: &CareDirs, label: &str) -> Vec<RunSummary> {
                 files_changed: r
                     .ops
                     .iter()
-                    .filter(|o| !matches!(o.op, Op::Quarantine { .. }))
+                    .filter(|o| !matches!(o.op, Op::Quarantine { .. } | Op::RemoveDir { .. }))
                     .count(),
                 themes_switched_off: r
                     .ops
@@ -897,6 +1014,8 @@ pub struct ApplyOutcome {
     pub files_removed: usize,
     pub themes_switched_off: usize,
     pub bytes_written: u64,
+    /// Empty folders removed (`Op::RemoveDir`).
+    pub folders_removed: usize,
 }
 
 /// What a finished undo did.
@@ -906,6 +1025,8 @@ pub struct UndoOutcome {
     pub files_restored: usize,
     pub files_removed: usize,
     pub themes_switched_on: usize,
+    /// Folders made again (`Op::RemoveDir` put back, empty).
+    pub folders_restored: usize,
     /// `undone` (a finished run) or `rolled_back` (a run that was stopped before it finished).
     pub state: &'static str,
 }
@@ -916,7 +1037,7 @@ pub struct UndoOutcome {
 fn new_run_id(manifest: &StageManifest) -> String {
     format!(
         "{}-{}",
-        chrono::Utc::now().format("%Y%m%d-%H%M%S"),
+        crate::core::clock::stamp_now(),
         manifest.plan_hash.chars().take(8).collect::<String>()
     )
 }
@@ -1095,6 +1216,25 @@ fn do_op(
             }
             tick(hooks, Boundary::AfterChange(index))
         }
+        Op::RemoveDir { path, .. } => {
+            // Right before the removal: the folder must be empty NOW (the check at the start allowed what this run removes itself).
+            let dir = dir_path(root, path)?;
+            let left = entries_below(root, &dir)
+                .map_err(|e| Stop::Fail(format!("{path} could not be looked at: {e}")))?;
+            if !left.is_empty() {
+                return Err(Stop::Fail(format!(
+                    "{path} is not empty any more ({} thing{} in it), so it was not removed",
+                    left.len(),
+                    if left.len() == 1 { "" } else { "s" }
+                )));
+            }
+            fs::remove_dir(&dir)
+                .map_err(|e| Stop::Fail(format!("{path} could not be removed: {e}")))?;
+            if let Some(parent) = dir.parent() {
+                sync_dir(parent);
+            }
+            tick(hooks, Boundary::AfterChange(index))
+        }
         Op::Quarantine { title_id, .. } => {
             contents::quarantine(root, title_id).map_err(|e| {
                 Stop::Fail(format!(
@@ -1167,6 +1307,14 @@ fn revert_op(
             Ok(())
         }
         Op::Remove { path, old, .. } => restore(path, old),
+        Op::RemoveDir { path, .. } => {
+            let dir = dir_path(root, path)?;
+            fs::create_dir_all(&dir).map_err(|e| format!("{path} could not be made again: {e}"))?;
+            if let Some(parent) = dir.parent() {
+                sync_dir(parent);
+            }
+            Ok(())
+        }
         Op::Quarantine { title_id, .. } => contents::restore(root, title_id)
             .map(|_| ())
             .map_err(|e| format!("the theme {title_id} could not be switched back on: {e}")),
@@ -1196,6 +1344,15 @@ fn scan_revert(
     let mut states = Vec::new();
     let mut changed = Vec::new();
     for run_op in &record.ops {
+        // A removed folder only has to exist again for the put-back to be right: one that is already there (the console made it again, or the
+        // run stopped before removing it) is left as it is, never a reason to refuse the rest of the undo.
+        if let Op::RemoveDir { path, .. } = &run_op.op {
+            let exists = dir_path(root, path)
+                .map(|p| fs::symlink_metadata(p).is_ok_and(|m| m.is_dir()))
+                .map_err(|m| Bad::Apply(refused("unreadable", m)))?;
+            states.push(if exists { OpState::Old } else { OpState::New });
+            continue;
+        }
         match state_of(root, &run_op.op) {
             Ok(state) => {
                 if let OpState::Other(_) = state {
@@ -1248,8 +1405,8 @@ fn run_revert(
     states: &[OpState],
     hooks: &Hooks,
     progress: &mut dyn FnMut(Step),
-) -> Result<(usize, usize, usize), Bad> {
-    let (mut restored, mut removed, mut themes) = (0usize, 0usize, 0usize);
+) -> Result<(usize, usize, usize, usize), Bad> {
+    let (mut restored, mut removed, mut themes, mut folders) = (0usize, 0usize, 0usize, 0usize);
     let total = record.ops.len();
     for (index, (run_op, state)) in record.ops.iter().zip(states).enumerate().rev() {
         if *state != OpState::New {
@@ -1266,10 +1423,11 @@ fn run_revert(
             Op::Put { old: Some(_), .. } | Op::Remove { .. } => restored += 1,
             Op::Put { old: None, .. } => removed += 1,
             Op::Quarantine { .. } => themes += 1,
+            Op::RemoveDir { .. } => folders += 1,
         }
         tick(hooks, Boundary::AfterRevert(index)).map_err(Bad::Stop)?;
     }
-    Ok((restored, removed, themes))
+    Ok((restored, removed, themes, folders))
 }
 
 /// Scan, then put back.
@@ -1280,7 +1438,7 @@ fn revert_all(
     strict: bool,
     hooks: &Hooks,
     progress: &mut dyn FnMut(Step),
-) -> Result<(usize, usize, usize), Bad> {
+) -> Result<(usize, usize, usize, usize), Bad> {
     let states = scan_revert(root, dirs, record, strict)?;
     run_revert(root, dirs, record, &states, hooks, progress)
 }
@@ -1380,7 +1538,15 @@ pub fn apply(
         RunRecord::load(dirs, &run).map_err(|m| refused("run_record_missing", m))?
     } else {
         let record = RunRecord {
-            version: RUN_VERSION,
+            version: if manifest
+                .ops
+                .iter()
+                .any(|o| matches!(o, Op::RemoveDir { .. }))
+            {
+                RUN_VERSION
+            } else {
+                1
+            },
             run: run.clone(),
             plan_hash: manifest.plan_hash.clone(),
             card: manifest.card.clone(),
@@ -1500,7 +1666,8 @@ fn run_apply(
         fs::create_dir_all(&path)
             .map_err(|e| format!("the folder {dir} could not be made: {e}"))?;
     }
-    let (mut written, mut removed, mut themes, mut bytes) = (0usize, 0usize, 0usize, 0u64);
+    let (mut written, mut removed, mut themes, mut bytes, mut folders) =
+        (0usize, 0usize, 0usize, 0u64, 0usize);
     for (index, run_op) in record.ops.iter().enumerate() {
         progress(Step {
             stage: "write",
@@ -1525,6 +1692,7 @@ fn run_apply(
             }
             Op::Remove { .. } => removed += 1,
             Op::Quarantine { .. } => themes += 1,
+            Op::RemoveDir { .. } => folders += 1,
         }
         tick(hooks, Boundary::AfterDone(index))?;
     }
@@ -1552,6 +1720,7 @@ fn run_apply(
         files_removed: removed,
         themes_switched_off: themes,
         bytes_written: bytes,
+        folders_removed: folders,
     })
 }
 
@@ -1612,7 +1781,7 @@ pub fn undo_run(
         record.save(dirs).map_err(|m| refused("backup_folder", m))?;
     }
     match run_revert(root, dirs, &record, &states, hooks, progress) {
-        Ok((restored, removed, themes)) => {
+        Ok((restored, removed, themes, folders)) => {
             record.state = if strict { "undone" } else { "rolled_back" }.to_string();
             record.finished_at = Some(now());
             record.save(dirs).map_err(|m| refused("backup_folder", m))?;
@@ -1623,6 +1792,7 @@ pub fn undo_run(
                 files_restored: restored,
                 files_removed: removed,
                 themes_switched_on: themes,
+                folders_restored: folders,
                 state: if strict { "undone" } else { "rolled_back" },
             })
         }
@@ -1670,6 +1840,14 @@ pub fn verify_ops(root: &Path, ops: &[Op]) -> VerifyReport {
             Op::Remove { path, .. } => match file_state(root, path) {
                 Ok(None) => None,
                 Ok(Some(_)) => Some("still_there"),
+                Err(_) => Some("unreadable"),
+            },
+            Op::RemoveDir { path, .. } => match dir_path(root, path) {
+                Ok(dir) => match fs::symlink_metadata(&dir) {
+                    Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+                    Err(_) => Some("unreadable"),
+                    Ok(_) => Some("still_there"),
+                },
                 Err(_) => Some("unreadable"),
             },
             Op::Quarantine { title_id, .. } => {
@@ -2529,6 +2707,295 @@ mod tests {
         assert_eq!(fs::read(&theme_file).unwrap(), b"theme");
         assert!(!root.join("atmosphere/contents_quarantine").exists());
         assert_eq!(manifest.ops.len(), 1);
+        let _ = fs::remove_dir_all(base);
+    }
+
+    // ---- removing empty folders (`Op::RemoveDir`) ----
+
+    const HASH_DIR: &str = "emuMMC/RAW1/Nintendo/Contents/registered";
+
+    /// A card with a signature folder and one of the person's own patch folders, two empty hash folders and one that holds a file; the staged
+    /// operations remove the signature file, its folder (which holds that file until the run removes it) and the two empty hash folders.
+    fn tidy_scenario(name: &str) -> (PathBuf, PathBuf, StageDir, CareDirs, Vec<Op>) {
+        let base = temp(name);
+        let root = base.join("card");
+        // A real card always has its `switch` folder (the writer's journal lives below it and is cleaned up, the folder stays).
+        fs::create_dir_all(root.join("switch")).unwrap();
+        put(&root, "atmosphere/exefs_patches/es_patches/x.ips", b"x");
+        put(
+            &root,
+            "atmosphere/exefs_patches/bluetooth_patches/keep.ips",
+            b"keep",
+        );
+        put(&root, &format!("{HASH_DIR}/CCCCCCCC/a.nca"), b"game");
+        fs::create_dir_all(root.join(format!("{HASH_DIR}/AAAAAAAA"))).unwrap();
+        fs::create_dir_all(root.join(format!("{HASH_DIR}/BBBBBBBB"))).unwrap();
+        let ops = vec![
+            Op::Remove {
+                path: "atmosphere/exefs_patches/es_patches/x.ips".to_string(),
+                item: "static_patches".to_string(),
+                old: file_state(&root, "atmosphere/exefs_patches/es_patches/x.ips")
+                    .unwrap()
+                    .unwrap(),
+                reason: "test".to_string(),
+            },
+            Op::RemoveDir {
+                path: "atmosphere/exefs_patches/es_patches".to_string(),
+                item: "static_patches".to_string(),
+                reason: "test".to_string(),
+                holds: vec!["atmosphere/exefs_patches/es_patches/x.ips".to_string()],
+            },
+            Op::RemoveDir {
+                path: format!("{HASH_DIR}/AAAAAAAA"),
+                item: "empty_folders".to_string(),
+                reason: "test".to_string(),
+                holds: Vec::new(),
+            },
+            Op::RemoveDir {
+                path: format!("{HASH_DIR}/BBBBBBBB"),
+                item: "empty_folders".to_string(),
+                reason: "test".to_string(),
+                holds: Vec::new(),
+            },
+        ];
+        let dirs = dirs_in(&base);
+        let stage = StageDir::new(dirs.stage_dir("dddddddddddddddd"));
+        fs::create_dir_all(stage.files_root()).unwrap();
+        let manifest = StageManifest {
+            version: 1,
+            plan_hash: "dddddddddddddddd".to_string(),
+            card: identity(),
+            created_at: "2026-12-23T10:00:00Z".to_string(),
+            ops: ops.clone(),
+            bytes_new: 0,
+            bytes_needed: 0,
+            notes: Vec::new(),
+            steps: vec![serde_json::json!({"id": "static_patches"})],
+            stage_hash: String::new(),
+        }
+        .seal();
+        stage.save_manifest(&manifest).unwrap();
+        (base, root, stage, dirs, ops)
+    }
+
+    #[test]
+    fn empty_folders_are_removed_the_folder_holding_a_removed_file_goes_after_it_and_undo_makes_everything_again()
+     {
+        let (base, root, stage, dirs, ops) = tidy_scenario("dirs-apply-undo");
+        let original = snapshot(&root);
+        let outcome = run_apply(&root, &stage, &dirs, &Hooks::none()).unwrap();
+        assert_eq!(
+            (
+                outcome.files_written,
+                outcome.files_removed,
+                outcome.folders_removed
+            ),
+            (0, 1, 3)
+        );
+        assert!(!root.join("atmosphere/exefs_patches/es_patches").exists());
+        assert!(!root.join(format!("{HASH_DIR}/AAAAAAAA")).exists());
+        assert!(!root.join(format!("{HASH_DIR}/BBBBBBBB")).exists());
+        // What is not on the list stays: the person's own patches, the parent that is not empty, the folder that holds a game file.
+        assert!(
+            root.join("atmosphere/exefs_patches/bluetooth_patches/keep.ips")
+                .is_file()
+        );
+        assert!(root.join(format!("{HASH_DIR}/CCCCCCCC/a.nca")).is_file());
+        assert_eq!(
+            verify_ops(&root, &ops),
+            VerifyReport {
+                checked: 4,
+                ok: 4,
+                mismatches: vec![]
+            }
+        );
+        assert_eq!(RunRecord::load(&dirs, &outcome.run).unwrap().version, 2);
+        let wc = WritableCard::open(&handle(&root)).unwrap();
+        let undone = undo_run(&wc, &dirs, &outcome.run, &Hooks::none(), &mut |_| {}).unwrap();
+        assert_eq!((undone.files_restored, undone.folders_restored), (1, 3));
+        assert_eq!(
+            snapshot(&root),
+            original,
+            "undo makes the folders and the file again, exactly"
+        );
+        let _ = fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn a_folder_that_gained_content_after_the_plan_refuses_the_whole_apply_before_any_write() {
+        let (base, root, stage, dirs, _ops) = tidy_scenario("dirs-gained");
+        // The console put a file into a folder the plan found empty.
+        put(&root, &format!("{HASH_DIR}/AAAAAAAA/new.nca"), b"fresh");
+        let after = snapshot(&root);
+        match run_apply(&root, &stage, &dirs, &Hooks::none()) {
+            Err(ApplyError::CardChanged { paths }) => {
+                assert_eq!(paths, vec![format!("{HASH_DIR}/AAAAAAAA/")])
+            }
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(
+            snapshot(&root),
+            after,
+            "nothing was written, nothing was removed"
+        );
+        fs::remove_file(root.join(format!("{HASH_DIR}/AAAAAAAA/new.nca"))).unwrap();
+        // The signature folder gained a file of the person's own: refused too.
+        put(
+            &root,
+            "atmosphere/exefs_patches/es_patches/mine.ips",
+            b"mine",
+        );
+        let after = snapshot(&root);
+        assert!(matches!(
+            run_apply(&root, &stage, &dirs, &Hooks::none()),
+            Err(ApplyError::CardChanged { .. })
+        ));
+        assert_eq!(snapshot(&root), after);
+        let _ = fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn a_run_that_removes_folders_stopped_at_any_boundary_resumes_or_undoes_exactly() {
+        let (base, root, stage, dirs, _ops) = tidy_scenario("dirs-reference");
+        let count = Cell::new(0usize);
+        let counting = |_b: Boundary| {
+            count.set(count.get() + 1);
+            false
+        };
+        run_apply(
+            &root,
+            &stage,
+            &dirs,
+            &Hooks {
+                stop_at: Some(&counting),
+            },
+        )
+        .unwrap();
+        let finished = snapshot(&root);
+        let boundaries = count.get();
+        let _ = fs::remove_dir_all(base);
+        for k in 0..boundaries {
+            let (base, root, stage, dirs, _ops) = tidy_scenario(&format!("dirs-crash-{k}"));
+            let original = snapshot(&root);
+            let stop = stop_at(k);
+            let result = run_apply(
+                &root,
+                &stage,
+                &dirs,
+                &Hooks {
+                    stop_at: Some(&stop),
+                },
+            );
+            assert!(
+                matches!(result, Err(ApplyError::Interrupted { .. })),
+                "boundary {k}: {result:?}"
+            );
+            // An undo of the stopped run puts the card back exactly (the folders made again, the file restored) ...
+            let wc = WritableCard::open(&handle(&root)).unwrap();
+            undo_run(
+                &wc,
+                &dirs,
+                &RunRecordIds::first(&dirs),
+                &Hooks::none(),
+                &mut |_| {},
+            )
+            .unwrap_or_else(|e| panic!("boundary {k}: undo {e:?}"));
+            assert_eq!(
+                snapshot(&root),
+                original,
+                "boundary {k}: undo of a stopped run is not exact"
+            );
+            // ... and the stopped run, finished instead, gives the uninterrupted result.
+            let (base2, root2, stage2, dirs2, _) = tidy_scenario(&format!("dirs-crash-b-{k}"));
+            let stop = stop_at(k);
+            let _ = run_apply(
+                &root2,
+                &stage2,
+                &dirs2,
+                &Hooks {
+                    stop_at: Some(&stop),
+                },
+            );
+            let resumed = run_apply(&root2, &stage2, &dirs2, &Hooks::none())
+                .unwrap_or_else(|e| panic!("boundary {k}: {e:?}"));
+            assert!(resumed.resumed);
+            assert_eq!(
+                snapshot(&root2),
+                finished,
+                "boundary {k}: resumed result differs"
+            );
+            let _ = fs::remove_dir_all(base2);
+            let _ = fs::remove_dir_all(base);
+        }
+    }
+
+    /// The id of the one saved run of a test.
+    struct RunRecordIds;
+    impl RunRecordIds {
+        fn first(dirs: &CareDirs) -> String {
+            fs::read_dir(&dirs.backup_root)
+                .unwrap()
+                .filter_map(Result::ok)
+                .next()
+                .unwrap()
+                .file_name()
+                .to_string_lossy()
+                .to_string()
+        }
+    }
+
+    #[test]
+    fn only_the_listed_empty_folders_can_be_removed_never_the_root_a_system_folder_or_the_registered_folder_itself()
+     {
+        for ok in [
+            "atmosphere/exefs_patches/es_patches",
+            "atmosphere/exefs_patches",
+            "atmosphere/kip_patches/fs_patches/sub",
+            "emuMMC/RAW1/Nintendo/Contents/registered/0000001A",
+            "emuMMC/SD00/Nintendo_abcd/Contents/registered/ABCDEF01",
+        ] {
+            assert!(dir_removal_allowed(ok).is_ok(), "{ok}");
+        }
+        for bad in [
+            "",
+            ".",
+            "atmosphere",
+            "switch",
+            "bootloader",
+            "switch/switch-sd-mgr/journal",
+            "atmosphere/contents/420000000000000B",
+            "atmosphere/contents_quarantine",
+            "Nintendo/Contents/registered/AAAAAAAA",
+            "emuMMC",
+            "emuMMC/RAW1",
+            "emuMMC/RAW1/Nintendo/Contents/registered",
+            "emuMMC/RAW1/Nintendo/Contents/registered/AAAAAAAA/sub",
+            "emuMMC/RAW1/Nintendo/Contents/registered/ZZZZZZZZ",
+            "emuMMC/RAW1/Nintendo/Contents/placehld/AAAAAAAA",
+            "atmosphere/exefs_patches/../contents",
+            "/atmosphere/exefs_patches",
+        ] {
+            assert!(dir_removal_allowed(bad).is_err(), "{bad:?}");
+        }
+        // A staged manifest that names a folder outside the list is refused when it is read, before anything is applied.
+        let (base, root, stage, dirs, _ops) = tidy_scenario("dirs-bad-stage");
+        let mut manifest = stage.load().unwrap();
+        manifest.ops.push(Op::RemoveDir {
+            path: "switch".to_string(),
+            item: "x".to_string(),
+            reason: "x".to_string(),
+            holds: Vec::new(),
+        });
+        stage.save_manifest(&manifest.seal()).unwrap();
+        let before = snapshot(&root);
+        assert!(matches!(
+            run_apply(&root, &stage, &dirs, &Hooks::none()),
+            Err(ApplyError::Refused {
+                code: "stage_unusable",
+                ..
+            })
+        ));
+        assert_eq!(snapshot(&root), before);
         let _ = fs::remove_dir_all(base);
     }
 }

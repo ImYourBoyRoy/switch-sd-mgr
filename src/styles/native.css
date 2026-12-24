@@ -1,0 +1,186 @@
+/* ./src/styles/native.css */
+/* Native behaviours: the context menu, the drop overlay, the keyboard focus on list rows. Tokens only; motion only where the person allows it. */
+
+/* ---- Context menu ---- */
+.ctx-menu {
+  position: fixed;
+  z-index: 1400; /* above drawers (1100), questions (1200) and the palette (1300) */
+  min-width: 14rem;
+  max-width: min(24rem, calc(100vw - 16px));
+  overflow-y: auto;
+  padding: var(--space-1);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--raised);
+  box-shadow: var(--elev);
+}
+
+.ctx-menu[data-placed="false"] {
+  visibility: hidden;
+}
+
+.ctx-group + .ctx-group {
+  margin-top: var(--space-1);
+  padding-top: var(--space-1);
+  border-top: 1px solid var(--border);
+}
+
+.ctx-item {
+  display: grid;
+  grid-template-columns: 1.25rem minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  min-height: var(--control-h);
+  padding: var(--space-1) var(--space-3) var(--space-1) var(--space-2);
+  border: 0;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: var(--text-body);
+  text-align: left;
+  cursor: default;
+}
+
+.ctx-item:hover,
+.ctx-item:focus {
+  background: var(--sunken);
+}
+
+.ctx-item:focus-visible {
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+
+.ctx-item[data-danger="true"] {
+  color: var(--danger);
+}
+
+.ctx-item[data-danger="true"]:hover,
+.ctx-item[data-danger="true"]:focus {
+  background: var(--danger-tint);
+}
+
+.ctx-item[aria-disabled="true"] {
+  color: var(--muted);
+  cursor: not-allowed;
+}
+
+.ctx-icon {
+  display: grid;
+  place-items: center;
+}
+
+.ctx-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.ctx-label {
+  overflow-wrap: anywhere;
+}
+
+.ctx-reason {
+  color: var(--muted);
+  font-size: var(--text-caption);
+  line-height: var(--leading-tight);
+}
+
+.ctx-hint {
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: var(--text-caption);
+  white-space: nowrap;
+}
+
+/* ---- Rows you can move through with the keyboard ---- */
+[data-row-id]:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+
+[data-row-id] {
+  scroll-margin-block: var(--space-6);
+}
+
+/* ---- Drop overlay and its window ---- */
+.drop-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 1450;
+  display: grid;
+  place-items: center;
+  padding: var(--space-5);
+  background: var(--scrim);
+  pointer-events: none;
+}
+
+.drop-card {
+  display: grid;
+  justify-items: center;
+  gap: var(--space-2);
+  width: min(30rem, 100%);
+  padding: var(--space-7) var(--space-5);
+  border: 2px dashed var(--accent);
+  border-radius: var(--radius-lg);
+  background: var(--raised);
+  color: var(--accent);
+  text-align: center;
+}
+
+.drop-title {
+  margin: 0;
+  color: var(--text);
+  font-size: var(--text-headline);
+  font-weight: var(--weight-strong);
+}
+
+.drop-sub {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--text-body);
+}
+
+.drop-dialog .drop-paths {
+  display: grid;
+  gap: var(--space-1);
+  max-height: 10rem;
+  margin: var(--space-3) 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.drop-dialog .drop-paths li {
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius);
+  background: var(--sunken);
+  font-family: var(--font-mono);
+  font-size: var(--text-caption);
+  overflow-wrap: anywhere;
+}
+
+.drop-dialog .drop-note {
+  color: var(--muted);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .drop-overlay {
+    animation: native-fade var(--motion-base) var(--ease);
+  }
+
+  .ctx-menu[data-placed="true"] {
+    animation: native-fade var(--motion-fast) var(--ease);
+  }
+}
+
+@keyframes native-fade {
+  from {
+    opacity: 0;
+  }
+
+  to {
+    opacity: 1;
+  }
+}

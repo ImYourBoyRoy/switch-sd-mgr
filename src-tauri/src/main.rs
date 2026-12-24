@@ -460,6 +460,9 @@ enum Commands {
         /// Stop after this many packages.
         #[arg(long)]
         limit: Option<usize>,
+        /// Look through only the folder with this label (the other folders are not walked and keep what the index holds).
+        #[arg(long)]
+        folder: Option<String>,
         /// Write the --root sources to the configuration file.
         #[arg(long)]
         save_config: bool,
@@ -809,7 +812,7 @@ enum Commands {
     },
     /// Runs a whole hardware lab as a scenario with every step asserted (PASS or FAIL in plain words on standard error, a
     /// JSON report saved): `care-install`, `care-replace`, `care-refuse-changed`, `care-nothing-to-do`, `care-themes`,
-    /// `care-set-up`, `boot-menu`, `care-firmware`, `care-firmware-force`, `care-interrupt`, `emummc-files`, or `all`. With `--dir FOLDER` it runs on a generated lab card with the fake sources (no network,
+    /// `care-set-up`, `care-tidy`, `boot-menu`, `care-firmware`, `care-firmware-force`, `care-interrupt`, `emummc-files`, or `all`. With `--dir FOLDER` it runs on a generated lab card with the fake sources (no network,
     /// no hardware: what CI runs). With `--target card:LABEL --real --yes --item ID` it runs the same steps on a real test
     /// card with the real sources; the main card is refused and the card is put back at the end of every scenario.
     LabRun {
@@ -2309,6 +2312,7 @@ fn run_library_scan(
     index: Option<PathBuf>,
     rescan: bool,
     limit: Option<usize>,
+    folder: Option<String>,
     save_config: bool,
 ) -> Result<LibraryScanOutput, String> {
     use lib::core::library;
@@ -2339,6 +2343,7 @@ fn run_library_scan(
             rescan,
             limit,
             flush_every: 25,
+            only_source: folder,
         },
         &library::ScanControl {
             cancel: None,
@@ -3724,7 +3729,7 @@ async fn audit_rows(
         "released_after_firmware" => 2,
         _ => 1,
     };
-    let today = chrono::Local::now().date_naive();
+    let today = lib::core::clock::today_local();
     let mut facts: std::collections::HashMap<String, ct::AuditInput> = Default::default();
     for id in &unique {
         let source = sources.iter().find(|s| &s.id == id).unwrap();
@@ -3754,9 +3759,8 @@ async fn audit_rows(
             .as_ref()
             .and_then(|b| b.published.as_deref())
             .and_then(|d| {
-                chrono::NaiveDate::parse_from_str(d, "%Y-%m-%d")
-                    .ok()
-                    .map(|date| (today - date).num_days() / 30)
+                lib::core::clock::parse_date(d)
+                    .map(|date| lib::core::clock::days_between(today, date) / 30)
             });
         let card_status = plan
             .iter()
@@ -5119,7 +5123,7 @@ async fn main() {
                         .map_err(|e| e.to_string())?;
                     let destination = out.unwrap_or_else(|| {
                         lib::core::sdbackup::default_backup_root()
-                            .join(chrono::Local::now().format("%Y%m%d-%H%M%S").to_string())
+                            .join(lib::core::clock::stamp_local_now())
                     });
                     let mut probe_path = destination.clone();
                     while !probe_path.exists() && probe_path.pop() {}
@@ -6942,6 +6946,7 @@ async fn main() {
             index,
             rescan,
             limit,
+            folder,
             save_config,
         } => {
             let workspace = state.config_mgr.lock().unwrap().workspace_root.clone();
@@ -6953,6 +6958,7 @@ async fn main() {
                 index,
                 rescan,
                 limit,
+                folder,
                 save_config,
             ) {
                 Ok(report) => {
@@ -8016,7 +8022,7 @@ mod cli_help_tests {
 
     /// Words that look like a command of this program but are ordinary names (never commands).
     /// Hyphenated words in help text that are not commands (the lab scenarios are named like commands but are arguments of `lab-run`).
-    const KEBAB_NOT_COMMANDS: [&str; 15] = [
+    const KEBAB_NOT_COMMANDS: [&str; 16] = [
         "sd-mgr",
         "sd-manager",
         "sd-backups",
@@ -8027,6 +8033,7 @@ mod cli_help_tests {
         "care-nothing-to-do",
         "care-themes",
         "care-set-up",
+        "care-tidy",
         "boot-menu",
         "care-firmware",
         "care-firmware-force",

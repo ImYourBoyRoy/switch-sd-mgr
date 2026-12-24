@@ -351,12 +351,20 @@ pub fn all_tools() -> Vec<Tool> {
         Tool {
             name: "care_plan",
             title: "Plan making one card current",
-            description: "Read-only. Plans \"make this card current\" for ONE card (`card:LABEL`, for example card:SWITCHTEST) and returns the exact steps (an empty card, kind `blank`, is SET UP: Atmosphere, Hekate and the recommended apps are all planned as installs, and nothing is formatted or made an emuMMC): which start-up files (Atmosphere, Hekate) and apps are updated or added (from the version on the card to the newest, with the size, where it comes from, and what proves the download: a published SHA-256, the store's MD5, or nothing), which Home Menu themes are switched off FIRST (listed in the sentence, kept on the card, reversible) because Atmosphere changes, what was left out and why (no checksum, not looked up online, not newer), the space check, `warnings`, `refusals` and the `plan_hash` that `care_build` and `care_apply` need as `confirm`. By default it plans what is on the card and behind (an app whose installed version and the newest cannot be put in order, or whose installed version cannot be read, is listed in `choices` with `unordered: true` and is never ticked by a default plan; naming it in `only` plans it as the person's own choice, checked like any download, its program files replaced and their settings kept); `only` names exactly what to change (an app id as My SD shows it, `atmosphere`, `hekate`, or `system_software`). `system_software` is the newest system update that the latest Atmosphere and Hekate both support (verified: the SHA-256 GitHub published, a complete zip, only system update files, no key file, each file's own hash). Its ROUTE is discovered from the card (`firmware.route`): a card with an emuMMC partition gets it installed into the emuMMC OFFLINE (step action `emummc_update`: prepared by care_build, written by care_apply AFTER the card's files through the delta writer with an undo file saved first, so the card only has to go back in the console; the plan says so and that nothing on the console's own storage changes; on such a card a default plan includes it when the emuMMC is behind and the keys are found, and a plan that would leave Atmosphere and Hekate unable to start the new firmware is refused); any other card gets the files in its `firmware/` folder for Daybreak (step action `place`: never planned unless named; a folder that holds anything makes the plan leave it out as `firmware_folder_not_empty` unless `replace_firmware_folder` approves emptying it, then every file in it is saved first and undo puts each one back; the plan says plainly that nothing on the console changes until the person runs Daybreak, `firmware.daybreak` lists the steps). `system_route: folder` always takes the Daybreak route. Home Menu themes are switched off first like an Atmosphere update. The card, the catalogue and the saved online answers are only read; the network is used only with `refresh`. Refuses the main card (look-only while the product is being tested), a card that is not a Switch card, a card whose record is from a newer app, and a card with an update that was stopped half way. Nothing is written to any card; the plan is saved on this computer under its hash. THE SELECTION: the plan lists `choices`, everything on the card that can be ticked or unticked (`id`, `name`, `kind` startup, app or system, `selected`, `left_alone`, `left_alone_saved`, `locked`, `required_by`, `why`), whatever this plan includes; plan again with `only` set to the ids that stay ticked to change the selection (a read-only plan each time, so the sentence, size, space check and steps always follow what is selected), and `leave_alone` to leave some out of this plan only. Every step has `required_by` and `why`: the Home Menu themes step is never a choice of its own, it follows Atmosphere (or the firmware when only that changes), and so unticking Atmosphere removes it and a note says the themes stay on; for the offline emuMMC route the start-up files that are too old to start the firmware are PULLED IN with it (`required_by: [system_software]`, `locked`, and a `startup_first` warning), and when they cannot be (left alone, no download) the plan is refused with `update_startup_first`. `leave_alone_saved` things are the ones the card's record says to leave alone for good (`care_leave_alone`). Games are not part of this plan (the game library and the waiting list look after them). A layout move: an installed app whose newest package keeps its files somewhere else (an old release kept the program loose in `switch/`, the newest keeps it in a folder of its own) is not refused as a second copy when its one old program file is PROVEN to be the same app (the install record names it with the checksum the card has, or the name and author inside the file match the new program's own); the plan then lists `moves` (`item`, `from`, `to`, `folder`, `proof`, `why`, `text`, also on the step) and, when applied, puts the package at its new place and removes only that one old file after the new files are written and read back (saved first, `care_undo` puts it back; folders, settings and saves are never touched). When it cannot be proven the app is left out (`files_elsewhere`) in three parts and `choices[].applicable` is false with `skipped` holding the reason.",
+            description: "Read-only. Plans \"make this card current\" for ONE card (`card:LABEL`, for example card:SWITCHTEST) and returns the exact steps (an empty card, kind `blank`, is SET UP: Atmosphere, Hekate and the recommended apps are all planned as installs, and nothing is formatted or made an emuMMC): which start-up files (Atmosphere, Hekate) and apps are updated or added (from the version on the card to the newest, with the size, where it comes from, and what proves the download: a published SHA-256, the store's MD5, or nothing), which Home Menu themes are switched off FIRST (listed in the sentence, kept on the card, reversible) because Atmosphere changes, what was left out and why (no checksum, not looked up online, not newer), the space check, `warnings`, `refusals` and the `plan_hash` that `care_build` and `care_apply` need as `confirm`. By default it plans what is on the card and behind (an app whose installed version and the newest cannot be put in order, or whose installed version cannot be read, is listed in `choices` with `unordered: true` and is never ticked by a default plan; naming it in `only` plans it as the person's own choice, checked like any download, its program files replaced and their settings kept); `only` names exactly what to change (an app id as My SD shows it, `atmosphere`, `hekate`, or `system_software`). `system_software` is the newest system update that the latest Atmosphere and Hekate both support (verified: the SHA-256 GitHub published, a complete zip, only system update files, no key file, each file's own hash). Its ROUTE is discovered from the card (`firmware.route`): a card with an emuMMC partition gets it installed into the emuMMC OFFLINE (step action `emummc_update`: prepared by care_build, written by care_apply AFTER the card's files through the delta writer with an undo file saved first, so the card only has to go back in the console; the plan says so and that nothing on the console's own storage changes; on such a card a default plan includes it when the emuMMC is behind and the keys are found, and a plan that would leave Atmosphere and Hekate unable to start the new firmware is refused); any other card gets the files in its `firmware/` folder for Daybreak (step action `place`: never planned unless named; a folder that holds anything makes the plan leave it out as `firmware_folder_not_empty` unless `replace_firmware_folder` approves emptying it, then every file in it is saved first and undo puts each one back; the plan says plainly that nothing on the console changes until the person runs Daybreak, `firmware.daybreak` lists the steps). `system_route: folder` always takes the Daybreak route. Home Menu themes are switched off first like an Atmosphere update. The card, the catalogue and the saved online answers are only read; the network is used only with `refresh`. Refuses the main card (look-only while the product is being tested), a card that is not a Switch card, a card whose record is from a newer app, and a card with an update that was stopped half way. Nothing is written to any card; the plan is saved on this computer under its hash. THE SELECTION: the plan lists `choices`, everything on the card that can be ticked or unticked (`id`, `name`, `kind` startup, app or system, `selected`, `left_alone`, `left_alone_saved`, `locked`, `required_by`, `why`), whatever this plan includes; plan again with `only` set to the ids that stay ticked to change the selection (a read-only plan each time, so the sentence, size, space check and steps always follow what is selected), and `leave_alone` to leave some out of this plan only. A program file that differs from the newest package is replaced when the record proves it is the app's own, when the app's version came from a trusted source (the record, the store's records, the module's own toolbox.json, or the package's files byte for byte) and is older, or when the card's bytes are exactly an older version of the same app's own files; otherwise the app is KEPT and the plan says `different_build` (three plain parts, with `replace_id`, the app's id, and a `clue` about the dates of the files when they can be read: only a clue, never a proof). `replace` is the person's choice to use the newest build of those apps instead (its note is `replace_chosen`). Every step has `required_by` and `why`: the Home Menu themes step is never a choice of its own, it follows Atmosphere (or the firmware when only that changes), and so unticking Atmosphere removes it and a note says the themes stay on; for the offline emuMMC route the start-up files that are too old to start the firmware are PULLED IN with it (`required_by: [system_software]`, `locked`, and a `startup_first` warning), and when they cannot be (left alone, no download) the plan is refused with `update_startup_first`. `leave_alone_saved` things are the ones the card's record says to leave alone for good (`care_leave_alone`). Games are not part of this plan (the game library and the waiting list look after them). A layout move: an installed app whose newest package keeps its files somewhere else (an old release kept the program loose in `switch/`, the newest keeps it in a folder of its own) is not refused as a second copy when its one old program file is PROVEN to be the same app (the install record names it with the checksum the card has, or the name and author inside the file match the new program's own); the plan then lists `moves` (`item`, `from`, `to`, `folder`, `proof`, `why`, `text`, also on the step) and, when applied, puts the package at its new place and removes only that one old file after the new files are written and read back (saved first, `care_undo` puts it back; folders, settings and saves are never touched). When it cannot be proven the app is left out (`files_elsewhere`) in three parts and `choices[].applicable` is false with `skipped` holding the reason. REMOVING AN APP: `remove` names apps to take off the card (the ids the Homebrew screen shows). Each becomes one step (`action: remove`, `kind: app`, `from` the installed version, `to` null) whose `changes` are the files that go (`action: remove`) and whose `kept` lists the settings and folders that STAY (a path ending in `/` is a folder; `kept_total` is the exact count); only files PROVEN to be the app's are removed (the card's install record with its checksums, the Homebrew App Store's list for the app, byte for byte a file of its remembered package, its own program file, a background module's own files in its own title id folder), never a setting, a save, another app's file, Atmosphere, Hekate, the system software, themes, boot-menu entries or games. Every removed file is saved first when applied and `care_undo` puts each back exactly; the plan hash covers the files and the checksums of what stays, so a changed card refuses a stale plan. With no `only`, a plan that has `remove` plans only the removals. A thing that cannot be removed is in `left_out` in three parts: `remove_not_allowed` (Atmosphere, Hekate, system software, themes, a game), `remove_unknown`, `remove_not_installed`, `remove_left_alone`, `remove_unprovable` (no file can be proven to be the app's); an id in both `remove` and `only` or `replace` refuses the plan (`remove_and_change`). Something that would stop working without the removed app (overlays without the Overlay Loader or their menu) is a `remove_breaks_dependants` warning and the step's `why`.",
             schema: schema(
                 &[
                     (
                         "card",
                         s("`card:LABEL` of the card (for example card:SWITCHTEST)."),
+                    ),
+                    (
+                        "remove",
+                        json!({"type": "array", "items": {"type": "string"}, "description": "Apps to TAKE OFF the card (ids as the Homebrew screen shows them; repeat the flag on the command line). Only files proven to be the app's are removed, each saved first so Undo puts it back; its settings and saves stay. Never atmosphere, hekate, system_software, themes or games (the plan says why, in three parts). An id that is also in `only` or `replace` refuses the plan."}),
+                    ),
+                    (
+                        "tidy",
+                        json!({"type": "array", "items": {"type": "string"}, "description": "Card tidy-ups to plan (repeat the flag, or `--tidy a,b`): `static_patches` (the old signature patch folders: only the known ones, `es_patches` and `nfim_ctest` in atmosphere/exefs_patches, `fs_patches` and `loader_patches` in atmosphere/kip_patches, and bootloader/patches.ini, and only while sys-patch is installed; your own patches in the same folders stay) and `empty_folders` (the empty folders left by removed games in the memory card's own Nintendo folder, only on a card whose games this app can change; a card whose games live in the console's own storage is refused in three parts). Each becomes one step (`kind: cleanup`, `action: remove`, the same id) with the files and folders that go in `changes` and what stays in `kept`; every removed file is saved first and Undo puts it all back, folders included. With no `only`, a plan that has `tidy` plans only the tidy-up. An unknown value refuses the plan (`tidy_unknown`); `tidy` together with `only`, `replace` or `remove` refuses it (`tidy_and_change`). A tidy-up that cannot be done is in `left_out` in three parts (`tidy_nothing`, `tidy_no_sys_patch`, `tidy_console_storage`, `tidy_games_unknown`)."}),
                     ),
                     (
                         "only",
@@ -377,6 +385,10 @@ pub fn all_tools() -> Vec<Tool> {
                     (
                         "leave_alone",
                         json!({"type": "array", "items": {"type": "string"}, "description": "Things to leave out of THIS plan only (ids as in `only`); nothing is remembered. To leave one alone for good use care_leave_alone."}),
+                    ),
+                    (
+                        "replace",
+                        json!({"type": "array", "items": {"type": "string"}, "description": "Apps (ids as in `only`) whose program files the person chose to REPLACE with the newest build, whatever their status says: the app is planned and every program file that differs is replaced (their settings are kept), saved first, and Undo puts each back. Use it for an app a `different_build` note (in `left_out` or `warnings`) kept: the note's `replace_id` is the id to give here. Never for atmosphere, hekate or system_software (the plan says so in `warnings`)."}),
                     ),
                     (
                         "themes",
@@ -1445,6 +1457,20 @@ pub fn all_tools() -> Vec<Tool> {
             write: false,
         },
         Tool {
+            name: "games_check",
+            title: "Check that the installed games are not damaged",
+            description: "Read-only. The full integrity check of the games installed on a card: every content file of every game (the game, its updates and its add-ons) is read from where it lives, the memory card (decrypted with the card's own keys, a split file too) or the console storage inside the emuMMC, and compared with what it should be: it can be opened, it is there and its contents hash to its own content id (a genuine file hashes to its own name); a file that fails is told apart as a wrong size (it is not the length the file or the console's own records state) or contents that do not match. Each game gets one status in `games`: `good`, `damaged` (a file does not match), `incomplete` (a file the records name is not there), `unreadable` (a file could not be read, which is never called damage), `archived` (the console keeps the entry but the files are gone: not read and not a problem) or `not_checked` (it cannot be read yet, for example games in the console's own storage, or a part kept on another card: never good and never a problem), with its `problems` (each file: its `content_id`, `kind`, `what` and `bytes`) and the three plain parts `what_happened`, `still_safe` and `what_to_do` when it is not good. `overall` is `problem` only when a game is damaged or incomplete, and `not_checked` when nothing could be checked; `headline` is one plain sentence and `totals` the counts. `only` limits the check to those games. It reads every file, so it takes minutes (about one minute per 5 GB on a typical card): progress is in bytes (`done` of `total`, and `games_done` of `games_total` in `found`), and it can be stopped (nothing was changed). Nothing is ever written. Card health points here for the deeper check.",
+            schema: schema(
+                &[(
+                    "only",
+                    json!({"type": "array", "items": {"type": "string"}, "description": "Only these games: their application ids (16 hex digits). Leave out to check every game on the card."}),
+                )],
+                &[],
+                true,
+            ),
+            write: false,
+        },
+        Tool {
             name: "firmware_status",
             title: "Firmware version of an emuMMC",
             description: "Reads the firmware version installed in an emuMMC (read-only).",
@@ -1660,6 +1686,12 @@ pub fn all_tools() -> Vec<Tool> {
                     ("keys", s("prod.keys (optional).")),
                     ("rescan", b("Read every package again.")),
                     ("limit", n("Stop after this many packages.")),
+                    (
+                        "folder",
+                        s(
+                            "Look through only the games folder with this label (as library_folders lists it): the other folders are not walked and keep what the saved index holds. Leave it out for every folder that is switched on.",
+                        ),
+                    ),
                 ],
                 &[],
                 false,
@@ -1669,9 +1701,78 @@ pub fn all_tools() -> Vec<Tool> {
         Tool {
             name: "library_folders",
             title: "The library folders and what each holds",
-            description: "Read-only. Every library folder with its purpose (`games`, `firmware`, `apps` or `themes`), its state in words (`ready`, `not_scanned`, `paused`, `unreachable`, `not_scanned_here`), whether it answered just now (a folder that does not answer within three seconds counts as unreachable), when the index was last brought up to date and the counts the SAVED index holds for it (files, games, updates, extras, damaged), so the counts are right before any scan has run. Nothing is scanned or written.",
+            description: "Read-only. Every library folder with its purpose (`games`, `firmware`, `apps` or `themes`), its state in words (`ready`, `not_scanned`, `paused`, `unreachable`, `not_scanned_here`), whether it answered just now (a folder that does not answer within three seconds counts as unreachable), when THIS folder was last looked through (`last_scan`), the counts the SAVED index holds for it (files, games, updates, extras, damaged), what its files add up to (`size_bytes`), the free and total space of its drive, and `changed`: whether the folder looks different from when it was last looked through (something added, removed or renamed at its top or one level down; null when that cannot be told). So the counts are right before any scan has run. Nothing is scanned or written.",
             schema: schema(&[], &[], false),
             write: false,
+        },
+        Tool {
+            name: "library_folder_contents",
+            title: "What is inside one library folder",
+            description: "Read-only. What one games folder holds as the app understands it, from the SAVED index: no scan, no package read, no hashing. One row per game, update or extra a file holds, named from its content and ids, never from its file name (with the file, where it lives inside the folder, its version and size), plus a row for every file the scan could not identify with a `reason` (`damaged`, `needs_keys` or `not_a_game`). Rows are grouped by game, filtered (`filter`: all, games, updates, extras, unrecognised), searched (`query`), sorted (`sort`: name, size, version) and paged (`offset`, `limit`), with the folder's state, counts and total size, so thousands of files stay cheap. A folder that does not answer right now still lists what was saved and its state says so.",
+            schema: schema(
+                &[
+                    (
+                        "folder",
+                        s("The folder's label, as library_folders lists it."),
+                    ),
+                    (
+                        "filter",
+                        e(
+                            &["all", "games", "updates", "extras", "unrecognised"],
+                            "Which rows to list (default all).",
+                        ),
+                    ),
+                    (
+                        "query",
+                        s(
+                            "Words to find (every word must match) in the game's name, its ids, the file name and where the file lives.",
+                        ),
+                    ),
+                    (
+                        "sort",
+                        e(
+                            &["name", "size", "version"],
+                            "How the games are ordered (default name); a game's rows stay together.",
+                        ),
+                    ),
+                    ("offset", n("Rows to skip (default 0).")),
+                    ("limit", n("Rows to send (default 1000, at most 20000).")),
+                ],
+                &["folder"],
+                false,
+            ),
+            write: false,
+        },
+        Tool {
+            name: "library_folder_open",
+            title: "Open a library folder in the file manager",
+            description: "Opens one of the library's folders in this computer's file manager (explorer, open or xdg-open) and changes no file. The folder is found by its label in the saved list, never by a path you give, and must answer within three seconds. Every source must lie inside an allowed folder. Needs a desktop session; without one it says so in plain words.",
+            schema: schema(
+                &[(
+                    "folder",
+                    s("The folder's label, as library_folders lists it."),
+                )],
+                &["folder"],
+                false,
+            ),
+            write: false,
+        },
+        Tool {
+            name: "library_folder_rename",
+            title: "Rename a library folder (writes the app's settings file)",
+            description: "WRITES the app's own library files only (never a card, never the folder itself): gives a library folder a new name in the saved list, and the saved index and the folder's look-through mark follow, so its games stay listed. Refused for a name that is empty, over 64 letters or already another folder's (letter case aside), and while a scan is running.",
+            schema: schema(
+                &[
+                    (
+                        "folder",
+                        s("The folder's current label, as library_folders lists it."),
+                    ),
+                    ("new_label", s("The new name.")),
+                ],
+                &["folder", "new_label"],
+                false,
+            ),
+            write: true,
         },
         Tool {
             name: "library_list",
@@ -2816,6 +2917,9 @@ impl McpServer {
                             .unwrap_or(false),
                         include_recommended: args["include_recommended"].as_bool().unwrap_or(false),
                         leave_alone: strings("leave_alone").unwrap_or_default(),
+                        replace: strings("replace").unwrap_or_default(),
+                        remove: strings("remove").unwrap_or_default(),
+                        tidy: strings("tidy").unwrap_or_default(),
                         switch_off_themes: match args["themes"].as_str() {
                             Some("always") => Some(true),
                             Some("never") => Some(false),
@@ -3832,6 +3936,19 @@ impl McpServer {
                 );
                 Ok(ToolOutput { text, data })
             }
+            "games_check" => {
+                let only: Option<Vec<String>> = args["only"].as_array().map(|list| {
+                    list.iter()
+                        .filter_map(Value::as_str)
+                        .map(str::to_string)
+                        .collect()
+                });
+                let report = api::games_check(&self.target(args)?, only.as_deref(), progress)?;
+                Ok(ToolOutput {
+                    text: report.headline.clone(),
+                    data: to_data(&report)?,
+                })
+            }
             "firmware_status" => {
                 let status = api::firmware_status(&self.target(args)?)?;
                 let text = format!(
@@ -3977,6 +4094,7 @@ impl McpServer {
                 let request = api::LibraryScanRequest {
                     rescan: args["rescan"].as_bool().unwrap_or(false),
                     limit: args["limit"].as_u64().map(|v| v as usize),
+                    folder: args["folder"].as_str().map(str::to_string),
                 };
                 let report = api::library_scan(&config, &keys, &request, progress)?;
                 let text = format!(
@@ -3986,6 +4104,61 @@ impl McpServer {
                 Ok(ToolOutput {
                     text,
                     data: to_data(&report)?,
+                })
+            }
+            "library_folder_contents" => {
+                let config = api::library_config(None)?;
+                let request = api::LibraryFolderContentsRequest {
+                    folder: args["folder"].as_str().unwrap_or("").to_string(),
+                    filter: args["filter"].as_str().map(str::to_string),
+                    query: args["query"].as_str().unwrap_or("").to_string(),
+                    sort: args["sort"].as_str().map(str::to_string),
+                    offset: args["offset"].as_u64().unwrap_or(0) as usize,
+                    limit: args["limit"].as_u64().unwrap_or(0) as usize,
+                };
+                let view = api::library_folder_contents(&config, &request)?;
+                Ok(ToolOutput {
+                    text: format!(
+                        "{}: {} of {} row(s) in {} file(s)",
+                        view.folder.label,
+                        view.rows.len(),
+                        view.matched,
+                        view.counts.files
+                    ),
+                    data: to_data(&view)?,
+                })
+            }
+            "library_folder_open" => {
+                let config = api::library_config(None)?;
+                let folder = args["folder"].as_str().unwrap_or("");
+                if let Ok(source) = super::libraryfolders::find_source(&config, folder) {
+                    self.check_pathbuf(&source.path).map_err(|e| {
+                        ApiError::new(
+                            e.code,
+                            format!("library source `{}`: {}", source.label, e.message),
+                        )
+                    })?;
+                }
+                let opened = api::library_folder_open(&config, folder)?;
+                Ok(ToolOutput {
+                    text: format!("opened {}", opened.folder),
+                    data: to_data(&opened)?,
+                })
+            }
+            "library_folder_rename" => {
+                self.require_write()?;
+                let renamed = api::library_folder_rename(
+                    None,
+                    args["folder"].as_str().unwrap_or(""),
+                    args["new_label"].as_str().unwrap_or(""),
+                )?;
+                Ok(ToolOutput {
+                    text: if renamed.renamed {
+                        format!("renamed {} to {}", renamed.from, renamed.label)
+                    } else {
+                        format!("{} keeps its name", renamed.label)
+                    },
+                    data: to_data(&renamed)?,
                 })
             }
             "library_folders" => {
@@ -4518,6 +4691,8 @@ mod tests {
             "icon_get",
             "catalog_list",
             "library_folders",
+            "library_folder_contents",
+            "library_folder_open",
             "library_list",
             "library_game",
             "library_select",
@@ -4535,6 +4710,7 @@ mod tests {
             "keys_status",
             "setup_status",
             "card_health",
+            "games_check",
             "firmware_status",
             "firmware_plan",
             "undo_files",
@@ -4883,13 +5059,14 @@ mod tests {
         "care_leave_alone",
     ];
 
-    const WRITES_APP_FILES_ONLY: [&str; 11] = [
+    const WRITES_APP_FILES_ONLY: [&str; 12] = [
         "emummc_backup_verify",
         "emummc_backup_record",
         "names_db_settings",
         "storage_settings",
         "setup_keys_folder",
         "library_set_config",
+        "library_folder_rename",
         "queue_add_install",
         "queue_add_uninstall",
         "queue_add_move",
@@ -5146,6 +5323,12 @@ mod tests {
         ("library_set_config", "cmd_games_library_set_config"),
         ("library_scan", "cmd_games_library_scan"),
         ("library_folders", "cmd_games_library_folders"),
+        (
+            "library_folder_contents",
+            "cmd_games_library_folder_contents",
+        ),
+        ("library_folder_open", "cmd_games_library_folder_open"),
+        ("library_folder_rename", "cmd_games_library_folder_rename"),
         ("library_list", "cmd_games_library_list"),
         ("library_game", "cmd_games_library_game"),
         ("library_select", "cmd_games_library_select"),
@@ -5163,6 +5346,7 @@ mod tests {
         ("move_repair_plan", "cmd_games_move_repair_plan"),
         ("move_repair_build", "cmd_games_move_repair_build"),
         ("card_health", "cmd_games_card_health"),
+        ("games_check", "cmd_games_check"),
         ("fix_plan", "cmd_games_fix_plan"),
         ("fix_build", "cmd_games_fix_build"),
         ("clone_plan", "cmd_games_clone_plan"),

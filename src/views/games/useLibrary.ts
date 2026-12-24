@@ -5,13 +5,15 @@
  * Changing the folders (add, pause, remove) goes through one place so every screen sees the same list.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
-import { toUiError, useGamesApi } from "../../api/gamesApi";
+import { toUiError, useGamesApi, useReadControls } from "../../api/gamesApi";
 import type { JobProgress, LibraryFolderEdit, LibraryFolders, LibraryScanSummary, FolderPurpose, UiError } from "../../api/types";
 import { chooseFolder } from "../../api/folderPicker";
 
 export function useLibraryFolders() {
   const api = useGamesApi();
-  const [data, setData] = useState<LibraryFolders | null>(null);
+  const { peek } = useReadControls();
+  // The folder list is kept by the shared store (a folder edit and a look-through forget it): a screen opened again draws it at once and asks nothing.
+  const [data, setData] = useState<LibraryFolders | null>(() => peek(() => api.libraryFolders()) ?? null);
   const [error, setError] = useState<UiError | null>(null);
   const alive = useRef(true);
   useEffect(() => {
@@ -93,7 +95,7 @@ export function useLibraryScan(onFinished?: (summary: LibraryScanSummary | null)
     };
   }, []);
   const start = useCallback(
-    async (rescan = false) => {
+    async (rescan = false, folder?: string) => {
       if (running.current) return null;
       running.current = true;
       setScanning(true);
@@ -101,7 +103,7 @@ export function useLibraryScan(onFinished?: (summary: LibraryScanSummary | null)
       setSummary(null);
       let result: LibraryScanSummary | null = null;
       try {
-        result = await api.scanLibraryFolders({ rescan }, (event) => alive.current && setProgress(event));
+        result = await api.scanLibraryFolders({ rescan, ...(folder ? { folder } : {}) }, (event) => alive.current && setProgress(event));
         if (alive.current) setSummary(result);
       } catch (raw) {
         if (alive.current) setError(toUiError(raw));

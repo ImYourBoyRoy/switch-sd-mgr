@@ -30,24 +30,57 @@
   background: var(--panel-bg, var(--bg));
 }
 
+/*
+ * Action bars: one grammar everywhere. Every button in a bar has the same height, padding and radius; the quiet and secondary actions are grouped on
+ * the left (`bar-secondary`), the ONE primary is on the right (`bar-primary`). A secondary button always has a visible edge: the text-only look
+ * (`btn-quiet`, `btn-ghost`) is for a tertiary link inside a sentence or a row, never for a choice in a bar.
+ */
 .wizard-footer .btn-primary,
 .wizard-footer .btn-secondary,
 .wizard-footer .btn-danger,
+.wizard-footer .btn-ghost,
+.wizard-footer .btn-quiet,
+.wizard-footer .btn-accent,
 .kit-dialog-actions button {
   min-height: var(--target-min);
+  padding-inline: var(--space-5);
+}
+
+.wizard-footer .btn-ghost,
+.wizard-footer .btn-quiet {
+  border-color: var(--control-border);
+  background: var(--surface);
+}
+
+.wizard-footer .btn-ghost:hover:not(:disabled),
+.wizard-footer .btn-quiet:hover:not(:disabled) {
+  background: var(--sunken);
+}
+
+.wizard-footer .bar-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.wizard-footer .bar-primary {
+  justify-content: flex-end;
+  margin-left: auto;
 }
 
 .wizard-footer > :only-child {
   margin-left: auto;
 }
 
-/* ---- Stepper: numbered steps on one hairline; done steps get a green tick, the current one is underlined in the accent ---- */
+/* ---- Stepper: numbered steps on one hairline; done steps get a green tick (and, when they can be gone back to, are buttons that say what was decided), the current one is underlined in the accent ---- */
 .wizard-steps {
   display: flex;
   gap: var(--space-4);
   margin: 0;
-  padding: 0;
+  padding: 0 0 1px; /* room for the current step's underline (it overlaps the hairline by 1px), so no stray vertical scroll bar appears */
   overflow-x: auto;
+  overflow-y: hidden;
   border-bottom: 1px solid var(--border);
   list-style: none;
 }
@@ -55,16 +88,57 @@
 .wizard-step {
   display: flex;
   flex: 1 1 0;
-  align-items: center;
-  justify-content: center;
-  gap: var(--space-2);
-  min-height: 2.5rem;
-  padding: 0 var(--space-2);
+  min-width: 0;
   margin-bottom: -1px;
   border-bottom: 2px solid transparent;
   color: var(--muted);
   font-weight: var(--weight-medium);
   white-space: nowrap;
+}
+
+.wizard-step-body {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-3);
+  min-width: 0;
+  min-height: 3rem;
+  padding: var(--space-1) var(--space-2);
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
+
+.wizard-step-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.wizard-step-hint {
+  overflow: hidden;
+  color: var(--muted);
+  font-size: var(--text-caption);
+  font-weight: var(--weight-regular);
+  text-overflow: ellipsis;
+}
+
+/* A finished step you can go back to is a real button: the whole cell is the target, with a visible hover and focus ring. */
+.wizard-step-back {
+  cursor: pointer;
+  border-radius: var(--radius-sm);
+}
+
+.wizard-step-back:hover .wizard-step-label {
+  text-decoration: underline;
+}
+
+.wizard-step-back:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
 }
 
 .wizard-step[data-state="current"] {
@@ -79,6 +153,7 @@
 
 .wizard-num {
   display: inline-grid;
+  flex: none;
   place-items: center;
   width: 1.5rem;
   height: 1.5rem;
@@ -108,12 +183,11 @@
   .wizard-step[data-state="todo"],
   .wizard-step[data-state="done"] {
     flex: 0 0 auto;
-    font-size: 0;
-    gap: 0;
   }
 
-  .wizard-step .wizard-num {
-    font-size: var(--text-caption);
+  .wizard-step[data-state="todo"] .wizard-step-text,
+  .wizard-step[data-state="done"] .wizard-step-text {
+    display: none;
   }
 }
 
@@ -140,6 +214,11 @@
   font-weight: var(--weight-bold);
   letter-spacing: var(--tracking-heading);
   line-height: var(--leading-tight);
+}
+
+.plan-where {
+  margin: calc(var(--space-2) * -1) 0 0;
+  color: var(--muted);
 }
 
 .plan-items {
@@ -181,6 +260,43 @@
 
 .plan-item > :last-child {
   font-variant-numeric: tabular-nums;
+}
+
+/* A game of the plan: its picture, its name with every part that comes with it ("The game 5.2 GB, Update 383 MB"), and the total on the right. */
+.plan-game {
+  grid-template-columns: var(--art-md) minmax(0, 1fr) auto;
+  gap: var(--space-4);
+  padding: var(--space-3) var(--space-4);
+}
+
+.plan-game-text {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.plan-parts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-3);
+  font-size: var(--text-caption);
+  color: var(--muted);
+}
+
+.plan-part + .plan-part::before {
+  content: "·";
+  margin-right: var(--space-3);
+}
+
+.plan-part-size {
+  margin-left: var(--space-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.plan-game-size {
+  font-size: var(--text-body);
+  font-weight: var(--weight-strong);
 }
 
 .plan-notes {
@@ -357,16 +473,8 @@ button.space-bar-seg:hover {
   flex: none;
 }
 
-/* A page-sized flow (Add games): the footer bar sits at the bottom of the window, not in the middle of the page. */
-.view-flow {
-  min-height: calc(100vh - var(--space-5) - var(--space-6));
-}
-
+/* A page-sized flow (Add games): the action bar sits right under the content. It only sticks to the bottom of the window when the page is longer than the window (a long list). */
 .view-flow > .flow-column,
 .view-flow .flow-body {
-  flex: 1;
-}
-
-.view-flow .wizard-footer {
-  margin-top: auto;
+  flex: 0 1 auto;
 }

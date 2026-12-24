@@ -7,19 +7,27 @@ import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { Gamepad2 } from "lucide-react";
 import { t } from "../../i18n";
-import { toUiError, useGamesApi } from "../../api/gamesApi";
+import { toUiError, useGamesApi, useReadControls } from "../../api/gamesApi";
 import type { LibraryFolders, LibraryList } from "../../api/types";
 import { Button, StatTile, StatusPill, Term } from "../../components/kit";
+import { rememberedLine } from "../games/gamesCheckModel";
+import { useCheckMemory } from "../games/useGamesCheck";
+
+const compareQuery = (cardId: string) => ({ query: "", filters: [], sort: "name" as const, group: "none" as const, cardId });
 
 export function GamesTile({ cardRef, cardId, openGames, openLibrary }: { cardRef: string; cardId: string; openGames: () => void; openLibrary: () => void }) {
   const api = useGamesApi();
-  const [folders, setFolders] = useState<LibraryFolders | null>(null);
-  const [compare, setCompare] = useState<LibraryList | null>(null);
+  const { peek } = useReadControls();
+  // What the last "Check my games" found on this card (nothing is shown for a card that was never checked).
+  const lastCheck = rememberedLine(useCheckMemory(cardRef).remembered);
+  // What the shared store already holds (the folders, how this card compares) is drawn at once; it is read again only after a change to the library or the games.
+  const [folders, setFolders] = useState<LibraryFolders | null>(() => peek(() => api.libraryFolders()) ?? null);
+  const [compare, setCompare] = useState<LibraryList | null>(() => (cardId ? (peek(() => api.libraryList(compareQuery(cardId))) ?? null) : null));
   const [comparing, setComparing] = useState(false);
   const [failed, setFailed] = useState(false);
   useEffect(() => {
     let live = true;
-    setCompare(null);
+    setCompare(cardId ? (peek(() => api.libraryList(compareQuery(cardId))) ?? null) : null);
     api.libraryFolders().then(
       (found) => live && setFolders(found),
       () => live && setFolders(null),
@@ -27,11 +35,12 @@ export function GamesTile({ cardRef, cardId, openGames, openLibrary }: { cardRef
     return () => {
       live = false;
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [api, cardRef]);
   const run = () => {
     setComparing(true);
     setFailed(false);
-    api.libraryList({ query: "", filters: [], sort: "name", group: "none", cardId }).then(
+    api.libraryList(compareQuery(cardId)).then(
       (list) => {
         setCompare(list);
         setComparing(false);
@@ -49,9 +58,13 @@ export function GamesTile({ cardRef, cardId, openGames, openLibrary }: { cardRef
   const canCompare = enabled.length > 0 && (folders?.packages ?? 0) > 0;
   const runRef = useRef(run);
   runRef.current = run;
+  const compareRef = useRef(compare);
+  compareRef.current = compare;
   useEffect(() => {
     if (!canCompare || cardId === "" || started.current === cardRef) return;
     started.current = cardRef;
+    // Already compared (the answer came from the shared store): nothing to read.
+    if (compareRef.current) return;
     runRef.current();
   }, [canCompare, cardId, cardRef]);
   let line: ReactNode;
@@ -66,14 +79,18 @@ export function GamesTile({ cardRef, cardId, openGames, openLibrary }: { cardRef
       tone = "good";
     } else {
       // "extra content" is a glossary word: its definition is one hover or focus away.
-      const [before, after] = t("care.games.ready", { updates, extras, count: extras, term: "\u0000" }).split("\u0000");
-      line = (
-        <>
-          {before}
-          <Term glossary="glossary.extra">{t("care.games.extraTerm", { count: extras })}</Term>
-          {after}
-        </>
-      );
+      // Say only what is true: "0 updates and ..." is not a sentence a person can act on.
+      if (extras === 0) line = t("care.games.updatesOnly", { count: updates });
+      else {
+        const [before, after] = (updates === 0 ? t("care.games.extrasOnly", { count: extras, term: "\u0000" }) : t("care.games.ready", { updates, extras, count: extras, term: "\u0000" })).split("\u0000");
+        line = (
+          <>
+            {before}
+            <Term glossary="glossary.extra">{t("care.games.extraTerm", { count: extras })}</Term>
+            {after}
+          </>
+        );
+      }
       status = <StatusPill tone="accent">{t("care.state.behind")}</StatusPill>;
       tone = "accent";
     }
@@ -88,7 +105,12 @@ export function GamesTile({ cardRef, cardId, openGames, openLibrary }: { cardRef
       title={t("care.group.games")}
       tone={tone}
       status={status}
-      line={failed ? t("care.games.failed") : line}
+      line={
+        <>
+          {failed ? t("care.games.failed") : line}
+          {lastCheck ? <span className="gcheck-last" data-tone={lastCheck.tone}>{lastCheck.text}</span> : null}
+        </>
+      }
       action={
         <>
           {enabled.length > 0 && !compare && (comparing || failed) ? (

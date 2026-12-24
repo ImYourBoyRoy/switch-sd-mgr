@@ -1,0 +1,241 @@
+/* ./src/styles/folder-contents.css */
+/* ---- The Contents window: a large optional dialog with its own scrolling list ---- */
+.modal.folder-contents {
+  width: min(64rem, 100%);
+  height: min(46rem, 90vh);
+  overflow: hidden;
+  gap: var(--space-3);
+}
+
+.fc-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.fc-titles {
+  min-width: 0;
+}
+
+.fc-titles h2 {
+  margin: 0;
+  font-size: var(--text-section);
+}
+
+.fc-path {
+  margin: var(--space-1) 0 0;
+  overflow: hidden;
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: var(--text-caption);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fc-head-actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.fc-head-actions .btn-sm {
+  min-height: var(--control-h-sm);
+  white-space: nowrap;
+}
+
+.fc-lede,
+.fc-note,
+.fc-loading,
+.fc-results {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--text-caption);
+}
+
+.fc-note {
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.fc-note[data-tone="warn"] {
+  border-color: var(--warn);
+  color: var(--text);
+}
+
+.fc-results:empty {
+  display: none;
+}
+
+.fc-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+}
+
+.fc-counts {
+  font-weight: var(--weight-medium);
+}
+
+.fc-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+}
+
+.fc-scroll {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 10rem;
+  overflow: auto;
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+}
+
+.fc-space {
+  position: relative;
+}
+
+.fc-head-row,
+.fc-row {
+  display: grid;
+  grid-template-columns: 6.5rem minmax(0, 1fr) 11rem 7rem 5.5rem 2.5rem;
+  align-items: center;
+  column-gap: var(--space-3);
+  padding: 0 var(--space-2);
+}
+
+.fc-head-row {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  min-height: 2rem;
+  border-bottom: 1px solid var(--border);
+  background: var(--sunken);
+  color: var(--muted);
+  font-size: var(--text-caption);
+}
+
+.fc-row {
+  border-bottom: 1px solid var(--border);
+  box-sizing: border-box;
+}
+
+.fc-row[data-damaged="true"] {
+  background: var(--danger-tint);
+}
+
+.fc-main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.fc-name,
+.fc-where {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fc-name {
+  font-weight: var(--weight-medium);
+}
+
+.fc-part,
+.fc-flag,
+.fc-where {
+  color: var(--muted);
+  font-size: var(--text-caption);
+  font-weight: var(--weight-regular);
+}
+
+.fc-row[data-kind="unrecognised"] .fc-where {
+  color: var(--text);
+  white-space: normal;
+}
+
+.fc-id,
+.fc-group-id {
+  overflow: hidden;
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: var(--text-caption);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fc-version,
+.fc-size {
+  font-size: var(--text-caption);
+}
+
+.fc-size,
+.fc-head-row .fc-size {
+  text-align: right;
+}
+
+.fc-group {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: 0 var(--space-2);
+  border-bottom: 1px solid var(--border);
+  background: var(--sunken);
+  box-sizing: border-box;
+}
+
+.fc-group h3 {
+  margin: 0;
+  overflow: hidden;
+  font-size: var(--text-body);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fc-group-note {
+  overflow: hidden;
+  color: var(--muted);
+  font-size: var(--text-caption);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fc-group-count {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: var(--text-caption);
+  white-space: nowrap;
+}
+
+.fc-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+}
+
+.fc-done,
+.fc-not-listed {
+  color: var(--muted);
+  font-size: var(--text-caption);
+}
+
+/* A narrow window drops the id and version columns; the name line keeps the file and where it lives. */
+@media (max-width: 720px) {
+  .fc-head-row,
+  .fc-row {
+    grid-template-columns: 5.5rem minmax(0, 1fr) 5rem 2.5rem;
+  }
+
+  .fc-head-row .fc-id,
+  .fc-head-row .fc-version,
+  .fc-row .fc-id,
+  .fc-row .fc-version {
+    display: none;
+  }
+}

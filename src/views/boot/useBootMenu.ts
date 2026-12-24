@@ -6,7 +6,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { t } from "../../i18n";
-import { toUiError, useGamesApi } from "../../api/gamesApi";
+import { toUiError, useGamesApi, useReadControls } from "../../api/gamesApi";
 import type { BootApplyView, BootChange, BootMenuStatus, BootPlan, BootUndoView } from "../../api/bootTypes";
 import type { JobProgress, UiError } from "../../api/types";
 import { useGames } from "../games/GamesContext";
@@ -27,19 +27,22 @@ export interface BootScreen {
 
 export function useBootScreen(): BootScreen {
   const api = useGamesApi();
+  const { peek, fresh } = useReadControls();
   const { card } = useGames();
   const cardRef = card ? `card:${card.label}` : null;
-  const [status, setStatus] = useState<BootMenuStatus | null>(null);
+  const [status, setStatus] = useState<BootMenuStatus | null>(() => (cardRef ? (peek(() => api.bootMenuStatus(cardRef)) ?? null) : null));
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<UiError | null>(null);
   const [version, setVersion] = useState(0);
   const ticket = useRef(0);
-  const load = useCallback(() => {
-    if (!cardRef) return;
-    const mine = (ticket.current += 1);
-    setLoading(true);
-    setError(null);
-    api.bootMenuStatus(cardRef).then(
+  /** `again`: the person pressed Look again (or a change was made), so what the shared store holds is skipped. */
+  const load = useCallback(
+    (again = false) => {
+      if (!cardRef) return;
+      const mine = (ticket.current += 1);
+      setLoading(true);
+      setError(null);
+      (again ? fresh(() => api.bootMenuStatus(cardRef)) : api.bootMenuStatus(cardRef)).then(
       (found) => {
         if (mine !== ticket.current) return;
         setStatus(found);
@@ -51,17 +54,26 @@ export function useBootScreen(): BootScreen {
         setLoading(false);
       },
     );
-  }, [api, cardRef]);
+    },
+    [api, fresh, cardRef],
+  );
   useEffect(() => {
+    // The card's boot menu the shared store already holds is drawn at once and not read again.
+    const stored = cardRef ? peek(() => api.bootMenuStatus(cardRef)) : undefined;
+    if (stored !== undefined) {
+      setStatus(stored);
+      setLoading(false);
+      return;
+    }
     setStatus(null);
     load();
     return () => {
       ticket.current += 1;
     };
-  }, [load]);
+  }, [api, peek, cardRef, load]);
   const reload = useCallback(() => {
     setVersion((v) => v + 1);
-    load();
+    load(true);
   }, [load]);
   const lookOnly = card ? !card.writable : false;
   const canChange = Boolean(card?.writable) && status?.writable !== false && !status?.is_main;

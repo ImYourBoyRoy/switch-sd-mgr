@@ -43,14 +43,16 @@ beforeEach(() => window.localStorage.clear());
 afterEach(cleanup);
 
 describe("a card with things to update (state A)", () => {
-  it("says how far behind it is, then gives four tiles and a strip: each with a status and one plain line, and no long list", async () => {
+  it("says how far behind it is, then gives five tiles and a strip: each with a status and one plain line, and no long list", async () => {
     choose("card-test");
     view(mock());
     // Atmosphere (1), the two apps with a proven newer version (2): three things.
     expect(await screen.findByRole("heading", { name: t("care.hero.behind", { count: 3 }) })).toBeTruthy();
     expect(screen.getByRole("button", { name: t("care.hero.action", { count: 3 }) })).toBeTruthy();
     const names = screen.getAllByRole("heading", { level: 3 }).map((h) => h.textContent);
-    expect(names).toEqual([t("care.group.startup"), t("care.group.system"), t("care.group.homebrew"), t("care.group.games"), t("ownfiles.title"), t("namesdb.title"), t("care.group.checks")]);
+    expect(names).toEqual([t("care.group.startup"), t("care.group.system"), t("care.group.homebrew"), t("care.group.games"), t("ownfiles.title"), t("care.group.checks")]);
+    // The Game names list is no longer a panel on this page (it is in Settings), so the whole answer fits one window.
+    expect(screen.queryByRole("region", { name: t("namesdb.title") })).toBeNull();
     const startUp = tile(t("care.group.startup"));
     expect(within(startUp).getByText(t("care.state.behind"))).toBeTruthy();
     expect(within(startUp).getByText(/Atmosphere 1\.12\.1 to 1\.12\.2, Hekate 6\.5\.5/)).toBeTruthy();
@@ -78,6 +80,31 @@ describe("a card with things to update (state A)", () => {
 
 
 
+  it("makes every tile a whole target that leads to its page, with its action as a real button (never a link) and only one place pressed at a time", async () => {
+    choose("card-test");
+    const open = { homebrew: 0, system: 0, games: 0 };
+    render(
+      <Providers api={mock()}>
+        <MySdView openGames={() => void (open.games += 1)} openLibrary={() => undefined} openHealth={() => undefined} openHomebrew={() => void (open.homebrew += 1)} openSystem={() => void (open.system += 1)} />
+      </Providers>,
+    );
+    await screen.findByRole("heading", { name: t("care.hero.behind", { count: 3 }) });
+    for (const name of [t("care.group.startup"), t("care.group.homebrew"), t("care.group.system"), t("care.group.games")]) {
+      const article = tile(name);
+      expect(article.getAttribute("data-open"), name).toBe("true");
+      fireEvent.click(within(article).getByRole("button", { name }));
+    }
+    expect(open).toEqual({ homebrew: 2, system: 1, games: 1 });
+    // Pressing a tile's own button does the action and does not also open the page.
+    fireEvent.click(within(tile(t("care.group.homebrew"))).getByRole("button", { name: t("care.tile.updateCount", { count: 2 }) }));
+    expect(open.homebrew).toBe(2);
+    // Each action is a bordered button of the same kind; nothing in a tile is a link or a bare word.
+    for (const button of document.querySelectorAll(".stat-action button")) expect(button.className, button.textContent ?? "").toMatch(/btn-(secondary|quiet)/);
+    expect(document.querySelectorAll(".stat-tile a")).toHaveLength(0);
+    // The own-files tile has no page to lead to, so it is not a button either.
+    expect(tile(t("ownfiles.title")).getAttribute("data-open")).toBeNull();
+  });
+
   it("asks the online sources only when Look again is pressed, and shows how fresh the answers are", async () => {
     choose("card-test");
     const api = mock();
@@ -89,10 +116,11 @@ describe("a card with things to update (state A)", () => {
     };
     view(api);
     await screen.findByRole("heading", { name: t("care.hero.behind", { count: 3 }) });
-    expect(asked.map((r) => r.refresh)).toEqual([false]);
+    // Opening the page asks no online source; the firmware is then read by itself, still without asking one.
+    expect(asked.some((r) => r.refresh)).toBe(false);
     expect(screen.getByText(/Checked online/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: new RegExp(t("care.lookAgain")) }));
-    await waitFor(() => expect(asked.map((r) => r.refresh)).toEqual([false, true]));
+    await waitFor(() => expect(asked.filter((r) => r.refresh)).toHaveLength(1));
     expect(await screen.findByText(/Checked online just now/)).toBeTruthy();
     // The tiles stay on screen while it looks (they settle, they are not replaced by a skeleton).
     expect(screen.getByText("Atmosphere 1.12.1 to 1.12.2, Hekate 6.5.5")).toBeTruthy();
@@ -109,17 +137,37 @@ describe("a card with things to update (state A)", () => {
     expect(screen.getByRole("heading", { name: t("care.hero.behind", { count: 3 }) })).toBeTruthy();
   });
 
-  it("reads the console software of the emuMMC only when the person asks (Read it), then offers the one Update", async () => {
+  it("reads the console software of the emuMMC by itself after the first look, then offers the one Update", async () => {
     choose("card-test");
     view(mock());
+    await screen.findByRole("heading", { level: 3, name: t("care.group.system") });
+    const system = () => tile(t("care.group.system"));
+    expect(await within(system()).findByText(t("care.tile.system.ready", { have: "23.0.1", want: "23.5.0" }))).toBeTruthy();
+    // Now the tile can name the change: Update (the plan names who does what), and the panel counts it. Nobody pressed Read it.
+    expect(within(system()).getByRole("button", { name: t("care.action.update") })).toBeTruthy();
+    expect(within(system()).queryByRole("button", { name: t("care.action.readSystem") })).toBeNull();
+    expect(await screen.findByRole("heading", { name: t("care.hero.behind", { count: 4 }) })).toBeTruthy();
+  });
+
+  it("keeps Read it for when the automatic read gave nothing, and says it is reading while it reads", async () => {
+    choose("card-test");
+    const api = mock();
+    const original = api.careStatus.bind(api);
+    let deepAsked = 0;
+    api.careStatus = (request, onProgress) => {
+      if (request.deep) deepAsked += 1;
+      // The console software cannot be read: the answer is the plain look again.
+      return original({ ...request, deep: false }, onProgress);
+    };
+    view(api);
     await screen.findByRole("heading", { name: t("care.hero.behind", { count: 3 }) });
-    const system = tile(t("care.group.system"));
-    fireEvent.click(within(system).getByRole("button", { name: t("care.action.readSystem") }));
-    expect(await within(tile(t("care.group.system"))).findByText(t("care.tile.system.ready", { have: "23.0.1", want: "23.5.0" }))).toBeTruthy();
-    // Now the tile can name the change: Update (the plan names who does what), and the panel counts it.
-    expect(within(tile(t("care.group.system"))).getByRole("button", { name: t("care.action.update") })).toBeTruthy();
-    expect(within(tile(t("care.group.system"))).queryByRole("button", { name: t("care.action.readSystem") })).toBeNull();
-    expect(screen.getByRole("heading", { name: t("care.hero.behind", { count: 4 }) })).toBeTruthy();
+    const system = () => tile(t("care.group.system"));
+    const readIt = await within(system()).findByRole("button", { name: t("care.action.readSystem") });
+    await waitFor(() => expect(deepAsked).toBe(1));
+    expect(within(system()).getByText(t("care.tile.system.unread"))).toBeTruthy();
+    // It tried once by itself; the person can try again.
+    fireEvent.click(readIt);
+    await waitFor(() => expect(deepAsked).toBe(2));
   });
 });
 
@@ -133,9 +181,18 @@ describe("plain words with their one-line meaning", () => {
     expect(screen.getByRole("tooltip").textContent).toBe(t("glossary.card"));
     fireEvent.blur(card);
     // The games line names extra content once the card is compared with the library (the page does that by itself).
-    const extra = await screen.findByRole("button", { name: t("care.games.extraTerm", { count: 2 }) });
+    const extra = await screen.findByRole("button", { name: t("care.games.extraTerm", { count: 1 }) });
     fireEvent.focus(extra);
     expect(screen.getByRole("tooltip").textContent).toBe(t("glossary.extra"));
+  });
+});
+
+describe("the games line", () => {
+  it("never says '0 updates': it names only what is ready", async () => {
+    choose("card-test");
+    view(mock());
+    await screen.findByRole("button", { name: t("care.games.extraTerm", { count: 1 }) });
+    expect(document.body.textContent).not.toMatch(/\b0 updates/);
   });
 });
 
@@ -188,14 +245,15 @@ describe("the other states", () => {
       return original(request, onProgress);
     };
     view(api);
-    await screen.findByRole("heading", { name: /updates? (is|are) ready/ });
+    // The firmware is read by itself (read only, even on the main card), which adds it to the count.
+    await screen.findByRole("heading", { name: t("care.hero.behind", { count: 4 }) });
     // One banner at the top, in the same words as everywhere; the header says look only too.
     const banner = screen.getByRole("heading", { level: 2, name: t("care.banner.title") }).closest("section") as HTMLElement;
     expect(within(banner).getByText(t("care.why.main"))).toBeTruthy();
     expect(screen.getAllByText(t("care.why.main"))).toHaveLength(1);
     expect(screen.getByText(new RegExp(t("care.lookOnly.short")))).toBeTruthy();
     // The one change button is present but unavailable, and points at the banner; the tiles offer no change at all.
-    const make = screen.getByRole("button", { name: t("care.hero.action", { count: 3 }) });
+    const make = screen.getByRole("button", { name: t("care.hero.action", { count: 4 }) });
     expect(make.getAttribute("aria-disabled")).toBe("true");
     expect(document.getElementById(make.getAttribute("aria-describedby") ?? "")?.textContent).toBe(t("care.why.main"));
     fireEvent.click(make);
@@ -295,7 +353,7 @@ describe("the model", () => {
     const differs = apps.find((a) => a.id === "jksv")!;
     expect(appVersionText(differs)).toBe(t("care.version.differs", { have: "2023-01-01", newest: "20240501" }));
     expect(groupApps(apps).attention.map((a) => a.id)).toContain("jksv");
-    expect(matchesFilter(differs, "look")).toBe(true);
+    expect(matchesFilter(differs, "unclear")).toBe(true);
     expect(matchesFilter(differs, "behind")).toBe(false);
   });
 
@@ -304,7 +362,7 @@ describe("the model", () => {
     expect(startUpVerdict(behind)).toEqual({ tone: "warn", word: t("care.state.behind") });
     expect(startUpLine(behind)).toBe("Atmosphere 1.12.1 to 1.12.2, Hekate 6.5.5");
     expect(appsVerdict(behind).tone).toBe("warn");
-    expect(appsLine(behind)).toBe("2 ready to update, 6 up to date, 4 recommended, 1 added by you, 2 to look at");
+    expect(appsLine(behind)).toBe("2 ready to update, 7 up to date, 4 recommended, 1 other app, 2 to look at");
     expect(checksVerdict(behind)).toBeNull();
     const current = status("current");
     expect(startUpVerdict(current)).toEqual({ tone: "good", word: t("care.state.current") });
@@ -355,5 +413,103 @@ describe("the model", () => {
     expect(onlineLine({ ...base, state: "offline" }).tone).toBe("off");
     expect(onlineLine({ ...base, state: "limited", limited_until: "2026-11-28T18:42:00Z" }).text).toContain("GitHub is limiting");
     expect(onlineLine({ ...base, state: "not_checked", age_seconds: null }).text).toBe(t("care.online.notChecked"));
+  });
+});
+
+describe("the checks that follow the first look, without a button", () => {
+  it("reads the firmware and checks the whole card by itself, one after the other, and says what it found", async () => {
+    choose("card-test");
+    const api = mock();
+    const order: string[] = [];
+    const careStatus = api.careStatus.bind(api);
+    api.careStatus = (request, onProgress) => {
+      order.push(request.deep ? "firmware" : "look");
+      return careStatus(request, onProgress);
+    };
+    const cardHealth = api.cardHealth.bind(api);
+    api.cardHealth = (id) => {
+      order.push("health");
+      return cardHealth(id);
+    };
+    view(api);
+    const strip = (await screen.findByRole("heading", { level: 3, name: t("care.group.checks") })).closest("section") as HTMLElement;
+    // The strip says what the check found (the mock card has leftovers to tidy), in plain words.
+    expect(await within(strip).findByText(/^Checked this card\./)).toBeTruthy();
+    expect(order).toEqual(["look", "firmware", "health"]);
+    // The firmware was read, so the tile no longer asks for a button press.
+    expect(within(tile(t("care.group.system"))).queryByRole("button", { name: t("care.action.readSystem") })).toBeNull();
+  });
+
+  it("does not read a firmware that a card without an emuMMC has none of, but still checks the card", async () => {
+    choose("card-test");
+    const api = mock({ careEmummc: false });
+    const deep: boolean[] = [];
+    const careStatus = api.careStatus.bind(api);
+    api.careStatus = (request, onProgress) => {
+      deep.push(request.deep === true);
+      return careStatus(request, onProgress);
+    };
+    let checked = 0;
+    const cardHealth = api.cardHealth.bind(api);
+    api.cardHealth = (id) => {
+      checked += 1;
+      return cardHealth(id);
+    };
+    view(api);
+    await screen.findByRole("heading", { name: t("care.hero.behind", { count: 3 }) });
+    await waitFor(() => expect(checked).toBe(1));
+    expect(deep).not.toContain(true);
+  });
+
+  it("checks each card once: reading the card again (Look again) does not repeat the check while the answer is kept", async () => {
+    choose("card-test");
+    const api = mock();
+    let checked = 0;
+    const cardHealth = api.cardHealth.bind(api);
+    api.cardHealth = (id) => {
+      checked += 1;
+      return cardHealth(id);
+    };
+    view(api);
+    expect(await screen.findByText(/^Checked this card\./)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: new RegExp(t("care.lookAgain")) }));
+    expect(await screen.findByText(/Checked online just now/)).toBeTruthy();
+    expect(checked).toBe(1);
+  });
+
+  it("speaks for the whole-card check once it has an answer: the strip lists the same findings Card health lists, worst first, and says how many", async () => {
+    choose("card-test");
+    const api = mock();
+    const cardHealth = api.cardHealth.bind(api);
+    api.cardHealth = async (id) => ({
+      ...(await cardHealth(id)),
+      overall: "attention",
+      findings: [
+        { id: "a", code: "leftover_files", severity: "advice", title: "Leftover files", whatHappened: "There are leftover files.", whatToDo: "Tidy them." },
+        { id: "b", code: "sigpatches_both", severity: "warning", title: "Signature patches", whatHappened: "SWITCHTEST has both sys-patch and static signature patches.", whatToDo: "Keep sys-patch." },
+        { id: "c", code: "enough_space", severity: "ok", title: "There is room left", whatHappened: "Room." },
+      ],
+    });
+    view(api);
+    const strip = (await screen.findByRole("heading", { level: 3, name: t("care.group.checks") })).closest("section") as HTMLElement;
+    expect(await within(strip).findByText(t("care.checks.look", { count: 2 }))).toBeTruthy();
+    const rows = within(strip).getAllByRole("listitem").map((li) => li.textContent);
+    expect(rows).toEqual(["SWITCHTEST has both sys-patch and static signature patches.Keep sys-patch.", "There are leftover files.Tidy them."]);
+    expect(within(strip).queryByText(t("care.area.checks.found", { count: 1 }))).toBeNull();
+  });
+
+  it("says a check that could not run was not run, tries once, and never says anything is wrong", async () => {
+    choose("card-test");
+    const api = mock();
+    let checked = 0;
+    api.cardHealth = () => {
+      checked += 1;
+      return Promise.reject(new Error("busy"));
+    };
+    view(api);
+    expect(await screen.findByText(t("care.checks.failed"))).toBeTruthy();
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(checked).toBe(1);
+    expect(screen.getByRole("button", { name: t("care.checks.open") })).toBeTruthy();
   });
 });

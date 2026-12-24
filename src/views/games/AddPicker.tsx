@@ -28,13 +28,15 @@ export interface AddPickerProps {
   cardLabel: string;
   choices: Choices;
   onChoices: (next: Choices) => void;
-  /** Games to tick when the step opens (chosen in the Game library). */
-  initialIds?: string[];
+  /** True the first time the step opens (what is ready is ticked for the person); false when coming back (Back from Check), so the choices stay as they were. */
+  fresh?: boolean;
+  /** Takes the person back to "Where from" (shown when the folders hold no games at all). */
+  onLookFirst?: () => void;
   /** Bumps when the wizard wants the list read again (after a scan). */
   version?: number;
 }
 
-export function AddPicker({ cardId, cardLabel, choices, onChoices, initialIds, version = 0 }: AddPickerProps) {
+export function AddPicker({ cardId, cardLabel, choices, onChoices, fresh = true, onLookFirst, version = 0 }: AddPickerProps) {
   const api = useGamesApi();
   const [query, setQuery] = useState("");
   const [chip, setChip] = useState<Chip>("ready");
@@ -55,14 +57,10 @@ export function AddPicker({ cardId, cardLabel, choices, onChoices, initialIds, v
             if (mine !== run.current) return;
             setList(next);
             setError(null);
-            // The first time the step opens: tick what was chosen in the library, else everything ready when that is only a handful.
+            // The first time the step opens with nothing chosen: tick everything ready when that is only a handful. Coming back keeps the choices.
             if (!started.current) {
               started.current = true;
-              if (initialIds && initialIds.length > 0) {
-                const next2 = new Map(choicesRef.current);
-                for (const id of initialIds) next2.set(id, { mode: "default" });
-                onChoices(next2);
-              } else if (next.counts.ready > 0 && next.counts.ready <= AUTO_TICK_LIMIT && chip === "ready" && query === "") {
+              if (fresh && choicesRef.current.size === 0 && next.counts.ready > 0 && next.counts.ready <= AUTO_TICK_LIMIT && chip === "ready" && query === "") {
                 onChoices(new Map(next.rows.filter(isAddable).map((g) => [g.id, { mode: "default" } as Choice])));
               }
             }
@@ -131,7 +129,10 @@ export function AddPicker({ cardId, cardLabel, choices, onChoices, initialIds, v
       </div>
       {error ? <ErrorPanel error={error} onRetry={() => setError(null)} /> : null}
       {!list && !error ? <SkeletonRows kind="found" count={5} /> : null}
-      {list && rows.length === 0 ? <EmptyState title={t("add.pick.empty.title")} body={t(query ? "games.noMatch.body" : "add.pick.empty.body")} /> : null}
+      {list && rows.length === 0 && list.total === 0 && query === "" ? (
+        <EmptyState title={t("add.pick.empty.none.title")} body={t("add.pick.empty.none.body")} action={onLookFirst ? <button type="button" className="btn-primary" onClick={onLookFirst}>{t("add.pick.empty.none.action")}</button> : undefined} />
+      ) : null}
+      {list && rows.length === 0 && !(list.total === 0 && query === "") ? <EmptyState title={t("add.pick.empty.title")} body={t(query ? "games.noMatch.body" : "add.pick.empty.body")} /> : null}
       {list && rows.length > 0 ? (
         <>
           <LibraryListView list={list} group="none" mode="add" cardLabel={cardLabel} selectable selectedIds={new Set(choices.keys())} isDisabled={(g) => !isAddable(g)} onOpen={openParts} onToggle={toggle} onParts={openParts} label={t("add.pick.title")} />

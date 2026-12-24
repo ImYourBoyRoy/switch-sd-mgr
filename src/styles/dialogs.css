@@ -263,13 +263,12 @@
   border-left: 4px solid var(--good);
   border-radius: var(--radius-lg);
   background: var(--good-tint);
-  padding-right: var(--space-6);
 }
 
+/* The close button is the last item of the row, beside Undo and never on top of it. */
 .undo-bar > .btn-ghost {
-  position: absolute;
-  top: var(--space-1);
-  right: var(--space-1);
+  flex: none;
+  align-self: center;
 }
 
 .undo-bar-icon {

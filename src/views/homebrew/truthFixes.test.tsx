@@ -20,7 +20,7 @@ import { buildCards } from "../../api/mockData";
 import { ToastProvider } from "../../components/kit";
 import { GamesProvider } from "../games/GamesContext";
 import { MySdView } from "../care/MySdView";
-import { behindCount, hekateFilesOnly, hekateOldWords, startUpLine, startUpVerdict } from "../care/careModel";
+import { behindCount, cameWithAtmosphere, hekateFilesOnly, hekateOldWords, startUpLine, startUpVerdict } from "../care/careModel";
 import { HomebrewView } from "./HomebrewView";
 import { behindItems, sectionsOf } from "./homebrewModel";
 
@@ -129,11 +129,11 @@ describe("Hekate is one status, built from every file", () => {
 });
 
 describe("an app whose versions cannot be put in order is the person's choice", () => {
-  it("offers 'Update to {version}' where both versions are known and 'Reinstall the current version' where the card's cannot be read, never as a filled button", async () => {
+  it("offers 'Update to {version}' where both versions are known and 'Reinstall' where the card's cannot be read, never as a filled button", async () => {
     choose("card-test");
     homebrew(mock());
-    const look = await section(t("homebrew.section.look", { count: 2 }));
-    expect(look.getByText(t("homebrew.look.note"))).toBeTruthy();
+    const look = await section(t("homebrew.section.unclear", { count: 2 }));
+    expect(look.getByText(t("homebrew.unclear.note"))).toBeTruthy();
     const jksv = look.getByText("JKSV").closest("li") as HTMLElement;
     const update = within(jksv).getByRole("button", { name: t("care.action.updateTo.aria", { name: "JKSV", version: "20240501" }) });
     expect(update.textContent).toBe(t("care.action.updateTo", { version: "20240501" }));
@@ -158,7 +158,7 @@ describe("an app whose versions cannot be put in order is the person's choice", 
       return made;
     };
     homebrew(api);
-    const look = await section(t("homebrew.section.look", { count: 2 }));
+    const look = await section(t("homebrew.section.unclear", { count: 2 }));
     fireEvent.click(within(look.getByText("JKSV").closest("li") as HTMLElement).getByRole("button", { name: t("care.action.updateTo.aria", { name: "JKSV", version: "20240501" }) }));
     const dialog = await screen.findByRole("dialog", { name: t("care.change.updateTo", { name: "JKSV", version: "20240501" }) });
     // One thing was named, so the review has no checklist: the one step is that app, and it can be confirmed (the engine ticked it).
@@ -191,5 +191,17 @@ describe("an app whose versions cannot be put in order is the person's choice", 
     await screen.findByRole("heading", { name: t("care.banner.title") });
     expect(screen.queryByRole("button", { name: /^Update to / })).toBeNull();
     expect(screen.queryByRole("button", { name: t("care.action.reinstall") })).toBeNull();
+  });
+});
+
+describe("apps on the card that are in no list", () => {
+  it("says an app written by Atmosphere itself came with Atmosphere, and leaves the others as not tracked", () => {
+    const apps = statusOf("current").apps.items;
+    const base = apps[0];
+    expect(cameWithAtmosphere({ ...base, status: "by_hand", author: "Atmosphere-NX" })).toBe(true);
+    expect(cameWithAtmosphere({ ...base, status: "by_hand", author: "Tomvita" })).toBe(false);
+    // A listed app by the same author is judged by its list, not relabelled.
+    expect(cameWithAtmosphere({ ...base, status: "current", author: "Atmosphere-NX" })).toBe(false);
+    expect(t("care.pill.by_hand")).toBe("Not tracked");
   });
 });

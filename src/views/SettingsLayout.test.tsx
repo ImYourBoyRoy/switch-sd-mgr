@@ -32,7 +32,6 @@ function show(api: GamesApi, extra: Partial<Parameters<typeof SettingsView>[0]> 
             choosePath={() => undefined}
             copyToClipboard={() => undefined}
             openPathInManager={() => undefined}
-            openMySd={() => undefined}
             {...extra}
           />
         </GamesProvider>
@@ -67,9 +66,11 @@ describe("Settings layout", () => {
     show(createMockApi({ delayMs: 0 }));
     await screen.findByRole("navigation", { name: t("settings.nav") });
     for (const input of screen.getAllByRole("checkbox")) {
-      const row = input.closest(".setting-row") as HTMLElement;
+      // The Game names panel keeps its own two switch rows (a label beside the switch); every other switch is a settings row.
+      const row = input.closest(".setting-row, .switch-row") as HTMLElement;
       expect(row, "a switch sits in a row").toBeTruthy();
-      expect(row.querySelector(".setting-copy, .setting-label")).toBeTruthy();
+      if (row.classList.contains("setting-row")) expect(row.querySelector(".setting-copy, .setting-label")).toBeTruthy();
+      else expect(row.textContent?.trim().length).toBeGreaterThan(0);
     }
     // A setting's hint is one short line.
     for (const hint of document.querySelectorAll(".setting-hint")) expect((hint.textContent ?? "").length, hint.textContent ?? "").toBeLessThan(110);
@@ -80,17 +81,18 @@ describe("Settings layout", () => {
     expect(within(theme).getAllByRole("radio")).toHaveLength(3);
   });
 
-  it("keeps the names switches here (update automatically, pictures) and says 'Game names database', never 'online'", async () => {
+  it("keeps the Game names panel here (its button and the update-automatically and pictures switches) and says 'Game names', never 'online'", async () => {
     const api = createMockApi({ delayMs: 0 });
     const change = vi.spyOn(api, "namesDbSettings");
     show(api);
-    const keep = (await screen.findByRole("checkbox", { name: t("settings.names.keep") })) as HTMLInputElement;
+    const keep = (await screen.findByRole("checkbox", { name: t("namesdb.keep") })) as HTMLInputElement;
     expect(keep.checked).toBe(true);
     fireEvent.click(keep);
     await waitFor(() => expect(change).toHaveBeenCalledWith({ keepUpToDate: false }));
-    const pictures = screen.getByRole("checkbox", { name: t("settings.names.pictures") }) as HTMLInputElement;
+    const pictures = screen.getByRole("checkbox", { name: t("namesdb.pictures") }) as HTMLInputElement;
     expect(pictures.checked).toBe(false);
     const group = screen.getByRole("region", { name: t("settings.names.group") });
+    expect(within(group).getByRole("button", { name: t("namesdb.action.update") })).toBeTruthy();
     expect(group.textContent).toContain(t("settings.names.title"));
     expect(group.textContent?.toLowerCase()).not.toContain("online");
   });

@@ -674,7 +674,7 @@ impl ConfigManager {
                 }
             })
             .collect::<String>();
-        let timestamp = chrono::Utc::now().format("%Y%m%d-%H%M%S-%f").to_string();
+        let timestamp = crate::core::clock::stamp_nanos_now();
         let backup_root = self.data_root.join("backups");
         fs::create_dir_all(&backup_root)?;
         let mut backup_dir = backup_root.join(&timestamp);

@@ -1,7 +1,7 @@
 // ./src/components/kit/LiveLoader.tsx
 /**
  * The one loading component for work that has something to show: a picture that reacts to real progress and discoveries (a card, a game
- * library, update checks, a staged job or a quiet orbit), a slim meter, a live counter and plain words. Nothing here is decoration only:
+ * library, update checks), a slim meter, a live counter and plain words. Nothing here is decoration only:
  * the title, the message, the counts and the legend say everything the picture shows, and a throttled polite live region speaks it.
  */
 import { useId } from "react";
@@ -10,13 +10,13 @@ import { Check, ArrowUp, Minus, CircleAlert, CirclePause } from "lucide-react";
 import { t } from "../../i18n";
 import type { StringKey } from "../../i18n";
 import type { DiscoveryResult } from "../../api/types";
-import { BarScene, CardScene, LibraryScene, StagesScene, UpdatesScene } from "./LoaderScenes";
+import { CardScene, LibraryScene, UpdatesScene } from "./LoaderScenes";
 import { CARD_KINDS, LIBRARY_KEYS, announcement, counterText, fractionOf, hasRealNumbers, percentOf, updateCounts, useLoaderAttrs, useThrottledText } from "./loaderModel";
 import { LoadingStrip } from "./LoadingStrip";
-import type { LoaderScene, LoaderSnapshot } from "./loaderModel";
+import type { LoaderSnapshot, PictureScene } from "./loaderModel";
 
 export interface LiveLoaderProps {
-  scene: LoaderScene;
+  scene: PictureScene;
   snapshot: LoaderSnapshot;
   /** What is being done, in a few plain words ("Reading your card"). */
   title: string;
@@ -24,8 +24,6 @@ export interface LiveLoaderProps {
   note?: string;
   /** `sm` is for panels and modals: a shorter picture and no legend. */
   size?: "md" | "sm";
-  /** Step names for the staged scene (otherwise the numbered steps seen so far, or plan, prepare, apply, check). */
-  stages?: string[];
   /** Buttons (Stop) shown under the loader; the loader never traps focus. */
   actions?: ReactNode;
   /** How often the screen-reader line may change, in milliseconds. */
@@ -42,7 +40,7 @@ export interface LiveLoaderProps {
 
 const RESULT_KEY: Record<DiscoveryResult, StringKey> = { current: "loader.updates.current", update: "loader.updates.update", missing: "loader.updates.missing" };
 
-function Legend({ scene, snapshot }: { scene: LoaderScene; snapshot: LoaderSnapshot }) {
+function Legend({ scene, snapshot }: { scene: PictureScene; snapshot: LoaderSnapshot }) {
   if (scene === "card") {
     return (
       <ul className="ll-legend" data-scene="card">
@@ -107,8 +105,7 @@ function Legend({ scene, snapshot }: { scene: LoaderScene; snapshot: LoaderSnaps
 }
 
 /** The newest things found, as quiet chips; a chip appears (and is read) once, in the order found. */
-function Chips({ scene, snapshot }: { scene: LoaderScene; snapshot: LoaderSnapshot }) {
-  if (scene === "stages" || scene === "bar") return null;
+function Chips({ snapshot }: { snapshot: LoaderSnapshot }) {
   const recent = snapshot.discovered.slice(-3);
   return (
     <ul className="ll-chips" aria-label={t("loader.justFound")}>
@@ -121,7 +118,7 @@ function Chips({ scene, snapshot }: { scene: LoaderScene; snapshot: LoaderSnapsh
   );
 }
 
-export function LiveLoader({ scene, snapshot, title, note, size = "md", stages, actions, announceMs = 4000, className, state = "working", stateText }: LiveLoaderProps) {
+export function LiveLoader({ scene, snapshot, title, note, size = "md", actions, announceMs = 4000, className, state = "working", stateText }: LiveLoaderProps) {
   const titleId = useId();
   const attrs = useLoaderAttrs();
   const fraction = fractionOf(snapshot);
@@ -148,16 +145,11 @@ export function LiveLoader({ scene, snapshot, title, note, size = "md", stages, 
         </h2>
         {counter ? <span className="ll-count num">{counter}</span> : null}
       </header>
-      {scene === "stages" ? (
-        <StagesScene snapshot={snapshot} labels={stages} />
-      ) : (
-        <div className="ll-scene" aria-hidden="true">
-          {scene === "card" ? <CardScene snapshot={snapshot} /> : null}
-          {scene === "library" ? <LibraryScene snapshot={snapshot} /> : null}
-          {scene === "updates" ? <UpdatesScene snapshot={snapshot} /> : null}
-          {scene === "bar" ? <BarScene /> : null}
-        </div>
-      )}
+      <div className="ll-scene" aria-hidden="true">
+        {scene === "card" ? <CardScene snapshot={snapshot} /> : null}
+        {scene === "library" ? <LibraryScene snapshot={snapshot} /> : null}
+        {scene === "updates" ? <UpdatesScene snapshot={snapshot} /> : null}
+      </div>
       <div
         className="ll-meter"
         role="progressbar"
@@ -172,7 +164,7 @@ export function LiveLoader({ scene, snapshot, title, note, size = "md", stages, 
       </div>
       <p className="ll-message">{message}</p>
       {size === "md" ? <Legend scene={scene} snapshot={snapshot} /> : null}
-      {size === "md" ? <Chips scene={scene} snapshot={snapshot} /> : null}
+      {size === "md" ? <Chips snapshot={snapshot} /> : null}
       <p className="sr-only" role="status" aria-live="polite">
         {spoken}
       </p>

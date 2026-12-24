@@ -218,7 +218,7 @@ describe("the stage strip of a combined update", () => {
     // The first step: the files are fetched. It can be stopped.
     play({ stage: "download", message: "Downloading Firmware", found: { bytes: 100, bytes_total: 200 } });
     const stages = dialog().getByRole("list", { name: t("care.stage.steps") });
-    expect(within(stages).getAllByRole("listitem").map((li) => li.textContent)).toEqual([t("care.stage.download"), t("care.stage.check"), t("care.stage.place"), t("care.stage.system")]);
+    expect(within(stages).getAllByRole("listitem").map((li) => (li.textContent ?? "").replace(/ \([^)]*\)$/, ""))).toEqual([t("care.stage.download"), t("care.stage.check"), t("care.stage.place"), t("care.stage.system")]);
     expect(dialog().getByRole("button", { name: t("progress.cancel") })).toBeTruthy();
     // Reading the emuMMC only reads, so nothing is at risk, but the engine cannot be interrupted in the middle of it: no Stop, and it says why.
     play({ stage: "emummc_read", message: "Reading the card's emuMMC (read-only)" });

@@ -304,7 +304,7 @@ fn bytes_progress<'a>(
 }
 
 fn now_text() -> String {
-    chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
+    crate::core::clock::now_rfc3339_seconds_z()
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -405,7 +405,8 @@ fn image_entry(path: &Path, target: Option<&TargetFacts>) -> Option<(String, Emu
     let modified = meta
         .modified()
         .ok()
-        .map(|t| chrono::DateTime::<chrono::Utc>::from(t).to_rfc3339());
+        .and_then(crate::core::clock::from_system_time)
+        .map(crate::core::clock::rfc3339);
     let record = eb::read_record(path);
     let (manifest, record_word, record_note) = match &record {
         Record::Present(m) => (Some(m.as_ref().clone()), "present", None),
@@ -922,7 +923,7 @@ pub fn emummc_backup_with(
         .hint("choose a folder this computer can write to, then run it again")
         .safe("Nothing was written to any card.")
     })?;
-    let created = chrono::Utc::now();
+    let created = crate::core::clock::now();
     let id_stem = eb::backup_id(plan.side.label.as_deref(), created);
     let image = eb::free_image_path(&plan.folder, &id_stem);
     let id = image
@@ -977,7 +978,7 @@ pub fn emummc_backup_with(
     let mut manifest = BackupManifest {
         format: eb::FORMAT,
         id,
-        created: created.to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+        created: crate::core::clock::rfc3339_seconds_z(created),
         app_version: env!("CARGO_PKG_VERSION").to_string(),
         reason: plan.reason.clone(),
         source: plan.target.card.clone(),
@@ -1315,10 +1316,8 @@ pub fn emummc_backup_record(
     let modified = std::fs::metadata(&image)
         .and_then(|m| m.modified())
         .ok()
-        .map(|t| {
-            chrono::DateTime::<chrono::Utc>::from(t)
-                .to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
-        })
+        .and_then(crate::core::clock::from_system_time)
+        .map(crate::core::clock::rfc3339_seconds_z)
         .unwrap_or_else(now_text);
     let file_name = image
         .file_name()

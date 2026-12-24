@@ -5,7 +5,7 @@
  * main card and every unsafe write again, whatever the screen shows. An old answer never lands on a newly chosen card.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
-import { toUiError, useGamesApi } from "../../api/gamesApi";
+import { toUiError, useGamesApi, useReadControls } from "../../api/gamesApi";
 import type { CareUndoView } from "../../api/careTypes";
 import type { OwnApplyView, OwnFilesView, OwnSaveView } from "../../api/ownTypes";
 import type { JobProgress, UiError } from "../../api/types";
@@ -19,16 +19,19 @@ export interface OwnStatus {
 
 export function useOwnStatus(cardRef: string | null): OwnStatus {
   const api = useGamesApi();
-  const [status, setStatus] = useState<OwnFilesView | null>(null);
+  const { peek, fresh } = useReadControls();
+  const [status, setStatus] = useState<OwnFilesView | null>(() => (cardRef ? (peek(() => api.ownFilesStatus(cardRef)) ?? null) : null));
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<UiError | null>(null);
   const ticket = useRef(0);
-  const load = useCallback(() => {
+  /** `again`: the person pressed a button that means "look again", so what the shared store holds is skipped. */
+  const load = useCallback(
+    (again = false) => {
     if (!cardRef) return;
     const mine = (ticket.current += 1);
     setLoading(true);
     setError(null);
-    api.ownFilesStatus(cardRef).then(
+    (again ? fresh(() => api.ownFilesStatus(cardRef)) : api.ownFilesStatus(cardRef)).then(
       (found) => {
         if (mine !== ticket.current) return;
         setStatus(found);
@@ -40,15 +43,24 @@ export function useOwnStatus(cardRef: string | null): OwnStatus {
         setLoading(false);
       },
     );
-  }, [api, cardRef]);
+    },
+    [api, fresh, cardRef],
+  );
   useEffect(() => {
+    const stored = cardRef ? peek(() => api.ownFilesStatus(cardRef)) : undefined;
+    if (stored !== undefined) {
+      setStatus(stored);
+      setLoading(false);
+      return;
+    }
     setStatus(null);
     load();
     return () => {
       ticket.current += 1;
     };
-  }, [load]);
-  return { status, loading, error, reload: load };
+  }, [api, peek, cardRef, load]);
+  const reload = useCallback(() => load(true), [load]);
+  return { status, loading, error, reload };
 }
 
 export type OwnFlowState =

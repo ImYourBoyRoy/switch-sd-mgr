@@ -4,7 +4,7 @@
  * origins, the Home Menu themes switched off first, the space check), the staged progress of the work, and the result with the card re-read.
  * Names are the public apps' own names; sizes are invented.
  */
-import type { CardStatus, CareApplyView, CareFirmwarePlan, CarePlan, CarePlanChange, CarePlanChoice, CarePlanMove, CarePlanNote, CarePlanRequest, CarePlanStep, CareUndoView, CareVerifiedItem } from "./careTypes";
+import type { CardStatus, CareApp, CareApplyView, CareFirmwarePlan, CarePlan, CarePlanChange, CarePlanChoice, CarePlanMove, CarePlanNote, CarePlanRequest, CarePlanStep, CareUndoView, CareVerifiedItem } from "./careTypes";
 import { MOCK_FIRMWARE, mockOnline } from "./mockCare";
 import type { JobProgress } from "./types";
 
@@ -25,7 +25,7 @@ function sizeOf(id: string): number {
   return SIZES[id] ?? 900_000;
 }
 
-function hashOf(text: string): string {
+export function hashOf(text: string): string {
   let h = 0x811c9dc5;
   for (const c of text) h = Math.imul(h ^ c.charCodeAt(0), 0x01000193) >>> 0;
   return `${h.toString(16).padStart(8, "0")}${Math.imul(h, 2654435761).toString(16).padStart(8, "0")}`.slice(0, 16);
@@ -41,11 +41,35 @@ function mockChanges(id: string, present: boolean): CarePlanChange[] {
 const MOVING_APPS = new Set(["checkpoint", "moonlight_switch", "themezer_nx", "switch_theme_injector"]);
 /** One that cannot be proven (another program under the same kind of name): left out and shown once. */
 const STUCK_APPS = new Set(["ftpd_classic"]);
+/** One whose build differs from the newest package and cannot be proven older: kept, and offered as the person's own choice (`replace`); the file dates are a clue only. */
+const DIFFERENT_BUILD_APPS = new Set(["jksv"]);
+const MOCK_FILE_DATE = "1 January 2023";
+const MOCK_NEWEST_DATE = "1 May 2024";
 const NEW_FOLDERS: Record<string, string> = { "Checkpoint.nro": "Checkpoint", "Moonlight-Switch.nro": "Moonlight-Switch", "themezer-nx.nro": "ThemezerNX", "NXThemesInstaller.nro": "Switch_themes_Installer" };
 
 function mockMove(id: string, name: string, file: string, from: string | null, to: string): CarePlanMove {
   const folder = `switch/${NEW_FOLDERS[file] ?? file.replace(/\.nro$/i, "")}/`;
   return { item: id, name, from: `switch/${file}`, to: `${folder}${file}`, folder, proof: "nacp", why: `The name inside the old file (${name}) is the name inside the new one.`, text: `${name} ${from ?? "(unknown)"} -> ${to}: moves to ${folder} and removes switch/${file}` };
+}
+
+/** The made-up files an app's removal takes off (its program, and for a module or an overlay what the console starts it from), and the settings and saves that stay. */
+function mockRemovalStep(app: CareApp, status: CardStatus): CarePlanStep {
+  const program = app.installed?.path ?? `switch/${app.id}/${app.id}.nro`;
+  const files: string[] = app.kind === "module" ? [`atmosphere/contents/0100000000000${(app.id.length * 37) % 900 + 100}/exefs.nsp`, `atmosphere/contents/0100000000000${(app.id.length * 37) % 900 + 100}/flags/boot2.flag`] : app.kind === "overlay" ? [program] : [program, `switch/${app.id}/icon.jpg`];
+  const kept = app.kind === "module" ? [`config/${app.id}/config.ini`] : [`switch/${app.id}/settings.ini`, `switch/${app.id}/saves/slot1.sav`];
+  const others = status.apps.items.filter((a) => a.kind === "overlay" && a.installed && a.id !== app.id).map((a) => a.name);
+  const why = app.id === "ultrahand_overlay" && others.length > 0 ? `${others.join(", ")} ${others.length === 1 ? "is" : "are"} opened from it.` : null;
+  return { order: 0, id: app.id, name: app.name, kind: "app", action: "remove", from: app.installed?.version ?? null, to: null, bytes: null, origin: null, proof: null, asset: null, note: null, themes: [], recorded_files: 0, changes: files.map((path) => ({ path, action: "remove" as const })), changes_total: files.length, moves: [], required_by: [], why, kept, kept_total: kept.length };
+}
+
+/** The steps of a plan that take an app off the card. */
+export function mockRemovals(plan: CarePlan): CarePlanStep[] {
+  return plan.steps.filter((s) => s.action === "remove");
+}
+
+/** A plan that only takes apps off the card. */
+export function mockIsRemoval(plan: CarePlan): boolean {
+  return plan.steps.length > 0 && plan.steps.every((s) => s.action === "remove");
 }
 
 function themesOf(status: CardStatus, on: boolean) {
@@ -72,12 +96,14 @@ function startUpStep(id: string, name: string, item: { installed: string | null;
  * on the emuMMC route the firmware pulls in the start-up files that are too old for it, or is refused when they are left alone.
  */
 export function mockCarePlan(status: CardStatus, request: CarePlanRequest, now: string, placedFirmware: string | null = null, folderFiles = 0, keysFound = true): CarePlan {
-  const chosen = request.items?.map((i) => i.toLowerCase());
+  // Like the engine: `remove` with no `items` plans only the removals.
+  const chosen = request.items?.map((i) => i.toLowerCase()) ?? ((request.remove ?? []).length > 0 ? [] : undefined);
   const wants = (id: string) => (chosen ? chosen.includes(id) : true);
   const steps: CarePlanStep[] = [];
   const choices: CarePlanChoice[] = [];
   const savedLeft = new Set<string>([...(status.start_up.atmosphere.left_alone ? ["atmosphere"] : []), ...(status.start_up.hekate.left_alone ? ["hekate"] : []), ...status.apps.items.filter((a) => a.left_alone).map((a) => a.id), ...(status.firmware.left_alone ? ["system_software"] : [])]);
   const thisTime = new Set((request.leave_alone ?? []).map((i) => i.toLowerCase()));
+  const replacing = new Set((request.replace ?? []).map((i) => i.toLowerCase()));
   const isLeft = (id: string) => savedLeft.has(id) || thisTime.has(id);
   const addChoice = (c: Pick<CarePlanChoice, "id" | "name" | "kind" | "from" | "to">, selected: boolean, unordered = false) => choices.push({ ...c, selected: selected && !isLeft(c.id), left_alone: isLeft(c.id), left_alone_saved: savedLeft.has(c.id), locked: false, required_by: [], why: null, unordered, applicable: true, skipped: null });
   const leftOut: CarePlanNote[] = [];
@@ -101,25 +127,52 @@ export function mockCarePlan(status: CardStatus, request: CarePlanRequest, now: 
     // An order that cannot be proven is the person's own choice: listed, never ticked by "update everything", ticked when asked for by name (like the engine).
     const unordered = app.status === "different" || app.status === "version_unknown";
     const wantedNew = app.status === "not_installed" && ((chosen !== undefined && wants(app.id)) || (includeRecommended && app.recommended));
-    const needs = app.status === "behind" || wantedNew || (unordered && chosen !== undefined && wants(app.id));
+    // An app whose build differs and whose age cannot be proven is kept, unless the person chose to replace it (the file is saved first, Undo puts it back).
+    const flat = app.installed?.path?.match(/^switch\/([^/]+\.nro)$/i) ?? null;
+    const differentBuild = app.status === "different" && DIFFERENT_BUILD_APPS.has(app.id) && flat !== null;
+    const replaced = differentBuild && replacing.has(app.id);
+    const kept = differentBuild && !replaced;
+    const needs = app.status === "behind" || wantedNew || (unordered && chosen !== undefined && wants(app.id)) || (replaced && wants(app.id));
     // The engine's layout rules: an app kept loose in `switch/` whose newest package keeps it in a folder of its own MOVES when the old file is provably the same app; when it
     // cannot be proven, it is left out and shown once as "not updated" (the choice is not offered as a tick).
-    const flat = app.installed?.path?.match(/^switch\/([^/]+\.nro)$/i) ?? null;
     const moving = flat !== null && app.status === "behind" && MOVING_APPS.has(app.id);
     const stuck = flat !== null && app.status === "behind" && STUCK_APPS.has(app.id);
     if (app.latest && (app.status === "behind" || unordered || (app.status === "not_installed" && includeRecommended && app.recommended) || (wants(app.id) && needs))) {
-      addChoice({ id: app.id, name: app.name, kind: "app", from: app.installed?.version ?? null, to: app.latest.version }, wants(app.id) && needs && !stuck, unordered);
+      addChoice({ id: app.id, name: app.name, kind: "app", from: app.installed?.version ?? null, to: app.latest.version }, wants(app.id) && needs && !stuck && !kept, unordered && !replaced);
+      if (kept && wants(app.id) && !isLeft(app.id)) {
+        const file = app.installed?.path ?? "";
+        const skipped: CarePlanNote = { code: "different_build", item: app.id, name: app.name, what_happened: `Your card has a different build of ${app.name} (${file}) than the newest package, and nothing proves yours is older, so it is kept.`, still_safe: "Nothing was changed, and your copy of the app still works as it did.", what_to_do: "Leave it as it is, or choose Use the newest build: your file is saved first and Undo puts it back.", replace_id: app.id, clue: `The file on your card is dated ${MOCK_FILE_DATE}; the newest build is dated ${MOCK_NEWEST_DATE}.` };
+        Object.assign(choices[choices.length - 1], { applicable: false, selected: false, skipped });
+        leftOut.push(skipped);
+      }
       if (stuck && wants(app.id) && !isLeft(app.id)) {
         const skipped: CarePlanNote = { code: "files_elsewhere", item: app.id, name: app.name, what_happened: `${app.name} is on the card, but the newest version keeps its files somewhere else, and this app could not prove the old file is the same app (the name inside ${flat?.[1]} is not the name inside the newest file).`, still_safe: "Nothing was changed, and your copy of the app still works as it did.", what_to_do: "Leave it as it is, or remove it by hand and install the newest version." };
         Object.assign(choices[choices.length - 1], { applicable: false, selected: false, skipped });
         leftOut.push(skipped);
       }
     }
-    if (!wants(app.id) || !needs || !app.latest || isLeft(app.id) || stuck) continue;
+    if (!wants(app.id) || !needs || !app.latest || isLeft(app.id) || stuck || kept) continue;
     const store = app.latest.from === "appstore";
     const move: CarePlanMove | null = moving && flat ? mockMove(app.id, app.name, flat[1], app.installed?.version ?? null, app.latest.version) : null;
     const changes: CarePlanChange[] = move ? [{ path: move.to, action: "create" }] : mockChanges(app.id, !!app.installed);
     steps.push({ order: 0, id: app.id, name: app.name, kind: "app", action: app.installed ? "update" : "install", from: app.installed?.version ?? null, to: app.latest.version, bytes: sizeOf(app.id), origin: { kind: store ? "appstore" : "builtin", repo: store ? "https://switch.cdn.fortheusers.org" : "owner/repo", name: store ? app.name : null, host: store ? "switch.cdn.fortheusers.org" : "github.com" }, proof: store ? "md5" : "sha256", asset: `${app.name}.zip`, note: null, themes: [], recorded_files: app.tracked_by === "record" ? 4 : 0, changes, changes_total: changes.length, moves: move ? [move] : [], required_by: [], why: null });
+  }
+  // ---- Removal: apps taken OFF the card (`remove`). The plan names each file that goes and the settings and saves that stay; a removal that would leave another app without what it needs is a warning with the step's `why`. ----
+  for (const id of (request.remove ?? []).filter((x) => !chosen?.includes(x.toLowerCase()))) {
+    if (id === "atmosphere" || id === "hekate" || id === "system_software") {
+      refusals.push({ code: "remove_not_allowed", item: id, name: id === "atmosphere" ? "Atmosphere" : id === "hekate" ? "Hekate" : "Firmware", what_happened: "The start-up files and the firmware are not taken off the card from here.", still_safe: "Nothing was changed.", what_to_do: "Leave them on the card. Update them from Homebrew or Firmware." });
+      continue;
+    }
+    const app = status.apps.items.find((a) => a.id === id);
+    if (!app || !app.installed) {
+      leftOut.push({ code: app ? "remove_not_installed" : "remove_unknown", item: id, name: app?.name ?? id, what_happened: `${app?.name ?? id} is not on this card, so there is nothing to remove.`, still_safe: "Nothing was changed.", what_to_do: "Nothing to do." });
+      continue;
+    }
+    steps.push(mockRemovalStep(app, status));
+    const needed = app.id === "ultrahand_overlay" && status.apps.items.some((a) => a.kind === "overlay" && a.installed && a.id !== app.id) ? status.apps.items.filter((a) => a.kind === "overlay" && a.installed && a.id !== app.id).map((a) => a.name) : [];
+    if (needed.length > 0) {
+      warnings.push({ code: "remove_breaks_dependants", item: app.id, name: app.name, what_happened: `${needed.join(", ")} ${needed.length === 1 ? "is" : "are"} opened from ${app.name}, so ${needed.length === 1 ? "it" : "they"} will not open without it.`, still_safe: `${needed.join(", ")} ${needed.length === 1 ? "stays" : "stay"} on the card, and Undo puts ${app.name} back.`, what_to_do: `Keep ${app.name}, or remove ${needed.length === 1 ? "that app" : "those apps"} too.` });
+    }
   }
   const byName = chosen?.includes("system_software") === true;
   const version = status.firmware.verdict.recommended;
@@ -184,7 +237,7 @@ export function mockCarePlan(status: CardStatus, request: CarePlanRequest, now: 
   const themes = themesOf(status, (request.switch_off_themes ?? (atmosphereChanges || systemChanges)) && (steps.some((s) => s.action !== "none") || systemChanges));
   if (themes.length > 0) {
     steps.push({ order: 0, id: "themes", name: "Home Menu themes", kind: "cleanup", action: "quarantine", from: null, to: null, bytes: null, origin: null, proof: null, asset: null, note: null, themes, recorded_files: 0, changes: [], changes_total: 0, moves: [], required_by: forced ? [] : [atmosphereChanges ? "atmosphere" : "system_software"], why: forced ? "You asked for the themes to be switched off." : `It is not a choice of its own: the themes are switched off first whenever ${atmosphereChanges ? "Atmosphere is updated" : "the firmware changes"}, and kept on the card.` });
-  } else if (chosen !== undefined && !atmosphereChanges && !systemChanges && status.start_up.atmosphere.status === "behind" && !wants("atmosphere") && (status.contents?.themes.length ?? 0) > 0 && request.switch_off_themes !== true) {
+  } else if (chosen !== undefined && chosen.length > 0 && !atmosphereChanges && !systemChanges && status.start_up.atmosphere.status === "behind" && !wants("atmosphere") && (status.contents?.themes.length ?? 0) > 0 && request.switch_off_themes !== true) {
     warnings.push({ code: "themes_stay_on", item: "themes", name: null, what_happened: "Your Home Menu themes stay on, because Atmosphere is not part of this update. They are switched off first only when Atmosphere or the firmware changes.", still_safe: "Nothing was changed.", what_to_do: "Tick Atmosphere again if you want it updated: its themes are then switched off first and kept on the card." });
   }
   // The firmware that goes into the emuMMC is applied last, after every file of the card (the engine orders the list the same way).
@@ -194,7 +247,9 @@ export function mockCarePlan(status: CardStatus, request: CarePlanRequest, now: 
   const changes = steps.filter((s) => s.action === "update" || s.action === "install" || s.action === "place" || s.action === "emummc_update");
   const bytes = changes.reduce((sum, s) => sum + (s.bytes ?? 0), 0);
   const free = status.card.free_bytes;
-  const needed = bytes + 4 * 1024 * 1024;
+  const removals = steps.filter((s) => s.action === "remove");
+  const removalOnly = steps.length > 0 && removals.length === steps.length;
+  const needed = removalOnly ? 0 : bytes + 4 * 1024 * 1024;
   const fits = free === null || free >= needed;
   const appChanges = changes.filter((s) => s.kind !== "system");
   const updates = appChanges.filter((s) => s.action === "update").length;
@@ -203,14 +258,14 @@ export function mockCarePlan(status: CardStatus, request: CarePlanRequest, now: 
   return {
     plan_hash: hashOf(`${status.card.label}|${steps.map((s) => `${s.id}:${s.from}>${s.to}`).join(",")}|${themes.length}`),
     card: `card:${status.card.label}`,
-    executable: refusals.length === 0 && (changes.length > 0 || themes.length > 0),
-    sentence: { updates, adds, moves: moves.length, bytes, themes_switched_off: themes.length, system: firmware?.version ?? null, themes_because: atmosphereChanges ? "atmosphere" : "system_software", text: "" },
+    executable: refusals.length === 0 && (changes.length > 0 || themes.length > 0 || removals.length > 0),
+    sentence: { updates, adds, removes: removals.length, moves: moves.length, bytes, themes_switched_off: themes.length, system: firmware?.version ?? null, themes_because: atmosphereChanges ? "atmosphere" : "system_software", text: "" },
     steps,
     choices,
     moves,
     downloads: changes.map((s) => ({ item: s.id, name: s.asset ?? s.id, host: s.origin?.host ?? "", bytes: s.bytes, proof: s.proof ?? "none" })),
     themes,
-    space: { needed_bytes: needed, free_bytes: free, over_by_bytes: free === null ? 0 : Math.max(0, needed - free), fits, estimate: true },
+    space: { needed_bytes: needed, free_bytes: free, over_by_bytes: free === null ? 0 : Math.max(0, needed - free), fits, estimate: !removalOnly },
     left_out: leftOut,
     kept: { left_alone: choices.filter((c) => c.left_alone).length, current: status.apps.counts.current },
     refusals: fits ? refusals : [...refusals, { code: "no_space", item: "card", name: null, what_happened: "The card does not have room for the downloads.", still_safe: "Nothing was changed.", what_to_do: "Make room on the card, then plan again." }],
@@ -268,10 +323,12 @@ export function mockCareWorkBeats(plan: CarePlan, labels: { get: string; write: 
 export function mockCareApplied(plan: CarePlan, run: string): CareApplyView {
   const items: CareVerifiedItem[] = plan.steps
     .filter((s) => s.kind === "startup" || s.kind === "app" || (s.kind === "system" && s.action === "place"))
-    .map((s) => ({ id: s.id, name: s.name, expected: s.to, found: s.to, state: "current" }));
-  const files = items.filter((i) => i.id !== "system_software").length * 24 + 1 + (plan.firmware && plan.firmware.route !== "emummc" ? MOCK_FIRMWARE.files : 0);
+    .map((s): CareVerifiedItem => (s.action === "remove" ? { id: s.id, name: s.name, expected: null, found: null, state: "removed" } : { id: s.id, name: s.name, expected: s.to, found: s.to, state: "current" }));
+  // A removal writes nothing: the checked files are the ones that should be gone, and the count says how many were taken off.
+  const removed = mockRemovals(plan).reduce((n, s) => n + s.changes_total, 0);
+  const files = mockIsRemoval(plan) ? removed : items.filter((i) => i.id !== "system_software").length * 24 + 1 + (plan.firmware && plan.firmware.route !== "emummc" ? MOCK_FIRMWARE.files : 0);
   const verify = { run, state: "applied", card: plan.card, verify: { checked: files + plan.themes.length, ok: files + plan.themes.length, mismatches: [] }, items, now_current: true, summary: "Your card is now current: every file is as the update made it." };
-  return { plan_hash: plan.plan_hash, card: plan.card, undo_id: run, run, resumed: false, files_written: files, files_removed: items.length > 1 ? 3 : 0, themes_switched_off: plan.themes.length, bytes_written: plan.sentence.bytes, verify, emummc: plan.firmware?.route === "emummc" ? { target: plan.firmware.version, delta: "emummc-firmware.delta", undo_file: "undo-emummc-firmware.delta", undo_confirm: "0123456789abcdef", verified: { ok: true }, summary: `The emuMMC now runs firmware ${plan.firmware.version} (checked: every changed area, the version and the boot packages).` } : null, summary: verify.summary };
+  return { plan_hash: plan.plan_hash, card: plan.card, undo_id: run, run, resumed: false, files_written: mockIsRemoval(plan) ? 0 : files, files_removed: mockIsRemoval(plan) ? removed : items.length > 1 ? 3 : 0, themes_switched_off: plan.themes.length, bytes_written: plan.sentence.bytes, verify, emummc: plan.firmware?.route === "emummc" ? { target: plan.firmware.version, delta: "emummc-firmware.delta", undo_file: "undo-emummc-firmware.delta", undo_confirm: "0123456789abcdef", verified: { ok: true }, summary: `The emuMMC now runs firmware ${plan.firmware.version} (checked: every changed area, the version and the boot packages).` } : null, summary: verify.summary };
 }
 
 export function mockCareUndone(card: string, run: string, plan: CarePlan | undefined): CareUndoView {

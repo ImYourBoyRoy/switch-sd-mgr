@@ -2,6 +2,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { ChevronDown, LayoutGrid, List, ListFilter, Search } from "lucide-react";
 import { t } from "../../i18n";
+import { withShortcut } from "../../lib/nativeKeys";
 
 export function SearchBox({ value, onChange, placeholder }: { value: string; onChange: (value: string) => void; placeholder?: string }) {
   const id = useId();
@@ -11,7 +12,7 @@ export function SearchBox({ value, onChange, placeholder }: { value: string; onC
         {t("common.search")}
       </label>
       <Search size={18} aria-hidden="true" />
-      <input id={id} type="search" value={value} onChange={(e) => onChange(e.target.value)} placeholder={placeholder ?? t("games.search.placeholder")} autoComplete="off" />
+      <input id={id} type="search" title={withShortcut(t("common.search"), "search")} value={value} onChange={(e) => onChange(e.target.value)} placeholder={placeholder ?? t("games.search.placeholder")} autoComplete="off" />
     </div>
   );
 }

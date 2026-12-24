@@ -348,7 +348,8 @@ pub struct ImageFs {
 impl ImageFs {
     pub fn open(file: File, start: u64, len: u64) -> io::Result<Self> {
         let window = ReadOnlyWindow::new(file, start, len);
-        let fs = fatfs::FileSystem::new(window, fatfs::FsOptions::new()).map_err(fat_error)?;
+        let fs =
+            fatfs::FileSystem::new(window, crate::core::clock::fat_options()).map_err(fat_error)?;
         Ok(Self { fs })
     }
 }

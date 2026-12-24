@@ -192,3 +192,182 @@
     justify-content: flex-start;
   }
 }
+
+/* ---- Facts line, choosing (Select mode) and the even Homebrew list ---- */
+.item-row {
+  position: relative;
+}
+
+/* One line of facts under the sentence ("Newest 1.0.6 · 26 Jan 2026 · GitHub"): quiet, one line, the full text in its title. */
+.item-facts {
+  overflow: hidden;
+  color: var(--muted);
+  font-size: var(--text-caption);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* A list whose rows carry facts: every row has the room for three lines, so the list is even whether a row has the line or not. */
+.item-list[data-facts] .item-row {
+  min-height: calc(var(--art-md) + var(--space-5));
+  align-content: center;
+}
+
+.item-list[data-facts] .item-main {
+  justify-content: center;
+}
+
+.item-list[data-facts] .item-status > *,
+.item-list[data-facts] .item-meta > * {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.item-list[data-facts] .item-action > .btn-sm,
+.item-list[data-facts] .item-action > .btn-secondary,
+.item-list[data-facts] .item-action > .btn-primary {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* One column, a wide window: the columns are the same in every row (the version, the state and the action line up down the whole list). */
+@media (min-width: 62.01rem) {
+  .item-list[data-facts]:not([data-columns="2"]):not([data-compact]) .item-row,
+  .item-list[data-facts]:not([data-columns="2"]):not([data-compact]) .item-row[data-wide] {
+    grid-template-columns: var(--art-sm) minmax(0, 1fr) 9.5rem 8rem 10.5rem;
+  }
+
+  .item-list[data-facts] .item-meta {
+    justify-content: flex-end;
+  }
+}
+
+/* Two columns: the same room for the sentence in every cell, and the state and version in one quiet line under it. */
+.item-list[data-facts][data-columns="2"] .item-row {
+  grid-template-rows: minmax(3.75rem, auto) auto;
+  min-height: 0;
+}
+
+/* A cell with no action gives its whole width to the text (the state and the version sit in the line under it). */
+.item-list[data-facts][data-columns="2"] .item-row:has(.item-action:empty) {
+  grid-template-areas:
+    "art main main"
+    ". meta status";
+}
+
+/* Choosing: the row keeps the room for its box (also a row that has none), so nothing is out of line; the box sits in that room, at the start of the row. */
+.item-list[data-choosing] .item-row {
+  padding-inline-start: calc(var(--target-min) + var(--space-2));
+}
+
+.item-check {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--target-min);
+}
+
+.item-row[data-chosen="true"] {
+  background: var(--tint);
+}
+
+/* ---- TickBox: a big, real checkbox ---- */
+.tick-box {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: var(--target-min);
+  height: var(--target-min);
+}
+
+.tick-box input[type="checkbox"] {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.tick-box input[type="checkbox"]:focus-visible {
+  box-shadow: none;
+}
+
+.tick-box-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.375rem;
+  height: 1.375rem;
+  border: 2px solid var(--control-border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text);
+  pointer-events: none;
+}
+
+.tick-box:hover .tick-box-mark {
+  border-color: var(--accent);
+}
+
+.tick-box[data-checked="true"] .tick-box-mark,
+.tick-box[data-mixed="true"] .tick-box-mark {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--accent-on);
+}
+
+.tick-box input[type="checkbox"]:focus-visible + .tick-box-mark {
+  box-shadow: var(--focus-ring);
+}
+
+.tick-box[data-disabled="true"] {
+  opacity: 0.5;
+}
+
+.tick-box[data-disabled="true"] input[type="checkbox"] {
+  cursor: not-allowed;
+}
+
+@media (forced-colors: active) {
+  .tick-box input[type="checkbox"]:focus-visible + .tick-box-mark {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
+    box-shadow: none;
+  }
+}
+
+@keyframes item-check-in {
+  from {
+    opacity: 0;
+    transform: scale(0.8);
+  }
+
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* Motion only for those who allow it: the room for the box opens smoothly and the box eases in. */
+@media (prefers-reduced-motion: no-preference) {
+  .item-list[data-facts] .item-row {
+    transition:
+      padding-inline-start var(--motion-base) var(--ease),
+      background-color var(--motion-fast) var(--ease);
+  }
+
+  .item-check {
+    animation: item-check-in var(--motion-base) var(--ease) both;
+  }
+}

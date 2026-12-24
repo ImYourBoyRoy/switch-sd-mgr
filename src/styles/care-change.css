@@ -313,3 +313,18 @@
 .care-not-updated .step-extra {
   display: block;
 }
+
+/* The clue under a "not updated" note (the file dates) and the safety sentence under "Use the newest build": quiet, small, muted. */
+.care-note-clue,
+.care-note-replace-safe {
+  display: block;
+  margin-top: var(--space-1);
+  color: var(--muted);
+  font-size: var(--text-caption);
+  overflow-wrap: anywhere;
+}
+
+.plan-notes .step-extra {
+  padding-left: 0;
+  align-items: center;
+}

@@ -14,7 +14,7 @@ import { formatBytes } from "../../api/format";
 import { chooseFolder } from "../../api/folderPicker";
 import { toUiError, useGamesApi } from "../../api/gamesApi";
 import type { ExportCheck, Plan, RemoveItem, UiError } from "../../api/types";
-import { ConfirmDialog, Drawer, ErrorPanel, JobProgress, PlanReview, LoadingPanel, SpaceCheckBar, StepChecklist, isArchivedRemoval } from "../../components/kit";
+import { ConfirmDialog, DoneBurst, Drawer, ErrorPanel, JobProgress, PlanReview, LoadingPanel, SpaceCheckBar, StepChecklist, isArchivedRemoval } from "../../components/kit";
 import { useGames, useJob } from "./GamesContext";
 
 const asSpace = (e: ExportCheck) => ({ storage: "console" as const, neededBytes: e.neededBytes, freeBytes: e.freeBytes, overByBytes: e.overByBytes, fits: e.fits, suggestions: [] });
@@ -34,10 +34,23 @@ export function nameList(plan: Plan): string {
   return entries.map((e) => (e.whole ? e.name : t("remove.namePart", { name: e.name, what: e.whats.length > 3 ? t("remove.parts.count", { count: e.whats.length }) : e.whats.join(", ") }))).join(", ");
 }
 
+/**
+ * What a removal of only PARTS of games is called ("3 extras", "the update", "2 extras and the update"), or null when whole games go. The buttons and the
+ * done screen use it so that taking out three extras never says "Remove 3 games" or "Removed Kart Kingdom".
+ */
+export function partsWords(plan: Plan): string | null {
+  const lines = plan.removal?.games ?? [];
+  if (lines.length === 0 || !lines.every((g) => g.partKind !== undefined)) return null;
+  const count = (kind: "extra" | "update") => lines.filter((g) => g.partKind === kind).reduce((n, g) => n + (g.partCount ?? 1), 0);
+  const extras = count("extra");
+  const update = count("update");
+  return [extras > 0 ? t("plan.parts.extras", { count: extras }) : "", update > 0 ? t("plan.parts.update") : ""].filter(Boolean).join(t("remove.parts.and"));
+}
+
 /** The confirmation lists the first lines and says how many more there are. */
 const CONFIRM_LINES = 8;
 
-export function RemoveFlow({ items: asked, names, onClose }: { items: RemoveItem[]; /** The games' names by id: with them, a removal of several can be ticked and unticked before it is confirmed. */ names?: Record<string, string>; onClose: () => void }) {
+export function RemoveFlow({ items: asked, names, leftover = false, onClose }: { items: RemoveItem[]; /** The games' names by id: with them, a removal of several can be ticked and unticked before it is confirmed. */ names?: Record<string, string>; /** The entries are the console's leftover entries of archived games (Card health): the checklist says only the entry goes, not "the game and everything of it". */ leftover?: boolean; onClose: () => void }) {
   const api = useGamesApi();
   const { card } = useGames();
   const job = useJob();
@@ -91,6 +104,8 @@ export function RemoveFlow({ items: asked, names, onClose }: { items: RemoveItem
   };
 
   const gameNames = plan ? nameList(plan) : "";
+  const parts = plan ? partsWords(plan) : null;
+  const gamesCount = (plan?.removal?.games ?? []).length;
   const archivedOnly = plan !== null && isArchivedRemoval(plan);
   const needsFolder = exportFirst && !exportDir && !archivedOnly;
   const title = archivedOnly ? (asked.length === 1 ? t("remove.archived.one") : t("remove.archived.many", { count: items.length })) : asked.length === 1 ? t("remove.flow.one") : t("remove.flow.many", { count: asked.length });
@@ -104,7 +119,7 @@ export function RemoveFlow({ items: asked, names, onClose }: { items: RemoveItem
           hint={t("remove.choose.hint")}
           busy={!plan && !planError && items.length > 0}
           pickLabel={(name) => t("remove.choose.pick", { name })}
-          rows={asked.map((item, index) => ({ id: String(index), name: names[item.gameId] ?? item.gameId, sub: item.parts === "everything" ? t("remove.choose.everything") : t("remove.choose.some"), checked: !dropped.has(index) }))}
+          rows={asked.map((item, index) => ({ id: String(index), name: names[item.gameId] ?? item.gameId, sub: item.parts === "everything" ? t(leftover ? "remove.choose.leftover" : "remove.choose.everything") : t("remove.choose.some"), checked: !dropped.has(index) }))}
           onToggle={(id) => setDropped((current) => { const next = new Set(current); if (next.has(Number(id))) next.delete(Number(id)); else next.add(Number(id)); return next; })}
         />
       ) : null}
@@ -132,12 +147,15 @@ export function RemoveFlow({ items: asked, names, onClose }: { items: RemoveItem
           )}
         </section>
       ) : null}
-      {plan && idle ? <PlanReview plan={plan} confirmLabel={archivedOnly ? t("remove.archived.review") : t("remove.review", { count: (plan.removal?.games ?? []).length })} confirmTone="danger" confirmDisabled={needsFolder} onConfirm={() => setConfirming(true)} onBack={onClose} /> : null}
+      {plan && idle ? <PlanReview plan={plan} confirmLabel={archivedOnly ? t("remove.archived.review") : parts ? t("remove.review.parts", { what: parts }) : t("remove.review", { count: gamesCount })} confirmTone="danger" confirmDisabled={needsFolder} onConfirm={() => setConfirming(true)} onBack={onClose} /> : null}
       {job.state === "running" ? <JobProgress title={title} progress={job.progress} onCancel={job.cancel} /> : null}
       {job.state === "error" && job.error ? <ErrorPanel error={job.error} onRetry={retry} /> : null}
       {job.state === "done" ? (
         <>
-          <h3>{archivedOnly ? t("remove.archived.done", { count: (job.result?.removed ?? []).length }) : t("remove.done", { names: (job.result?.removed ?? []).join(", ") })}</h3>
+          <div className="done-head">
+            <DoneBurst />
+            <h3>{archivedOnly ? t("remove.archived.done", { count: (job.result?.removed ?? []).length }) : parts ? t("remove.done.parts", { what: parts, names: (job.result?.removed ?? []).join(", ") }) : t("remove.done", { names: (job.result?.removed ?? []).join(", ") })}</h3>
+          </div>
           <p>{job.result?.summary}</p>
           {job.result?.copies && job.result.copies.length > 0 ? (
             <div>
@@ -149,7 +167,7 @@ export function RemoveFlow({ items: asked, names, onClose }: { items: RemoveItem
               </ul>
             </div>
           ) : null}
-          <p className="drawer-note">{archivedOnly ? t("remove.archived.done.final") : t("remove.done.final")}</p>
+          <p className="drawer-note">{archivedOnly ? t("remove.archived.done.final") : parts ? t("remove.done.final.parts") : t("remove.done.final")}</p>
           <button type="button" className="btn-primary" onClick={onClose}>
             {t("common.done")}
           </button>
@@ -159,7 +177,7 @@ export function RemoveFlow({ items: asked, names, onClose }: { items: RemoveItem
         <ConfirmDialog
           title={archivedOnly ? t("remove.archived.confirm.title") : t("remove.confirm.title")}
           body={archivedOnly ? t("remove.archived.confirm.body", { count: (plan.removal?.games ?? []).length }) : t("remove.confirm.body", { names: gameNames })}
-          confirmLabel={archivedOnly ? t("remove.archived.delete") : t("remove.delete", { count: (plan.removal?.games ?? []).length })}
+          confirmLabel={archivedOnly ? t("remove.archived.delete") : parts ? t("remove.delete.parts", { what: parts }) : t("remove.delete", { count: gamesCount })}
           cancelLabel={archivedOnly ? t("remove.archived.keep") : t("remove.keep")}
           danger
           onConfirm={() => void start()}

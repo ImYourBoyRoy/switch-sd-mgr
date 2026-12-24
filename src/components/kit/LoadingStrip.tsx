@@ -2,15 +2,17 @@
 /**
  * The calm way to say "I am working": one slim strip above the rows that are coming. It carries the stage in words, "n of m" when the engine
  * knows them, the counts the engine has really found (a count appears with its first real number, never as a zero), a quiet sense of time on
- * a long wait, and a finished state ("Done: 6 games") that goes away on its own. It never pushes content down more than one line, it has no
- * picture to explain, and it speaks through one polite live region. Scenes (the card, a library, a staged job) are kept for the places
+ * a long wait, and a finished state ("Done: 6 games") that goes away on its own. Inside the application frame it is drawn in the status bar (a portal),
+ * so it never pushes the page down or up; on its own it is one line above the rows. It has no picture to explain, and it speaks through one polite live region. Scenes (the card, a library, a staged job) are kept for the places
  * where their picture carries real information; everything else uses this plus placeholder rows.
  */
 import { useEffect, useId } from "react";
+import { createPortal } from "react-dom";
 import type { ReactNode } from "react";
 import { Check } from "lucide-react";
 import { t } from "../../i18n";
 import type { StringKey } from "../../i18n";
+import { useShellSlots } from "../shell/ShellSlots";
 import { InlineLoader } from "./Skeletons";
 import { announcement, counterText, fractionOf, percentOf, realCounts, useElapsed, useLoaderAttrs, useThrottledText } from "./loaderModel";
 import type { LoaderSnapshot } from "./loaderModel";
@@ -38,24 +40,25 @@ export function LoadingStrip({ snapshot, title, finished = null, onGone, lingerM
   const seconds = useElapsed(working);
   const fraction = fractionOf(snapshot);
   const percent = percentOf(snapshot);
-  const counter = counterText(snapshot, "bar");
+  const counter = counterText(snapshot);
   const chips = realCounts(snapshot.found);
   const message = snapshot.message || t("common.loading");
-  const spoken = useThrottledText(finished ?? announcement(snapshot, "bar"), 3000);
+  const spoken = useThrottledText(finished ?? announcement(snapshot), 3000);
   useEffect(() => {
     if (finished === null || !onGone) return;
     const timer = window.setTimeout(onGone, lingerMs);
     return () => window.clearTimeout(timer);
   }, [finished, onGone, lingerMs]);
-  return (
-    <section className={className ? `loading-strip ${className}` : "loading-strip"} data-state={working ? "working" : "done"} aria-busy={working} aria-labelledby={titleId} {...attrs}>
+  const { activity } = useShellSlots();
+  const strip = (
+    <section className={className ? `loading-strip ${className}` : "loading-strip"} data-state={working ? "working" : "done"} data-docked={activity ? "true" : undefined} aria-busy={working} aria-labelledby={titleId} {...attrs}>
       <div className="ls-row">
         <span className="ls-mark" aria-hidden="true">
           {working ? <InlineLoader hideLabel size="sm" /> : <Check size={16} strokeWidth={2.5} />}
         </span>
-        <h2 className="ls-title" id={titleId}>
+        <p className="ls-title" id={titleId}>
           {working ? title : finished}
-        </h2>
+        </p>
         {working ? <span className="ls-message">{message}</span> : null}
         {working && counter ? <span className="ls-count num">{counter}</span> : null}
         {working && chips.length > 0 ? (
@@ -80,4 +83,6 @@ export function LoadingStrip({ snapshot, title, finished = null, onGone, lingerM
       </p>
     </section>
   );
+  // Inside the application frame the strip lives in the status bar, so it appears and goes away without moving anything on the page.
+  return activity ? createPortal(strip, activity) : strip;
 }

@@ -8,8 +8,10 @@ import type { GamesApi } from "./api/gamesApi";
 import { ToastProvider } from "./components/kit";
 import { GamesProvider } from "./views/games/GamesContext";
 import { initTheme } from "./theme";
+import { blockPageZoom } from "./noZoom";
 
 initTheme();
+blockPageZoom();
 
 
 // The hidden loader gallery (`?mock=1&gallery=1`): every loading scene with made-up progress. Only in mock mode, and it changes nothing.

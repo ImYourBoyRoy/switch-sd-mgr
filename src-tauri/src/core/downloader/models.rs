@@ -1,7 +1,7 @@
 // ./src-tauri/src/core/downloader/models.rs
 //! Data models representing Switch SD packages, update sources, release assets, and metadata.
 //! Operational Notes: Included as a sub-module of the core downloader engine.
-use chrono::{DateTime, Utc};
+use crate::core::clock::Timestamp;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 
@@ -67,7 +67,7 @@ pub struct Asset {
 pub struct ReleaseMetadata {
     pub tag_name: String,
     pub assets: Vec<Asset>,
-    pub published_at: Option<DateTime<Utc>>,
+    pub published_at: Option<Timestamp>,
     /// The repository this release was read from (the primary source or its alternate).
     #[serde(default)]
     pub repo: Option<String>,

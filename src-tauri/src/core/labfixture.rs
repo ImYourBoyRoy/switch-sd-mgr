@@ -469,7 +469,7 @@ pub fn modified(engine: &mut dyn LabEngine, item: &str) -> EResult<FixtureOutcom
         version: 1,
         plan_hash: hash,
         card: engine.identity()?,
-        created_at: chrono::Utc::now().to_rfc3339(),
+        created_at: crate::core::clock::now_rfc3339(),
         ops: vec![Op::Put {
             path: path.clone(),
             item: item.to_string(),

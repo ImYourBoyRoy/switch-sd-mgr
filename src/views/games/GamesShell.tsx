@@ -1,6 +1,9 @@
 // ./src/views/games/GamesShell.tsx
 /** Wires the card screens into the app: the navigation model (what the sidebar holds, in order) and the routed views. */
-import { useState } from "react";
+import { useRememberedState } from "../../components/native";
+import { oneOf } from "../../lib/nativeStorage";
+import { gamesCheckRequested, subscribeGamesCheck } from "../../lib/gamesCheckRequest";
+import { useEffect, useState } from "react";
 import { Boxes, Copy, Cpu, Power, Gamepad2, HeartPulse, History, Hourglass, MemoryStick, PackageMinus } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import type { StringKey } from "../../i18n";
@@ -51,9 +54,13 @@ export const WORK_NAV: NavEntry = { id: "queue", label: "nav.queue", icon: Hourg
 export function GamesRoutes({ tab, setTab }: { tab: GameTab; setTab: (tab: ActiveTab) => void }) {
   const { cards, cardsLoaded, refreshCards, card } = useGames();
   // The Games workspace keeps its tab while the person looks at another screen, and the games ticked in the folders wait for Add games.
-  const [gamesView, setGamesView] = useState<GamesView>("card");
+  const [gamesView, setGamesView] = useRememberedState<GamesView>("gamesTab", "card", oneOf<GamesView>(["card", "folders"]));
   const [preselected, setPreselected] = useState<string[]>([]);
-  const openGames = (view: GamesView) => {
+  // The command palette's "Check my games" wants the card's own games on screen (the window itself is opened by that screen).
+  useEffect(() => subscribeGamesCheck(() => gamesCheckRequested() && setGamesView("card")), [setGamesView]);
+  // Opens the Games workspace on a tab; `ids` (application ids) opens Add games on Choose with those games ticked.
+  const openGames = (view: GamesView, ids?: string[]) => {
+    if (ids) setPreselected(ids);
     setGamesView(view);
     setTab("games");
   };
@@ -61,11 +68,11 @@ export function GamesRoutes({ tab, setTab }: { tab: GameTab; setTab: (tab: Activ
   if (tab === "games") {
     return (
       <ScreenSuspense>
-        <GamesWorkspace view={gamesView} setView={setGamesView} preselected={preselected} setPreselected={setPreselected} />
+        <GamesWorkspace view={gamesView} setView={setGamesView} preselected={preselected} setPreselected={setPreselected} openRoom={() => setTab("makeroom")} />
       </ScreenSuspense>
     );
   }
-  if (cardsLoaded && cards.length === 0) return <Onboarding onRefresh={() => void refreshCards()} />;
+  if (cardsLoaded && cards.length === 0) return <Onboarding onRefresh={() => refreshCards()} />;
   if (!card) return null;
   // Keyed by card so each screen starts fresh when the person picks another card.
   const key = card.id;
@@ -75,8 +82,8 @@ export function GamesRoutes({ tab, setTab }: { tab: GameTab; setTab: (tab: Activ
       {tab === "homebrew" ? <HomebrewView key={key} openSystem={() => setTab("system")} /> : null}
       {tab === "boot" ? <BootMenuView key={key} openHomebrew={() => setTab("homebrew")} /> : null}
       {tab === "system" ? <SystemSoftwareView key={key} openHomebrew={() => setTab("homebrew")} /> : null}
-      {tab === "makeroom" ? <MakeRoomView key={key} openHealth={() => setTab("cardhealth")} /> : null}
-      {tab === "cardhealth" ? <CardHealthView key={key} /> : null}
+      {tab === "makeroom" ? <MakeRoomView key={key} openHealth={() => setTab("cardhealth")} openGames={() => openGames("card")} /> : null}
+      {tab === "cardhealth" ? <CardHealthView key={key} openAdd={(ids) => openGames("add", ids)} openGames={() => openGames("card")} /> : null}
       {tab === "backups" ? <BackupsView key={key} openGames={() => openGames("card")} /> : null}
       {tab === "queue" ? <QueueView key={key} /> : null}
       {/* Clone picks its own cards, so it keeps its choices when the card at the top changes. */}

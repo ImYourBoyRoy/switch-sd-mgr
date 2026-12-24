@@ -1,13 +1,16 @@
 // ./src/views/homebrew/homebrewModel.ts
 /**
- * The pure side of the Homebrew screen: what is on the card by what the engine read from the card's own files (never a manifest), split into the
- * sections a person reads (updates ready, worth a look, on your card, added by you, can be added), what "Update everything" would change, and where
- * the answers come from. Decisions come from the engine's own states; nothing here compares a version or reads a file.
+ * The pure side of the Homebrew screen: what is on the card by what the engine read from the card's own files (never a manifest), split into the sections a person
+ * reads (update ready, left alone, version unclear, installed, other apps, more to add), what "Update everything" would change, and where the answers come from.
+ * Decisions come from the engine's own states; nothing here compares a version or reads a file. The chips of the toolbar and the sections share one mapping
+ * (`groupOfState` in careModel.ts), so the number on a chip is the number of rows on screen.
  */
 import { t } from "../../i18n";
 import type { CardStatus, CareApp, StartUpItem } from "../../api/careTypes";
-import { matchesFilter, matchesQuery } from "../care/careModel";
+import { groupOfState, isUnreadablePayload, matchesFilter, matchesQuery } from "../care/careModel";
 import type { AppFilter } from "../care/careModel";
+
+export { isUnreadablePayload };
 
 export type StartUpId = "atmosphere" | "hekate";
 
@@ -21,9 +24,9 @@ export interface HomebrewSections {
   updates: HomebrewRow[];
   /** A newer version is proven, but the card's record says to leave it alone: it is skipped by every plan until the person says otherwise. */
   leftAlone: HomebrewRow[];
-  /** On the card, but the two versions cannot be put in order or one is unreadable: said, never claimed. */
-  look: HomebrewRow[];
-  /** On the card and the newest. */
+  /** On the card, but the two versions cannot be put in order or one is unreadable: said, never claimed. Reinstalling the newest version is the safe way to be sure. */
+  unclear: HomebrewRow[];
+  /** On the card and needs nothing: up to date, or newer than every list this app knows (a quiet note on its row), and boot payloads with no readable version. */
   installed: HomebrewRow[];
   /** On the card, in no list this app knows. */
   byHand: CareApp[];
@@ -38,11 +41,7 @@ function startUpRows(status: CardStatus): HomebrewRow[] {
 }
 
 function startUpFilter(item: StartUpItem, filter: AppFilter): boolean {
-  if (filter === "all") return true;
-  if (filter === "behind") return item.status === "behind";
-  if (filter === "not_installed") return item.status === "not_on_card";
-  if (filter === "look") return item.status === "unknown_version" || item.status === "latest_unknown" || item.status === "ahead";
-  return false;
+  return filter === "all" || groupOfState(item.status) === filter;
 }
 
 /** Splits the card's homebrew into the screen's sections. A search or a filter narrows every section; the start-up files follow the same rules. */
@@ -51,23 +50,28 @@ export function sectionsOf(status: CardStatus, query: string, filter: AppFilter)
   const startUp = startUpRows(status).filter((row) => row.kind === "startup" && startUpFilter(row.item, filter) && (q === "" || t(row.id === "atmosphere" ? "care.row.atmosphere" : "care.row.hekate").toLowerCase().includes(q)));
   const apps = status.apps.items.filter((a) => matchesFilter(a, filter) && matchesQuery(a, query));
   const all: HomebrewRow[] = [...startUp, ...apps.map((app) => ({ kind: "app" as const, app }))];
-  const stateOf = (row: HomebrewRow) => (row.kind === "startup" ? row.item.status : row.app.status);
-  const pick = (...states: string[]) => all.filter((row) => states.includes(stateOf(row)));
+  const groupOf = (row: HomebrewRow) => (row.kind === "startup" ? groupOfState(row.item.status) : groupOfState(row.app.status, isUnreadablePayload(row.app)));
   const left = (row: HomebrewRow) => (row.kind === "startup" ? row.item.left_alone : row.app.left_alone);
+  const inGroup = (group: string) => all.filter((row) => groupOf(row) === group);
   return {
-    updates: pick("behind").filter((row) => !left(row)),
-    leftAlone: pick("behind").filter(left),
-    look: pick("different", "version_unknown", "unknown_version", "latest_unknown", "ahead"),
-    installed: pick("current"),
+    updates: inGroup("behind").filter((row) => !left(row)),
+    leftAlone: inGroup("behind").filter(left),
+    unclear: inGroup("unclear"),
+    installed: inGroup("installed"),
     byHand: apps.filter((a) => a.status === "by_hand"),
-    add: pick("not_installed", "not_on_card"),
+    add: inGroup("not_installed"),
   };
 }
 
 /** How many things a filter of the toolbar shows, counted the way the sections are, so the number in the menu is the number on the screen. */
 export function filterCount(status: CardStatus, filter: AppFilter): number {
   const s = sectionsOf(status, "", filter);
-  return s.updates.length + s.leftAlone.length + s.look.length + s.installed.length + s.byHand.length + s.add.length;
+  return s.updates.length + s.leftAlone.length + s.unclear.length + s.installed.length + s.byHand.length + s.add.length;
+}
+
+/** The things on screen, section by section, in the order the person reads them. */
+export function allRows(sections: HomebrewSections): HomebrewRow[] {
+  return [...sections.updates, ...sections.leftAlone, ...sections.unclear, ...sections.installed, ...sections.byHand.map((app) => ({ kind: "app" as const, app })), ...sections.add];
 }
 
 /** The things "Update everything" changes: start-up files and apps that are proven behind (the firmware has its own screen). */
@@ -106,9 +110,12 @@ export function originsOf(status: CardStatus): Origins {
 export function homebrewLine(sections: HomebrewSections): string {
   const parts: string[] = [];
   if (sections.updates.length > 0) parts.push(t("homebrew.line.updates", { count: sections.updates.length }));
-  if (sections.installed.length > 0) parts.push(t("homebrew.line.current", { count: sections.installed.length }));
+  const unreadable = sections.installed.filter((row) => row.kind === "app" && isUnreadablePayload(row.app)).length;
+  const current = sections.installed.length - unreadable;
+  if (current > 0) parts.push(t("homebrew.line.current", { count: current }));
+  if (unreadable > 0) parts.push(t("homebrew.line.unreadable", { count: unreadable }));
   if (sections.leftAlone.length > 0) parts.push(t("homebrew.line.leftAlone", { count: sections.leftAlone.length }));
-  if (sections.look.length > 0) parts.push(t("homebrew.line.look", { count: sections.look.length }));
+  if (sections.unclear.length > 0) parts.push(t("homebrew.line.unclear", { count: sections.unclear.length }));
   if (sections.byHand.length > 0) parts.push(t("homebrew.line.byHand", { count: sections.byHand.length }));
   if (sections.add.length > 0) parts.push(t("homebrew.line.add", { count: sections.add.length }));
   return parts.join(", ");

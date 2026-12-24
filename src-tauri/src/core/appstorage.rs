@@ -521,9 +521,7 @@ fn unfinished_state(state: &str) -> bool {
 }
 
 fn started_secs(text: &str) -> Option<i64> {
-    chrono::DateTime::parse_from_rfc3339(text)
-        .ok()
-        .map(|d| d.timestamp())
+    crate::core::clock::parse_rfc3339(text).map(|d| d.as_second())
 }
 
 /// The plan hash names the item, the rules and every path with its size and time, so any change in the folder changes the hash.
@@ -1438,9 +1436,9 @@ mod tests {
 
         fn run(&self, run: &str, card: &str, state: &str, plan_hash: &str, age_days: i64) {
             let dir = self.paths.runs.join(run);
-            let started = chrono::DateTime::from_timestamp(now() - age_days * 86_400, 0)
-                .unwrap()
-                .to_rfc3339();
+            let started = crate::core::clock::rfc3339(
+                crate::core::clock::from_unix_seconds(now() - age_days * 86_400).unwrap(),
+            );
             let json = serde_json::json!({"version": 1, "run": run, "plan_hash": plan_hash, "stage_hash": plan_hash, "card": {"label": card, "size_bytes": 1}, "state": state, "started_at": started, "ops": []});
             fs::create_dir_all(&dir).unwrap();
             fs::write(dir.join("run.json"), json.to_string()).unwrap();

@@ -2,7 +2,8 @@
 /**
  * What the command palette and the keyboard shortcuts can do. Every command only MOVES AROUND or changes how the app looks: it opens a screen, chooses which
  * card the screens show, picks the colours or opens help. None of them reads a card's files, writes anything or starts a job, so the palette is always
- * safe to open. Anything that changes a card still goes through its own screen, plan and review.
+ * safe to open. (The one exception only READS: "Look again", F5, reads the screen shown again; reading changes nothing.) Anything that changes a card still goes
+ * through its own screen, plan and review.
  */
 import {
   Keyboard,
@@ -11,6 +12,7 @@ import {
   Moon,
   RefreshCw,
   Search,
+  ShieldCheck,
   Sun,
   type LucideIcon,
 } from "lucide-react";
@@ -20,6 +22,7 @@ import { t } from "../i18n";
 import type { NavEntry } from "../views/games/GamesShell";
 import type { ThemeChoice } from "../theme";
 import { focusSearch } from "./pageFocus";
+import { runPageRefresh } from "./nativeRefresh";
 
 export type CommandGroup = "go" | "card" | "look" | "help";
 
@@ -52,6 +55,8 @@ export interface CommandContext {
   setThemeChoice: (choice: ThemeChoice) => void;
   openHelp: () => void;
   openPalette: () => void;
+  /** Opens the Games screen on the first window of "Check my games" (what it does and how long it takes). Nothing is read until Start is pressed there. */
+  checkGames?: () => void;
 }
 
 /** Words the search also reads for a screen, so a person can type what they want to do and not only the name on the sidebar. */
@@ -147,7 +152,35 @@ export function buildCommands(ctx: CommandContext): Command[] {
       enabled: true,
       run: ctx.refreshCards,
     },
+    {
+      // F5 and Ctrl+R: the screen's own "Look again" when it has one, otherwise the same as looking for cards again. Both only READ; nothing is written.
+      id: "page.refresh",
+      group: "card",
+      title: t("palette.page.refresh"),
+      detail: t("palette.page.refreshDetail"),
+      keywords: "look again reload refresh read again update the list",
+      icon: RefreshCw,
+      enabled: true,
+      run: () => {
+        if (!runPageRefresh()) ctx.refreshCards();
+      },
+    },
     ...look,
+    ...(ctx.checkGames
+      ? [
+          {
+            // Like every command here this only moves: it opens the Games screen on the window that says what the check does. The check starts from its own Start button.
+            id: "card.checkGames",
+            group: "card" as const,
+            title: t("gcheck.palette"),
+            detail: t("gcheck.palette.detail"),
+            keywords: "check games damaged files bad broken verify integrity corrupt",
+            icon: ShieldCheck,
+            enabled: ctx.cardId !== null,
+            run: ctx.checkGames,
+          },
+        ]
+      : []),
     {
       id: "help.open",
       group: "help",

@@ -107,12 +107,12 @@ describe("the sidebar", () => {
     const games = within(screen.getByRole("navigation", { name: t("nav.main") })).getByRole("button", { name: /^Games/ });
     expect(within(games).queryByText(/^\d+$/)).toBeNull();
     go("Games");
-    fireEvent.click(await screen.findByRole("tab", { name: new RegExp(`^${t("games.view.update")}`) }));
+    fireEvent.click(await screen.findByRole("button", { name: new RegExp(`^${t("games.view.update")}`) }));
     const expected = (await api.planUpdates("card-test")).plan.items.length;
     expect(expected).toBeGreaterThan(0);
     await waitFor(() => expect(within(games).getByText(String(expected))).toBeTruthy());
     expect(games.querySelector(".count-badge")?.getAttribute("aria-label")).toBe(t("nav.update.count", { count: expected }));
-    expect(screen.getByRole("tab", { name: new RegExp(`^${t("games.view.update")}`) }).querySelector(".count-badge")).toBeTruthy();
+    expect(screen.getByRole("button", { name: new RegExp(`^${t("games.view.update")}`) }).querySelector(".count-badge")).toBeTruthy();
   });
 
   it("shows the Waiting list only when something waits (the app has no screen that adds a job)", async () => {

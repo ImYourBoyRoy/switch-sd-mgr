@@ -6,11 +6,13 @@
  */
 import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { t } from "../../i18n";
-import type { StringKey } from "../../i18n";
 import type { Discovery, DiscoveryResult, JobProgress } from "../../api/types";
 import { useGamesApi } from "../../api/gamesApi";
 
+/** What a screen is waiting on (it chooses the default words of a loading panel); the pictures are `PictureScene`, a long job has its own panel (`JobPanel`). */
 export type LoaderScene = "card" | "library" | "updates" | "stages" | "bar";
+/** The scenes `LiveLoader` draws a picture for. */
+export type PictureScene = "card" | "library" | "updates";
 
 /** What can be found on a card, in the order the scene fills its segments. */
 export const CARD_KINDS = ["homebrew", "games", "saves", "emummc", "other"] as const;
@@ -33,15 +35,12 @@ export interface LoaderSnapshot {
   total: number | null;
   found: Record<string, number>;
   discovered: Discovery[];
-  /** The sentence of each numbered step seen so far (`step-0`, `step-1` ...), so the stage scene can name them. */
-  steps: Record<number, string>;
 }
 
-export const EMPTY_SNAPSHOT: LoaderSnapshot = { stage: "", message: "", done: null, total: null, found: {}, discovered: [], steps: {} };
+export const EMPTY_SNAPSHOT: LoaderSnapshot = { stage: "", message: "", done: null, total: null, found: {}, discovered: [] };
 
 /** Folds one progress event into the snapshot. Counts are absolute (the newest wins); discoveries accumulate, newest last. */
 export function mergeProgress(previous: LoaderSnapshot, event: JobProgress): LoaderSnapshot {
-  const stepMatch = /^step-(\d+)$/.exec(event.stage);
   const seen = new Set(previous.discovered.map((d) => d.id));
   const added = (event.discovered ?? []).filter((d) => !seen.has(d.id));
   return {
@@ -51,7 +50,6 @@ export function mergeProgress(previous: LoaderSnapshot, event: JobProgress): Loa
     total: typeof event.total === "number" && event.total > 0 ? event.total : event.total === 0 ? null : previous.total,
     found: event.found ? { ...previous.found, ...event.found } : previous.found,
     discovered: added.length > 0 ? [...previous.discovered, ...added].slice(-RECENT_LIMIT) : previous.discovered,
-    steps: stepMatch && event.message ? { ...previous.steps, [Number(stepMatch[1])]: event.message } : previous.steps,
   };
 }
 
@@ -189,43 +187,8 @@ export function updateCells(snapshot: LoaderSnapshot, count = UPDATE_CELLS): Cel
   });
 }
 
-export const PIPELINE: StringKey[] = ["loader.stage.plan", "loader.stage.prepare", "loader.stage.apply", "loader.stage.check"];
-const PIPELINE_NAMES = ["plan", "build", "apply", "verify"];
-
-export interface StageItem {
-  label: string;
-  state: "done" | "doing" | "todo";
-}
-
-/** The steps of a staged job and where it is. Explicit `labels` win; otherwise the numbered steps seen so far, else plan, prepare, apply, check. */
-export function stageItems(snapshot: LoaderSnapshot, labels?: string[]): StageItem[] {
-  const numbered = /^step-(\d+)$/.exec(snapshot.stage);
-  const named = PIPELINE_NAMES.indexOf(snapshot.stage);
-  let items: string[];
-  let active: number;
-  if (labels && labels.length > 0) {
-    items = labels;
-    const byMessage = labels.indexOf(snapshot.message);
-    active = byMessage >= 0 ? byMessage : numbered ? Number(numbered[1]) : fractionIndex(snapshot, labels.length);
-  } else if (numbered && snapshot.total && snapshot.total >= 2 && snapshot.total <= 8) {
-    items = Array.from({ length: snapshot.total }, (_, i) => snapshot.steps[i] ?? t("progress.step", { done: i + 1, total: snapshot.total ?? 0 }));
-    active = Number(numbered[1]);
-  } else {
-    items = PIPELINE.map((key) => t(key));
-    active = named >= 0 ? named : fractionIndex(snapshot, items.length);
-  }
-  active = Math.min(items.length - 1, Math.max(0, active));
-  const finished = snapshot.stage === "done";
-  return items.map((label, i) => ({ label, state: finished || i < active ? "done" : i === active ? "doing" : "todo" }));
-}
-
-function fractionIndex(snapshot: LoaderSnapshot, count: number): number {
-  const fraction = fractionOf(snapshot);
-  return fraction === null ? 0 : Math.min(count - 1, Math.floor(fraction * count));
-}
-
 /** The one visible number next to the title: "21 of 28" when known, "47 found" when only discoveries are known, otherwise nothing. */
-export function counterText(snapshot: LoaderSnapshot, scene: LoaderScene): string {
+export function counterText(snapshot: LoaderSnapshot, scene?: PictureScene): string {
   if (snapshot.done !== null && snapshot.total !== null && snapshot.total > 0) return t("loader.countOf", { done: Math.min(snapshot.done, snapshot.total), total: snapshot.total });
   const keys = scene === "card" ? CARD_KINDS : scene === "library" ? LIBRARY_KEYS : scene === "updates" ? UPDATE_KEYS : [];
   const count = foundCount(snapshot.found, keys);
@@ -233,7 +196,7 @@ export function counterText(snapshot: LoaderSnapshot, scene: LoaderScene): strin
 }
 
 /** The sentence for the screen-reader live region: what is happening, how far, what was found. */
-export function announcement(snapshot: LoaderSnapshot, scene: LoaderScene): string {
+export function announcement(snapshot: LoaderSnapshot, scene?: PictureScene): string {
   const parts = [snapshot.message || t("common.loading")];
   const percent = percentOf(snapshot);
   const counter = counterText(snapshot, scene);

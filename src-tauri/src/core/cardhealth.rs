@@ -74,6 +74,95 @@ impl Unchecked {
     }
 }
 
+/// The one word and headline for a set of findings: the worst finding decides; a check that could not run never makes it worse.
+pub fn overall_for(findings: &[Finding], unchecked: &[Unchecked]) -> (&'static str, String) {
+    let worst = findings
+        .iter()
+        .map(|f| f.severity)
+        .max()
+        .unwrap_or(Severity::Good);
+    match worst {
+        Severity::Problem => (
+            "problem",
+            "Something needs fixing. Your games are safe as they are.".to_string(),
+        ),
+        Severity::Warning => (
+            "needs_attention",
+            "Mostly fine. A few things deserve a look.".to_string(),
+        ),
+        _ if !unchecked.is_empty() => (
+            "good",
+            "Everything the app could check is fine.".to_string(),
+        ),
+        _ => ("good", "Your card looks healthy.".to_string()),
+    }
+}
+
+/// The card's own care checks (signature patches, themes, firmware limits, start-up files) as health findings, so Card health says everything that
+/// My SD says about the card and the two never disagree. Only what needs a look: out-of-date and missing things are My SD's updates, not health.
+pub fn care_findings(
+    issues: &[super::care::Issue],
+    sigpatches: Option<&super::cardfacts::Sigpatches>,
+) -> Vec<Finding> {
+    issues
+        .iter()
+        .filter(|i| i.category == "attention" || i.severity == "problem" || i.severity == "warning")
+        .map(|i| {
+            // The old signature patches next to sys-patch can be removed by the care plan's `static_patches` tidy-up (only the known signature
+            // folders; the person's own patches stay). The count is what that tidy-up removes: the signature folders and `bootloader/patches.ini`.
+            let tidy = (i.code == "sigpatches_both")
+                .then_some(sigpatches)
+                .flatten()
+                .filter(|s| s.static_patches && s.sys_patch);
+            Finding {
+                code: i.code,
+                severity: match i.severity {
+                    "problem" => Severity::Problem,
+                    "warning" => Severity::Warning,
+                    "advice" => Severity::Advice,
+                    _ => Severity::Info,
+                },
+                title: care_title(i.item).to_string(),
+                what_happened: i.what_happened.clone(),
+                still_safe: i.still_safe.clone(),
+                what_to_do: i.what_to_do.clone(),
+                details: tidy.map_or_else(Vec::new, |s| s.paths.clone()),
+                bytes: None,
+                safe_fix: false,
+                count: None,
+                fix_count: tidy.map(|s| s.paths.len()),
+                fix_kind: tidy.map(|_| "static_patches"),
+                fix_ids: Vec::new(),
+            }
+        })
+        .collect()
+}
+
+fn care_title(item: &str) -> &'static str {
+    match item {
+        "atmosphere" => "Atmosphere",
+        "hekate" => "Hekate",
+        "system_software" => "Firmware",
+        "sigpatches" => "Signature patches",
+        "themes" => "Home Menu themes",
+        "record" => "The card's install records",
+        "card" => "The card",
+        _ => "Worth a look",
+    }
+}
+
+/// Adds findings (and, when the card's own checks could not run, that fact) to a report, and works out the overall word and headline again.
+pub fn add_findings(report: &mut HealthReport, extra: Vec<Finding>, not_run: Option<Unchecked>) {
+    report.findings.extend(extra);
+    if let Some(item) = not_run {
+        report.not_checked.push(item.line());
+        report.unchecked.push(item);
+    }
+    let (overall, headline) = overall_for(&report.findings, &report.unchecked);
+    report.overall = overall;
+    report.headline = headline;
+}
+
 impl Finding {
     /// A check that ran and found nothing wrong ("Checks passed" counts these).
     fn passed(
@@ -93,6 +182,8 @@ impl Finding {
             safe_fix: false,
             count: None,
             fix_count: None,
+            fix_kind: None,
+            fix_ids: Vec::new(),
         }
     }
 }
@@ -122,7 +213,18 @@ pub struct Finding {
     /// How many of them the safe clean-up removes (`empty_folders` only: the console storage; the memory card's are found and left alone).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fix_count: Option<usize>,
+    /// Which fix this finding carries, when the engine can do it: `console_tidy` (the safe clean-up of the console storage), `card_tidy` (the empty
+    /// folders on the memory card), `static_patches` (the old signature patches, with sys-patch kept) or `archived_entries` (the console's leftover
+    /// entries for archived games, removed through the game removal flow). Left out when there is no fix, so a report without any stays as it was.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fix_kind: Option<&'static str>,
+    /// `archived_entries` only: the application ids (16 hex digits) the fix removes, at most `MAX_FIX_IDS`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub fix_ids: Vec<String>,
 }
+
+/// The most application ids a finding carries in `fix_ids`.
+pub const MAX_FIX_IDS: usize = 500;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct StorageSpace {
@@ -326,6 +428,9 @@ pub struct TidyCounts {
     pub empty_folders_found: usize,
     /// ... of which the safe clean-up removes (the console storage only; the memory card's are found and left alone).
     pub empty_folders_removable: usize,
+    /// ... of which the memory card's own tidy-up removes: the empty hash folders of an emuMMC-paired card whose games this app may change (0 for
+    /// every other card; their folders belong to the console's own storage).
+    pub empty_folders_removable_on_card: usize,
     /// Folders that miss the archive marker the console looks for; the safe clean-up sets it.
     pub archive_markers: usize,
 }
@@ -622,22 +727,30 @@ pub fn verify_registered<T: Read + Write + Seek>(
     Ok((bad, checked))
 }
 
-/// Reads the memory card's content list (names, plain sizes from the NAX0 headers), read-only.
-pub fn scan_card(nintendo: &Path, sd: &sdst::SdKeys) -> Result<ContentScan> {
-    let mut scan = ContentScan::default();
-    let registered = nintendo.join("Contents/registered");
-    if let Ok(read) = std::fs::read_dir(&registered) {
+/// The empty hash folders directly below a Nintendo folder's `Contents/registered`: a folder with nothing in it at all. The ONE definition of an
+/// empty folder on the memory card: Card health counts with it and the card tidy-up (`caretidy`) removes exactly these. Read-only.
+pub fn empty_registered_folders(nintendo: &Path) -> Result<Vec<String>> {
+    let mut found = Vec::new();
+    if let Ok(read) = std::fs::read_dir(nintendo.join("Contents/registered")) {
         for folder in read.flatten() {
             if !folder.path().is_dir() {
                 continue;
             }
             let any = std::fs::read_dir(folder.path())?.flatten().next().is_some();
             if !any {
-                scan.empty_folders
-                    .push(folder.file_name().to_string_lossy().to_string());
+                found.push(folder.file_name().to_string_lossy().to_string());
             }
         }
     }
+    Ok(found)
+}
+
+/// Reads the memory card's content list (names, plain sizes from the NAX0 headers), read-only.
+pub fn scan_card(nintendo: &Path, sd: &sdst::SdKeys) -> Result<ContentScan> {
+    let mut scan = ContentScan {
+        empty_folders: empty_registered_folders(nintendo)?,
+        ..Default::default()
+    };
     for content in sdst::list_registered(nintendo, sd)? {
         scan.files.push(ContentFile {
             id: content.content_id.to_ascii_lowercase(),
@@ -790,7 +903,7 @@ pub fn gather(
 
     // Console storage: the USER partition's FAT.
     let volume = nand::open_partition_rw(image.open_ro()?, image.base, keys, "USER")?;
-    let fs = fatfs::FileSystem::new(volume, fatfs::FsOptions::new())
+    let fs = fatfs::FileSystem::new(volume, crate::core::clock::fat_options())
         .map_err(|e| anyhow!("the console storage is not a readable FAT volume: {e:?}"))?;
     let scan = scan_registered(&fs)?;
     if options.verify > 0 {
@@ -962,6 +1075,8 @@ pub fn analyze(inputs: &HealthInputs) -> HealthReport {
             safe_fix: false,
             count: None,
             fix_count: None,
+            fix_kind: None,
+            fix_ids: Vec::new(),
         });
     }
 
@@ -1018,6 +1133,8 @@ pub fn analyze(inputs: &HealthInputs) -> HealthReport {
             safe_fix: false,
             count: None,
             fix_count: None,
+            fix_kind: None,
+            fix_ids: Vec::new(),
         });
     }
 
@@ -1052,7 +1169,15 @@ pub fn analyze(inputs: &HealthInputs) -> HealthReport {
             bytes: None,
             safe_fix: false,
             count: None,
-            fix_count: None,
+            fix_count: Some(archived_apps.len()),
+            // The leftover entries are removed through the existing game removal flow (`uninstall_plan` plans an archived game as one leftover entry);
+            // the API drops this when the card's games are ones this app cannot change.
+            fix_kind: Some("archived_entries"),
+            fix_ids: archived_apps
+                .iter()
+                .take(MAX_FIX_IDS)
+                .map(|a| a.application_id.clone())
+                .collect(),
         });
     }
     if !archived_parts.is_empty() {
@@ -1071,6 +1196,8 @@ pub fn analyze(inputs: &HealthInputs) -> HealthReport {
             safe_fix: false,
             count: None,
             fix_count: None,
+            fix_kind: None,
+            fix_ids: Vec::new(),
         });
     }
     if !elsewhere.is_empty() {
@@ -1089,6 +1216,8 @@ pub fn analyze(inputs: &HealthInputs) -> HealthReport {
             safe_fix: false,
             count: None,
             fix_count: None,
+            fix_kind: None,
+            fix_ids: Vec::new(),
         });
     }
     if !unlisted.is_empty() {
@@ -1107,6 +1236,8 @@ pub fn analyze(inputs: &HealthInputs) -> HealthReport {
             safe_fix: false,
             count: None,
             fix_count: None,
+            fix_kind: None,
+            fix_ids: Vec::new(),
         });
     }
 
@@ -1138,6 +1269,8 @@ pub fn analyze(inputs: &HealthInputs) -> HealthReport {
             safe_fix: false,
             count: None,
             fix_count: None,
+            fix_kind: None,
+            fix_ids: Vec::new(),
         });
     }
 
@@ -1168,6 +1301,8 @@ pub fn analyze(inputs: &HealthInputs) -> HealthReport {
             safe_fix: false,
             count: None,
             fix_count: None,
+            fix_kind: None,
+            fix_ids: Vec::new(),
         });
     }
 
@@ -1188,6 +1323,8 @@ pub fn analyze(inputs: &HealthInputs) -> HealthReport {
             safe_fix: false,
             count: None,
             fix_count: None,
+            fix_kind: None,
+            fix_ids: Vec::new(),
         });
     } else if inputs.verified > 0 {
         findings.push(Finding {
@@ -1205,13 +1342,15 @@ pub fn analyze(inputs: &HealthInputs) -> HealthReport {
             safe_fix: false,
             count: None,
             fix_count: None,
+            fix_kind: None,
+            fix_ids: Vec::new(),
         });
     } else {
         unchecked.push(Unchecked::new(
             "not_hashed",
             "Whether a game file is damaged",
             "The contents of the game files were not read, so a damaged file would not show here.",
-            "Run the deeper check to read every file.",
+            "Press Check my games on the Games screen, or run `games check`, to read every file.",
         ));
     }
 
@@ -1240,6 +1379,10 @@ pub fn analyze(inputs: &HealthInputs) -> HealthReport {
                 } else {
                     0
                 }),
+                // The console storage's folders have the safe clean-up (`fix_plan`); the memory card's get theirs from the API, which knows whether the
+                // card's games are ones this app may change (`card_tidy`).
+                fix_kind: (*storage == Storage::Console).then_some("console_tidy"),
+                fix_ids: Vec::new(),
             });
             if *storage == Storage::Console {
                 safe.empty_hash_folders.extend(scan.empty_folders.clone());
@@ -1261,6 +1404,8 @@ pub fn analyze(inputs: &HealthInputs) -> HealthReport {
                 safe_fix: false,
                 count: None,
                 fix_count: None,
+                fix_kind: None,
+                fix_ids: Vec::new(),
             });
         }
     }
@@ -1307,6 +1452,8 @@ pub fn analyze(inputs: &HealthInputs) -> HealthReport {
             safe_fix: false,
             count: None,
             fix_count: None,
+            fix_kind: None,
+            fix_ids: Vec::new(),
         });
     }
 
@@ -1356,6 +1503,8 @@ pub fn analyze(inputs: &HealthInputs) -> HealthReport {
             safe_fix: false,
             count: None,
             fix_count: None,
+            fix_kind: None,
+            fix_ids: Vec::new(),
         });
     }
 
@@ -1383,6 +1532,8 @@ pub fn analyze(inputs: &HealthInputs) -> HealthReport {
             safe_fix: true,
             count: None,
             fix_count: None,
+            fix_kind: None,
+            fix_ids: Vec::new(),
         });
         safe.archive_bits = no_archive;
     }
@@ -1426,6 +1577,8 @@ pub fn analyze(inputs: &HealthInputs) -> HealthReport {
             safe_fix: false,
             count: None,
             fix_count: None,
+            fix_kind: None,
+            fix_ids: Vec::new(),
         });
     }
 
@@ -1444,6 +1597,8 @@ pub fn analyze(inputs: &HealthInputs) -> HealthReport {
             safe_fix: false,
             count: None,
             fix_count: None,
+            fix_kind: None,
+            fix_ids: Vec::new(),
         }),
         Some(true) => findings.push(Finding {
             code: "card_matches",
@@ -1457,6 +1612,8 @@ pub fn analyze(inputs: &HealthInputs) -> HealthReport {
             safe_fix: false,
             count: None,
             fix_count: None,
+            fix_kind: None,
+            fix_ids: Vec::new(),
         }),
         None => {}
     }
@@ -1492,6 +1649,8 @@ pub fn analyze(inputs: &HealthInputs) -> HealthReport {
                     safe_fix: false,
                     count: None,
                     fix_count: None,
+                    fix_kind: None,
+                    fix_ids: Vec::new(),
                 });
             }
         }
@@ -1691,26 +1850,7 @@ pub fn analyze(inputs: &HealthInputs) -> HealthReport {
     }
 
     // The overall word and headline.
-    let worst = findings
-        .iter()
-        .map(|f| f.severity)
-        .max()
-        .unwrap_or(Severity::Good);
-    let (overall, headline) = match worst {
-        Severity::Problem => (
-            "problem",
-            "Something needs fixing. Your games are safe as they are.".to_string(),
-        ),
-        Severity::Warning => (
-            "needs_attention",
-            "Mostly fine. A few things deserve a look.".to_string(),
-        ),
-        _ if !unchecked.is_empty() => (
-            "good",
-            "Everything the app could check is fine.".to_string(),
-        ),
-        _ => ("good", "Your card looks healthy.".to_string()),
-    };
+    let (overall, headline) = overall_for(&findings, &unchecked);
     safe.empty_hash_folders.sort();
     safe.empty_hash_folders.dedup();
     // A capped list ends with "... and N more": the real count is what was kept plus N.
@@ -1733,6 +1873,7 @@ pub fn analyze(inputs: &HealthInputs) -> HealthReport {
             .map(|scan| scan.empty_folders.len())
             .sum(),
         empty_folders_removable: safe.empty_hash_folders.len(),
+        empty_folders_removable_on_card: 0,
         archive_markers: safe.archive_bits.len(),
     };
     HealthReport {
@@ -2095,7 +2236,7 @@ pub fn apply_safe_fixes(image: &Image, plan: &SafeFixPlan) -> Result<(usize, usi
             super::fatraw::set_archive_on_nca_dirs(&mut volume, &["Contents", "registered", hash])?;
     }
     volume.flush()?;
-    let fs = fatfs::FileSystem::new(volume, fatfs::FsOptions::new())
+    let fs = fatfs::FileSystem::new(volume, crate::core::clock::fat_options())
         .map_err(|e| anyhow!("the console storage is not a readable FAT volume: {e:?}"))?;
     let registered = fs
         .root_dir()
@@ -2147,6 +2288,103 @@ mod tests {
     use super::*;
     use crate::core::titles::{App, ContentRef, Record, Ticket};
     use std::io::Cursor;
+
+    fn care_issue(
+        code: &'static str,
+        category: &'static str,
+        severity: &'static str,
+        item: &'static str,
+    ) -> crate::core::care::Issue {
+        crate::core::care::Issue {
+            code,
+            category,
+            severity,
+            item,
+            what_happened: format!("{code} happened."),
+            still_safe: "Nothing on the card was changed.".to_string(),
+            what_to_do: "Do the thing.".to_string(),
+        }
+    }
+
+    #[test]
+    fn the_cards_own_checks_join_the_health_report_so_the_two_screens_agree() {
+        let issues = vec![
+            care_issue("sigpatches_both", "attention", "warning", "sigpatches"),
+            // An update waiting is My SD's business, not a health finding.
+            care_issue("atmosphere_behind", "out_of_date", "info", "atmosphere"),
+            care_issue(
+                "firmware_folder_missing",
+                "missing",
+                "info",
+                "system_software",
+            ),
+            care_issue("firmware_too_new", "attention", "problem", "atmosphere"),
+        ];
+        let found = care_findings(&issues, None);
+        let codes: Vec<&str> = found.iter().map(|f| f.code).collect();
+        assert_eq!(codes, vec!["sigpatches_both", "firmware_too_new"]);
+        assert_eq!(found[0].severity, Severity::Warning);
+        assert_eq!(found[0].title, "Signature patches");
+        assert_eq!(found[0].what_happened, "sigpatches_both happened.");
+        assert_eq!(found[0].what_to_do, "Do the thing.");
+        assert_eq!(found[1].severity, Severity::Problem);
+        assert!(
+            !found[0].safe_fix,
+            "a care finding never offers the games clean-up"
+        );
+    }
+
+    #[test]
+    fn the_sigpatches_both_finding_carries_the_static_patches_fix_and_nothing_else_does() {
+        let sig = super::super::cardfacts::Sigpatches {
+            static_patches: true,
+            sys_patch: true,
+            kind: "both",
+            folders: vec!["es_patches".into(), "nfim_ctest".into()],
+            paths: vec![
+                "atmosphere/exefs_patches/es_patches".into(),
+                "atmosphere/exefs_patches/nfim_ctest".into(),
+            ],
+        };
+        let issues = vec![
+            care_issue("sigpatches_both", "attention", "warning", "sigpatches"),
+            care_issue("firmware_too_new", "attention", "problem", "atmosphere"),
+        ];
+        let found = care_findings(&issues, Some(&sig));
+        assert_eq!(
+            (found[0].fix_kind, found[0].fix_count),
+            (Some("static_patches"), Some(2))
+        );
+        assert_eq!((found[1].fix_kind, found[1].fix_count), (None, None));
+        // Without the card's facts there is no fix, and the JSON omits the new fields (old snapshots stay the same).
+        let bare = care_findings(&issues, None);
+        let json = serde_json::to_value(&bare[0]).unwrap();
+        assert!(json.get("fix_kind").is_none() && json.get("fix_ids").is_none());
+        let json = serde_json::to_value(&found[0]).unwrap();
+        assert_eq!(json["fix_kind"], "static_patches");
+    }
+
+    #[test]
+    fn a_care_warning_moves_the_overall_word_and_a_check_that_did_not_run_never_does() {
+        let none: Vec<Finding> = Vec::new();
+        assert_eq!(overall_for(&none, &[]).0, "good");
+        let warning = care_findings(
+            &[care_issue(
+                "sigpatches_both",
+                "attention",
+                "warning",
+                "sigpatches",
+            )],
+            None,
+        );
+        assert_eq!(overall_for(&warning, &[]).0, "needs_attention");
+        let problem = care_findings(&[care_issue("x", "attention", "problem", "card")], None);
+        assert_eq!(overall_for(&problem, &[]).0, "problem");
+        let unchecked = vec![Unchecked::new("care_checks", "t", "what", "do")];
+        let (word, line) = overall_for(&none, &unchecked);
+        assert_eq!(word, "good");
+        assert_eq!(line, "Everything the app could check is fine.");
+    }
 
     fn record(id: &str, kind: &'static str, storage: &str, contents: &[(&str, u64)]) -> Record {
         Record {
@@ -2420,6 +2658,7 @@ mod tests {
             "the real count is not the sample's length"
         );
         assert_eq!(console_finding.fix_count, Some(218));
+        assert_eq!(console_finding.fix_kind, Some("console_tidy"));
         assert!(console_finding.safe_fix);
         let card_finding = findings
             .iter()
@@ -2434,10 +2673,15 @@ mod tests {
             "the memory card's folders are found and left alone"
         );
         assert_eq!(
+            card_finding.fix_kind, None,
+            "the card tidy-up is offered by the API, which knows whether the games are ones this app may change"
+        );
+        assert_eq!(
             report.tidy,
             TidyCounts {
                 empty_folders_found: 230,
                 empty_folders_removable: 218,
+                empty_folders_removable_on_card: 0,
                 archive_markers: 0,
             }
         );
@@ -3018,6 +3262,18 @@ mod tests {
             .unwrap();
         assert_eq!(finding.severity, Severity::Info);
         assert!(finding.what_happened.starts_with("2 game(s) are archived"));
+        // The finding carries its fix: the leftover entries' application ids, 16 hex digits each.
+        assert_eq!(
+            (finding.fix_kind, finding.fix_count),
+            (Some("archived_entries"), Some(2))
+        );
+        assert_eq!(finding.fix_ids.len(), 2);
+        assert!(
+            finding
+                .fix_ids
+                .iter()
+                .all(|id| id.len() == 16 && id.chars().all(|c| c.is_ascii_hexdigit()))
+        );
         // They take no room and are not offered for removal advice.
         assert!(
             report

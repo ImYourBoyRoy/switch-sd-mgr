@@ -187,6 +187,10 @@ fn normalise_version(text: &str) -> String {
             None => break,
         }
     }
+    // A date written with slashes (`12/02/2025`) is the same date as the one written with dots (`12.02.2025`).
+    if text.contains('/') && text.chars().all(|c| c.is_ascii_digit() || c == '/') {
+        return text.replace('/', ".");
+    }
     text.to_string()
 }
 
@@ -267,6 +271,46 @@ fn date_like(numbers: &[u64]) -> bool {
     numbers.first().is_some_and(|n| *n >= 1_000_000)
 }
 
+/// What follows a version's numbers without the build information that never changes which version it is: semver metadata (`+r5`) and a
+/// git-describe tail (`-a12ce33`, seven to forty hex digits with a letter and a digit in them).
+fn without_build(rest: &str) -> &str {
+    let rest = rest.split('+').next().unwrap_or_default();
+    match rest.strip_prefix('-') {
+        Some(hash)
+            if (7..=40).contains(&hash.len())
+                && hash.chars().all(|c| c.is_ascii_hexdigit())
+                && hash.chars().any(|c| c.is_ascii_digit())
+                && hash.chars().any(|c| c.is_ascii_alphabetic()) =>
+        {
+            ""
+        }
+        _ => rest,
+    }
+}
+
+/// A packaging revision after the same numbers (`3.2.1-2` is the second build of `3.2.1`): `-` and one to three digits, nothing else.
+fn revision_tail(rest: &str) -> Option<u64> {
+    let digits = rest.strip_prefix('-')?;
+    (!digits.is_empty() && digits.len() <= 3 && digits.chars().all(|c| c.is_ascii_digit()))
+        .then(|| digits.parse().ok())
+        .flatten()
+}
+
+/// Whether `installed` is a later packaging build of the very version `latest` names (`3.2.1-2` of `3.2.1`): the same numbers and a bare build number after
+/// them. It is the same version of the program, so it is never "newer than the list".
+pub fn is_later_build_of(installed: &str, latest: &str) -> bool {
+    let (installed, latest) = (normalise_version(installed), normalise_version(latest));
+    let (Some((a, a_rest)), Some((b, b_rest))) =
+        (split_numbers(&installed), split_numbers(&latest))
+    else {
+        return false;
+    };
+    !date_like(&a)
+        && compare_numbers(&a, &b) == std::cmp::Ordering::Equal
+        && revision_tail(&a_rest).is_some()
+        && b_rest.is_empty()
+}
+
 /// A tail that says "a fix of this version": `-fix`, `-hotfix`, `.fix`, `-patch`, `-fix2` (a bare `fix` counts as the first).
 fn fix_tail(rest: &str) -> Option<(String, u64)> {
     let rest = rest.trim_start_matches(['-', '_', '.', ' ', '+']);
@@ -282,6 +326,20 @@ fn fix_tail(rest: &str) -> Option<(String, u64)> {
         return Some((word, 1));
     }
     digits.parse::<u64>().ok().map(|n| (word, n))
+}
+
+/// A version that starts with a word (`beta129.09`, `build-12`, `rc2`): the word in lower case and what follows it (the separators after the word
+/// are dropped). None unless the word is at least two letters and a digit follows it.
+fn split_word_prefix(text: &str) -> Option<(String, &str)> {
+    let end = text
+        .find(|c: char| !c.is_ascii_alphabetic())
+        .unwrap_or(text.len());
+    if end < 2 {
+        return None;
+    }
+    let rest = text[end..].trim_start_matches(['-', '_', ' ', '.']);
+    rest.starts_with(|c: char| c.is_ascii_digit())
+        .then(|| (text[..end].to_ascii_lowercase(), rest))
 }
 
 /// Two normalised versions, by their numbers: any number of dotted parts (a missing part is 0, `1.14` is after `1.0.13`, a four-part version after
@@ -301,15 +359,29 @@ fn compare_plain(installed: &str, latest: &str) -> VersionOrder {
         // The same numbers: equal text after them is the same version (semver build metadata, `1.4.1+r5`, never changes which version it is);
         // a fix tail puts a version after the same one without it; any other different tail (`1.3` and `1.3b`) cannot be ordered.
         std::cmp::Ordering::Equal => {
-            if a_rest == b_rest
-                || a_rest.split('+').next().unwrap_or_default()
-                    == b_rest.split('+').next().unwrap_or_default()
-            {
+            if a_rest == b_rest || without_build(&a_rest) == without_build(&b_rest) {
                 return VersionOrder::Same;
             }
             match (a_rest.is_empty(), b_rest.is_empty()) {
-                (true, false) if fix_tail(&b_rest).is_some() => VersionOrder::Older,
-                (false, true) if fix_tail(&a_rest).is_some() => VersionOrder::Newer,
+                (true, false)
+                    if fix_tail(&b_rest).is_some() || revision_tail(&b_rest).is_some() =>
+                {
+                    VersionOrder::Older
+                }
+                (false, true)
+                    if fix_tail(&a_rest).is_some() || revision_tail(&a_rest).is_some() =>
+                {
+                    VersionOrder::Newer
+                }
+                (false, false)
+                    if revision_tail(&a_rest).is_some() && revision_tail(&b_rest).is_some() =>
+                {
+                    match revision_tail(&a_rest).cmp(&revision_tail(&b_rest)) {
+                        std::cmp::Ordering::Less => VersionOrder::Older,
+                        std::cmp::Ordering::Equal => VersionOrder::Same,
+                        std::cmp::Ordering::Greater => VersionOrder::Newer,
+                    }
+                }
                 (false, false) => match (fix_tail(&a_rest), fix_tail(&b_rest)) {
                     (Some((wa, na)), Some((wb, nb))) if wa == wb => match na.cmp(&nb) {
                         std::cmp::Ordering::Less => VersionOrder::Older,
@@ -329,7 +401,8 @@ fn compare_plain(installed: &str, latest: &str) -> VersionOrder {
 /// different is `Unknown`, and the caller then offers the newest version as the person's own choice, never as "update ready".
 ///
 /// What is understood: a leading `v`, `nxt-`, `version ` or `release-` (`nxt-3.0.2` is `3.0.2`); a date before a version
-/// (`20241005-1.2.3`; two dates order by the date first); dotted numbers of any length compared one by one with a missing part as 0
+/// (`20241005-1.2.3`; two dates order by the date first); the same word before the numbers on both sides (`beta108.4c` is older than
+/// `beta129.09`; `beta` and `rc` versions are never ordered against each other); dotted numbers of any length compared one by one with a missing part as 0
 /// (`1.0.13` is older than `1.14`, a three-part version older than a later four-part one); and a `-fix`, `-hotfix` or `-patch` tail, which is after the same numbers
 /// without it (`2.0.1` is older than `2.0.1-fix`).
 pub fn compare_versions(installed: &str, latest: &str) -> VersionOrder {
@@ -348,7 +421,12 @@ pub fn compare_versions(installed: &str, latest: &str) -> VersionOrder {
         (Some((_, a)), Some((_, b))) => compare_plain(a, b),
         (Some((_, a)), None) => compare_plain(a, &latest),
         (None, Some((_, b))) => compare_plain(&installed, b),
-        (None, None) => compare_plain(&installed, &latest),
+        // The same word before the numbers on both sides (`beta108.4c`, `beta129.09`): the numbers after it decide. A different word, or a
+        // word on one side only, cannot be ordered (`compare_plain` finds no numbers to start from).
+        (None, None) => match (split_word_prefix(&installed), split_word_prefix(&latest)) {
+            (Some((word_a, a)), Some((word_b, b))) if word_a == word_b => compare_plain(a, b),
+            _ => compare_plain(&installed, &latest),
+        },
     }
 }
 
@@ -453,6 +531,39 @@ impl AppEntry {
     /// The repository of the GitHub release it can be looked up from, when it has one.
     pub fn repo(&self) -> Option<&str> {
         self.starter.as_ref().and_then(|s| s.repo.as_deref())
+    }
+
+    /// The title ids of the background modules it installs (empty for an ordinary app).
+    pub fn title_ids(&self) -> &[String] {
+        self.starter
+            .as_ref()
+            .map(|s| s.title_ids.as_slice())
+            .unwrap_or_default()
+    }
+
+    /// The store lists ANOTHER project under this entry's name: the entry is a background module (it has `title_ids`) with a GitHub release of
+    /// its own, and the package's project page is a different GitHub repository than that release's (or its alternative's). The merge matched
+    /// them by name only, so the package can be a different program (or a different packaging: the store's `sys-ftpd` is a Hekate `.kip` from
+    /// another project) and is not the one to take this entry's newest version from. False when either side does not say (no repository, a page
+    /// on another host), so nothing is assumed.
+    pub fn store_lists_another_project(&self) -> bool {
+        let Some(starter) = &self.starter else {
+            return false;
+        };
+        if starter.title_ids.is_empty() {
+            return false;
+        }
+        let own: Vec<String> = [&starter.repo, &starter.alt_repo]
+            .into_iter()
+            .flatten()
+            .map(|r| r.to_ascii_lowercase())
+            .collect();
+        let listed = self
+            .package
+            .as_ref()
+            .and_then(|p| p.url.as_deref())
+            .and_then(github_repo_of);
+        !own.is_empty() && listed.is_some_and(|r| !own.contains(&r))
     }
 
     /// The origins this app can come from, in the order they are preferred (the starter list's GitHub release, then the store).
@@ -873,7 +984,30 @@ mod tests {
         // Overlay Loader and Breeze-Beta: nothing to compare (the card's version cannot be read), so nothing is claimed.
         assert_eq!(compare_versions("", "1.0.7"), Unknown);
         assert_eq!(compare_versions("", "beta129.06"), Unknown);
-        assert_eq!(compare_versions("beta108.4c", "beta129.06"), Unknown);
+        // The same word before the numbers on both sides: the numbers decide (Breeze-Beta's `beta108.4c` is behind `beta129.09`).
+        assert_eq!(compare_versions("beta108.4c", "beta129.06"), Older);
+        assert_eq!(compare_versions("beta108.4c", "beta129.09"), Older);
+    }
+
+    #[test]
+    fn a_word_before_the_numbers_orders_by_the_numbers_only_when_both_sides_use_the_same_word() {
+        use VersionOrder::*;
+        assert_eq!(compare_versions("beta129.09", "beta129.10"), Older);
+        assert_eq!(compare_versions("beta129.10", "beta129.09"), Newer);
+        assert_eq!(compare_versions("beta129.09", "beta129.9"), Same);
+        assert_eq!(compare_versions("beta129.09", "BETA129.09"), Same);
+        assert_eq!(compare_versions("Beta99t pr2", "beta129.09"), Older);
+        assert_eq!(compare_versions("beta-2.0", "Beta_10.0"), Older);
+        assert_eq!(compare_versions("build12", "build9"), Newer);
+        // The numbers decide whatever letter follows them; the same numbers with different letters cannot be ordered.
+        assert_eq!(compare_versions("beta129.4c", "beta129.4d"), Unknown);
+        // A different word, or a word on one side only, is never ordered.
+        assert_eq!(compare_versions("alpha5", "beta1"), Unknown);
+        assert_eq!(compare_versions("beta5", "1.0"), Unknown);
+        assert_eq!(compare_versions("1.0", "beta5"), Unknown);
+        // One letter is not a word (`r5` stays unordered), and a word with no number after it is just text.
+        assert_eq!(compare_versions("r5", "r6"), Unknown);
+        assert_eq!(compare_versions("nightly", "stable"), Unknown);
     }
 
     #[test]
@@ -887,6 +1021,32 @@ mod tests {
         // A lone date, or a date and a build number, is never turned into a version.
         assert_eq!(compare_versions("20241005", "1.2.3"), Unknown);
         assert_eq!(compare_versions("2024-10-05-1", "2024-10-06-1"), Unknown);
+    }
+
+    #[test]
+    fn a_git_hash_tail_is_build_information_and_a_numeric_revision_is_after_the_same_numbers() {
+        use VersionOrder::*;
+        // EdiZon overlay and nx-hbmenu on a real card: `v1.0.15-a12ce33`, `3.5.1-2c53af5`.
+        assert_eq!(compare_versions("v1.0.15-a12ce33", "1.0.15"), Same);
+        assert_eq!(compare_versions("3.5.1-2c53af5", "3.5.1"), Same);
+        assert_eq!(compare_versions("1.0.14-a12ce33", "1.0.15"), Older);
+        // ftpd classic: `3.2.1-2` is the second build of 3.2.1.
+        assert_eq!(compare_versions("3.2.1-2", "3.2.1"), Newer);
+        assert_eq!(compare_versions("3.2.1", "3.2.1-2"), Older);
+        assert_eq!(compare_versions("3.2.1-2", "3.2.1-3"), Older);
+        assert_eq!(compare_versions("3.2.1-2", "3.2.1-2"), Same);
+        // A word is still a word: `1.3` and `1.3b` cannot be ordered, a short hex-looking word is not a hash.
+        assert_eq!(compare_versions("1.3b", "1.3"), Unknown);
+        assert_eq!(compare_versions("1.3-beta", "1.3"), Unknown);
+        assert_eq!(compare_versions("1.3-face", "1.3"), Unknown);
+    }
+
+    #[test]
+    fn a_date_with_slashes_is_the_same_date_written_with_dots() {
+        use VersionOrder::*;
+        // JKSV: the card's file says `12.02.2025`, the store lists `12/02/2025`.
+        assert_eq!(compare_versions("12.02.2025", "12/02/2025"), Same);
+        assert_eq!(compare_versions("12.02.2025", "12/03/2025"), Older);
     }
 
     fn starters() -> Vec<Starter> {
@@ -1069,5 +1229,39 @@ mod tests {
         );
         let ids: std::collections::BTreeSet<&str> = list.iter().map(|s| s.id.as_str()).collect();
         assert_eq!(ids.len(), list.len());
+    }
+    #[test]
+    fn a_module_entry_knows_when_the_store_lists_another_project_under_its_name() {
+        let sources: Vec<Source> = serde_json::from_str(
+            r#"[
+          {"id":"sys_ftpd","name":"FTP Server","source":{"type":"github_release","repo":"cathery/sys-ftpd"},"alt_source":{"type":"github_release","repo":"JohnDeved/sys-ftpd"},"title_ids":["420000000000000E"]},
+          {"id":"ldn_mitm","name":"ldn_mitm","source":{"type":"github_release","repo":"spacemeowx2/ldn_mitm"},"alt_source":{"type":"github_release","repo":"DefenderOfHyrule/ldn_mitm"},"title_ids":["4200000000000010"]},
+          {"id":"checkpoint","name":"Checkpoint","source":{"type":"github_release","repo":"BernardoGiordano/Checkpoint"}},
+          {"id":"no_page","name":"No Page","source":{"type":"github_release","repo":"a/no-page"},"title_ids":["4200000000000099"]}
+        ]"#,
+        )
+        .unwrap();
+        let catalogue = parse_repo(
+            r#"{"packages":[
+          {"name":"sys-ftpd","title":"sys-ftpd","version":"not listed","url":"https://github.com/jakibaki/sys-ftpd/releases"},
+          {"name":"ldn_mitm","title":"ldn_mitm","version":"1.22.3","url":"https://github.com/DefenderOfHyrule/ldn_mitm/releases"},
+          {"name":"Checkpoint","title":"Checkpoint","version":"5.3.0","url":"https://github.com/FlagBrew/Checkpoint/releases"},
+          {"name":"no-page","title":"No Page","version":"1.0"}
+        ]}"#,
+        )
+        .unwrap();
+        let merged = merge(&starters_from(&sources), Some(&catalogue));
+        let find = |id: &str| merged.iter().find(|e| e.id == id).unwrap();
+        // Matched by name only, and the store's project page is another repository: another project.
+        assert!(find("sys_ftpd").store_lists_another_project());
+        assert_eq!(
+            find("sys_ftpd").title_ids(),
+            ["420000000000000E".to_string()]
+        );
+        // The store's page is the entry's alternative repository, or the entry is no module, or a side does not say: nothing is assumed.
+        assert!(!find("ldn_mitm").store_lists_another_project());
+        assert!(!find("checkpoint").store_lists_another_project());
+        assert!(!find("no_page").store_lists_another_project());
+        assert!(find("checkpoint").title_ids().is_empty());
     }
 }

@@ -1,5 +1,5 @@
 /* ./src/styles/names-db.css */
-/* The Game names database: the panel on My SD, the one-line status in Games and the emuMMC section of Games. Tokens only. */
+/* The Game names database: the panel in Settings (it was on My SD), the one-line status in Games and the emuMMC section of Games. Tokens only. */
 
 .names-db {
   display: flex;
@@ -125,4 +125,13 @@
   color: var(--muted);
   font-size: var(--text-caption);
   max-width: var(--art-lg);
+}
+
+/* In Settings the panel is a settings group like the others: no box of its own, just the group's hairline. */
+.settings-group .names-db {
+  padding: var(--space-3) 0 var(--space-4);
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  border-radius: 0;
+  background: transparent;
 }

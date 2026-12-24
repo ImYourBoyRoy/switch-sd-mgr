@@ -7,7 +7,7 @@
 import { t } from "../../i18n";
 import type { StringKey } from "../../i18n";
 import { formatBytes } from "../../api/format";
-import type { AppState, CardStatus, CareApp, CareKind, CarePlanStep, HekateSet, OnlineState, StartUpItem } from "../../api/careTypes";
+import type { AppState, CardStatus, CareApp, CareKind, CarePlan, CarePlanStep, HekateSet, OnlineState, StartUpItem } from "../../api/careTypes";
 import type { Mood, PillTone } from "../../components/kit";
 
 /** What the page is about, in one word: the card is a Switch card with things to update, nothing to do, empty, or something else. */
@@ -60,9 +60,14 @@ const PILL_WORD: Record<AppState | StartUpItem["status"], StringKey> = {
   version_unknown: "care.pill.look",
   unknown_version: "care.pill.look",
   latest_unknown: "care.pill.latest_unknown",
-  ahead: "care.pill.ahead",
+  ahead: "care.pill.installed",
   by_hand: "care.pill.by_hand",
 };
+
+/** An app the engine finds in no list but that Atmosphere itself wrote (Daybreak, USB File Transfer): it came in the Atmosphere download, not from the person. */
+export function cameWithAtmosphere(app: CareApp): boolean {
+  return app.status === "by_hand" && /^atmosphere-nx$/i.test((app.author ?? "").trim());
+}
 
 export function pillWord(state: AppState | StartUpItem["status"]): string {
   return t(PILL_WORD[state]);
@@ -114,23 +119,45 @@ export function appVersionText(app: CareApp): string {
   return have ?? "";
 }
 
-export type AppFilter = "all" | "behind" | "not_installed" | "by_hand" | "look";
+/**
+ * The chips of the Homebrew toolbar, in plain words. `behind` is Update ready; `installed` is what is on the card and needs nothing (up to date, or newer than every
+ * list I know, and boot payloads that carry no version to read); `not_installed` is More to add; `by_hand` is Other apps (added by the person); `unclear` is a version
+ * that cannot be put in order or cannot be read (shown as a chip only when something is in it).
+ */
+export type AppFilter = "all" | "behind" | "installed" | "not_installed" | "by_hand" | "unclear";
 
-export const APP_FILTERS: AppFilter[] = ["all", "behind", "not_installed", "look", "by_hand"];
+export const APP_FILTERS: AppFilter[] = ["all", "behind", "installed", "not_installed", "by_hand", "unclear"];
+
+/** A boot payload (a `.bin` in the payload folder) whose version the card cannot tell: it has no label to read, so nothing is unclear about it, it is simply on the card. */
+export function isUnreadablePayload(app: CareApp): boolean {
+  return app.kind === "payload" && app.status === "version_unknown";
+}
+
+/** The group an app belongs to on the Homebrew screen (the one the chips and the sections share). */
+export type AppGroup = "behind" | "installed" | "unclear" | "not_installed" | "by_hand";
+
+/** The state of an app or start-up file as one of the screen's groups. The engine's state decides; nothing is compared here. */
+export function groupOfState(state: AppState | StartUpItem["status"], unreadablePayload = false): AppGroup {
+  switch (state) {
+    case "behind":
+      return "behind";
+    case "current":
+    case "ahead":
+      return "installed";
+    case "not_installed":
+    case "not_on_card":
+      return "not_installed";
+    case "by_hand":
+      return "by_hand";
+    case "version_unknown":
+      return unreadablePayload ? "installed" : "unclear";
+    default:
+      return "unclear"; // different, latest_unknown, unknown_version
+  }
+}
 
 export function matchesFilter(app: CareApp, filter: AppFilter): boolean {
-  switch (filter) {
-    case "behind":
-      return app.status === "behind";
-    case "not_installed":
-      return app.status === "not_installed";
-    case "by_hand":
-      return app.status === "by_hand";
-    case "look":
-      return app.status === "different" || app.status === "version_unknown" || app.status === "latest_unknown" || app.status === "ahead";
-    default:
-      return true;
-  }
+  return filter === "all" || groupOfState(app.status, isUnreadablePayload(app)) === filter;
 }
 
 export function matchesQuery(app: CareApp, query: string): boolean {
@@ -292,11 +319,11 @@ export function startUpLine(status: CardStatus): string {
   return `${part(t("care.row.atmosphere"), status.start_up.atmosphere)}, ${part(t("care.row.hekate"), status.start_up.hekate)}`;
 }
 
-/** The apps in one verdict: updates ready win, then apps worth a look, else current. */
+/** The apps in one verdict: updates ready win, then apps whose version is unclear, else current (an app newer than every list is never a problem: it counts as up to date). */
 export function appsVerdict(status: CardStatus): AreaVerdict {
   const c = status.apps.counts;
   if (c.behind > 0) return verdict("warn");
-  if (c.unknown + c.ahead > 0) return verdict("info");
+  if (c.unknown > 0) return verdict("info");
   return verdict("good");
 }
 
@@ -305,12 +332,11 @@ export function appsLine(status: CardStatus): string {
   const c = status.apps.counts;
   const parts: string[] = [];
   if (c.behind > 0) parts.push(t("care.area.apps.behind", { count: c.behind }));
-  if (c.current > 0) parts.push(t("care.area.apps.current", { count: c.current }));
+  if (c.current + c.ahead > 0) parts.push(t("care.area.apps.current", { count: c.current + c.ahead }));
   if (c.not_installed > 0) parts.push(t("care.area.apps.recommended", { count: c.not_installed }));
   if (c.by_hand > 0) parts.push(t("care.area.apps.byHand", { count: c.by_hand }));
   if (c.left_alone > 0) parts.push(t("care.area.apps.leftAlone", { count: c.left_alone }));
-  const look = c.unknown + c.ahead;
-  if (look > 0) parts.push(t("care.area.apps.look", { count: look }));
+  if (c.unknown > 0) parts.push(t("care.area.apps.look", { count: c.unknown }));
   return parts.length > 0 ? parts.join(", ") : t("care.area.apps.none");
 }
 
@@ -394,6 +420,40 @@ export function systemFacts(status: CardStatus): SystemFacts {
   };
 }
 
+/** The steps of a plan that take an app off the card. */
+export function removalsIn(plan: CarePlan): CarePlanStep[] {
+  return plan.steps.filter((step) => step.action === "remove");
+}
+
+/** A plan that only takes apps off the card (nothing is added, updated or switched off): its review and result are worded for a removal, and its confirm button is the red one. */
+export function isRemovalOnly(plan: CarePlan): boolean {
+  return plan.steps.length > 0 && plan.steps.every((step) => step.action === "remove");
+}
+
+/** The ids of the tidy-up steps Card health asks for (`tidy`): the old signature patches and the empty folders on the memory card. */
+export const TIDY_IDS: readonly string[] = ["static_patches", "empty_folders"];
+
+/** A plan that only tidies the card (the old signature patches, empty folders): its review and result are worded for a tidy-up, not for taking apps off. */
+export function isTidyPlan(plan: CarePlan): boolean {
+  return plan.steps.length > 0 && plan.steps.every((step) => TIDY_IDS.includes(step.id));
+}
+
+/** How many things a tidy step takes off the card (the engine's own count). */
+export function tidyCount(step: CarePlanStep): number {
+  return step.changes_total > 0 ? step.changes_total : step.changes.length;
+}
+
+/** The name of a tidy step: the engine's, else the plain words this app has for it. */
+export function tidyName(step: CarePlanStep): string {
+  return step.name.trim() || t(step.id === "static_patches" ? "fix.name.static_patches" : "fix.name.empty_folders");
+}
+
+/** The folders a tidy step keeps, by their own names ("bluetooth_patches"): the last part of each path the engine lists as staying. */
+export function keptFolderNames(step: CarePlanStep): string[] {
+  const names = (step.kept ?? []).map((path) => path.replace(/\/+$/, "").split("/").pop() ?? "").filter(Boolean);
+  return [...new Set(names)];
+}
+
 /** One step of a plan in words: its title, one plain line and its size (the review lists the steps, and the checklist rows use the same words). */
 /** How the card keeps its emuMMC: as files in a folder, or in a partition of its own. */
 export type EmummcLayout = "partition" | "files" | null;
@@ -406,6 +466,10 @@ export function emummcLayoutOf(status: CardStatus): EmummcLayout {
 
 /** `layout` is how the card keeps its emuMMC (`files` or a `partition`); the words follow it when it is known and stay plain "emuMMC" when it is not. */
 export function stepLine(step: CarePlanStep, layout: EmummcLayout = null): { title: string; sub: string; size: string } {
+  // A tidy-up (Card health): the engine's name and count, said as what goes, never as an app taken off.
+  if (TIDY_IDS.includes(step.id)) return { title: tidyName(step), sub: step.note ?? t("care.review.tidy.sub", { count: tidyCount(step) }), size: "" };
+  // An app taken off the card: the plan names it, what it was, and (in the details) every file that goes and every setting that stays. Never worded as a change that already happened.
+  if (step.action === "remove") return { title: t("care.review.step.remove", { name: step.name }), sub: [t("care.review.step.remove.sub"), step.from ? t("care.review.step.remove.was", { version: step.from }) : ""].filter(Boolean).join(" · "), size: "" };
   if (step.kind === "cleanup") return { title: t("care.review.step.themes", { count: step.themes.length }), sub: t("care.review.step.themes.note"), size: "" };
   if (step.kind === "system" && step.action === "emummc_update") {
     const where = step.origin ? t("care.review.from", { host: step.origin.host }) : "";
@@ -419,4 +483,10 @@ export function stepLine(step: CarePlanStep, layout: EmummcLayout = null): { tit
   const version = versionText(step.from, step.to, step.action === "update");
   const where = step.origin ? t("care.review.from", { host: step.origin.host }) : "";
   return { title: step.name, sub: [version, where].filter(Boolean).join(" · "), size: step.bytes !== null ? formatBytes(step.bytes) : "" };
+}
+
+/** The card's firmware was not read yet and may be (the emuMMC's console software): My SD reads it by itself, and the tile offers "Read it" if that did not work. */
+export function firmwareUnread(status: CardStatus): boolean {
+  const facts = systemFacts(status);
+  return facts.canLookCloser && !(facts.placed !== null && facts.route === "folder");
 }

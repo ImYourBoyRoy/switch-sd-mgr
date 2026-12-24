@@ -70,6 +70,8 @@ type Draft = Omit<CareApp, "icon" | "left_alone" | "reason" | "origins" | "track
   kind?: CareApp["kind"];
   have?: string | null;
   latest?: string | null;
+  /** The day the newest version came out (a date or an RFC 3339 time), as the engine reports it: absent for an app with no date. */
+  updated?: string;
   summary: string;
   category?: string;
   author?: string;
@@ -83,7 +85,7 @@ const ORIGIN = (name: string | undefined) => (name ? [{ kind: "builtin" as const
 
 function app(draft: Draft): CareApp {
   const installed = draft.status !== "not_installed" && draft.status !== "by_hand" ? { version: draft.have ?? null, read_from: draft.have ? (draft.tracked ?? "nro") : "title_id", path: draft.path ?? null } : draft.status === "by_hand" ? { version: draft.have ?? null, read_from: "nro", path: draft.path ?? null } : null;
-  const latest = draft.latest ? { version: draft.latest, from: draft.catalogue ? ("appstore" as const) : ("github" as const), updated: null } : null;
+  const latest = draft.latest ? { version: draft.latest, from: draft.catalogue ? ("appstore" as const) : ("github" as const), updated: draft.updated ?? null } : null;
   const letter = draft.name.replace(/[^A-Za-z0-9]/g, "").charAt(0).toUpperCase() || "?";
   const message = (() => {
     switch (draft.status) {
@@ -99,6 +101,8 @@ function app(draft: Draft): CareApp {
         return `${draft.name} is on the card, but its version cannot be read from its files.`;
       case "by_hand":
         return `${draft.name} is on the card, but it is not in any list this app knows.`;
+      case "ahead":
+        return `${draft.name} ${draft.have ?? ""} is newer than the newest version in the lists (${draft.latest ?? ""}).`;
       default:
         return draft.name;
     }
@@ -127,20 +131,21 @@ function app(draft: Draft): CareApp {
 }
 
 const APPS_UPDATES: Draft[] = [
-  { id: "sys_patch", name: "sys-patch", summary: "Keeps your games starting after updates", status: "behind", kind: "module", have: "1.6.2", latest: "1.6.3", tracked: "record" },
-  { id: "ultrahand_overlay", name: "Ultrahand", summary: "A menu for overlays", status: "behind", kind: "overlay", have: "2.5.3", latest: "2.5.4", path: "switch/.overlays/ovlmenu.ovl", catalogue: "ultrahand" },
-  { id: "jksv", name: "JKSV", summary: "Back up your save files", status: "different", have: "2023-01-01", latest: "20240501", path: "switch/JKSV/JKSV.nro", catalogue: "JKSV" },
-  { id: "sys_clk", name: "sys-clk", summary: "Set the speed of the console", status: "version_unknown", kind: "module", latest: "2.0.1", catalogue: "sys-clk" },
-  { id: "checkpoint", name: "Checkpoint", summary: "Save manager", status: "current", have: "3.9.0", latest: "3.9.0", path: "switch/Checkpoint/Checkpoint.nro", catalogue: "Checkpoint" },
+  { id: "sys_patch", name: "sys-patch", summary: "Keeps your games starting after updates", status: "behind", kind: "module", have: "1.6.2", latest: "1.6.3", updated: "2026-01-26", tracked: "record" },
+  { id: "ultrahand_overlay", name: "Ultrahand", summary: "A menu for overlays", status: "behind", kind: "overlay", have: "2.5.3", latest: "2.5.4", updated: "2026-02-03T09:14:00Z", path: "switch/.overlays/ovlmenu.ovl", catalogue: "ultrahand" },
+  { id: "jksv", name: "JKSV", summary: "Back up your save files", status: "different", have: "2023-01-01", latest: "20240501", updated: "2024-05-01", path: "switch/JKSV/JKSV.nro", catalogue: "JKSV" },
+  { id: "sys_clk", name: "sys-clk", summary: "Set the speed of the console", status: "version_unknown", kind: "module", latest: "2.0.1", updated: "2025-09-12", catalogue: "sys-clk" },
+  { id: "checkpoint", name: "Checkpoint", summary: "Save manager", status: "current", have: "3.9.0", latest: "3.9.0", updated: "2024-11-06", path: "switch/Checkpoint/Checkpoint.nro", catalogue: "Checkpoint" },
   { id: "dbi", name: "DBI", summary: "Install games from your computer or a folder", status: "current", have: "810", latest: "810", path: "switch/DBI/DBI.nro" },
-  { id: "ftpd", name: "ftpd", summary: "Move files over your network", status: "current", have: "3.2.1", latest: "3.2.1", path: "switch/ftpd/ftpd.nro", catalogue: "ftpd" },
-  { id: "nx_shell", name: "NX-Shell", summary: "Browse the files on the card", status: "current", have: "4.2.1", latest: "4.2.1", path: "switch/NX-Shell/NX-Shell.nro", catalogue: "NX-Shell" },
-  { id: "tesla_menu", name: "Tesla Menu", summary: "Overlay menu", status: "current", kind: "overlay", have: "1.2.3", latest: "1.2.3", path: "switch/.overlays/ovlmenu.ovl", catalogue: "tesla-menu" },
-  { id: "emuiibo", name: "emuiibo", summary: "Pretend to be an amiibo", status: "current", kind: "module", have: "1.1.2", latest: "1.1.2", tracked: "libget", catalogue: "emuiibo" },
-  { id: "sphaira", name: "sphaira", summary: "A friendlier menu for your apps", status: "not_installed", latest: "1.1.1", catalogue: "sphaira" },
-  { id: "goldleaf", name: "Goldleaf", summary: "Install packages from the card", status: "not_installed", latest: "1.2.1", catalogue: "Goldleaf" },
+  { id: "ftpd", name: "ftpd", summary: "Move files over your network", status: "current", have: "3.2.1", latest: "3.2.1", updated: "2025-03-18", path: "switch/ftpd/ftpd.nro", catalogue: "ftpd" },
+  { id: "nx_shell", name: "NX-Shell", summary: "Browse the files on the card", status: "current", have: "4.2.1", latest: "4.2.1", updated: "2023-08-30", path: "switch/NX-Shell/NX-Shell.nro", catalogue: "NX-Shell" },
+  { id: "tesla_menu", name: "Tesla Menu", summary: "Overlay menu", status: "current", kind: "overlay", have: "1.2.3", latest: "1.2.3", updated: "2025-06-02", path: "switch/.overlays/ovlmenu.ovl", catalogue: "tesla-menu" },
+  { id: "emuiibo", name: "emuiibo", summary: "Pretend to be an amiibo", status: "current", kind: "module", have: "1.1.2", latest: "1.1.2", updated: "2024-12-24", tracked: "libget", catalogue: "emuiibo" },
+  { id: "appstore_nx", name: "Homebrew App Store", summary: "Get more homebrew apps", status: "ahead", have: "2.1.0", latest: "2.0.2", updated: "2025-04-09", path: "switch/appstore/appstore.nro", catalogue: "appstore" },
+  { id: "sphaira", name: "sphaira", summary: "A friendlier menu for your apps", status: "not_installed", latest: "1.1.1", updated: "2026-01-26", catalogue: "sphaira" },
+  { id: "goldleaf", name: "Goldleaf", summary: "Install packages from the card", status: "not_installed", latest: "1.2.1", updated: "2025-10-14", catalogue: "Goldleaf" },
   { id: "lockpick_rcm", name: "Lockpick RCM", summary: "Copy your own keys from your console", status: "not_installed" },
-  { id: "awoo", name: "Awoo Installer", summary: "Install games over the network", status: "not_installed", latest: "1.3.0", catalogue: "awoo-installer" },
+  { id: "awoo", name: "Awoo Installer", summary: "Install games over the network", status: "not_installed", latest: "1.3.0", updated: "2024-07-21", catalogue: "awoo-installer" },
   { id: "file:switch/mytool/mytool.nro", name: "My Tool", summary: "by me", status: "by_hand", have: "0.1", path: "switch/mytool/mytool.nro" },
 ];
 
@@ -153,6 +158,7 @@ const APPS_FLAT_LAYOUT: Draft[] = [
   { id: "moonlight_switch", name: "Moonlight", summary: "Stream games from your computer", status: "behind", have: "1.3.4", latest: "1.5.0", path: "switch/Moonlight-Switch.nro", catalogue: "Moonlight-Switch" },
   { id: "themezer_nx", name: "Themezer-NX", summary: "Get themes for the Home Menu", status: "behind", have: "2.0.2", latest: "3.3.1", path: "switch/themezer-nx.nro", catalogue: "themezer-nx" },
   { id: "switch_theme_injector", name: "NXThemes Installer", summary: "Install Home Menu themes", status: "behind", have: "2.8.2", latest: "nxt-3.0.2", path: "switch/NXThemesInstaller.nro", catalogue: "switch_theme_injector" },
+  { id: "jksv", name: "JKSV", summary: "Back up your save files", status: "different", have: "2023-01-01", latest: "20240501", path: "switch/JKSV.nro", catalogue: "JKSV" },
   { id: "ftpd_classic", name: "ftpd classic", summary: "Move files over your network", status: "behind", have: "2.1", latest: "3.0", path: "switch/ftpd-classic.nro", catalogue: "ftpd-classic" },
 ];
 
@@ -176,9 +182,10 @@ export const MOCK_FIRMWARE = { version: "23.5.0", files: 238, bytes: 340_438_016
 
 /**
  * `placedFirmware`: the version of the firmware a change put in the card's firmware folder (the card's record names it). `leftAlone`: the ids the
- * card's record says to leave alone (the mock engine remembers them for the session): they are not counted as behind and carry `left_alone`.
+ * card's record says to leave alone (the mock engine remembers them for the session): they are not counted as behind and carry `left_alone`. `taken`: the ids of apps a
+ * confirmed removal took off the card (they read as not on the card until the removal is undone).
  */
-export function mockCareStatus(card: CardInfo, scenario: CareScenario, deep: boolean, now: string, placedFirmware: string | null = null, emummc = true, leftAlone: ReadonlySet<string> = new Set()): CardStatus {
+export function mockCareStatus(card: CardInfo, scenario: CareScenario, deep: boolean, now: string, placedFirmware: string | null = null, emummc = true, leftAlone: ReadonlySet<string> = new Set(), taken: ReadonlySet<string> = new Set()): CardStatus {
   // A blank card whose set-up was applied reads as the Switch card it now is (the "current" scenario is what an applied change leaves behind).
   const care = mockCareCard(card, now, scenario === "current" && kindOf(card) === "blank", emummc);
   const current = scenario === "current" && care.kind === "switch_card" && !care.is_main;
@@ -188,7 +195,9 @@ export function mockCareStatus(card: CardInfo, scenario: CareScenario, deep: boo
   const catalogueApps = card.id === "card-switch2" && !blank ? [...APPS_UPDATES.filter((a) => !APPS_FLAT_LAYOUT.some((f) => f.id === a.id)), ...APPS_FLAT_LAYOUT] : APPS_UPDATES;
   const rawApps = nothing ? [] : blank ? APPS_UPDATES.filter((a) => a.status !== "by_hand").map((a) => app({ ...a, status: "not_installed", have: undefined, path: undefined, tracked: undefined })) : catalogueApps.map((a) => (current && (a.status === "behind" || a.status === "different" || a.status === "version_unknown") ? app({ ...a, status: "current", have: a.latest ?? a.have }) : app(a)));
   // A thing the card's record says to leave alone is not counted as behind: its row keeps its state and says why.
-  const apps = rawApps.map((a) => (leftAlone.has(a.id) && a.installed ? { ...a, left_alone: true } : a));
+  const apps = rawApps
+    .map((a) => (taken.has(a.id) && a.installed ? { ...a, status: "not_installed" as const, installed: null, left_alone: false, tracked_by: null, reason: { code: "not_on_card", message: `${a.name} is not on this card.` } } : a))
+    .map((a) => (leftAlone.has(a.id) && a.installed ? { ...a, left_alone: true } : a));
   const ams: StartUpItem = blank
     ? { status: "not_on_card", installed: null, latest: "1.12.2", supports_up_to: null, latest_supports_up_to: "23.5.0", left_alone: false }
     : { status: current ? "current" : "behind", installed: current ? "1.12.2" : "1.12.1", latest: "1.12.2", supports_up_to: current ? "23.5.0" : "23.0.1", latest_supports_up_to: "23.5.0", left_alone: leftAlone.has("atmosphere") };
@@ -222,7 +231,7 @@ export function mockCareStatus(card: CardInfo, scenario: CareScenario, deep: boo
         };
   const systemLeftAlone = leftAlone.has("system_software");
   // A firmware update into the card's emuMMC shows as the installed version afterwards; one put in the firmware folder does not.
-  const installedFirmware = emummc && placedFirmware && !blank ? placedFirmware : deep && !blank ? (current ? "23.5.0" : "23.0.1") : null;
+  const installedFirmware = emummc && placedFirmware && !blank ? placedFirmware : deep && emummc && !blank ? (current ? "23.5.0" : "23.0.1") : null;
   const code = blank ? "no_installed_version" : installedFirmware ? (current || installedFirmware === "23.5.0" ? "up_to_date" : "update_ready") : "no_installed_version";
   const appsBehind = apps.filter((a) => a.status === "behind" && !a.left_alone).length;
   const behind = appsBehind + (ams.status === "behind" && !ams.left_alone ? 1 : 0) + (hekate.status === "behind" && !hekate.left_alone ? 1 : 0) + (code === "update_ready" && !systemLeftAlone ? 1 : 0);
@@ -231,7 +240,7 @@ export function mockCareStatus(card: CardInfo, scenario: CareScenario, deep: boo
     start_up: { atmosphere: ams, hekate },
     firmware: {
       installed: installedFirmware,
-      installed_note: installedFirmware ? null : "not_asked",
+      installed_note: installedFirmware ? null : emummc ? "not_asked" : "no_emummc",
       folder: placedFirmware && !emummc ? { present: true, nca_files: MOCK_FIRMWARE.files, other_files: 0, bytes: MOCK_FIRMWARE.bytes } : { present: false, nca_files: 0, other_files: 0, bytes: 0 },
       folder_version: null,
       left_alone: systemLeftAlone,

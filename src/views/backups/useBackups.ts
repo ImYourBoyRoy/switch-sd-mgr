@@ -5,7 +5,7 @@
  * The engine decides everything (the free space rule, the folder, what a backup of this emuMMC is); this only remembers where the flow is.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
-import { toUiError, useGamesApi } from "../../api/gamesApi";
+import { toUiError, useGamesApi, useReadControls } from "../../api/gamesApi";
 import type { EmummcBackup, EmummcBackupImage, EmummcBackupPlan, EmummcBackupRecord, EmummcBackupVerify, EmummcBackups } from "../../api/backupTypes";
 import type { JobProgress, UiError } from "../../api/types";
 
@@ -19,24 +19,38 @@ export interface BackupsState {
 /** The repository for one card (`card:LABEL`, so the engine can say which backups are of that emuMMC); read again on request and when the card changes. */
 export function useBackups(cardRef: string | null): BackupsState {
   const api = useGamesApi();
-  const [state, setState] = useState<{ loading: boolean; data: EmummcBackups | null; error: UiError | null }>({ loading: cardRef !== null, data: null, error: null });
+  const { peek, fresh } = useReadControls();
+  const [state, setState] = useState<{ loading: boolean; data: EmummcBackups | null; error: UiError | null }>(() => {
+    const stored = cardRef ? peek(() => api.emummcBackups(cardRef)) : undefined;
+    return { loading: cardRef !== null && stored === undefined, data: stored ?? null, error: null };
+  });
   const ticket = useRef(0);
-  const load = useCallback(() => {
-    if (!cardRef) return;
-    const mine = (ticket.current += 1);
-    setState((s) => ({ ...s, loading: true, error: null }));
-    api.emummcBackups(cardRef).then(
-      (data) => mine === ticket.current && setState({ loading: false, data, error: null }),
-      (raw) => mine === ticket.current && setState((s) => ({ ...s, loading: false, error: toUiError(raw) })),
-    );
-  }, [api, cardRef]);
+  /** `again`: the person pressed a button that means "look again", so what the shared store holds is skipped. */
+  const load = useCallback(
+    (again = false) => {
+      if (!cardRef) return;
+      const mine = (ticket.current += 1);
+      setState((s) => ({ ...s, loading: true, error: null }));
+      (again ? fresh(() => api.emummcBackups(cardRef)) : api.emummcBackups(cardRef)).then(
+        (data) => mine === ticket.current && setState({ loading: false, data, error: null }),
+        (raw) => mine === ticket.current && setState((s) => ({ ...s, loading: false, error: toUiError(raw) })),
+      );
+    },
+    [api, fresh, cardRef],
+  );
   useEffect(() => {
+    const stored = cardRef ? peek(() => api.emummcBackups(cardRef)) : undefined;
+    if (stored !== undefined) {
+      setState({ loading: false, data: stored, error: null });
+      return;
+    }
     load();
     return () => {
       ticket.current += 1;
     };
-  }, [load]);
-  return { ...state, reload: load };
+  }, [api, peek, cardRef, load]);
+  const reload = useCallback(() => load(true), [load]);
+  return { ...state, reload };
 }
 
 export type MakeState =

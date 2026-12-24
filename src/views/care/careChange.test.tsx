@@ -247,7 +247,8 @@ describe("the change (working, then show after)", () => {
 
   it("reads the All cards list again after a change, so it never shows the old versions of a card that was just updated", async () => {
     choose("card-test");
-    view(mock());
+    // A card without an emuMMC has no console software to read by itself, so the first look is the whole look.
+    view(mock({ careEmummc: false }));
     await screen.findByRole("heading", { name: t("care.hero.behind", { count: 3 }) });
     fireEvent.click(screen.getByRole("button", { name: t("care.all.toggle", { count: 4 }) }));
     const row = async () => (await screen.findByText("SWITCHTEST", { selector: ".care-card-row .care-name" })).closest("li") as HTMLElement;
@@ -262,7 +263,7 @@ describe("the change (working, then show after)", () => {
 
   it("Undo puts the card back and the page shows the updates again", async () => {
     choose("card-test");
-    view(mock());
+    view(mock({ careEmummc: false }));
     const dialog = await openWholePlan();
     fireEvent.click(await within(dialog).findByRole("button", { name: CONFIRM }));
     await screen.findByRole("heading", { name: t("care.done.headline") });

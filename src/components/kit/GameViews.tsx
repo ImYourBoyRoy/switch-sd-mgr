@@ -12,6 +12,8 @@ import type { StringKey } from "../../i18n";
 import { formatBytes, relativeTime } from "../../api/format";
 import type { Game } from "../../api/types";
 import { GameArt, StorageChip } from "./basics";
+import { useListSelection } from "../native/useListSelection";
+import type { ListSelectionOptions, RowNative } from "../native/useListSelection";
 
 export type StatusKind = "problem" | "update" | "extra" | "archived" | "archivedUpdate" | "archivedExtra";
 
@@ -83,6 +85,8 @@ interface ItemProps {
   onToggleSelect?: (game: Game) => void;
   /** The one action of a game with an update waiting: opens the same plan as the details panel. Left out on a card this app may not change. */
   onUpdate?: (game: Game) => void;
+  /** The list's keyboard, click and menu behaviour for this row (`useListSelection`); without it the row works as it always did. */
+  native?: RowNative;
 }
 
 /** "Update" for a game with an update ready: a small outlined button (the filled one is the page's, never a row's). */
@@ -108,11 +112,11 @@ function FavButton({ game, favourite, onToggleFavourite }: Pick<ItemProps, "game
 }
 
 /** A picture card: the art (its own, or a coloured tile with initials), the name, where it lives and size, and one status pill; the whole card opens the game. */
-export function GameCard({ game, favourite, onOpen, onToggleFavourite, selecting, selected, onToggleSelect }: ItemProps) {
+export function GameCard({ game, favourite, onOpen, onToggleFavourite, selecting, selected, onToggleSelect, native }: ItemProps) {
   const kinds = gameStatuses(game).slice(0, 1);
   const noteId = `note-${game.id}`;
   return (
-    <div className="game-tile" role="listitem" data-selected={selected ? "true" : undefined} data-archived={game.archived ? "true" : undefined}>
+    <div className="game-tile" role="listitem" {...native?.rowProps(game.id)} data-selected={selected ? "true" : undefined} data-archived={game.archived ? "true" : undefined}>
       <div className="game-tile-art">
         {game.pending ? <span className="kit-art sk-bar" data-size="fill" aria-hidden="true" /> : <GameArt url={game.iconUrl} name={game.name} size="fill" />}
         {selecting ? (
@@ -124,7 +128,7 @@ export function GameCard({ game, favourite, onOpen, onToggleFavourite, selecting
           <FavButton game={game} favourite={favourite} onToggleFavourite={onToggleFavourite} />
         </span>
       </div>
-      <button type="button" className="game-tile-open" aria-label={t("games.open", { name: game.name })} aria-describedby={kinds.length > 0 ? noteId : undefined} onClick={() => (selecting ? onToggleSelect?.(game) : onOpen(game))}>
+      <button type="button" className="game-tile-open" aria-label={t("games.open", { name: game.name })} aria-describedby={kinds.length > 0 ? noteId : undefined} tabIndex={native ? -1 : undefined} onClick={(event) => (native ? native.pointer(game.id, event, () => onOpen(game)) : selecting ? onToggleSelect?.(game) : onOpen(game))}>
         <span className="game-tile-text">
           <span className="game-tile-name">{game.name}</span>
           <span className="game-tile-meta">
@@ -148,13 +152,13 @@ function Waiting({ short = false }: { short?: boolean }) {
 }
 
 /** A list row: icon, name, version, where it lives, size, status. The whole row opens the game. A row that is still being read says so cell by cell. */
-export function GameRow({ game, favourite, onOpen, onToggleFavourite, selecting, selected, onToggleSelect, onUpdate }: ItemProps) {
+export function GameRow({ game, favourite, onOpen, onToggleFavourite, selecting, selected, onToggleSelect, onUpdate, native }: ItemProps) {
   const sub = [game.publisher, game.lastPlayed ? t("games.lastPlayed", { when: relativeTime(game.lastPlayed) }) : ""].filter(Boolean).join(" · ");
   return (
-    <div className="game-row" role="listitem" data-selected={selected ? "true" : undefined} data-selecting={selecting ? "true" : undefined} data-archived={game.archived ? "true" : undefined} data-pending={game.pending ? "true" : undefined} data-settled={game.partial && !game.pending ? "true" : undefined}>
+    <div className="game-row" role="listitem" {...native?.rowProps(game.id)} data-selected={selected ? "true" : undefined} data-selecting={selecting ? "true" : undefined} data-archived={game.archived ? "true" : undefined} data-pending={game.pending ? "true" : undefined} data-settled={game.partial && !game.pending ? "true" : undefined}>
       {selecting ? <SelectBox game={game} selected={selected} onToggleSelect={onToggleSelect} /> : null}
       {game.pending ? <span className="kit-art sk-bar" data-size="sm" aria-hidden="true" /> : <GameArt url={game.iconUrl} name={game.name} size="sm" />}
-      <button type="button" className="game-row-main" aria-label={t("games.open", { name: game.name })} onClick={() => (selecting ? onToggleSelect?.(game) : onOpen(game))}>
+      <button type="button" className="game-row-main" aria-label={t("games.open", { name: game.name })} tabIndex={native ? -1 : undefined} onClick={(event) => (native ? native.pointer(game.id, event, () => onOpen(game)) : selecting ? onToggleSelect?.(game) : onOpen(game))}>
         <span className="game-name">{game.name}</span>
         <span className="game-sub">
           <span className="game-where">{t(`games.storage.${game.storage}` as StringKey)} · </span>
@@ -190,6 +194,8 @@ export interface GameGridProps {
   selectedIds?: ReadonlySet<string>;
   onToggleSelect?: (game: Game) => void;
   onUpdate?: (game: Game) => void;
+  /** Keyboard, Ctrl- and Shift-click, Delete and the context menu on the rows: what the screen does with them. Without it the list is as it was. */
+  nav?: Omit<ListSelectionOptions, "ids" | "rendered" | "columns" | "reveal" | "selected" | "onOpen">;
 }
 
 /** Pure windowing math, exported for tests. */
@@ -206,7 +212,7 @@ function rootFontPx(): number {
   return Number.isFinite(value) && value > 0 ? value : 16;
 }
 
-export function GameGrid({ games, mode, favourites, onOpen, onToggleFavourite, selecting, selectedIds, onToggleSelect, onUpdate }: GameGridProps) {
+export function GameGrid({ games, mode, favourites, onOpen, onToggleFavourite, selecting, selectedIds, onToggleSelect, onUpdate, nav }: GameGridProps) {
   const ref = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ width: 1000, height: 640, rem: 16 });
   const [scrollTop, setScrollTop] = useState(0);
@@ -230,6 +236,31 @@ export function GameGrid({ games, mode, favourites, onOpen, onToggleFavourite, s
   const range = useMemo(() => windowRange(games.length, perRow, rowHeight, scrollTop, size.height), [games.length, perRow, rowHeight, scrollTop, size.height]);
   const slice = games.slice(range.start, range.end);
 
+  // The native list behaviours: the rows are named by id in reading order, and an arrow key that lands on a row that is not drawn scrolls it in first.
+  const ids = useMemo(() => games.map((g) => g.id), [games]);
+  const rendered = useMemo(() => slice.map((g) => g.id), [slice]);
+  const reveal = (id: string) => {
+    const at = ids.indexOf(id);
+    const node = ref.current;
+    if (at < 0 || !node || (at >= range.start && at < range.end)) return;
+    const top = Math.floor(at / perRow) * rowHeight;
+    node.scrollTop = Math.max(0, top - (node.clientHeight - rowHeight) / 2);
+  };
+  const list = useListSelection({
+    ...nav,
+    multi: nav !== undefined,
+    ids,
+    rendered,
+    columns: perRow,
+    reveal,
+    selected: selectedIds,
+    onOpen: (id) => {
+      const game = games.find((g) => g.id === id);
+      if (game) onOpen(game);
+    },
+  });
+  const native: RowNative | undefined = nav ? list : undefined;
+
   return (
     <div ref={ref} className="game-scroll" data-mode={mode} onScroll={(e) => setScrollTop(e.currentTarget.scrollTop)} tabIndex={-1} data-testid="game-scroll">
       {mode === "list" ? (
@@ -249,9 +280,9 @@ export function GameGrid({ games, mode, favourites, onOpen, onToggleFavourite, s
         <div role="list" aria-label={t("games.listLabel")} className={mode === "grid" ? "game-grid" : "game-list"} style={{ position: "absolute", top: range.offset, left: 0, right: 0, gridTemplateColumns: mode === "grid" ? `repeat(${perRow}, minmax(0, 1fr))` : undefined }}>
           {slice.map((game) =>
             mode === "grid" ? (
-              <GameCard key={game.id} game={game} favourite={favourites.has(game.id)} onOpen={onOpen} onToggleFavourite={onToggleFavourite} selecting={selecting} selected={selectedIds?.has(game.id)} onToggleSelect={onToggleSelect} />
+              <GameCard key={game.id} game={game} favourite={favourites.has(game.id)} onOpen={onOpen} onToggleFavourite={onToggleFavourite} selecting={selecting} selected={selectedIds?.has(game.id)} onToggleSelect={onToggleSelect} native={native} />
             ) : (
-              <GameRow key={game.id} game={game} favourite={favourites.has(game.id)} onOpen={onOpen} onToggleFavourite={onToggleFavourite} selecting={selecting} selected={selectedIds?.has(game.id)} onToggleSelect={onToggleSelect} onUpdate={onUpdate} />
+              <GameRow key={game.id} game={game} favourite={favourites.has(game.id)} onOpen={onOpen} onToggleFavourite={onToggleFavourite} selecting={selecting} selected={selectedIds?.has(game.id)} onToggleSelect={onToggleSelect} onUpdate={onUpdate} native={native} />
             ),
           )}
         </div>

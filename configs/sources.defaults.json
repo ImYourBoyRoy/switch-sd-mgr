@@ -205,12 +205,7 @@
     "name": "🧩 Sysmodules Manager",
     "source": {
       "type": "github_release",
-      "repo": "WerWolv/ovl-sysmodules"
-    },
-    "alt_source": {
-      "type": "github_release",
-      "repo": "ppkantorski/ovl-sysmodules",
-      "use_if_newer_date": true
+      "repo": "ppkantorski/ovl-sysmodules"
     }
   },
   {
@@ -331,6 +326,9 @@
       "*.3dsx",
       "*.cia",
       "*.nds"
+    ],
+    "asset_pattern": [
+      "ftpd-classic.nro"
     ]
   },
   {
@@ -338,14 +336,9 @@
     "name": "📦 Pack Manager",
     "source": {
       "type": "github_release",
-      "repo": "PoloNX/AtmoPackUpdater"
+      "repo": "THZoria/AtmoPackUpdater"
     },
-    "install_dir": "sd/switch/AtmoPackUpdater",
-    "alt_source": {
-      "type": "github_release",
-      "repo": "THZoria/AtmoPackUpdater",
-      "use_if_newer_date": true
-    }
+    "install_dir": "sd/switch/AtmoPackUpdater"
   },
   {
     "id": "common_problem_resolver",
@@ -450,7 +443,8 @@
     "name": "📦 Breeze-Beta",
     "source": {
       "type": "github_release",
-      "repo": "tomvita/Breeze-Beta"
+      "repo": "tomvita/Breeze-Beta",
+      "prerelease": true
     },
     "title_ids": [
       "420000000000000D",

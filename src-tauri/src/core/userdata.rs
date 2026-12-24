@@ -41,8 +41,11 @@ const SEED_FILES: [(&str, &str); 5] = [
 /// SHA-256 of the canonical JSON (compact, keys in order) of every `sources.defaults.json` an earlier version of this program seeded into a data
 /// folder. A data folder's copy that equals one of them was never changed by the person, so a newer reviewed list replaces it (a new
 /// starter source, such as EdiZon-SE, then reaches people who already ran the program); a copy that differs in any way is the person's own and is never touched.
-const SUPERSEDED_DEFAULTS: [&str; 1] =
-    ["8dc9fc747359512d53eb863e77f7fce3b69d3933dde9800b894fe6196aebcf0d"];
+const SUPERSEDED_DEFAULTS: [&str; 2] = [
+    "8dc9fc747359512d53eb863e77f7fce3b69d3933dde9800b894fe6196aebcf0d",
+    // The list before Sysmodules Manager and Pack Manager moved to the forks their releases come from (2026-12-19).
+    "47be6b90071667a40e2067f9b183ab0d06d8c6964e87f87245833ed1cc1054f8",
+];
 
 /// The canonical hash of a sources list (compact JSON, keys in order), whatever its spacing.
 fn canonical_hash(text: &str) -> Option<String> {

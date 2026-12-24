@@ -6,7 +6,7 @@
  */
 import { t } from "../../i18n";
 import type { StringKey } from "../../i18n";
-import type { LibraryFilterId, LibraryGame, LibraryGroup, LibraryPart, LibraryTag } from "../../api/types";
+import type { CardGames, CardInfo, LibraryFilterId, LibraryGame, LibraryGroup, LibraryPart, LibraryScanSummary, LibraryTag } from "../../api/types";
 import { baseWords, numberWords, updateWords } from "./versionWords";
 
 /** Heights in rem so the list still fits when the person makes the text larger. */
@@ -188,4 +188,23 @@ export function chosenItems(choices: Choices): Array<{ applicationId: string; ti
 /** The words after "Can't be added": the plain reason. */
 export function cantAddKey(code: "damaged" | "no_game" | "nothing_to_add" | "unknown_game"): StringKey {
   return code === "damaged" ? "library.cant.damaged" : code === "no_game" ? "library.cant.no_game" : "library.cant.nothing";
+}
+
+/**
+ * Why "Choose games" (adding to the card) is off, in words: no card, a look-only card, or games the app cannot add to; null when it can. A disabled
+ * button must always say why. The engine's own words (`facts.games.why`) are used for the games case, never a guess about where the games live.
+ */
+export function chooseHint(card: CardInfo | null, games: CardGames | null): string | null {
+  if (!card) return t("library.choose.none");
+  if (!card.writable) return t("library.choose.lookOnly", { name: card.label });
+  if (games && !games.canInstall) return games.why ? `${games.why.whatHappened} ${games.why.whatToDo}` : t("library.choose.cannot");
+  return null;
+}
+
+/** The toast after a look through the folders: what was found, and, when some files could not be read, how many (never a clean count that hides them). */
+export function scanDoneText(summary: Pick<LibraryScanSummary, "cancelled" | "failed">, found: Record<string, number>): string {
+  if (summary.cancelled) return t("library.scan.stopped");
+  const counts = { games: found.games ?? 0, updates: found.updates ?? 0, extras: found.extras ?? 0 };
+  const line = t("library.scan.done", counts);
+  return summary.failed > 0 ? `${line} ${t("library.scan.done.failed", { count: summary.failed })}` : line;
 }

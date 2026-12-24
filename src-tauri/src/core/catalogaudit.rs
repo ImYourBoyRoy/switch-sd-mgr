@@ -6,8 +6,8 @@
 //! person to review; nothing here edits the catalog. The rating rules are pure functions
 //! (`classify`, `coverage`) so they are tested without a network. Set `GITHUB_TOKEN` to avoid the
 //! anonymous rate limit; it is read from the environment and never printed.
+use crate::core::clock::{self, Timestamp};
 use anyhow::{Result, anyhow};
-use chrono::{DateTime, Utc};
 use serde::Serialize;
 use serde_json::Value;
 
@@ -20,13 +20,13 @@ pub struct RepoFacts {
     pub error: Option<String>,
     pub archived: bool,
     pub disabled: bool,
-    pub pushed_at: Option<DateTime<Utc>>,
+    pub pushed_at: Option<Timestamp>,
 }
 
 #[derive(Debug, Clone)]
 pub struct ReleaseFacts {
     pub tag: String,
-    pub published_at: DateTime<Utc>,
+    pub published_at: Timestamp,
     pub prerelease: bool,
 }
 
@@ -40,7 +40,7 @@ pub struct Rating {
 }
 
 /// Rates one repository from facts about it and its newest release.
-pub fn classify(repo: &RepoFacts, release: Option<&ReleaseFacts>, now: DateTime<Utc>) -> Rating {
+pub fn classify(repo: &RepoFacts, release: Option<&ReleaseFacts>, now: Timestamp) -> Rating {
     let dead = |reason: String| Rating {
         rating: "dead",
         reason,
@@ -59,7 +59,7 @@ pub fn classify(repo: &RepoFacts, release: Option<&ReleaseFacts>, now: DateTime<
     let Some(release) = release else {
         return dead("no published release".into());
     };
-    let age = (now - release.published_at).num_days();
+    let age = clock::seconds_between(now, release.published_at) / 86_400;
     let (rating, reason) = if age > STALE_DAYS {
         ("stale", format!("newest release is {age} days old"))
     } else if age > AGING_DAYS {
@@ -199,7 +199,7 @@ impl GitHub {
         releases.into_iter().nth(pick)
     }
 
-    pub async fn inspect(&self, name: &str, now: DateTime<Utc>) -> Rating {
+    pub async fn inspect(&self, name: &str, now: Timestamp) -> Rating {
         let (repo, _) = self.repo(name).await;
         let release = if repo.error.is_none() {
             self.latest_release(name).await
@@ -209,7 +209,7 @@ impl GitHub {
         classify(&repo, release.as_ref().map(|(r, _)| r), now)
     }
 
-    async fn fork_suggestions(&self, name: &str, since: DateTime<Utc>) -> Vec<ForkSuggestion> {
+    async fn fork_suggestions(&self, name: &str, since: Timestamp) -> Vec<ForkSuggestion> {
         let Ok(forks) = self
             .get(&format!("repos/{name}/forks?sort=stargazers&per_page=8"))
             .await
@@ -236,7 +236,7 @@ impl GitHub {
                 repo: full_name.to_string(),
                 stars: fork["stargazers_count"].as_u64().unwrap_or(0),
                 tag: release.tag,
-                published: release.published_at.format("%Y-%m-%d").to_string(),
+                published: clock::date_utc(release.published_at),
                 license: fork["license"]["spdx_id"]
                     .as_str()
                     .unwrap_or("none")
@@ -259,10 +259,7 @@ impl GitHub {
             repo["license"]["spdx_id"].as_str().unwrap_or("no licence"),
             repo["stargazers_count"].as_u64().unwrap_or(0),
             if facts.archived { "ARCHIVED, " } else { "" },
-            facts
-                .pushed_at
-                .map(|t| t.format("%Y-%m-%d").to_string())
-                .unwrap_or_default()
+            facts.pushed_at.map(clock::date_utc).unwrap_or_default()
         )];
         if let Some(parent) = repo["parent"]["full_name"].as_str() {
             lines.push(format!("  fork of {parent}"));
@@ -286,7 +283,7 @@ impl GitHub {
         lines.push(format!(
             "  release {} ({}{}): {}",
             release.tag,
-            release.published_at.format("%Y-%m-%d"),
+            clock::date_utc(release.published_at),
             if release.prerelease {
                 ", prerelease"
             } else {
@@ -336,10 +333,8 @@ fn is_firmware_number(word: &str) -> bool {
             .is_ok_and(|major| (20..30).contains(&major))
 }
 
-fn parse_time(value: &Value) -> Option<DateTime<Utc>> {
-    DateTime::parse_from_rfc3339(value.as_str()?)
-        .ok()
-        .map(|t| t.with_timezone(&Utc))
+fn parse_time(value: &Value) -> Option<Timestamp> {
+    clock::parse_rfc3339(value.as_str()?)
 }
 
 fn github_repo(spec: &Value) -> Option<&str> {
@@ -355,7 +350,7 @@ pub async fn audit(
     forks: bool,
     github: &GitHub,
 ) -> Result<Vec<AuditRow>> {
-    let now = Utc::now();
+    let now = clock::now();
     let mut rows = Vec::new();
     for source in sources {
         let id = source["id"]
@@ -391,8 +386,8 @@ pub async fn audit(
         if forks && matches!(primary.rating, "stale" | "dead") {
             let since = primary
                 .age_days
-                .map(|d| now - chrono::Duration::days(d))
-                .unwrap_or(now - chrono::Duration::days(365));
+                .map(|d| now - clock::days(d))
+                .unwrap_or(now - clock::days(365));
             fork_suggestions = github.fork_suggestions(primary_repo, since).await;
         }
         rows.push(AuditRow {
@@ -480,15 +475,13 @@ pub fn render(rows: &[AuditRow]) -> Vec<String> {
 mod tests {
     use super::*;
 
-    fn now() -> DateTime<Utc> {
-        DateTime::parse_from_rfc3339("2026-11-26T00:00:00Z")
-            .unwrap()
-            .with_timezone(&Utc)
+    fn now() -> Timestamp {
+        clock::parse_rfc3339("2026-11-26T00:00:00Z").unwrap()
     }
     fn released(days: i64) -> ReleaseFacts {
         ReleaseFacts {
             tag: "v1".into(),
-            published_at: now() - chrono::Duration::days(days),
+            published_at: now() - clock::days(days),
             prerelease: false,
         }
     }

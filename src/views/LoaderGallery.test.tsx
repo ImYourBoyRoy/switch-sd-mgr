@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { t } from "../i18n";
 import { cardBeats, updateBeats } from "../api/mockLoading";
-import { GALLERY_STEP_MS, LoaderGallery, eventAt, stageBeats } from "./LoaderGallery";
+import { GALLERY_STEP_MS, LoaderGallery, eventAt } from "./LoaderGallery";
 
 afterEach(() => {
   cleanup();
@@ -23,14 +23,14 @@ describe("loader gallery", () => {
     expect(unknown.total).toBeUndefined();
     expect(unknown.found).toEqual(known.found);
     expect(eventAt(updateBeats(), 2, "u", true).found).toBeTruthy();
-    expect(stageBeats()).toHaveLength(40);
   });
 
   it("shows every scene and the skeleton rows, plays them over time, and switches all to the still look", () => {
     vi.useFakeTimers();
     const { container } = render(<LoaderGallery />);
     expect(screen.getByRole("heading", { level: 1, name: t("loader.gallery.title") })).toBeTruthy();
-    expect(container.querySelectorAll(".lg-grid .live-loader").length).toBeGreaterThanOrEqual(6);
+    expect(container.querySelectorAll(".lg-grid .live-loader").length).toBeGreaterThanOrEqual(4);
+    expect(container.querySelectorAll(".lg-jobs .job-panel").length).toBe(5);
     expect(container.querySelectorAll(".sk-list").length).toBe(3);
     const before = container.querySelector(".live-loader .ll-count")?.textContent;
     act(() => {
@@ -45,15 +45,15 @@ describe("loader gallery", () => {
   it("shows every scene in each of its endings: working, finished, went wrong and stopped, still and in words", () => {
     const { container } = render(<LoaderGallery />);
     const endings = container.querySelectorAll(".lg-ending .live-loader");
-    expect(endings.length).toBe(16);
+    expect(endings.length).toBe(12);
     for (const state of ["done", "error", "cancelled"]) {
       const group = [...container.querySelectorAll(`.lg-ending .live-loader[data-state="${state}"]`)];
-      expect(group).toHaveLength(4);
+      expect(group).toHaveLength(3);
       expect(group.every((el) => el.getAttribute("data-motion") === "still" && el.getAttribute("aria-busy") === "false")).toBe(true);
     }
-    expect(screen.getAllByText(t("loader.state.done")).length).toBeGreaterThanOrEqual(4);
-    expect(screen.getAllByText(t("loader.state.error")).length).toBeGreaterThanOrEqual(4);
-    expect(screen.getAllByText(t("loader.state.cancelled")).length).toBeGreaterThanOrEqual(4);
+    expect(screen.getAllByText(t("loader.state.done")).length).toBeGreaterThanOrEqual(3);
+    expect(screen.getAllByText(t("loader.state.error")).length).toBeGreaterThanOrEqual(3);
+    expect(screen.getAllByText(t("loader.state.cancelled")).length).toBeGreaterThanOrEqual(3);
     // A finished one has a full green bar; an unfinished one never claims it.
     expect(container.querySelector('.lg-ending .live-loader[data-state="done"] [role="progressbar"]')?.getAttribute("aria-valuenow")).toBe("100");
   });

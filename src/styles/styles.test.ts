@@ -34,9 +34,11 @@ describe("motion only when the person allows it", () => {
   });
 
   it("keeps every loader keyframe to transform and opacity", () => {
-    const css = ["loader.css", "loader-scenes.css", "loader-motion.css"].map((name) => strip(sheet(name))).join("\n");
+    const css = ["loader.css", "loader-scenes.css", "loader-motion.css", "job-progress-motion.css"].map((name) => strip(sheet(name))).join("\n");
     const blocks = [...css.matchAll(/@keyframes\s+([\w-]+)\s*\{((?:[^{}]|\{[^{}]*\})*)\}/g)];
     expect(blocks.length).toBeGreaterThan(10);
+    // The long-job panel adds its own six (turn, breathe, pulse, settle, pop, ray).
+    expect(blocks.filter(([, name]) => name.startsWith("jp-")).length).toBeGreaterThanOrEqual(6);
     for (const [, name, body] of blocks) {
       const properties = [...body.matchAll(/([a-z-]+)\s*:/g)].map((m) => m[1]);
       for (const property of properties) expect(["transform", "opacity"], `${name} animates ${property}`).toContain(property);
@@ -46,15 +48,19 @@ describe("motion only when the person allows it", () => {
   it("writes the moving look only for data-motion alive, so reduced motion and the gallery's switch get the still picture", () => {
     const motion = strip(sheet("loader-motion.css"));
     const rules = [...motion.matchAll(/([^{}]+)\{[^{}]*animation:/g)].map((m) => m[1].trim());
-    expect(rules.length).toBeGreaterThan(10);
+    expect(rules.length).toBeGreaterThan(5);
     for (const selector of rules) expect(selector, selector).toContain('[data-motion="alive"]');
+    // The long-job panel follows the same rule: its moving look is for the alive panel (or the one-off settle of a finished one), never for a still or paused one.
+    const panel = [...strip(sheet("job-progress-motion.css")).matchAll(/([^{}]+)\{[^{}]*animation:/g)].map((m) => m[1].trim());
+    expect(panel.length).toBeGreaterThan(5);
+    for (const selector of panel) expect(selector, selector).toMatch(/data-motion="alive"|\.jp-done|\.jp-donemark/);
   });
 
   it("adds the two skeleton tokens in both themes and uses no colour literal in the loader sheets", () => {
     const tokens = sheet("tokens.css");
     expect(tokens.match(/--skeleton:/g)).toHaveLength(2);
     expect(tokens.match(/--skeleton-sheen:/g)).toHaveLength(2);
-    for (const name of ["loader.css", "loader-scenes.css", "loader-motion.css", "loader-gallery.css", "motion.css"]) {
+    for (const name of ["loader.css", "loader-scenes.css", "loader-motion.css", "loader-gallery.css", "motion.css", "job-progress.css", "job-progress-motion.css", "art.css"]) {
       expect(strip(sheet(name)), name).not.toMatch(/#[0-9a-fA-F]{3,8}\b|\b(?:rgba?|hsla?)\(/);
     }
   });
@@ -79,5 +85,27 @@ describe("the checklist's touch targets and focus", () => {
     // The narrow layout keeps the second control's target too, and nothing here draws its own focus ring (the shared one applies to the checkbox).
     expect(css).toMatch(/@media \(max-width: 600px\)[\s\S]*min-height: var\(--target-min\)/);
     expect(css).not.toContain("outline: none");
+  });
+});
+
+/** The selector list of every rule whose block holds this declaration. */
+function rulesWith(css: string, declaration: string): string[] {
+  return [...strip(css).matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter((m) => m[2].includes(declaration)).map((m) => m[1].replace(/\s+/g, " ").trim());
+}
+
+describe("equal controls (docs/UX.md 8.3): sizes are decided in one place", () => {
+  it("every button of a wizard footer shares one minimum height and padding, whatever its look", () => {
+    const selectors = rulesWith(sheet("flows.css"), "min-height: var(--target-min)").join(", ");
+    for (const cls of ["btn-primary", "btn-secondary", "btn-danger", "btn-ghost", "btn-quiet"]) expect(selectors, cls).toContain(`.wizard-footer .${cls}`);
+    expect(rulesWith(sheet("flows.css"), "padding-inline: var(--space-5)").join(", ")).toContain(".wizard-footer .btn-secondary");
+  });
+
+  it("a text field, a select and a segmented control in a toolbar row all take the control height", () => {
+    expect(rulesWith(sheet("base.css"), "height: var(--control-h)").join(" ")).toMatch(/input[\s\S]*select/);
+    expect(rulesWith(sheet("controls.css"), "height: var(--control-h)").join(" ")).toContain(".toolbar .segmented");
+  });
+
+  it("a button in a wizard footer that is outlined keeps its visible edge (the text-only looks get one there)", () => {
+    expect(rulesWith(sheet("flows.css"), "border-color: var(--control-border)").join(", ")).toContain(".wizard-footer .btn-ghost");
   });
 });

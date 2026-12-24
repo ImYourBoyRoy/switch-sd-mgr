@@ -356,7 +356,7 @@ fn report_path(args: &RunArgs, label: &str) -> PathBuf {
             .collect();
         api::lab_reports_dir().join(format!(
             "{}-{}-{safe}.json",
-            chrono::Utc::now().format("%Y%m%d-%H%M%S"),
+            switch_sd_mgr_lib::core::clock::stamp_now(),
             args.scenario
         ))
     })

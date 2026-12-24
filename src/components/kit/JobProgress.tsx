@@ -1,33 +1,20 @@
 // ./src/components/kit/JobProgress.tsx
-/** Calm progress for long jobs: a staged picture, a real bar, one sentence, reassurance, and a safe Stop button. */
+/**
+ * Calm progress for long jobs: the shared progress panel (a ring, the steps, the real numbers) fed by the job's progress events, with a safe
+ * Stop. Every long operation uses it, so an install, an add, an update, a move, a removal and a repair all look and read the same. What it
+ * shows comes only from the engine's events: with a percentage it shows the percentage, with only numbered steps it shows the steps, and
+ * with nothing yet it says so and counts the time (`jobModel.ts`).
+ */
+import type { ReactNode } from "react";
 import { t } from "../../i18n";
 import type { JobProgress as JobProgressValue } from "../../api/types";
-import { LiveLoader } from "./LiveLoader";
-import { useSnapshotOf } from "./loaderModel";
+import { useElapsed } from "./loaderModel";
+import { jobView, useJobTrack } from "./jobModel";
+import { JobPanel } from "./JobPanel";
 
-const STEP = /^step-\d+$/;
-
-export function JobProgress({ title, progress, steps, onCancel, reassurance = "progress.keepPlugged" }: { title: string; progress: JobProgressValue | null; steps?: string[]; onCancel?: () => void; reassurance?: "progress.keepPlugged" | "progress.canUse" }) {
-  const snapshot = useSnapshotOf(progress);
-  // Steps are shown as a stepper when they are known (named, or numbered by the engine); a single wait is a quiet orbit.
-  const staged = Boolean(steps && steps.length > 0) || STEP.test(snapshot.stage) || snapshot.stage === "done";
-  return (
-    <LiveLoader
-      scene={staged ? "stages" : "bar"}
-      snapshot={snapshot}
-      title={title}
-      stages={steps}
-      note={t(reassurance)}
-      actions={
-        onCancel ? (
-          <>
-            <button type="button" className="btn-secondary" onClick={onCancel}>
-              {t("progress.cancel")}
-            </button>
-            <p className="job-note">{t("progress.cancelSafe")}</p>
-          </>
-        ) : null
-      }
-    />
-  );
+export function JobProgress({ title, progress, steps, onCancel, reassurance = "progress.keepPlugged", hints }: { title: string; progress: JobProgressValue | null; steps?: string[]; onCancel?: () => void; reassurance?: "progress.keepPlugged" | "progress.canUse"; /** Quiet extra lines under the numbers ("3 of 15 games checked"). */ hints?: ReactNode }) {
+  const track = useJobTrack(progress);
+  const elapsed = useElapsed(true);
+  const view = jobView(track, { steps, elapsed });
+  return <JobPanel title={title} view={view} note={t(reassurance)} stop={onCancel ? { kind: "stop", onStop: onCancel } : undefined} hints={hints} />;
 }

@@ -1,7 +1,7 @@
 /* ./src/styles/homebrew.css */
 /*
  * Homebrew and Firmware: they reuse the card screens' header, panels and item rows (care.css, kit-panels.css), so this only adds the section
- * headings with their counts and the "where updates come from" list. Tokens only; no motion.
+ * headings with their counts, the "where updates come from" list and Select mode (the box on a list, the bar at the foot). Tokens only; no motion.
  */
 .hb-section {
   display: flex;
@@ -56,4 +56,75 @@
 
 .hb-where-list .care-name {
   color: var(--text);
+}
+
+/* ---- Select mode: the toolbar row, the list header box and the bar at the foot ---- */
+.list-tools-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.list-tools-row .kit-search {
+  flex: 1 1 14rem;
+}
+
+/* A list header with a box: the box has the same room as the rows' boxes, so it sits right above them. */
+.hb-head .tick-box {
+  margin-inline-start: calc(var(--space-2) * -1);
+}
+
+.hb-bar {
+  position: sticky;
+  bottom: calc(var(--main-pad-b, 0px) * -1);
+  z-index: 5;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-4);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--raised);
+  box-shadow: var(--shadow-lift);
+}
+
+.hb-bar-count {
+  display: flex;
+  flex: 1 1 12rem;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.hb-bar-number {
+  font-weight: var(--weight-strong);
+}
+
+.hb-bar-note {
+  color: var(--muted);
+  font-size: var(--text-caption);
+}
+
+.hb-bar-pick,
+.hb-bar-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.hb-bar-actions {
+  margin-inline-start: auto;
+}
+
+.hb-bar-actions button[aria-disabled="true"] {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.care-step-why,
+.care-step-kept {
+  color: var(--muted);
 }

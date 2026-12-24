@@ -69,9 +69,7 @@ pub fn releases_from_metadata(metadata: Vec<ReleaseMetadata>) -> Vec<FirmwareRel
                     .as_deref()
                     .map(|digest| digest.trim_start_matches("sha256:").to_ascii_lowercase()),
                 size: asset.size,
-                published: release
-                    .published_at
-                    .map(|date| date.format("%Y-%m-%d").to_string()),
+                published: release.published_at.map(crate::core::clock::date_utc),
             })
         })
         .collect();

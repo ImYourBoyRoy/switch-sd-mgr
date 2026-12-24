@@ -4,7 +4,7 @@
  * action), the step track (where a thing stands, in three boxes joined by arrows), the fold (a short title that opens a few plain lines) and the
  * filter chips (one tap narrows a list). All of them are plain blocks of text and buttons: nothing here reads or writes a card.
  */
-import { useId, useState } from "react";
+import { createContext, useContext, useId, useState } from "react";
 import type { ReactNode } from "react";
 import { ArrowRight, ChevronDown, ChevronRight, CircleAlert, CircleArrowUp, CircleCheck, Info, OctagonAlert } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
@@ -73,18 +73,37 @@ export interface StatTileProps {
   /** One action (a secondary button), or two when one is a quiet jump. */
   action?: ReactNode;
   tone?: "good" | "accent" | "warn" | "danger" | "neutral";
+  /** Where the tile leads. With it the whole tile is one target (its title is the button, the rest of the tile presses it) and its action buttons stay their own targets. */
+  onOpen?: () => void;
 }
 
-/** One area of the card: a name with its icon, a status, one line, one action. */
-export function StatTile({ icon: Icon, title, status, line, value, action, tone = "neutral" }: StatTileProps) {
+const TileOpenContext = createContext<(() => void) | null>(null);
+
+/** Gives the tile drawn inside it its page without that tile having to know the navigation (a tile that is built elsewhere, such as the games tile). */
+export function TileTarget({ onOpen, children }: { onOpen: () => void; children: ReactNode }) {
+  return <TileOpenContext.Provider value={onOpen}>{children}</TileOpenContext.Provider>;
+}
+
+/** One area of the card as a tile: a status mark and its name, one line, one action. A tile that leads somewhere is pressed as a whole. */
+export function StatTile({ icon: Icon, title, status, line, value, action, tone = "neutral", onOpen }: StatTileProps) {
   const id = useId();
+  const inherited = useContext(TileOpenContext);
+  const open = onOpen ?? inherited;
   return (
-    <article className="stat-tile" data-tone={tone} aria-labelledby={id}>
+    <article className="stat-tile" data-tone={tone} data-open={open ? "true" : undefined} aria-labelledby={id}>
       <header className="stat-head">
         <span className="tile-icon" aria-hidden="true">
           <Icon size={16} strokeWidth={1.75} />
         </span>
-        <h3 id={id}>{title}</h3>
+        <h3 id={id}>
+          {open ? (
+            <button type="button" className="stat-open" onClick={open}>
+              {title}
+            </button>
+          ) : (
+            title
+          )}
+        </h3>
         {status ? <span className="stat-status">{status}</span> : null}
       </header>
       {value ? <p className="stat-value">{value}</p> : null}

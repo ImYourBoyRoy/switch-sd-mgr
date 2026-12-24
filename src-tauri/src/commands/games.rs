@@ -468,6 +468,46 @@ pub async fn cmd_games_library_folders() -> ApiResult<api::LibraryFoldersView> {
     .await
 }
 
+/// What is inside one games folder as the app understands it, from the saved index (no scan, no package read): `{ folder: { label,
+/// path, state, last_scan, changed, free_bytes, ... }, counts: { rows, files, games, updates, extras, unrecognised, damaged },
+/// size_bytes, matched, matched_bytes, offset, limit, rows: [{ path, relative, file, dir, kind (base, update, extra,
+/// unrecognised), application_id, title_id, version, version_label, name, label, part_name, size_bytes, file_size_bytes,
+/// titles_in_file, compressed, damaged, reason (damaged, needs_keys, not_a_game), problem }] }`. Request: `{ folder, filter, query,
+/// sort, offset, limit }`.
+#[tauri::command]
+pub async fn cmd_games_library_folder_contents(
+    request: api::LibraryFolderContentsRequest,
+) -> ApiResult<crate::core::libraryfolders::ContentsView> {
+    blocking(move || {
+        let config = api::library_config(None)?;
+        api::library_folder_contents(&config, &request)
+    })
+    .await
+}
+
+/// Opens one of the library's folders in the computer's file manager: `{ opened, folder, path }`. The folder is found by its
+/// label in the saved list, never by a path from the caller. Changes no file.
+#[tauri::command]
+pub async fn cmd_games_library_folder_open(
+    folder: String,
+) -> ApiResult<crate::core::libraryfolders::OpenedFolder> {
+    blocking(move || {
+        let config = api::library_config(None)?;
+        api::library_folder_open(&config, &folder)
+    })
+    .await
+}
+
+/// Renames a library folder in the app (the list, the saved index and its mark follow; the folder on the computer is not touched):
+/// `{ renamed, from, label }`.
+#[tauri::command]
+pub async fn cmd_games_library_folder_rename(
+    folder: String,
+    new_label: String,
+) -> ApiResult<api::LibraryFolderRenamed> {
+    blocking(move || api::library_folder_rename(None, &folder, &new_label)).await
+}
+
 /// The library as light rows, one per GAME: `{ total, matched, offset, limit, rows: [{ id, name, name_source, label, publisher,
 /// icon, base, update, extras: { have, known }, size_bytes, folders, files, tags, group, card? }], counts, groups, folders,
 /// packages, names_pending, card }`. Search, filters, sort, grouping and paging run in the engine. `target` (optional) compares
@@ -673,6 +713,25 @@ pub async fn cmd_games_card_health(
     blocking(move || {
         let target = api::resolve_target(&keyed(&ws, target), api::MAIN_CARD_LABEL)?;
         api::card_health(&target, verify.unwrap_or(0), &emitter(app))
+    })
+    .await
+}
+
+/// Read-only integrity check of the installed games ("Check my games"): reads every content file of every game (or only the application ids in
+/// `only`) and compares it with its content id: `{ card, checked_at, scope, overall, headline, games[], totals, unchecked[] }` (see
+/// `gamescheck::GamesCheck`). It takes minutes; progress arrives as `games://progress` with `operation: "games_check"`, `done` and `total` in
+/// bytes. A stopped check (`cmd_games_cancel`) is the `cancelled` error: nothing was changed.
+#[tauri::command]
+pub async fn cmd_games_check(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, crate::AppState>,
+    target: TargetSpec,
+    only: Option<Vec<String>>,
+) -> ApiResult<crate::core::gamescheck::GamesCheck> {
+    let ws = workspace_of(&state);
+    blocking(move || {
+        let target = api::resolve_target(&keyed(&ws, target), api::MAIN_CARD_LABEL)?;
+        api::games_check(&target, only.as_deref(), &emitter(app))
     })
     .await
 }

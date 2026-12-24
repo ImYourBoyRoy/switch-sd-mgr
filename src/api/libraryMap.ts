@@ -11,6 +11,10 @@ import type {
   FolderState,
   JobProgress,
   LibraryCardState,
+  FolderContentFilter,
+  FolderContentKind,
+  FolderContentReason,
+  FolderContents,
   LibraryCounts,
   LibraryFile,
   LibraryFilterId,
@@ -38,6 +42,43 @@ export interface RustFolder {
   reachable?: boolean | null;
   last_scan?: number | null;
   counts?: { files?: number; games?: number; updates?: number; extras?: number; damaged?: number };
+  size_bytes?: number;
+  free_bytes?: number | null;
+  total_bytes?: number | null;
+  changed?: boolean | null;
+}
+
+export interface RustContentRow {
+  path: string;
+  relative: string;
+  file: string;
+  dir: string;
+  kind: string;
+  application_id?: string | null;
+  title_id?: string | null;
+  version?: number | null;
+  version_label?: string | null;
+  name?: string | null;
+  label: string;
+  part_name?: string | null;
+  size_bytes: number;
+  file_size_bytes: number;
+  titles_in_file: number;
+  compressed?: boolean;
+  damaged?: boolean;
+  reason?: string | null;
+  problem?: string | null;
+}
+
+export interface RustContents {
+  folder: RustFolder;
+  counts?: { rows?: number; files?: number; games?: number; updates?: number; extras?: number; unrecognised?: number; damaged?: number };
+  size_bytes: number;
+  matched: number;
+  matched_bytes: number;
+  offset: number;
+  limit: number;
+  rows: RustContentRow[];
 }
 
 export interface RustVersion {
@@ -152,6 +193,49 @@ export function mapFolder(raw: RustFolder): LibraryFolder {
     reachable: raw.reachable ?? null,
     lastScan: raw.last_scan ?? null,
     counts: { files: counts.files ?? 0, games: counts.games ?? 0, updates: counts.updates ?? 0, extras: counts.extras ?? 0, damaged: counts.damaged ?? 0 },
+    sizeBytes: raw.size_bytes ?? 0,
+    freeBytes: raw.free_bytes ?? null,
+    totalBytes: raw.total_bytes ?? null,
+    changed: raw.changed ?? null,
+  };
+}
+
+const CONTENT_KINDS: FolderContentKind[] = ["base", "update", "extra", "unrecognised"];
+const CONTENT_REASONS: FolderContentReason[] = ["damaged", "needs_keys", "not_a_game"];
+export const CONTENT_FILTERS: FolderContentFilter[] = ["all", "games", "updates", "extras", "unrecognised"];
+
+/** What is inside one folder (`library_folder_contents`) as the Contents window uses it. */
+export function mapContents(raw: RustContents): FolderContents {
+  const counts = raw.counts ?? {};
+  return {
+    folder: mapFolder(raw.folder),
+    counts: { rows: counts.rows ?? 0, files: counts.files ?? 0, games: counts.games ?? 0, updates: counts.updates ?? 0, extras: counts.extras ?? 0, unrecognised: counts.unrecognised ?? 0, damaged: counts.damaged ?? 0 },
+    sizeBytes: raw.size_bytes,
+    matched: raw.matched,
+    matchedBytes: raw.matched_bytes,
+    offset: raw.offset,
+    limit: raw.limit,
+    rows: raw.rows.map((r) => ({
+      path: r.path,
+      relative: r.relative,
+      file: r.file,
+      dir: r.dir,
+      kind: CONTENT_KINDS.find((k) => k === r.kind) ?? "unrecognised",
+      applicationId: r.application_id ?? undefined,
+      titleId: r.title_id ?? undefined,
+      version: r.version ?? undefined,
+      versionLabel: r.version_label ?? undefined,
+      name: r.name ?? undefined,
+      label: r.label,
+      partName: r.part_name ?? undefined,
+      sizeBytes: r.size_bytes,
+      fileSizeBytes: r.file_size_bytes,
+      titlesInFile: r.titles_in_file,
+      compressed: r.compressed === true,
+      damaged: r.damaged === true,
+      reason: CONTENT_REASONS.find((x) => x === r.reason),
+      problem: r.problem ?? undefined,
+    })),
   };
 }
 

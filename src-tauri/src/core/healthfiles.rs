@@ -60,6 +60,8 @@ fn finding(
         safe_fix: false,
         count: None,
         fix_count: None,
+        fix_kind: None,
+        fix_ids: Vec::new(),
     }
 }
 

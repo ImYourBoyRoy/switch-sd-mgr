@@ -16,6 +16,7 @@ import type {
   FirmwarePlanSummary,
   Game,
   GamePart,
+  FixKind,
   HealthFinding,
   HealthReport,
   Leftover,
@@ -445,7 +446,11 @@ export function mapInstallPlan(kind: Plan["kind"], view: RustInstallPlanView, ct
     ...(view.refusals ?? []).map((r) => mapRefusal(r.code, r.message)),
     ...view.packages.flatMap((p) => p.plan.refusals.map((r) => mapRefusal(r.code, r.message, ctx.names.get(p.package)?.name))),
   ];
-  const warnings = view.packages.flatMap((p) => p.plan.warnings.map((w) => mapWarning(w, ctx.names.get(p.package)?.name)));
+  // "The game itself is not on the card" is true of an update planned on its own and false when the same plan adds the game: the warning is dropped then.
+  const addsBase = new Set(view.packages.filter((p) => p.plan.titles.some((x) => x.kind === "application" && x.action !== "skip")).map((p) => ctx.names.get(p.package)?.name));
+  const warnings = view.packages
+    .flatMap((p) => p.plan.warnings.map((w) => mapWarning(w, ctx.names.get(p.package)?.name)))
+    .filter((w) => !(w.code === "no_base_game" && w.gameName !== undefined && addsBase.has(w.gameName)));
   return {
     id: view.plan_hash,
     kind,
@@ -616,13 +621,17 @@ export interface RustFinding {
   count?: number;
   /** How many of them the safe clean-up removes. */
   fix_count?: number;
+  /** Which fix the finding offers: `console_tidy`, `card_tidy`, `static_patches` or `archived_entries`. */
+  fix_kind?: string;
+  /** `archived_entries`: the application ids of the leftover entries. */
+  fix_ids?: string[];
 }
 export interface RustHealth {
   overall: string;
   headline: string;
   findings: RustFinding[];
   /** The tidy-up numbers counted once for every screen. */
-  tidy?: { empty_folders_found: number; empty_folders_removable: number; archive_markers: number };
+  tidy?: { empty_folders_found: number; empty_folders_removable: number; empty_folders_removable_on_card?: number; archive_markers: number };
   storage?: Array<{ storage: string; total_bytes: number | null; free_bytes: number | null; games_bytes: number }>;
   safe_fixes?: { archive_bits?: string[]; empty_hash_folders?: string[] };
   space_map?: Array<{ application_id: string; storage: string; total_bytes: number; last_played?: number }>;
@@ -638,10 +647,19 @@ export interface RustHealth {
 
 export const SAFE_FIX_ID = "safe-fixes";
 
+const FIX_KINDS: Record<string, FixKind> = { console_tidy: "console_tidy", card_tidy: "card_tidy", static_patches: "static_patches", archived_entries: "archived_entries" };
+
+/** The fix a finding offers: the engine's own `fix_kind`; an engine that only says `safe_fix` offers the console clean-up it always had. A kind this app does not know offers nothing (never a guess). */
+function fixKindOf(f: RustFinding): FixKind | undefined {
+  if (f.fix_kind) return FIX_KINDS[f.fix_kind];
+  return f.safe_fix ? "console_tidy" : undefined;
+}
+
 const SEVERITIES: Record<string, Severity> = { good: "ok", info: "info", advice: "advice", warning: "warning", problem: "problem" };
 const OVERALL: Record<string, OverallHealth> = { good: "good", needs_attention: "attention", problem: "problem", not_checked: "not_checked" };
 
 export function mapFinding(f: RustFinding, index: number, repairs: Array<{ application_id: string }> = []): HealthFinding {
+  const fixKind = fixKindOf(f);
   return {
     repairGameIds: f.code === "half_moved_game" ? [...new Set(repairs.map((r) => r.application_id))] : undefined,
     id: `${f.code}:${index}`,
@@ -658,7 +676,9 @@ export function mapFinding(f: RustFinding, index: number, repairs: Array<{ appli
     bytes: f.bytes ?? undefined,
     safeFix: f.safe_fix ?? false,
     // One plan covers every safe clean-up (cmd_games_fix_plan), so every such finding offers the same fix.
-    fixId: f.safe_fix ? SAFE_FIX_ID : undefined,
+    fixId: f.safe_fix && fixKind === "console_tidy" ? SAFE_FIX_ID : undefined,
+    fixKind,
+    fixIds: f.fix_ids && f.fix_ids.length > 0 ? [...f.fix_ids] : undefined,
   };
 }
 
@@ -667,7 +687,7 @@ export function mapHealth(report: RustHealth): HealthReport {
     overall: OVERALL[report.overall] ?? "attention",
     headline: report.headline,
     findings: report.findings.map((f, i) => mapFinding(f, i, report.repairs)),
-    tidy: report.tidy ? { emptyFoldersFound: report.tidy.empty_folders_found, emptyFoldersRemovable: report.tidy.empty_folders_removable, archiveMarkers: report.tidy.archive_markers } : undefined,
+    tidy: report.tidy ? { emptyFoldersFound: report.tidy.empty_folders_found, emptyFoldersRemovable: report.tidy.empty_folders_removable, emptyFoldersRemovableOnCard: report.tidy.empty_folders_removable_on_card ?? 0, archiveMarkers: report.tidy.archive_markers } : undefined,
     notChecked: report.not_checked ?? [],
     unchecked: (report.unchecked ?? []).map((u, i) => ({ id: `${u.code}:${i}`, code: u.code, title: u.title, whatHappened: u.what_happened, stillSafe: u.still_safe, whatToDo: u.what_to_do })),
   };
@@ -727,10 +747,11 @@ export function mapSpaceReport(report: RustHealth, names: Map<string, string>, f
     found: report.tidy?.empty_folders_found ?? report.findings.filter((f) => f.code === "empty_folders").reduce((n, f) => n + countOf(f), 0),
     removable: report.tidy?.empty_folders_removable ?? report.safe_fixes?.empty_hash_folders?.length ?? 0,
     markers: report.tidy?.archive_markers ?? report.safe_fixes?.archive_bits?.length ?? 0,
+    onCard: report.tidy?.empty_folders_removable_on_card ?? 0,
   };
   const left = findings.get("leftover_files");
   if (left) leftovers.push({ id: "leftover_files", kind: "unused_content", sizeBytes: left.bytes ?? 0, count: countOf(left) });
-  if (tidyNumbers.found > 0) leftovers.push({ id: "empty_folders", kind: "empty_folders", sizeBytes: 0, count: tidyNumbers.found, removable: tidyNumbers.removable, fixId: tidyNumbers.removable > 0 ? SAFE_FIX_ID : undefined });
+  if (tidyNumbers.found > 0) leftovers.push({ id: "empty_folders", kind: "empty_folders", sizeBytes: 0, count: tidyNumbers.found, removable: tidyNumbers.removable, removableOnCard: tidyNumbers.onCard, fixId: tidyNumbers.removable > 0 ? SAFE_FIX_ID : undefined });
   const dupes = findings.get("duplicate_content");
   if (dupes) leftovers.push({ id: "duplicate_content", kind: "duplicate_content", sizeBytes: dupes.bytes ?? 0, count: countOf(dupes) });
   const broken = findings.get("broken_games");

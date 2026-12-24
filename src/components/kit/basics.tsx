@@ -2,7 +2,8 @@
 /** Small building blocks: Badge, StorageChip, GameArt, EmptyState, Term (glossary tooltip). */
 import { useId, useState } from "react";
 import type { ReactNode } from "react";
-import { Gamepad2, HardDrive, Smartphone } from "lucide-react";
+import { ArtFace, artAttrs } from "./artTile";
+import { HardDrive, Smartphone } from "lucide-react";
 import { t } from "../../i18n";
 import type { StringKey } from "../../i18n";
 import type { StorageKind } from "../../api/types";
@@ -36,12 +37,13 @@ export function StorageChip({ storage }: { storage: StorageKind | "both" }) {
 }
 
 /**
- * The game's own icon, or (when it has none) a neutral tile with one simple glyph, never initials. The name is always written next to it, so the art is decorative.
+ * The game's own icon, or (when it has none) a generated tile: a colour chosen by the name and its first letter (artTile.tsx). The name is always written
+ * next to it, so the art is decorative.
  */
-export function GameArt({ url, size }: { url?: string; /** Kept for callers: the tile shown without a picture is the same for every game. */ name?: string; size?: "sm" | "md" | "lg" | "fill" }) {
+export function GameArt({ url, name = "", size }: { url?: string; name?: string; size?: "sm" | "md" | "lg" | "fill" }) {
   return (
-    <span className="kit-art" data-size={size} aria-hidden="true">
-      {url ? <img src={url} alt="" loading="lazy" draggable={false} /> : <Gamepad2 size={size === "sm" ? 18 : 26} strokeWidth={1.5} />}
+    <span className="kit-art" data-size={size} aria-hidden="true" {...(url ? {} : artAttrs(name))}>
+      {url ? <img src={url} alt="" loading="lazy" draggable={false} /> : <ArtFace name={name} />}
     </span>
   );
 }

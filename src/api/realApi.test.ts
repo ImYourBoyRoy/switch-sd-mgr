@@ -33,6 +33,7 @@ vi.mock("@tauri-apps/api/event", () => ({
 }));
 
 import { createRealApi } from "./realApi";
+import { selectionKey } from "./libraryKeys";
 import { undoEntryOf } from "./realMap";
 
 const reject = (code: string, message: string, hint: string | null = null) => ({ __reject: { code, message, hint } });
@@ -420,6 +421,99 @@ describe("library scan", () => {
     expect((await api.librarySources())[0]).toMatchObject({ id: "Server", files: 7, reachable: true });
   });
 
+  it("plans updates only for the games on the card, and keeps the extras and 2 GB settings", async () => {
+    handlers.cmd_games_library_scan = () => scanned;
+    handlers.cmd_games_library_plan = () => ({
+      plan: {
+        actions: [
+          { kind: "update", application_id: APP, to_version: 65536 * 3, bytes: 300, selected: true, package: { path: "/srv/upd.nsp", source: "Server", display_hint: "Update", size_bytes: 300 }, storage: "nand", verdict: { installable: true } },
+          { kind: "update", application_id: APP, to_version: 65536 * 4, bytes: 3_000_000_000, selected: true, package: { path: "/srv/big.nsp", source: "Server", display_hint: "Big update", size_bytes: 3_000_000_000 }, storage: "nand", verdict: { installable: true } },
+          { kind: "add_dlc", application_id: APP, bytes: 50, selected: true, package: { path: "/srv/dlc.nsp", source: "Server", display_hint: "Pack", size_bytes: 50 }, storage: "nand", verdict: { installable: true } },
+        ],
+        blocked: [],
+      },
+    });
+    handlers.cmd_games_install_plan = () => ({ packages: [], installable: true, bytes_to_copy: 300, plan_hash: "u-1" });
+    const api = createRealApi();
+    const result = await api.planUpdates("card:SWITCHTEST", [], { extras: false, skipOverBytes: 2_000_000_000 });
+    expect(callOf("cmd_games_library_plan")?.args).toMatchObject({ request: { include_dlc: true, include_installs: false } });
+    expect(result.skippedBig).toBe(1);
+    expect(result.offers.map((o) => o.what)).toEqual([t("found.brings.update"), t("found.brings.update")]);
+  });
+
+  it("keeps what the person ticked on Add games when another screen scans (Update my games)", async () => {
+    handlers.cmd_games_library_scan = () => scanned;
+    handlers.cmd_games_library_plan = () => ({ plan: { actions: [], blocked: [] } });
+    handlers.cmd_games_library_select = () => ({
+      packages: [{ path: "/srv/Alpha/new.nsp", folder: "Server", application_id: "0100bbbb00000000", title_ids: [], storage: null, size_bytes: 700, whole_file: true }],
+      games: [{ application_id: "0100bbbb00000000", label: "Alpha Quest", parts: [{ title_id: "0100bbbb00000000", kind: "application", version: 0, size_bytes: 700 }] }],
+      refused: [],
+      size_bytes: 700,
+    });
+    handlers.cmd_games_install_plan = () => ({ packages: [], installable: true, bytes_to_copy: 700, plan_hash: "keep-1" });
+    const api = createRealApi();
+    const item = { applicationId: "0100bbbb00000000" };
+    await api.librarySelect("card:SWITCHTEST", [item]);
+    const key = selectionKey(item);
+    // Update my games looks again while the Add games ticks are still on screen.
+    await api.scanLibrary("card:SWITCHTEST", undefined, { installs: false });
+    await api.scanLibrary("card:SWITCHTEST", undefined, { installs: false });
+    const plan = await api.planAdd("card:SWITCHTEST", { foundIds: [key], storage: "card" });
+    expect(callOf("cmd_games_install_plan")?.args).toMatchObject({ packages: ["/srv/Alpha/new.nsp"] });
+    expect(plan.id).toBe("keep-1");
+  });
+
+  it("drops what a library selection no longer finds, and replaces its own earlier scan results", async () => {
+    handlers.cmd_games_library_scan = () => scanned;
+    handlers.cmd_games_library_plan = () => libPlan;
+    handlers.cmd_games_library_select = () => ({ packages: [], games: [], refused: [], size_bytes: 0 });
+    handlers.cmd_games_install_plan = () => ({ packages: [], installable: true, bytes_to_copy: 0, plan_hash: "gone" });
+    const api = createRealApi();
+    const first = await api.scanLibrary("card:SWITCHTEST");
+    // A selection that now finds nothing leaves nothing behind to plan from.
+    await api.librarySelect("card:SWITCHTEST", [{ applicationId: "0100bbbb00000000" }]);
+    await api.checkSpace("card:SWITCHTEST", { foundIds: [selectionKey({ applicationId: "0100bbbb00000000" })], storage: "card" });
+    expect(names()).not.toContain("cmd_games_install_plan");
+    // A later scan with nothing in it replaces the first scan's results: its ids are not kept for ever.
+    handlers.cmd_games_library_plan = () => ({ plan: { actions: [], blocked: [] } });
+    await api.scanLibrary("card:SWITCHTEST", undefined, { installs: false });
+    await api.checkSpace("card:SWITCHTEST", { foundIds: [first[0].id], storage: "card" });
+    expect(names()).not.toContain("cmd_games_install_plan");
+  });
+
+  it("counts the updates the card has no room for, with the room they need, instead of dropping them", async () => {
+    handlers.cmd_games_library_scan = () => scanned;
+    handlers.cmd_games_library_plan = () => ({
+      plan: {
+        actions: [
+          { kind: "update", application_id: APP, to_version: 65536 * 3, bytes: 300, selected: true, package: { path: "/srv/upd.nsp", source: "Server", display_hint: "Update", size_bytes: 300 }, storage: "nand", verdict: { installable: true } },
+          { kind: "update", application_id: "0100dddd00000000", to_version: 65536 * 2, bytes: 4000, selected: true, package: { path: "/srv/huge.nsp", source: "Server", display_hint: "Huge update", size_bytes: 4000 }, storage: "sd", verdict: { installable: false, no_space: true } },
+          { kind: "add_dlc", application_id: APP, bytes: 700, selected: true, package: { path: "/srv/dlc.nsp", source: "Server", display_hint: "Pack", size_bytes: 700 }, storage: "sd", verdict: { installable: false, no_space: true } },
+          { kind: "update", application_id: "0100eeee00000000", to_version: 65536, bytes: 0, selected: true, package: { path: "/srv/bad.nsp", source: "Server", display_hint: "Damaged", size_bytes: 10 }, storage: "sd", verdict: { installable: false, no_space: false } },
+        ],
+        blocked: [{ kind: "update", application_id: "0100ffff00000000", bytes: 1000, package: { path: "/srv/late.nsp", display_hint: "Late update", source: "Server" }, verdict: { no_space: true } }],
+      },
+    });
+    handlers.cmd_games_install_plan = () => ({ packages: [], installable: true, bytes_to_copy: 300, plan_hash: "u-2" });
+    const api = createRealApi();
+    const result = await api.planUpdates("card:SWITCHTEST");
+    // Two updates and one extra pack have no room (4000 + 700 + 1000); the damaged one is a different problem and is not counted here.
+    expect(result.skippedNoSpace).toEqual({ count: 3, bytes: 5700 });
+    // Only the update that fits is planned; nothing that has no room is sent to the install plan.
+    expect(calls.filter((c) => c.command === "cmd_games_install_plan").flatMap((c) => c.args.packages as string[])).toEqual(["/srv/upd.nsp"]);
+    // Extra content that is switched off is not counted as left out.
+    const noExtras = await api.planUpdates("card:SWITCHTEST", [], { extras: false });
+    expect(noExtras.skippedNoSpace).toEqual({ count: 2, bytes: 5000 });
+  });
+
+  it("still says what had no room when nothing at all can be updated", async () => {
+    handlers.cmd_games_library_scan = () => scanned;
+    handlers.cmd_games_library_plan = () => ({ plan: { actions: [], blocked: [{ kind: "update", application_id: "0100ffff00000000", bytes: 1000, package: { path: "/srv/late.nsp", display_hint: "Late update", source: "Server" }, verdict: { no_space: true } }] } });
+    const result = await createRealApi().planUpdates("card:SWITCHTEST");
+    expect(result.plan.items).toEqual([]);
+    expect(result).toMatchObject({ skippedBig: 0, skippedNoSpace: { count: 1, bytes: 1000 } });
+  });
+
   it("forwards progress events with done and total", async () => {
     handlers.cmd_games_library_scan = () => {
       progressHandler?.({ payload: { operation: "library_scan", stage: "scan", message: "Reading", done: 2, total: 9 } });
@@ -522,10 +616,23 @@ describe("add, remove: plan, build, apply, check", () => {
     const view = installView("hash-4");
     view.packages[0].plan.refusals = [{ code: "personalized_ticket", message: "ticket is personalized" }] as never;
     view.packages[0].plan.warnings = ["the base game is not installed", "needs firmware 20.0.0"] as never;
+    // An update on its own: the base really is missing from the card, so the warning stays.
+    view.packages[0].plan.titles = [{ title_id: "0100000000010800", version: 65536, kind: "patch", action: "copy" }] as never;
     handlers.cmd_games_install_plan = () => view;
     const plan = await api.planAdd("card:SWITCHTEST", { foundIds: [game.id], storage: "card" });
     expect(plan.refusals).toEqual([expect.objectContaining({ code: "personal_ticket", gameName: "New Game" })]);
     expect(plan.warnings.map((w) => w.code)).toEqual(["no_base_game", "needs_newer_system"]);
+  });
+
+  it("does not warn that the game is missing when the same plan adds the game", async () => {
+    const api = createRealApi();
+    const [game] = await scanned(api);
+    const view = installView("hash-5");
+    view.packages[0].plan.warnings = ["the base game is not installed", "needs firmware 20.0.0"] as never;
+    view.packages[0].plan.titles = [{ title_id: "0100000000010000", version: 0, kind: "application", action: "copy" }] as never;
+    handlers.cmd_games_install_plan = () => view;
+    const plan = await api.planAdd("card:SWITCHTEST", { foundIds: [game.id], storage: "card" });
+    expect(plan.warnings.map((w) => w.code)).toEqual(["needs_newer_system"]);
   });
 
   it("refuses to run a plan it does not know, as a changed card", async () => {
@@ -1260,6 +1367,26 @@ describe("make this card current: plan, build, apply, undo", () => {
     expect(callOf("cmd_own_files_undo")?.args).toEqual({ request: { card: "card:SWITCHTEST", confirm: "r7" } });
     expect(callOf("cmd_own_files_save_plan")?.args).toEqual({ request: { card: "card:SWITCHTEST" } });
     expect(callOf("cmd_own_files_save")?.args).toEqual({ request: { card: "card:SWITCHTEST", confirm: "ownsave-abc" } });
+  });
+
+  it("sends the apps the person chose to replace with the newest build as `replace` in the plan request, and leaves it out when there are none", async () => {
+    handlers.cmd_care_plan = () => ({ plan_hash: "0123456789abcdef", choices: [] });
+    const api = createRealApi();
+    await api.carePlan({ card: "card:SWITCHTEST", refresh: true, items: ["atmosphere", "jksv"], replace: ["jksv"] });
+    expect(callOf("cmd_care_plan")?.args).toEqual({ request: { card: "card:SWITCHTEST", refresh: true, items: ["atmosphere", "jksv"], replace: ["jksv"] } });
+    calls.length = 0;
+    await api.carePlan({ card: "card:SWITCHTEST", refresh: true });
+    expect(JSON.stringify(callOf("cmd_care_plan")?.args)).not.toContain("replace");
+  });
+
+  it("sends the card tidy-ups Card health asks for as `tidy` in the plan request, plans nothing else with them, and leaves it out when there are none", async () => {
+    handlers.cmd_care_plan = () => ({ plan_hash: "0123456789abcdef", choices: [] });
+    const api = createRealApi();
+    await api.carePlan({ card: "card:SWITCHTEST", refresh: true, tidy: ["static_patches", "empty_folders"] });
+    expect(callOf("cmd_care_plan")?.args).toEqual({ request: { card: "card:SWITCHTEST", refresh: true, tidy: ["static_patches", "empty_folders"] } });
+    calls.length = 0;
+    await api.carePlan({ card: "card:SWITCHTEST", refresh: true, items: ["atmosphere"] });
+    expect(JSON.stringify(callOf("cmd_care_plan")?.args)).not.toContain("tidy");
   });
 
   it("asks the engine to remember (or forget) leave this one alone, and plans again with exactly the ticked ids", async () => {

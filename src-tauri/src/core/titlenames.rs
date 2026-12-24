@@ -13,7 +13,7 @@
 //! position in id order. This file is read-only: nothing here writes a card.
 use super::careonline::{Fetched, OnlineSource};
 use super::titles::{App, Record};
-use chrono::{DateTime, Utc};
+use crate::core::clock::{self, Timestamp};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -478,10 +478,8 @@ impl OnlineCache {
         super::utils::atomic_write(path, text.as_bytes()).map_err(|e| e.to_string())
     }
 
-    pub fn age_seconds(&self, now: DateTime<Utc>) -> Option<i64> {
-        DateTime::parse_from_rfc3339(&self.fetched_at)
-            .ok()
-            .map(|t| (now - t.with_timezone(&Utc)).num_seconds().max(0))
+    pub fn age_seconds(&self, now: Timestamp) -> Option<i64> {
+        clock::parse_rfc3339(&self.fetched_at).map(|t| clock::seconds_between(now, t).max(0))
     }
 }
 
@@ -689,7 +687,7 @@ fn state_message(state: &str, age: Option<i64>, known: usize, note: Option<&str>
 }
 
 /// The state of the list on this computer without asking anyone.
-pub fn online_state_cached(path: &Path, now: DateTime<Utc>, use_it: bool) -> OnlineState {
+pub fn online_state_cached(path: &Path, now: Timestamp, use_it: bool) -> OnlineState {
     if !use_it {
         return OnlineState {
             state: "off",
@@ -736,7 +734,7 @@ pub fn online_state_cached(path: &Path, now: DateTime<Utc>, use_it: bool) -> Onl
 pub fn refresh_online(
     path: &Path,
     source: &dyn OnlineSource,
-    now: DateTime<Utc>,
+    now: Timestamp,
     force: bool,
 ) -> OnlineState {
     let cache = OnlineCache::load(path);
@@ -786,7 +784,7 @@ pub fn refresh_online(
     match result {
         Ok(Fetched::NotModified) => match cache {
             Some(mut cache) => {
-                cache.fetched_at = now.to_rfc3339();
+                cache.fetched_at = clock::rfc3339(now);
                 let note = cache.save(path).err();
                 finish("checked", Some(&cache), 1, false, note)
             }
@@ -823,12 +821,12 @@ pub fn refresh_online(
                     || Some(&database.pictures) != cache.as_ref().map(|c| &c.pictures);
                 let updated_at = match (&cache, changed) {
                     (Some(old), false) if !old.updated_at.is_empty() => old.updated_at.clone(),
-                    _ => now.to_rfc3339(),
+                    _ => clock::rfc3339(now),
                 };
                 let fresh = OnlineCache {
                     version: CACHE_VERSION,
                     source: ONLINE_LIST_URL.to_string(),
-                    fetched_at: now.to_rfc3339(),
+                    fetched_at: clock::rfc3339(now),
                     updated_at,
                     etag,
                     last_modified,
@@ -1372,11 +1370,11 @@ mod tests {
         ]);
         refresh_online(&path, &source, now(), false);
         let first = OnlineCache::load(&path).unwrap();
-        let small = refresh_online(&path, &source, now() + chrono::Duration::days(2), true);
+        let small = refresh_online(&path, &source, now() + clock::days(2), true);
         assert_eq!((small.state, small.titles_known), ("offline", 8));
         assert!(small.message.contains("not kept"));
         // The same list again a week later: confirmed again, but it did not change.
-        let same = refresh_online(&path, &source, now() + chrono::Duration::days(7), true);
+        let same = refresh_online(&path, &source, now() + clock::days(7), true);
         assert_eq!((same.state, same.changed), ("checked", false));
         let after = OnlineCache::load(&path).unwrap();
         assert_eq!(
@@ -1425,10 +1423,8 @@ mod tests {
 
     const LIST: &str = r#"{"1": {"id": "01005D100807B001", "name": "Expansion Pass"}}"#;
 
-    fn now() -> DateTime<Utc> {
-        DateTime::parse_from_rfc3339("2026-11-28T12:00:00Z")
-            .unwrap()
-            .with_timezone(&Utc)
+    fn now() -> Timestamp {
+        clock::parse_rfc3339("2026-11-28T12:00:00Z").unwrap()
     }
 
     fn scratch(name: &str) -> PathBuf {
@@ -1458,11 +1454,11 @@ mod tests {
             "Expansion Pass"
         );
         // Hours later nobody is asked.
-        let soon = refresh_online(&path, &source, now() + chrono::Duration::hours(6), false);
+        let soon = refresh_online(&path, &source, now() + clock::hours(6), false);
         assert_eq!((soon.state, soon.requests), ("fresh", 0));
         assert_eq!(source.asked.borrow().len(), 1);
         // Four days later (any time after a day) it asks again with the validators and a 304 only renews the date.
-        let later = refresh_online(&path, &source, now() + chrono::Duration::days(4), false);
+        let later = refresh_online(&path, &source, now() + clock::days(4), false);
         assert_eq!(
             (later.state, later.requests, later.changed),
             ("checked", 1, false)
@@ -1474,7 +1470,7 @@ mod tests {
         assert!(
             OnlineCache::load(&path)
                 .unwrap()
-                .age_seconds(now() + chrono::Duration::days(4))
+                .age_seconds(now() + clock::days(4))
                 .unwrap()
                 < 5
         );

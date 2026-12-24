@@ -818,10 +818,6 @@ fn check_stale(out: &mut Collector, root: &Path, lowered_root: &[String]) {
     }
 }
 
-fn dir_has_entries(path: &Path) -> bool {
-    std::fs::read_dir(path).is_ok_and(|mut entries| entries.next().is_some())
-}
-
 fn check_patching(out: &mut Collector, root: &Path) {
     if !root.join("atmosphere").is_dir() {
         return;
@@ -830,9 +826,14 @@ fn check_patching(out: &mut Collector, root: &Path) {
         .join("atmosphere/contents")
         .join("420000000000000B")
         .is_dir();
-    let static_patches = dir_has_entries(&root.join("atmosphere/exefs_patches"))
-        || dir_has_entries(&root.join("atmosphere/kip_patches"))
-        || root.join("bootloader/patches.ini").is_file();
+    // The one reading of "static signature patches": only the known signature folders and bootloader/patches.ini (`cardfacts`); the person's
+    // own patches in the same parents (Bluetooth, HID, SaltyNX, ...) are not signature patches.
+    let found = super::cardfacts::read_sigpatches(root);
+    let static_patches = found.static_patches;
+    let fix = format!(
+        "Keep sys-patch (it adapts on its own) and remove only the old signature patches ({}). Your own patches in the same folders stay.",
+        found.describe()
+    );
     match (sys_patch, static_patches) {
         (true, true) => out.add(
             "patching.double",
@@ -840,7 +841,7 @@ fn check_patching(out: &mut Collector, root: &Path) {
             Severity::Warn,
             "sys-patch and static sigpatches are both installed",
             "Two patching methods can conflict or hide which one is active after a firmware or Atmosphere update.",
-            Some("Keep sys-patch (it adapts on its own) and remove atmosphere/exefs_patches, atmosphere/kip_patches and bootloader/patches.ini."),
+            Some(fix.as_str()),
         ),
         (true, false) => out.add(
             "patching.sys_patch",
@@ -1440,6 +1441,18 @@ mod tests {
     }
 
     #[test]
+    fn the_persons_own_exefs_patches_are_not_signature_patches() {
+        let sd = FakeSd::new("own-patches");
+        sd.healthy();
+        sd.file("atmosphere/exefs_patches/bluetooth_patches/a.ips", "x")
+            .file("atmosphere/exefs_patches/hid_patches/b.ips", "x")
+            .file("atmosphere/exefs_patches/SaltyNX_Fixes/c.ips", "x");
+        let report = run_preflight(&sd.0, &volume("vfat", 128, 100));
+        assert_eq!(find(&report, "patching.sys_patch").severity, Severity::Pass);
+        assert!(report.findings.iter().all(|f| f.id != "patching.double"));
+    }
+
+    #[test]
     fn messy_card_reports_each_problem() {
         let sd = FakeSd::new("messy");
         sd.healthy();
@@ -1452,7 +1465,7 @@ mod tests {
             .dir("sept")
             .file("boot.dat", "x")
             .file("atmosphere/contents/0100000000000999/flags/boot2.flag", "")
-            .file("atmosphere/exefs_patches/sigpatches/x.ips", "x")
+            .file("atmosphere/exefs_patches/es_patches/x.ips", "x")
             .file("emuMMC/SD01/eMMC/boot0", "x");
         fs::remove_dir_all(sd.0.join("backup")).unwrap();
         fs::remove_dir_all(sd.0.join("atmosphere/automatic_backups")).unwrap();

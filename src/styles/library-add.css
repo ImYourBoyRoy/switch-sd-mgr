@@ -310,3 +310,50 @@
     display: none;
   }
 }
+
+/* ---- Add games, Where from: one sentence about what is left to do, and the buttons right under the list ---- */
+.add-where-note {
+  margin: 0;
+  color: var(--muted);
+}
+
+.add-where-note[data-tone="notice"] {
+  padding: var(--space-3) var(--space-4);
+  border-left: 3px solid var(--accent);
+  background: var(--tint);
+  color: var(--text);
+}
+
+.source-item[data-state="not_scanned"] .source-label small {
+  color: var(--text);
+}
+
+/* The folder manager inside the first step: rows with a hairline above, flush with the text column; nothing boxed. */
+.library-folders-embedded .library-folders-head {
+  justify-content: space-between;
+}
+
+.library-folders-embedded .folder-strip-when {
+  color: var(--muted);
+  font-size: var(--text-caption);
+}
+
+.library-folders-embedded .library-folders-head > :only-child {
+  margin-left: auto;
+}
+
+.add-error-back {
+  display: flex;
+  gap: var(--space-3);
+}
+
+/* In the first step the explanations are the point ("The first time can take a few minutes"), so they wrap instead of being cut. */
+.library-folders-embedded .folder-meta {
+  overflow: visible;
+  text-overflow: clip;
+  white-space: normal;
+}
+
+.library-folders-embedded .fm-path {
+  max-width: 100%;
+}

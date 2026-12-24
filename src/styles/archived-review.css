@@ -1,0 +1,185 @@
+/* ./src/styles/archived-review.css */
+/* The archived games, reviewed: a list of rows (picture, name and what the console remembers, where the entry lives, what the game folders hold, two quiet actions), a bar to choose several, and the install step of several games. */
+
+.archived-review {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  gap: var(--space-3);
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.archived-intro {
+  display: grid;
+  gap: var(--space-2);
+  justify-items: start;
+}
+
+.archived-intro p {
+  margin: 0;
+}
+
+.archived-summary {
+  font-weight: var(--weight-medium);
+}
+
+.archived-intro-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.archived-intro-actions:empty {
+  display: none;
+}
+
+.archived-list {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.archived-row {
+  position: relative;
+  display: grid;
+  align-items: center;
+  column-gap: var(--space-4);
+  min-height: var(--game-row-h);
+  padding: var(--space-2) var(--space-3) var(--space-2) var(--space-4);
+  border-bottom: 1px solid var(--border);
+  grid-template-columns: var(--art-sm) minmax(12rem, 1.4fr) 8rem minmax(13rem, 1.6fr);
+}
+
+.archived-row[data-writable="true"] {
+  grid-template-columns: 1.5rem var(--art-sm) minmax(12rem, 1.4fr) 8rem minmax(13rem, 1.6fr) auto;
+}
+
+.archived-row:last-child {
+  border-bottom: 0;
+}
+
+.archived-row:hover {
+  background: var(--sunken);
+}
+
+.archived-row[data-selected="true"] {
+  background: var(--tint);
+}
+
+.archived-main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  text-align: left;
+}
+
+/* What the console remembers can take two lines: this list is read, not scanned, so nothing is cut. */
+.archived-main .game-sub {
+  overflow: visible;
+  text-overflow: clip;
+  white-space: normal;
+}
+
+.archived-where {
+  min-width: 0;
+  color: var(--muted);
+  font-size: var(--text-caption);
+}
+
+/* The library status: a mark and one plain line, then a quiet line for where the files are or what is missing. Never colour alone. */
+.archived-status {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  font-size: var(--text-small);
+  line-height: var(--leading-tight);
+}
+
+.archived-status-line {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+}
+
+.archived-status-line svg {
+  flex: none;
+  margin-top: 0.15em;
+}
+
+.archived-status[data-tone="good"] .archived-status-line {
+  color: var(--good);
+}
+
+.archived-status[data-tone="warn"] .archived-status-line {
+  color: var(--warn);
+}
+
+.archived-status[data-tone="neutral"] .archived-status-line {
+  color: var(--muted);
+}
+
+.archived-status-note {
+  padding-left: calc(14px + var(--space-2));
+  color: var(--muted);
+  font-size: var(--text-caption);
+}
+
+.archived-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.btn-quiet[data-tone="danger"] {
+  color: var(--danger);
+}
+
+.archived-more {
+  display: flex;
+  justify-content: center;
+  padding: var(--space-2) 0 var(--space-4);
+}
+
+.archived-bar .toolbar-end {
+  margin-left: auto;
+}
+
+.archived-step {
+  margin: 0;
+  font-weight: var(--weight-medium);
+}
+
+/* Narrow window: the status and the buttons drop under the name. */
+@media (max-width: 900px) {
+  .archived-row,
+  .archived-row[data-writable="true"] {
+    grid-template-columns: 1.5rem var(--art-sm) minmax(0, 1fr);
+    row-gap: var(--space-2);
+  }
+
+  .archived-row:not([data-writable="true"]) {
+    grid-template-columns: var(--art-sm) minmax(0, 1fr);
+  }
+
+  .archived-where,
+  .archived-status,
+  .archived-actions {
+    grid-column: 2 / -1;
+  }
+
+  .archived-row[data-writable="true"] .archived-where,
+  .archived-row[data-writable="true"] .archived-status,
+  .archived-row[data-writable="true"] .archived-actions {
+    grid-column: 3 / -1;
+  }
+}

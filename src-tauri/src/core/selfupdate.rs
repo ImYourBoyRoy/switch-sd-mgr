@@ -179,7 +179,7 @@ impl ReleaseSource for GithubSource {
         Ok(ReleaseInfo {
             version: metadata.tag_name,
             notes,
-            published_at: metadata.published_at.map(|d| d.to_rfc3339()),
+            published_at: metadata.published_at.map(crate::core::clock::rfc3339),
             assets: metadata
                 .assets
                 .into_iter()

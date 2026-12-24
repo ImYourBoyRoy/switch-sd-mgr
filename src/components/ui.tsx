@@ -5,6 +5,7 @@ import type { ReactNode } from "react";
 import { Monitor, Moon, Sun } from "lucide-react";
 import { t } from "../i18n";
 import type { ThemeChoice } from "../theme";
+import { PageBar } from "./shell/PageBar";
 
 /** Light, dark, or follow the computer (the default): three choices that share one edge. */
 export function ThemeChoiceControl({ choice, onChange }: { choice: ThemeChoice; onChange: (choice: ThemeChoice) => void }) {
@@ -25,10 +26,10 @@ export function ThemeChoiceControl({ choice, onChange }: { choice: ThemeChoice; 
   );
 }
 
-/** Title, one muted line, and the primary action on the right. A heading is text, not a box. */
 /** The level of a page heading: 1 on a screen of its own, 2 when the screen sits inside a workspace that already has the h1 (Games). */
 export const PageHeadingLevel = createContext<1 | 2>(1);
 
+/** Title, one line about the page, and the page's actions: the page bar on a screen of its own, a section head inside a workspace that has the bar. */
 export function PageHeader({
   title,
   subtitle,
@@ -38,11 +39,11 @@ export function PageHeader({
   subtitle: string;
   actions?: ReactNode;
 }) {
-  const Heading = useContext(PageHeadingLevel) === 2 ? "h2" : "h1";
+  if (useContext(PageHeadingLevel) === 1) return <PageBar title={title} context={subtitle} actions={actions} />;
   return (
     <header className="page-header">
       <div className="page-header-copy">
-        <Heading>{title}</Heading>
+        <h2>{title}</h2>
         <p className="subtitle">{subtitle}</p>
       </div>
       {actions ? <div className="page-header-actions">{actions}</div> : null}

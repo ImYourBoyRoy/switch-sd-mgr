@@ -1,8 +1,8 @@
 // ./src/views/care/MySdView.tsx
 /**
- * My SD: the card at a glance. It opens with the answer (a panel with the one sentence about the card and the one button), then four tiles (start-up
- * files, firmware, homebrew, games), each with a status pill, one plain line and one action, then a slim strip for the card checks. The long lists
- * live on Homebrew and Firmware. On a card this app may change, "Update all" and "Update" open the plan (say before), the staged work, and the result
+ * My SD: the card at a glance, in one window with no scrolling at 1280 by 800. It opens with the answer (a panel with the one sentence about the card and the
+ * one button), then the tiles (start-up files, firmware, homebrew, games, your own files), each a whole target with a status pill, one plain line and one
+ * action, then a slim strip for the card checks. The Game names list is no longer here (it is in Settings). The long lists live on Homebrew and Firmware. On a card this app may change, "Update all" and "Update" open the plan (say before), the staged work, and the result
  * with an Undo (show after); the main card is look only: a banner says so once and no button pretends otherwise. The page shows what it knows at once (the
  * engine's last answers with their age), then settles as the engine's progress arrives; one slim strip says what is happening.
  */
@@ -10,7 +10,7 @@ import { useState } from "react";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { t } from "../../i18n";
 import type { StringKey } from "../../i18n";
-import { Button, ErrorPanel, LoadingStrip, SkeletonRows, SummaryPanel } from "../../components/kit";
+import { Button, ErrorPanel, LoadingStrip, SkeletonRows, SummaryPanel, TileTarget } from "../../components/kit";
 import { useGames } from "../games/GamesContext";
 import { AllCards } from "./AllCards";
 import type { RowContext } from "./CareRows";
@@ -18,13 +18,13 @@ import { CareChange } from "./CareChange";
 import { CareFresh, CareHeader, cardLine } from "./CareHeader";
 import { CareRunsBar } from "./CareRunsBar";
 import { GamesTile } from "./CareGames";
-import { NamesDbPanel } from "../games/NamesDbPanel";
 import { OwnFilesTile } from "../own/OwnFilesTile";
 import { ChecksStrip, HomebrewTile, LookOnlyBanner, StarterPanel, StartUpTile, SystemTile } from "./CareTiles";
-import { emummcLayoutOf, moodOf, panelMood, planPreview, planSentence } from "./careModel";
+import { emummcLayoutOf, moodOf, panelMood, planPreview, planSentence, firmwareUnread } from "./careModel";
 import type { CareMood } from "./careModel";
 import type { CardStatus } from "../../api/careTypes";
 import { useCareScreen } from "./useCareScreen";
+import { useAutoChecks } from "./useAutoChecks";
 
 /** The panel's sentence and the lines under it, for each mood of the card. */
 function panelWords(status: CardStatus, mood: CareMood, cardName: string, fresh: boolean, canSetUp: boolean): { title: string; detail: string | null } {
@@ -57,6 +57,15 @@ export function MySdView({ openGames, openLibrary, openHealth, openHomebrew, ope
   const fresh = care.view?.online.state === "checked";
   const finished = care.justFinished && !care.working ? t("care.loading.done") : null;
   const ctx: RowContext = { card: cardRef ?? "", cardName, network, canChange, onChange: (label, items) => change.start(label, items), onLeaveAlone: leaveAlone, leaving };
+  // After the first look the card's firmware is read and the whole card is checked, read-only and without a button; never while a change is going on.
+  const checks = useAutoChecks({
+    cardId: card?.id ?? null,
+    ready: Boolean(status && status.card.kind === "switch_card" && status.card.readable && change.state.phase === "idle"),
+    looking: care.working,
+    wantsCloser: Boolean(status && firmwareUnread(status)),
+    lookCloser: care.lookCloser,
+    view: care.view,
+  });
   const words = status && mood ? panelWords(status, mood, cardName, fresh, canSetUp) : null;
   const behind = status ? planPreview(status).updates : 0;
   const action =
@@ -78,7 +87,7 @@ export function MySdView({ openGames, openLibrary, openHealth, openHomebrew, ope
       </Button>
     ) : null;
   return (
-    <div className="view care-view">
+    <div className="view care-view my-sd">
       <CareHeader title={t("care.title")} subtitle={cardLine(status, cardName, t("care.subtitle"))} lookAgain={care.lookAgain} working={care.working} loading={care.loading} disabled={!cardRef} primary={(mood === "behind" && Boolean(canChange)) || (mood === "blank" && canSetUp)} />
       <CareFresh view={care.view} />
       {care.error ? <ErrorPanel error={care.error} onRetry={care.lookAgain} /> : null}
@@ -99,11 +108,12 @@ export function MySdView({ openGames, openLibrary, openHealth, openHomebrew, ope
                 <StartUpTile status={status} ctx={ctx} openHomebrew={openHomebrew} />
                 <SystemTile status={status} ctx={ctx} onLookCloser={care.lookCloser} closerBusy={care.working} openSystem={openSystem} />
                 <HomebrewTile status={status} ctx={ctx} openHomebrew={openHomebrew} />
-                <GamesTile cardRef={cardRef ?? ""} cardId={card?.id ?? ""} openGames={openGames} openLibrary={openLibrary} />
+                <TileTarget onOpen={openGames}>
+                  <GamesTile cardRef={cardRef ?? ""} cardId={card?.id ?? ""} openGames={openGames} openLibrary={openLibrary} />
+                </TileTarget>
                 <OwnFilesTile cardRef={cardRef ?? ""} cardName={cardName} canChange={Boolean(canChange)} />
               </div>
-              <NamesDbPanel />
-              <ChecksStrip status={status} openHealth={openHealth} />
+              <ChecksStrip status={status} openHealth={openHealth} checks={checks} />
             </>
           ) : null}
         </div>

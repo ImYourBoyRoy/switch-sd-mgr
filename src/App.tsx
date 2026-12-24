@@ -21,6 +21,7 @@ import { chooseFolder } from "./api/folderPicker";
 import { createSetupController } from "./api/setupApi";
 import type { AppUpdateInfo } from "./api/types";
 import { SetupModal } from "./components/SetupModal";
+import { NativeBehaviours } from "./components/native";
 import type { ActiveTab, LogEntry, LogType, ProgressPayload } from "./app-types";
 import { HelpView, ScreenSuspense, SettingsView, useWarmScreens } from "./views/lazyScreens";
 import { useUiSettings } from "./hooks/useUiSettings";
@@ -28,7 +29,9 @@ import { useWorkspace } from "./hooks/useWorkspace";
 import { useSources } from "./hooks/useSources";
 import { useCommandLayers } from "./hooks/useCommandLayers";
 import { ShortcutLayer } from "./components/palette/ShortcutLayer";
+import { ShellSlotsProvider, StatusBar } from "./components/shell";
 import { buildCommands } from "./lib/commands";
+import { requestGamesCheck } from "./lib/gamesCheckRequest";
 import { focusMainView } from "./lib/pageFocus";
 
 import "./App.css";
@@ -37,6 +40,11 @@ function App() {
   const [activeTab, setActiveTab] = useState<ActiveTab>("mysd");
   const [logs, setLogs] = useState<LogEntry[]>([]);
   const [navOpen, setNavOpen] = useState(false);
+  // The fixed bars of the frame: the page bar above the content and the status bar's activity area. Pages draw into them (components/shell), once they exist.
+  const [pageBarSlot, setPageBarSlot] = useState<HTMLElement | null>(null);
+  const [activitySlot, setActivitySlot] = useState<HTMLElement | null>(null);
+  const mainRef = useRef<HTMLElement>(null);
+  const slots = useMemo(() => ({ pageBar: pageBarSlot, activity: activitySlot }), [pageBarSlot, activitySlot]);
   const gamesApi = useGamesApi();
   const { card: selectedCard, cards, selectCard, refreshCards, updateCounts } = useGames();
   usePageTitle(activeTab);
@@ -49,6 +57,10 @@ function App() {
     setNavOpen(false);
   };
   const initializationStarted = useRef(false);
+  // Another page starts at its top (the content is the one thing that scrolls, and it is kept between pages).
+  useEffect(() => {
+    if (mainRef.current) mainRef.current.scrollTop = 0;
+  }, [activeTab]);
 
   const addLog = useCallback((message: string, type: LogType = "info") => {
     setLogs((prev) => [...prev, { message, type, timestamp: new Date().toLocaleTimeString() }].slice(-250));
@@ -80,18 +92,6 @@ function App() {
 
   // The start-up check found a newer version: a quiet notice on Settings, never a popup and never an install.
   useEffect(() => gamesApi.subscribeAppUpdate((info) => info.newer && setAvailableUpdate(info)), [gamesApi]);
-
-  useEffect(() => {
-    const handleContextMenu = (event: MouseEvent) => {
-      const target = event.target as HTMLElement | null;
-      if (target?.closest("input, textarea, [contenteditable='true']")) {
-        return;
-      }
-      event.preventDefault();
-    };
-    document.addEventListener("contextmenu", handleContextMenu);
-    return () => document.removeEventListener("contextmenu", handleContextMenu);
-  }, []);
 
   useEffect(() => {
     let unlisten: (() => void) | undefined;
@@ -196,10 +196,51 @@ function App() {
     setThemeChoice: (choice) => void setThemeChoice(choice),
     openHelp: layers.openHelp,
     openPalette: layers.openPalette,
+    // The Games screen opens on the first window of the check; the person still presses Start.
+    checkGames: () => {
+      requestGamesCheck();
+      goTo("games");
+      focusMainView();
+    },
   });
 
-  return (
+  // What the content area shows. It is drawn only once the frame's bars exist, so a page never draws its bar or its loading strip in the wrong place first.
+  const content = (
     <>
+      {isGameTab(activeTab) ? (
+        <AppActionsProvider value={{ openBackups: () => goTo("backups"), openFolder: (path) => void openPathInManager(path) }}>
+          <GamesRoutes tab={activeTab} setTab={setActiveTab} />
+        </AppActionsProvider>
+      ) : null}
+
+      {activeTab === "settings" && (
+        <ScreenSuspense>
+          <SettingsView
+            themeChoice={themeChoice}
+            setThemeChoice={(choice) => void setThemeChoice(choice)}
+            setShowWalkthrough={openSetupAgain}
+            uiSettings={uiSettings}
+            saveUiSettings={saveUiSettings}
+            pathConfig={pathConfig}
+            choosePath={choosePath}
+            copyToClipboard={copyToClipboard}
+            openPathInManager={openPathInManager}
+            availableUpdate={availableUpdate}
+          />
+        </ScreenSuspense>
+      )}
+
+      {activeTab === "help" && (
+        <ScreenSuspense>
+          <HelpView logs={logs} openWalkthrough={() => openSetupAgain(true)} openSettings={() => setActiveTab("settings")} openExternal={(url) => void openExternal(url)} />
+        </ScreenSuspense>
+      )}
+    </>
+  );
+
+  return (
+    <NativeBehaviours screen={activeTab} scope={selectedCard?.id ?? null} onShowGames={() => goTo("games")}>
+    <ShellSlotsProvider value={slots}>
       <a className="skip-link" href="#main-view">
         {t("a11y.skip")}
       </a>
@@ -217,7 +258,7 @@ function App() {
           </div>
 
           <div className="sidebar-body" id="sidebar-body">
-            <CardSwitcher />
+            <CardSwitcher openHealth={() => { goTo("cardhealth"); focusMainView(); }} />
             <nav className="sidebar-nav" aria-label={t("nav.main")}>
               <div className="nav-list">
                 {MAIN_NAV.map(navButton)}
@@ -235,40 +276,17 @@ function App() {
           </div>
         </aside>
 
-        <main className="main-content">
-          <div className="content-frame">
-            <div id="main-view" tabIndex={-1} />
-            {isGameTab(activeTab) ? (
-              <AppActionsProvider value={{ openBackups: () => goTo("backups"), openFolder: (path) => void openPathInManager(path) }}>
-                <GamesRoutes tab={activeTab} setTab={setActiveTab} />
-              </AppActionsProvider>
-            ) : null}
+        <div className="workspace">
+          <div className="page-bar-slot" ref={setPageBarSlot} />
+          <main className="main-content" ref={mainRef}>
+            <div className="content-frame">
+              <div id="main-view" tabIndex={-1} />
+              {slots.pageBar && slots.activity ? content : null}
+            </div>
+          </main>
+        </div>
 
-            {activeTab === "settings" && (
-              <ScreenSuspense>
-              <SettingsView
-                themeChoice={themeChoice}
-                setThemeChoice={(choice) => void setThemeChoice(choice)}
-                setShowWalkthrough={openSetupAgain}
-                uiSettings={uiSettings}
-                saveUiSettings={saveUiSettings}
-                pathConfig={pathConfig}
-                choosePath={choosePath}
-                copyToClipboard={copyToClipboard}
-                openPathInManager={openPathInManager}
-                availableUpdate={availableUpdate}
-                openMySd={() => setActiveTab("mysd")}
-              />
-              </ScreenSuspense>
-            )}
-
-            {activeTab === "help" && (
-              <ScreenSuspense>
-                <HelpView logs={logs} openWalkthrough={() => openSetupAgain(true)} openSettings={() => setActiveTab("settings")} openExternal={(url) => void openExternal(url)} />
-              </ScreenSuspense>
-            )}
-          </div>
-        </main>
+        <StatusBar waiting={waiting} activityRef={setActivitySlot} />
 
         <ShortcutLayer commands={commands} layers={layers} blocked={showWalkthrough && !shouldUseMock()} />
 
@@ -289,7 +307,8 @@ function App() {
           }}
         />
       </div>
-    </>
+    </ShellSlotsProvider>
+    </NativeBehaviours>
   );
 }
 

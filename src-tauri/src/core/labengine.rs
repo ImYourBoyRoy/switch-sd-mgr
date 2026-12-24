@@ -203,6 +203,11 @@ fn op_views(ops: &[carewrite::Op]) -> Vec<OpView> {
                 path: path.clone(),
                 item: item.clone(),
             },
+            carewrite::Op::RemoveDir { path, item, .. } => OpView {
+                action: "remove_folder".to_string(),
+                path: path.clone(),
+                item: item.clone(),
+            },
             carewrite::Op::Quarantine { title_id, .. } => OpView {
                 action: "switch_off".to_string(),
                 path: title_id.clone(),
@@ -219,6 +224,8 @@ pub struct ApplyView {
     pub files_written: usize,
     pub files_removed: usize,
     pub themes_switched_off: usize,
+    /// Empty folders removed.
+    pub folders_removed: usize,
 }
 
 impl From<&carewrite::ApplyOutcome> for ApplyView {
@@ -229,6 +236,7 @@ impl From<&carewrite::ApplyOutcome> for ApplyView {
             files_written: o.files_written,
             files_removed: o.files_removed,
             themes_switched_off: o.themes_switched_off,
+            folders_removed: o.folders_removed,
         }
     }
 }
@@ -264,6 +272,8 @@ pub struct UndoView {
     pub files_restored: usize,
     pub files_removed: usize,
     pub themes_switched_on: usize,
+    /// Folders made again.
+    pub folders_restored: usize,
 }
 
 impl From<&carewrite::UndoOutcome> for UndoView {
@@ -274,6 +284,7 @@ impl From<&carewrite::UndoOutcome> for UndoView {
             files_restored: o.files_restored,
             files_removed: o.files_removed,
             themes_switched_on: o.themes_switched_on,
+            folders_restored: o.folders_restored,
         }
     }
 }
@@ -300,6 +311,8 @@ pub trait LabEngine {
     }
     /// The plan, with the person's approval to empty the card's `firmware/` folder first (`replace_firmware_folder`).
     fn plan_with(&mut self, items: &[String], replace_firmware_folder: bool) -> EResult<PlanView>;
+    /// The plan of a card tidy-up (`PlanOptions::tidy`: `static_patches`, `empty_folders`), which plans only the tidy-up.
+    fn plan_tidy(&mut self, tidy: &[String]) -> EResult<PlanView>;
     fn build(&mut self, plan_hash: &str) -> EResult<BuildView>;
     /// Applies the built plan (the engine's own path: the API for a real card).
     fn apply(&mut self, plan_hash: &str) -> EResult<ApplyView>;
@@ -352,6 +365,49 @@ impl FakeEngine {
     pub fn work(&self) -> &Path {
         &self.work
     }
+
+    fn plan_options(
+        &mut self,
+        items: &[String],
+        replace_firmware_folder: bool,
+        tidy: &[String],
+    ) -> EResult<PlanView> {
+        let status = self.world.status(&self.dir, FAKE_NOW);
+        let dirs = self.dirs();
+        let options = carecurrent::PlanOptions {
+            items: (!items.is_empty()).then(|| items.to_vec()),
+            replace_firmware_folder,
+            // The labs prove the card's files: the firmware goes in the firmware folder, whatever the real card has besides.
+            system_route: Some("folder".to_string()),
+            tidy: tidy.to_vec(),
+            ..Default::default()
+        };
+        let (plan, saved) = carecurrent::make_plan(
+            &carecurrent::PlanContext {
+                status: &status,
+                firmware: Some(&self.world.firmware),
+                starters: &[],
+                source_defs: &self.world.source_defs,
+                catalogue: None,
+                sources: &self.world.sources,
+                online: self.world.latest.online.clone(),
+                root: &self.dir,
+                now: FAKE_NOW,
+                dirs: &dirs,
+                packages_path: None,
+                keys_found: true,
+            },
+            &options,
+        )
+        .map_err(|r| {
+            EngineError::new(
+                r.code,
+                format!("{} {} {}", r.what_happened, r.still_safe, r.what_to_do),
+            )
+        })?;
+        saved.save(&dirs)?;
+        Ok(plan_view(&plan))
+    }
 }
 
 impl LabEngine for FakeEngine {
@@ -386,40 +442,11 @@ impl LabEngine for FakeEngine {
     }
 
     fn plan_with(&mut self, items: &[String], replace_firmware_folder: bool) -> EResult<PlanView> {
-        let status = self.world.status(&self.dir, FAKE_NOW);
-        let dirs = self.dirs();
-        let options = carecurrent::PlanOptions {
-            items: (!items.is_empty()).then(|| items.to_vec()),
-            replace_firmware_folder,
-            // The labs prove the card's files: the firmware goes in the firmware folder, whatever the real card has besides.
-            system_route: Some("folder".to_string()),
-            ..Default::default()
-        };
-        let (plan, saved) = carecurrent::make_plan(
-            &carecurrent::PlanContext {
-                status: &status,
-                firmware: Some(&self.world.firmware),
-                starters: &[],
-                source_defs: &self.world.source_defs,
-                catalogue: None,
-                sources: &self.world.sources,
-                online: self.world.latest.online.clone(),
-                root: &self.dir,
-                now: FAKE_NOW,
-                dirs: &dirs,
-                packages_path: None,
-                keys_found: true,
-            },
-            &options,
-        )
-        .map_err(|r| {
-            EngineError::new(
-                r.code,
-                format!("{} {} {}", r.what_happened, r.still_safe, r.what_to_do),
-            )
-        })?;
-        saved.save(&dirs)?;
-        Ok(plan_view(&plan))
+        self.plan_options(items, replace_firmware_folder, &[])
+    }
+
+    fn plan_tidy(&mut self, tidy: &[String]) -> EResult<PlanView> {
+        self.plan_options(&[], false, tidy)
     }
 
     fn build(&mut self, plan_hash: &str) -> EResult<BuildView> {
@@ -546,6 +573,28 @@ impl RealEngine {
     fn card_ref(&self) -> String {
         format!("card:{}", self.label)
     }
+
+    fn plan_options(
+        &mut self,
+        items: &[String],
+        replace_firmware_folder: bool,
+        tidy: &[String],
+    ) -> EResult<PlanView> {
+        let request = api::CarePlanRequest {
+            card: self.card_ref(),
+            refresh: true,
+            options: carecurrent::PlanOptions {
+                items: (!items.is_empty()).then(|| items.to_vec()),
+                replace_firmware_folder,
+                system_route: Some("folder".to_string()),
+                tidy: tidy.to_vec(),
+                ..Default::default()
+            },
+        };
+        api::care_plan_with(&request, MAIN_CARD_LABEL, &self.progress, &self.dirs())
+            .map(|plan| plan_view(&plan))
+            .map_err(|e| api_error(&e))
+    }
 }
 
 impl LabEngine for RealEngine {
@@ -580,19 +629,11 @@ impl LabEngine for RealEngine {
     }
 
     fn plan_with(&mut self, items: &[String], replace_firmware_folder: bool) -> EResult<PlanView> {
-        let request = api::CarePlanRequest {
-            card: self.card_ref(),
-            refresh: true,
-            options: carecurrent::PlanOptions {
-                items: (!items.is_empty()).then(|| items.to_vec()),
-                replace_firmware_folder,
-                system_route: Some("folder".to_string()),
-                ..Default::default()
-            },
-        };
-        api::care_plan_with(&request, MAIN_CARD_LABEL, &self.progress, &self.dirs())
-            .map(|plan| plan_view(&plan))
-            .map_err(|e| api_error(&e))
+        self.plan_options(items, replace_firmware_folder, &[])
+    }
+
+    fn plan_tidy(&mut self, tidy: &[String]) -> EResult<PlanView> {
+        self.plan_options(&[], false, tidy)
     }
 
     fn build(&mut self, plan_hash: &str) -> EResult<BuildView> {
@@ -630,6 +671,7 @@ impl LabEngine for RealEngine {
             resumed: view.resumed,
             files_written: view.files_written,
             files_removed: view.files_removed,
+            folders_removed: view.folders_removed,
             themes_switched_off: view.themes_switched_off,
         })
     }
@@ -670,6 +712,7 @@ impl LabEngine for RealEngine {
             state: view.state.to_string(),
             files_restored: view.files_restored,
             files_removed: view.files_removed,
+            folders_restored: view.folders_restored,
             themes_switched_on: view.themes_switched_on,
         })
     }

@@ -1,6 +1,7 @@
 // ./src/components/kit/index.ts
 /** The kit: friendly, accessible building blocks for every game-management screen. */
 export * from "./basics";
+export * from "./artTile";
 export * from "./Button";
 export * from "./StatusPill";
 export * from "./Panels";
@@ -11,6 +12,9 @@ export * from "./CardTile";
 export * from "./GameViews";
 export * from "./SpaceBar";
 export * from "./JobProgress";
+export * from "./JobPanel";
+export * from "./ProgressRing";
+export * from "./jobModel";
 export * from "./LiveLoader";
 export * from "./LoadingPanel";
 export * from "./LoadingStrip";
@@ -20,6 +24,7 @@ export * from "./Skeletons";
 export * from "./Wizard";
 export * from "./PlanReview";
 export * from "./StepChecklist";
+export * from "./TickBox";
 export * from "./Dialogs";
 export * from "./Feedback";
 export * from "./Search";

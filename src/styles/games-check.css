@@ -1,0 +1,95 @@
+/* ./src/styles/games-check.css */
+/* "Check my games": the first window (three plain facts), the running count, the result's game cards, the quiet lists, and the one remembered line on My SD, Games and Card health. */
+
+.gcheck-facts {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.gcheck-facts li {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--sunken);
+  line-height: var(--leading-body);
+}
+
+.gcheck-facts svg {
+  flex: none;
+  margin-top: 0.15em;
+  color: var(--muted);
+}
+
+.gcheck-count {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--text-small);
+}
+
+/* A game that needs a look: the name, its version in quiet type, the status pill on the right. */
+.gcheck-game .finding-card-head h3 {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-3);
+}
+
+.gcheck-game[data-status="damaged"] {
+  border-color: var(--danger);
+}
+
+.gcheck-version {
+  color: var(--muted);
+  font-size: var(--text-caption);
+  font-weight: var(--weight-regular);
+}
+
+.gcheck-files,
+.gcheck-good {
+  display: flex;
+  flex-direction: column;
+  margin: var(--space-2) 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--text-small);
+}
+
+.gcheck-files li {
+  padding: var(--space-2) 0;
+  border-top: 1px solid var(--border);
+}
+
+.gcheck-good li {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-4);
+  padding: var(--space-2) 0;
+  border-top: 1px solid var(--border);
+}
+
+.gcheck-good li span:last-child {
+  color: var(--muted);
+}
+
+/* The remembered line: quiet text, a little heavier when the last check found something. */
+.gcheck-last {
+  display: block;
+  color: var(--muted);
+  font-size: var(--text-caption);
+}
+
+.gcheck-last[data-tone="attention"] {
+  color: var(--text);
+  font-weight: var(--weight-medium);
+}
+
+.stat-line .gcheck-last {
+  margin-top: var(--space-1);
+}

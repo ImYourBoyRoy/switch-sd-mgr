@@ -1,0 +1,66 @@
+/* ./src/styles/my-sd.css */
+/*
+ * My SD in one window: the verdict, the tiles and the card checks all fit at 1280 by 800 with no scrolling. Three tiles to a row from 1152 px wide (your own files take the
+ * two places left in the second row), two on a narrower window, one on a phone. Tokens only.
+ */
+.my-sd {
+  max-width: none;
+  gap: var(--space-4);
+}
+
+.my-sd .care-body {
+  gap: var(--space-4);
+}
+
+.my-sd .summary-panel {
+  padding: var(--space-3) var(--space-4);
+}
+
+.my-sd .summary-text {
+  max-width: none;
+  font-size: var(--text-small);
+}
+
+.my-sd .stat-grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.my-sd .stat-grid > .stat-tile:nth-of-type(5) {
+  grid-column: span 2;
+}
+
+@media (max-width: 72rem) {
+  .my-sd .stat-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 40rem) {
+  .my-sd .stat-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .my-sd .stat-grid > .stat-tile:nth-of-type(5) {
+    grid-column: auto;
+  }
+}
+
+/* The card checks: one slim strip, its findings side by side instead of a list under each other. */
+.my-sd .check-strip {
+  padding: var(--space-3) var(--space-4);
+}
+
+.my-sd .check-copy p {
+  font-size: var(--text-small);
+}
+
+.my-sd .care-issues {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr));
+  gap: var(--space-2) var(--space-5);
+}
+
+.my-sd .care-issue {
+  padding: var(--space-1) 0 0;
+  border-top: 0;
+}

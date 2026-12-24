@@ -7,11 +7,12 @@
  * it and reports the clicks.
  */
 import { t } from "../../i18n";
-import type { CarePlan, CarePlanChoice, CarePlanStep } from "../../api/careTypes";
+import type { CarePlan, CarePlanChoice, CarePlanNote, CarePlanStep } from "../../api/careTypes";
 import { Button, Disclosure, StepChecklist, UndoBar } from "../../components/kit";
 import type { ChecklistRow, LinkedRow } from "../../components/kit";
 import { formatBytes } from "../../api/format";
-import { stepLine, versionText } from "./careModel";
+import { TIDY_IDS, stepLine, versionText } from "./careModel";
+import { TidyDetails } from "./CareTidy";
 import type { EmummcLayout } from "./careModel";
 import type { ReviewChoice } from "./useCareChange";
 
@@ -19,6 +20,8 @@ export interface ChoiceControls {
   state: ReviewChoice;
   onToggle: (id: string) => void;
   onLeaveAlone: (id: string, stop: boolean) => void;
+  /** "Use the newest build" for an app whose version cannot be proven: plan again with it chosen. Left out: the choice is not offered. */
+  onReplace?: (id: string) => void;
   onUndoNote: () => void;
   onDismissNote: () => void;
   /** This app may change the card: "Leave this one alone" writes the card's record. */
@@ -30,6 +33,8 @@ export interface ChoiceControls {
  * settings are kept, and why a move is safe. Shown once, inside the row of the thing it belongs to (or under the step when there is no checklist).
  */
 export function StepDetails({ step }: { step: CarePlanStep }) {
+  if (TIDY_IDS.includes(step.id)) return <TidyDetails step={step} />;
+  if (step.action === "remove") return <RemoveDetails step={step} />;
   if (step.moves.length === 0 && step.changes.length === 0) return null;
   return (
     <>
@@ -54,6 +59,46 @@ export function StepDetails({ step }: { step: CarePlanStep }) {
               {t("care.review.move.why", { why: move.why })}
             </p>
           ))}
+        </Disclosure>
+      ) : null}
+    </>
+  );
+}
+
+/**
+ * What taking an app off the card does, said before: why it matters (when another app needs it), every file that goes (collapsed, with the count), and what stays: its
+ * settings and saves are not touched. The files are saved first on this computer, so Undo puts them back.
+ */
+function RemoveDetails({ step }: { step: CarePlanStep }) {
+  const kept = step.kept ?? [];
+  const keptTotal = step.kept_total ?? kept.length;
+  return (
+    <>
+      {step.why ? <span className="care-step-sub care-step-why">{step.why}</span> : null}
+      {step.note ? <span className="care-step-sub">{step.note}</span> : null}
+      {step.changes.length > 0 ? (
+        <Disclosure label={t("care.review.files.removed", { count: step.changes_total })}>
+          <ul className="care-files">
+            {step.changes.map((change) => (
+              <li key={change.path}>
+                <span className="care-file-action">{t(`care.review.file.${change.action}` as "care.review.file.create")}</span> <span className="care-name">{change.path}</span>
+              </li>
+            ))}
+            {step.changes_total > step.changes.length ? <li>{t("care.review.files.more", { count: step.changes_total - step.changes.length })}</li> : null}
+          </ul>
+        </Disclosure>
+      ) : null}
+      <span className="care-step-sub care-step-kept">{keptTotal > 0 ? t("care.review.kept", { count: keptTotal }) : t("care.review.kept.none")}</span>
+      {kept.length > 0 ? (
+        <Disclosure label={t("care.review.kept.list", { count: keptTotal })}>
+          <ul className="care-files">
+            {kept.map((path) => (
+              <li key={path}>
+                <span className="care-name">{path}</span>
+              </li>
+            ))}
+            {keptTotal > kept.length ? <li>{t("care.review.files.more", { count: keptTotal - kept.length })}</li> : null}
+          </ul>
         </Disclosure>
       ) : null}
     </>
@@ -108,6 +153,35 @@ export function linkedRows(plan: CarePlan): LinkedRow[] {
     });
 }
 
+/** The quiet clue under a note (the file dates): a plain sentence, never proof, so it is only ever muted small text. */
+export function NoteClue({ note }: { note: CarePlanNote }) {
+  return note.clue ? <span className="care-note-clue">{note.clue}</span> : null;
+}
+
+/**
+ * "Use the newest build": the person's own choice for an app whose version cannot be proven older, as a clear secondary button named for the app, with the
+ * safety sentence under it. It only asks for the plan again with the app chosen; nothing is written until the plan is confirmed.
+ */
+export function ReplaceButton({ note, busy, onReplace }: { note: CarePlanNote; busy: boolean; onReplace?: (id: string) => void }) {
+  const id = note.replace_id;
+  if (!id || !onReplace) return null;
+  const name = note.name ?? id;
+  return (
+    <Button variant="secondary" size="sm" aria-label={t("care.choose.replace.aria", { name })} aria-describedby={`care-replace-safe-${id}`} disabled={busy} onClick={() => onReplace(id)}>
+      {t("care.choose.replace")}
+    </Button>
+  );
+}
+
+export function ReplaceSafe({ note, onReplace }: { note: CarePlanNote; onReplace?: (id: string) => void }) {
+  if (!note.replace_id || !onReplace) return null;
+  return (
+    <span className="care-note-replace-safe" id={`care-replace-safe-${note.replace_id}`}>
+      {t("care.choose.replace.safe")}
+    </span>
+  );
+}
+
 /** What is behind but cannot be updated, shown once with the reason in three parts: what happened, what is still safe, what to do. Only things that still count as behind can be left alone. */
 export function notUpdatedChoices(plan: CarePlan, controls: ChoiceControls): CarePlanChoice[] {
   const { state } = controls;
@@ -125,13 +199,18 @@ export function NotUpdated({ plan, controls }: { plan: CarePlan; controls: Choic
           <li key={choice.id}>
             <span className="care-note-name">{choice.name}</span>
             <span className="care-note-what">{choice.skipped?.what_happened}</span> <span className="care-note-safe">{choice.skipped?.still_safe}</span> <span className="care-note-todo">{choice.skipped?.what_to_do}</span>
-            {controls.canLeaveAlone && !choice.left_alone ? (
+            {choice.skipped ? <NoteClue note={choice.skipped} /> : null}
+            {(controls.canLeaveAlone && !choice.left_alone) || (choice.skipped?.replace_id && controls.onReplace) ? (
               <span className="step-extra">
-                <Button variant="quiet" size="sm" aria-label={t("care.choose.leaveAlone.aria", { name: choice.name })} disabled={controls.state.busy} onClick={() => controls.onLeaveAlone(choice.id, false)}>
-                  {t("care.choose.leaveAlone")}
-                </Button>
+                {choice.skipped ? <ReplaceButton note={choice.skipped} busy={controls.state.busy} onReplace={controls.onReplace} /> : null}
+                {controls.canLeaveAlone && !choice.left_alone ? (
+                  <Button variant="quiet" size="sm" aria-label={t("care.choose.leaveAlone.aria", { name: choice.name })} disabled={controls.state.busy} onClick={() => controls.onLeaveAlone(choice.id, false)}>
+                    {t("care.choose.leaveAlone")}
+                  </Button>
+                ) : null}
               </span>
             ) : null}
+            {choice.skipped ? <ReplaceSafe note={choice.skipped} onReplace={controls.onReplace} /> : null}
           </li>
         ))}
       </ul>

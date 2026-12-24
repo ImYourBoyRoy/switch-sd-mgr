@@ -3,7 +3,6 @@
 //! Operational Notes: Manifest paths are logical `sd/` or `rcmloader/` paths when written by
 //! the installer; older absolute entries remain readable through path resolution.
 use anyhow::{Context, Result};
-use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs;
@@ -88,7 +87,7 @@ impl ManifestManager {
     ) -> Result<()> {
         let entry = ManifestEntry {
             version,
-            updated_at: Utc::now().to_rfc3339(),
+            updated_at: super::clock::now_rfc3339(),
             hash,
             source_repo,
             files: files

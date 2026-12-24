@@ -333,6 +333,17 @@ pub struct PackageControls {
     pub error: Option<String>,
 }
 
+/// What one folder looked like when it was last looked through: when, and a cheap fingerprint of its top two levels, so the folder
+/// manager can say "something changed here, look again" without reading a single package.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+pub struct FolderMark {
+    /// Unix seconds this folder was last looked through (a scan of one folder marks only that folder).
+    pub looked_at: i64,
+    /// `folder_fingerprint` taken just before that look; empty when the folder could not be read then.
+    #[serde(default)]
+    pub fingerprint: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct LibraryIndex {
     #[serde(default)]
@@ -344,6 +355,50 @@ pub struct LibraryIndex {
     /// scan, so `INDEX_VERSION` did not change).
     #[serde(default)]
     pub controls: BTreeMap<String, PackageControls>,
+    /// When each folder (by label) was last looked through and what it looked like then (added later, same rule as `controls`).
+    #[serde(default)]
+    pub folder_marks: BTreeMap<String, FolderMark>,
+}
+
+/// How many top-level entries `folder_fingerprint` reads at most (a folder with more still counts them all).
+const FINGERPRINT_ENTRIES: usize = 20_000;
+
+/// A cheap fingerprint of a folder: how many entries it has at the top and, for each (up to 20,000 of them, by name), its name,
+/// whether it is a folder, its modification time and, for a file, its size. A subfolder's own modification time moves when a file
+/// is added to or removed from it, so this notices changes at the top and one level down without reading any package. Changes
+/// deeper than that are found by looking through the folder. `None` when the folder cannot be read.
+pub fn folder_fingerprint(root: &Path) -> Option<String> {
+    use sha2::{Digest, Sha256};
+    let mut entries: Vec<(String, bool, (i64, u32), u64)> = Vec::new();
+    let mut count = 0u64;
+    for entry in std::fs::read_dir(root).ok()?.flatten() {
+        count += 1;
+        if entries.len() >= FINGERPRINT_ENTRIES {
+            continue;
+        }
+        let Ok(meta) = entry.metadata() else {
+            continue;
+        };
+        let is_dir = meta.is_dir();
+        entries.push((
+            entry.file_name().to_string_lossy().to_string(),
+            is_dir,
+            mtime_of(&meta),
+            if is_dir { 0 } else { meta.len() },
+        ));
+    }
+    entries.sort();
+    let mut hasher = Sha256::new();
+    hasher.update(count.to_le_bytes());
+    for (name, is_dir, mtime, size) in &entries {
+        hasher.update(name.as_bytes());
+        hasher.update([0, u8::from(*is_dir)]);
+        hasher.update(mtime.0.to_le_bytes());
+        hasher.update(mtime.1.to_le_bytes());
+        hasher.update(size.to_le_bytes());
+    }
+    let digest = hex::encode(hasher.finalize());
+    Some(digest[..32].to_string())
 }
 
 impl LibraryIndex {
@@ -757,6 +812,9 @@ pub struct ScanOptions {
     pub limit: Option<usize>,
     /// Save the index after this many inspected packages (0: only at the end).
     pub flush_every: usize,
+    /// Look through only the games folder with this label: only it is walked, only its own vanished files are dropped and only
+    /// its mark is renewed (`None`: every enabled games folder).
+    pub only_source: Option<String>,
 }
 
 #[derive(Default)]
@@ -1045,18 +1103,62 @@ pub fn scan_with(
     let mut report = ScanReport::default();
     let mut stream = Streamer::new(control);
     stream.say(ScanPhase::Walking, "", 0, 0, None, true);
+    // One folder only: walk just it. A file it shares with a folder of higher priority stays with that folder, as in a full scan.
+    let scoped_config;
+    let walk_config: &LibraryConfig = match options.only_source.as_deref() {
+        Some(label) => {
+            let source = config
+                .sources
+                .iter()
+                .find(|s| s.label == label && s.purpose == PURPOSE_GAMES)
+                .ok_or_else(|| {
+                    anyhow!("there is no games folder called {label:?} in the library")
+                })?;
+            scoped_config = LibraryConfig {
+                version: config.version,
+                sources: vec![source.clone()],
+            };
+            &scoped_config
+        }
+        None => config,
+    };
+    // What each folder looks like just before it is walked (a change made during the walk then shows up as "changed" next time).
+    let fingerprints: BTreeMap<String, Option<String>> = walk_config
+        .sources
+        .iter()
+        .filter(|s| s.scans_games())
+        .map(|s| (s.label.clone(), folder_fingerprint(&s.path)))
+        .collect();
     let mut walked = 0usize;
-    let (found, statuses) = {
+    let (mut found, statuses) = {
         let stream = &mut stream;
         let mut on_file = |label: &str, count: usize| {
             walked += 1;
             // While walking, `done` is every file seen so far across the folders.
             stream.say(ScanPhase::Walking, label, walked.max(count), 0, None, false);
         };
-        walk_sources_with(config, &mut on_file)
+        walk_sources_with(walk_config, &mut on_file)
     };
+    if let Some(label) = options.only_source.as_deref() {
+        let priority_of = |name: &str| {
+            config
+                .sources
+                .iter()
+                .find(|s| s.label == name && s.scans_games())
+                .map(|s| s.priority)
+        };
+        let mine = priority_of(label).unwrap_or(0);
+        found.retain(|path, _| {
+            index
+                .packages
+                .get(&path.display().to_string())
+                .filter(|old| old.source != label)
+                .and_then(|old| priority_of(&old.source))
+                .is_none_or(|other| other <= mine)
+        });
+    }
     report.sources = statuses;
-    let readable_roots: Vec<&Path> = config
+    let readable_roots: Vec<&Path> = walk_config
         .sources
         .iter()
         .filter(|s| {
@@ -1067,15 +1169,20 @@ pub fn scan_with(
         })
         .map(|s| s.path.as_path())
         .collect();
-    // Packages that vanished from a readable source.
+    // Packages that vanished from a readable source (when one folder is looked through, only that folder's own).
     let gone: Vec<String> = index
         .packages
-        .keys()
-        .filter(|p| {
-            let path = Path::new(p);
-            readable_roots.iter().any(|root| path.starts_with(root)) && !found.contains_key(path)
+        .iter()
+        .filter(|(p, package)| {
+            let path = Path::new(p.as_str());
+            readable_roots.iter().any(|root| path.starts_with(root))
+                && !found.contains_key(path)
+                && options
+                    .only_source
+                    .as_deref()
+                    .is_none_or(|label| package.source == label)
         })
-        .cloned()
+        .map(|(p, _)| p.clone())
         .collect();
     for path in &gone {
         index.packages.remove(path);
@@ -1161,6 +1268,23 @@ pub fn scan_with(
     }
     index.updated_at = now_secs();
     index.version = INDEX_VERSION;
+    // Every folder that was walked to the end is marked as looked through now (not after a stop or a quick look, which left some of
+    // it unread), with what it looked like before the walk.
+    if !report.cancelled && options.limit.is_none() {
+        for status in report.sources.iter().filter(|s| s.readable) {
+            index.folder_marks.insert(
+                status.label.clone(),
+                FolderMark {
+                    looked_at: index.updated_at,
+                    fingerprint: fingerprints
+                        .get(&status.label)
+                        .cloned()
+                        .flatten()
+                        .unwrap_or_default(),
+                },
+            );
+        }
+    }
     index.save(index_path)?;
     report.packages = index.packages.len();
     report.elapsed_ms = started.elapsed().as_millis() as u64;
@@ -1540,6 +1664,8 @@ struct InstalledApp {
     addons: BTreeMap<u64, u32>,
     required: Option<u32>,
     listed: Option<u32>,
+    /// Archived parts (an update or extra the console lists but has no files for): the storage its entry is on.
+    hollow: BTreeMap<u64, StorageChoice>,
 }
 
 fn installed_view(inv: &Inventory) -> BTreeMap<u64, InstalledApp> {
@@ -1550,7 +1676,13 @@ fn installed_view(inv: &Inventory) -> BTreeMap<u64, InstalledApp> {
         let entry = out.entry(id).or_default();
         entry.required = app.required_version;
         entry.listed = app.listed_version;
-        // A hollow record (an archived update or extra) is not installed: the library offers it.
+        // A hollow record (an archived update or extra) is not installed: the library offers it, for the storage its
+        // entry is on.
+        for record in app.records.iter().filter(|r| r.is_hollow()) {
+            entry
+                .hollow
+                .insert(parse_id(&record.title_id), storage_of(&record.storage));
+        }
         for record in app.records.iter().filter(|r| !r.is_hollow()) {
             match record.kind {
                 "application" => entry.base = Some((record.version, record.storage.clone())),
@@ -1741,6 +1873,11 @@ pub fn plan(
         }
 
         let Some(storage) = storage else { continue };
+        // An archived part goes back to the storage its entry is on; every other part follows the base.
+        let part_storage = |title: &str| {
+            inst.and_then(|i| i.hollow.get(&parse_id(title)).copied())
+                .unwrap_or(storage)
+        };
         // Updates and DLC only make sense for an installed game, or one being installed now.
         if !base_installed && !install_selected {
             continue;
@@ -1774,7 +1911,7 @@ pub fn plan(
                     "the base game is installed without an update".into()
                 },
                 package: Some(package_ref(patch)),
-                storage: Some(storage),
+                storage: Some(part_storage(&patch.title_id)),
                 bytes: 0,
                 verdict: None,
                 selected: !policy.no_updates,
@@ -1815,7 +1952,7 @@ pub fn plan(
                 to_version: Some(best.version),
                 reason,
                 package: Some(package_ref(best)),
-                storage: Some(storage),
+                storage: Some(part_storage(title_id)),
                 bytes: 0,
                 verdict: None,
                 selected: policy.include_dlc,
@@ -2275,6 +2412,132 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    fn two_folders(root: &Path) -> (PathBuf, PathBuf, LibraryConfig) {
+        let (a, b) = (root.join("a"), root.join("b"));
+        std::fs::create_dir_all(&a).unwrap();
+        std::fs::create_dir_all(&b).unwrap();
+        let mut config = LibraryConfig::from_roots(&[a.clone(), b.clone()]);
+        config.sources[0].label = "One".into();
+        config.sources[1].label = "Two".into();
+        (a, b, config)
+    }
+
+    fn only(label: &str) -> ScanOptions {
+        ScanOptions {
+            only_source: Some(label.into()),
+            ..ScanOptions::default()
+        }
+    }
+
+    #[test]
+    fn looking_through_one_folder_reads_only_that_folder_and_marks_only_it() {
+        let root = temp_dir("one-folder");
+        let (a, b, config) = two_folders(&root);
+        std::fs::write(a.join("base.nsp"), nsp(BASE, 0, 0x80, PATCH, 0x10)).unwrap();
+        std::fs::write(b.join("dlc.nsp"), nsp(DLC1, 0, 0x82, BASE, 0x20)).unwrap();
+        let index_path = root.join("idx").join("index.json");
+        let run = |options: &ScanOptions| {
+            scan(
+                &config,
+                &index_path,
+                &test_keys(),
+                options,
+                &ScanControl::default(),
+            )
+        };
+
+        let (index, report) = run(&only("One")).unwrap();
+        assert_eq!(report.sources.len(), 1, "{report:?}");
+        assert_eq!(report.sources[0].label, "One");
+        assert_eq!((report.inspected, report.packages), (1, 1));
+        assert!(
+            index
+                .packages
+                .values()
+                .all(|p| p.source == "One" && p.path.starts_with(a.to_str().unwrap()))
+        );
+        assert!(index.folder_marks.contains_key("One"));
+        assert!(
+            !index.folder_marks.contains_key("Two"),
+            "the other folder was not looked through"
+        );
+
+        // Then the other one: both are in the index, each with its own mark.
+        let (index, _) = run(&only("Two")).unwrap();
+        assert_eq!(index.packages.len(), 2);
+        assert!(index.folder_marks.contains_key("One") && index.folder_marks.contains_key("Two"));
+
+        // A file gone from each folder: looking through One drops only One's, Two's stays until Two is looked through.
+        std::fs::remove_file(a.join("base.nsp")).unwrap();
+        std::fs::remove_file(b.join("dlc.nsp")).unwrap();
+        let (index, report) = run(&only("One")).unwrap();
+        assert_eq!(report.removed, 1);
+        assert_eq!(index.packages.len(), 1);
+        assert!(index.packages.values().all(|p| p.source == "Two"));
+        let (index, _) = run(&ScanOptions::default()).unwrap();
+        assert!(index.packages.is_empty());
+
+        // A folder that is not in the list, or is not for games, is refused.
+        assert!(run(&only("Nope")).is_err());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_stopped_or_quick_look_does_not_mark_the_folder_as_looked_through() {
+        let root = temp_dir("marks-quick");
+        let (a, _b, config) = two_folders(&root);
+        std::fs::write(a.join("base.nsp"), nsp(BASE, 0, 0x80, PATCH, 0x10)).unwrap();
+        let index_path = root.join("index.json");
+        let (index, _) = scan(
+            &config,
+            &index_path,
+            &test_keys(),
+            &ScanOptions {
+                limit: Some(1),
+                ..ScanOptions::default()
+            },
+            &ScanControl::default(),
+        )
+        .unwrap();
+        assert!(index.folder_marks.is_empty(), "{:?}", index.folder_marks);
+        let (index, _) = scan_dir_config(&config, &index_path);
+        assert_eq!(index.folder_marks.len(), 2);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    fn scan_dir_config(config: &LibraryConfig, index: &Path) -> (LibraryIndex, ScanReport) {
+        scan(
+            config,
+            index,
+            &test_keys(),
+            &ScanOptions::default(),
+            &ScanControl::default(),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn a_folders_fingerprint_moves_when_something_is_added_or_removed_at_the_top_or_one_level_down()
+    {
+        let dir = temp_dir("fingerprint");
+        std::fs::create_dir_all(dir.join("sub")).unwrap();
+        std::fs::write(dir.join("a.nsp"), b"one").unwrap();
+        let first = folder_fingerprint(&dir).unwrap();
+        assert_eq!(first, folder_fingerprint(&dir).unwrap(), "it is steady");
+        // One level down: the subfolder's own modification time moves.
+        std::thread::sleep(std::time::Duration::from_millis(40));
+        std::fs::write(dir.join("sub").join("b.nsp"), b"two").unwrap();
+        let second = folder_fingerprint(&dir).unwrap();
+        assert_ne!(first, second);
+        // At the top: a file removed.
+        std::fs::remove_file(dir.join("a.nsp")).unwrap();
+        let third = folder_fingerprint(&dir).unwrap();
+        assert_ne!(second, third);
+        // A folder that cannot be read has none.
+        assert!(folder_fingerprint(&dir.join("missing")).is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn a_rescan_reads_only_changed_files_and_drops_vanished_ones() {
         let dir = temp_dir("incremental");
@@ -2554,6 +2817,7 @@ mod tests {
             packages: packages.into_iter().map(|p| (p.path.clone(), p)).collect(),
             updated_at: 0,
             controls: BTreeMap::new(),
+            folder_marks: BTreeMap::new(),
         }
     }
 
@@ -2907,6 +3171,54 @@ mod tests {
                 .find(|a| a.kind == ActionKind::Install)
                 .unwrap()
                 .storage,
+            Some(StorageChoice::Nand)
+        );
+    }
+
+    #[test]
+    fn an_archived_update_or_extra_is_offered_for_the_storage_its_entry_is_on() {
+        let (index, view) = library();
+        // The base runs from the console storage; its update and one extra are only remembered, on the memory card.
+        let hollow = |id: u64, kind: &'static str, version: u32| Record {
+            in_content_db: Some(false),
+            contents: Vec::new(),
+            ..record(id, kind, version, "sd card")
+        };
+        let inv = Inventory {
+            apps: vec![app_with(
+                BASE,
+                vec![
+                    record(BASE, "application", 0, "built-in user"),
+                    hollow(PATCH, "patch", 131072),
+                    hollow(DLC1 + 1, "add-on", 0),
+                ],
+                Some(131072),
+                Some(131072),
+            )],
+            ..Inventory::default()
+        };
+        let mut p = policy();
+        p.include_dlc = true;
+        let result = plan(&view, &index, &environment(&inv), &p);
+        let storage_of_action = |kind: ActionKind, title: u64| {
+            result
+                .actions
+                .iter()
+                .find(|a| a.kind == kind && a.title_id.as_deref() == Some(&hex_id(title)))
+                .unwrap_or_else(|| panic!("no {kind:?} action for {title:x}"))
+                .storage
+        };
+        assert_eq!(
+            storage_of_action(ActionKind::Update, PATCH),
+            Some(StorageChoice::Sd)
+        );
+        assert_eq!(
+            storage_of_action(ActionKind::AddDlc, DLC1 + 1),
+            Some(StorageChoice::Sd)
+        );
+        // An extra with no entry of its own follows the base.
+        assert_eq!(
+            storage_of_action(ActionKind::AddDlc, DLC1),
             Some(StorageChoice::Nand)
         );
     }

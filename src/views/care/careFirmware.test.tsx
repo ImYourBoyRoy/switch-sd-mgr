@@ -234,7 +234,7 @@ describe("the stage strip", () => {
     const { rerender } = render(<CareStageStrip title="Getting the firmware ready" progress={{ stage: "download", message: "Downloading Firmware", found: { bytes: 85_118_618, bytes_total: 340_474_472 } }} onCancel={() => undefined} />);
     expect(screen.getByText(t("care.stage.title", { stage: t("care.stage.download") }))).toBeTruthy();
     expect(screen.getByRole("progressbar").getAttribute("aria-valuenow")).toBe("25");
-    const current = () => screen.getAllByRole("listitem").filter((li) => li.getAttribute("aria-current") === "step").map((li) => li.textContent);
+    const current = () => screen.getAllByRole("listitem").filter((li) => li.getAttribute("aria-current") === "step").map((li) => (li.textContent ?? "").replace(/ \([^)]*\)$/, "")); // without the screen-reader-only "(in progress)"
     expect(current()).toEqual([t("care.stage.download")]);
     expect(screen.getByRole("button", { name: t("progress.cancel") })).toBeTruthy();
     rerender(<CareStageStrip title="x" progress={{ stage: "prove", message: "Checking Firmware", found: { bytes: 100, bytes_total: 200 } }} />);

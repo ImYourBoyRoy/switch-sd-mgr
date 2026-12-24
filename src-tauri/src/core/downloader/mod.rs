@@ -4,8 +4,8 @@
 pub mod models;
 pub use models::*;
 
+use crate::core::clock;
 use anyhow::{Result, anyhow};
-use chrono::{DateTime, Duration, Utc};
 use futures_util::StreamExt;
 use reqwest::Client;
 use scraper::{Html, Selector};
@@ -19,6 +19,26 @@ use tracing::{info, warn};
 
 use super::utils;
 use super::utils::compare_versions;
+
+/// Whether an app's alternative source (a maintained fork) has the newer release than its primary source: a higher version wins; a lower one
+/// wins only when it was published more than a week later (the primary regressed); the same version wins only when it was published more than a day
+/// later (a hotfix). The status screens and the plan both use this one rule, so they can never name different newest versions.
+pub fn alt_release_wins(
+    primary_tag: &str,
+    primary_date: Option<clock::Timestamp>,
+    alt_tag: &str,
+    alt_date: Option<clock::Timestamp>,
+) -> bool {
+    let p_date = primary_date.unwrap_or(clock::Timestamp::MIN);
+    let a_date = alt_date.unwrap_or(clock::Timestamp::MIN);
+    if compare_versions(alt_tag, primary_tag) == std::cmp::Ordering::Greater {
+        true
+    } else if compare_versions(primary_tag, alt_tag) == std::cmp::Ordering::Greater {
+        a_date > (p_date + clock::days(7))
+    } else {
+        a_date > (p_date + clock::hours(24))
+    }
+}
 
 pub struct Downloader {
     client: Client,
@@ -229,31 +249,18 @@ impl Downloader {
     }
 
     fn compare_metadata(&self, primary: ReleaseMetadata, alt: ReleaseMetadata) -> ReleaseMetadata {
-        let p_date = primary.published_at.unwrap_or(DateTime::<Utc>::MIN_UTC);
-        let a_date = alt.published_at.unwrap_or(DateTime::<Utc>::MIN_UTC);
-
-        if compare_versions(&alt.tag_name, &primary.tag_name) == std::cmp::Ordering::Greater {
+        if alt_release_wins(
+            &primary.tag_name,
+            primary.published_at,
+            &alt.tag_name,
+            alt.published_at,
+        ) {
             info!(
-                "   [ALT] Selected Alt Source: Fork Upgrade ({} > {})",
+                "   [ALT] Selected Alt Source ({} against {})",
                 alt.tag_name, primary.tag_name
             );
             alt
-        } else if compare_versions(&primary.tag_name, &alt.tag_name) == std::cmp::Ordering::Greater
-        {
-            // Case D: Regression Fix Check
-            // "alt_source.date > (source.date + 7 days)"
-            if a_date > (p_date + Duration::days(7)) {
-                info!("   [ALT] Selected Alt Source: Regression Fix (Alt is newer date)");
-                return alt;
-            }
-            primary
         } else {
-            // Case C: Hotfix Check (Versions match)
-            // "Is alt_source.date > source.date by more than 24 hours?"
-            if a_date > (p_date + Duration::hours(24)) {
-                info!("   [ALT] Selected Alt Source: Hotfix (Versions match, Alt is newer > 24h)");
-                return alt;
-            }
             primary
         }
     }
@@ -389,10 +396,7 @@ impl Downloader {
             .strip_prefix('v')
             .unwrap_or(raw_tag)
             .to_string();
-        let pub_at = val["published_at"]
-            .as_str()
-            .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
-            .map(|d| d.with_timezone(&Utc));
+        let pub_at = val["published_at"].as_str().and_then(clock::parse_rfc3339);
 
         let mut assets = Vec::new();
         let mut seen_names = std::collections::HashSet::new();
@@ -472,8 +476,7 @@ impl Downloader {
                 .select(&date_selector)
                 .next()
                 .and_then(|el| el.value().attr("datetime"))
-                .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
-                .map(|d| d.with_timezone(&Utc));
+                .and_then(clock::parse_rfc3339);
 
             let mut assets = Vec::new();
             let mut seen_urls = std::collections::HashSet::new();
@@ -685,8 +688,7 @@ impl Downloader {
             .to_string();
         let pub_at = latest["published_at"]
             .as_str()
-            .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
-            .map(|d| d.with_timezone(&Utc));
+            .and_then(clock::parse_rfc3339);
 
         let mut assets = Vec::new();
         let mut seen_names = std::collections::HashSet::new();
@@ -941,9 +943,8 @@ fn limit_from(
         .and_then(|v| {
             let v = v.trim();
             v.parse::<u64>().ok().or_else(|| {
-                chrono::DateTime::parse_from_rfc2822(v)
-                    .ok()
-                    .map(|date| (date.timestamp() - chrono::Utc::now().timestamp()).max(0) as u64)
+                clock::parse_rfc2822(v)
+                    .map(|date| (date.as_second() - clock::unix_seconds()).max(0) as u64)
             })
         });
     let remaining = number("x-ratelimit-remaining");

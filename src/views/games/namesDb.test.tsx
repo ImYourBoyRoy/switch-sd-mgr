@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // ./src/views/games/namesDb.test.tsx
 /**
- * The Game names database as a feature: the panel on My SD (what it is, how many and how fresh, one button, two switches), its one-line status in Games,
+ * The Game names database as a feature: its panel (what it is, how many and how fresh, one button, two switches; it lives in Settings), its one-line status in Games,
  * the emuMMC's own games in their own labelled section, the picture and name sources in the details panel, and the key file line in Settings.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -184,8 +184,7 @@ describe("the Games screen of a card whose games live in the console's own stora
 });
 
 describe("Settings", () => {
-  it("points to the Game names panel, keeps its two switches, and shows the key file in use without a key", async () => {
-    const open = vi.fn();
+  it("holds the Game names panel with its button and two switches, and shows the key file in use without a key", async () => {
     render(
       <Providers api={mock()}>
         <SettingsView
@@ -198,13 +197,13 @@ describe("Settings", () => {
           choosePath={() => undefined}
           copyToClipboard={() => undefined}
           openPathInManager={() => undefined}
-          openMySd={open}
         />
       </Providers>,
     );
     expect(screen.queryByText(/Look up game and extra names online/)).toBeNull();
-    fireEvent.click(await screen.findByRole("button", { name: t("settings.names.open") }));
-    expect(open).toHaveBeenCalled();
+    const names = await screen.findByRole("region", { name: t("namesdb.title") });
+    expect(within(names).getByRole("button", { name: t("namesdb.action.update") })).toBeTruthy();
+    expect(within(names).getAllByRole("checkbox")).toHaveLength(2);
     const keys = await screen.findByRole("region", { name: t("settings.cards.title") });
     await waitFor(() => expect(keys.textContent).toContain("4D2B-A07E-91C3-5BF2"));
     expect(keys.textContent).toContain("key generation 12");

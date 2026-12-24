@@ -90,7 +90,7 @@ describe("layout moves in the review", () => {
 
 describe("the headline agrees with the lists", () => {
   const base = (over: Partial<CarePlan["sentence"]>, leftOut: CarePlan["left_out"]): CarePlan =>
-    ({ sentence: { updates: 0, adds: 0, moves: 0, bytes: 0, themes_switched_off: 0, system: null, themes_because: "atmosphere", text: "", ...over }, left_out: leftOut, firmware: null }) as unknown as CarePlan;
+    ({ sentence: { updates: 0, adds: 0, moves: 0, bytes: 0, themes_switched_off: 0, system: null, themes_because: "atmosphere", text: "", ...over }, left_out: leftOut, steps: [], firmware: null }) as unknown as CarePlan;
   const note = (code: string) => ({ code, item: "x", name: "X", what_happened: "", still_safe: "", what_to_do: "" });
 
   it("says everything checks out only when nothing was skipped", () => {

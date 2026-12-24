@@ -1,0 +1,226 @@
+/* ./src/styles/frame.css */
+/*
+ * The application frame (docs/UX.md, "App frame"): a fixed page bar above the scrolling content, a fixed status bar under the whole window, and the
+ * sidebar beside them. Nothing in the frame scrolls but the content. The page bar holds the title, one line, the views of the page and its actions;
+ * the status bar holds the card, how fresh the reads are, the loading strip of whatever is being read and the background work. Tokens only.
+ */
+.workspace {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
+  min-width: 0;
+  min-height: 0;
+}
+
+/* ---- The page bar: always the same height, even before a page has drawn into it, so a page change never moves the content ---- */
+.page-bar-slot {
+  min-height: var(--bar-h);
+  border-bottom: 1px solid var(--border);
+  background: var(--bg);
+}
+
+.page-bar-slot > .page-bar:not(:last-child) {
+  display: none;
+}
+
+.page-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3) var(--space-5);
+  min-height: var(--bar-h);
+  padding: var(--space-2) var(--content-pad);
+  background: var(--bg);
+}
+
+/* On its own (no frame around it) the bar is just the head of the page. */
+.page-bar[data-slot="inline"] {
+  padding-inline: 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.page-bar-copy {
+  display: flex;
+  flex: 1 1 12rem;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.page-bar-title {
+  margin: 0;
+  overflow: hidden;
+  font-size: var(--text-headline);
+  font-weight: var(--weight-bold);
+  line-height: var(--leading-heading);
+  letter-spacing: var(--tracking-title);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.page-bar-context {
+  margin: 0;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: var(--text-small);
+  line-height: var(--leading-tight);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.page-bar-views,
+.page-bar-actions {
+  display: flex;
+  flex: none;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.page-bar-actions {
+  margin-left: auto;
+}
+
+/* ---- The status bar ---- */
+.status-bar {
+  position: relative;
+  display: flex;
+  grid-column: 1 / -1;
+  align-items: center;
+  gap: var(--space-4);
+  min-height: var(--status-h);
+  padding: 0 var(--space-4);
+  border-top: 1px solid var(--border);
+  background: var(--sidebar);
+  color: var(--muted);
+  font-size: var(--text-caption);
+  line-height: var(--leading-tight);
+}
+
+.status-item {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-2);
+  white-space: nowrap;
+}
+
+.status-card strong {
+  color: var(--text);
+  font-weight: var(--weight-strong);
+}
+
+.status-space {
+  color: var(--muted);
+}
+
+.status-dot {
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: var(--radius-pill);
+  background: var(--good);
+}
+
+.status-online[data-tone="wait"] .status-dot {
+  background: var(--warn);
+}
+
+.status-online[data-tone="off"] .status-dot {
+  background: var(--control-border);
+}
+
+.status-end {
+  margin-left: auto;
+}
+
+.status-end[data-busy="true"] {
+  color: var(--text);
+  font-weight: var(--weight-medium);
+}
+
+/* The middle of the bar: whatever is being read draws its loading strip here, and the quieter facts step aside while it does. */
+.status-activity {
+  display: flex;
+  flex: 1 1 0;
+  align-items: center;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.status-bar:has(.loading-strip) .status-quiet {
+  display: none;
+}
+
+.status-activity .loading-strip {
+  flex: 1;
+  flex-direction: row;
+  align-items: center;
+  min-width: 0;
+  padding: 0 0 0 var(--space-3);
+}
+
+.status-activity .loading-strip + .loading-strip {
+  display: none;
+}
+
+.status-activity .ls-row {
+  flex-wrap: nowrap;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.status-activity .ls-title {
+  flex: none;
+  font-size: var(--text-caption);
+}
+
+.status-activity .ls-message {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.status-activity .ls-chips,
+.status-activity .ls-time {
+  display: none;
+}
+
+/* The meter runs along the top edge of the whole bar. */
+.status-activity .ls-meter {
+  position: absolute;
+  top: -1px;
+  right: 0;
+  left: 0;
+  height: 2px;
+  border-radius: 0;
+}
+
+.status-activity .loading-strip[data-state="done"] .ls-title {
+  font-weight: var(--weight-medium);
+}
+
+/* ---- Narrow windows ---- */
+@media (max-width: 800px) {
+  .page-bar {
+    flex-wrap: wrap;
+    padding-inline: var(--space-4);
+  }
+
+  .page-bar-copy {
+    flex-basis: 100%;
+  }
+
+  .page-bar-actions {
+    margin-left: 0;
+  }
+
+  .status-bar {
+    gap: var(--space-3);
+    padding-inline: var(--space-3);
+    overflow: hidden;
+  }
+
+  .status-quiet {
+    display: none;
+  }
+}

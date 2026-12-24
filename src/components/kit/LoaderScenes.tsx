@@ -1,14 +1,12 @@
 // ./src/components/kit/LoaderScenes.tsx
 /**
  * The pictures of the loading system: a card that fills as things are found, a grid of game tiles that arrive and settle, package tiles that
- * resolve one by one, a staged stepper and a calm orbit. Pure CSS and SVG (no timers here): each scene is drawn from a `LoaderSnapshot`,
+ * resolve one by one and the library shelf. Pure CSS and SVG (no timers here): each scene is drawn from a `LoaderSnapshot`,
  * changes only transform and opacity, and is decorative: the words and numbers beside it (LiveLoader) carry the same information.
  */
 import { useId } from "react";
 import { ArrowUp, Check, Minus, Package, ArrowUpCircle } from "lucide-react";
-import { t } from "../../i18n";
-import type { StringKey } from "../../i18n";
-import { CARD_PIPS, cardPips, packageTiles, shelfBooks, stageItems, updateCells } from "./loaderModel";
+import { CARD_PIPS, cardPips, packageTiles, shelfBooks, updateCells } from "./loaderModel";
 import type { LoaderSnapshot } from "./loaderModel";
 
 // One pip is a small rectangle on the card: 6 columns by 8 rows.
@@ -138,48 +136,5 @@ export function UpdatesScene({ snapshot }: { snapshot: LoaderSnapshot }) {
         );
       })}
     </ul>
-  );
-}
-
-/** A staged stepper: done, doing and waiting steps joined by a line that flows while the current step runs. */
-export function StagesScene({ snapshot, labels }: { snapshot: LoaderSnapshot; labels?: string[] }) {
-  const items = stageItems(snapshot, labels);
-  const long = items.some((item) => item.label.length > 14) || items.length > 5;
-  return (
-    <ol className="ll-stages" data-layout={long ? "list" : "row"} style={{ ["--stages" as string]: items.length }}>
-      {items.map((item, i) => (
-        <li className="ll-stage" key={`${i}-${item.label}`} data-state={item.state} aria-current={item.state === "doing" ? "step" : undefined}>
-          <span className="ll-node" aria-hidden="true">
-            {item.state === "done" ? <Check size={15} strokeWidth={2.5} /> : <span className="ll-node-num">{i + 1}</span>}
-          </span>
-          {i < items.length - 1 ? (
-            <span className="ll-link" aria-hidden="true">
-              <i />
-            </span>
-          ) : null}
-          <span className="ll-stage-label">
-            {item.label}
-            <span className="sr-only"> ({t(`loader.stage.${item.state}` as StringKey)})</span>
-          </span>
-        </li>
-      ))}
-    </ol>
-  );
-}
-
-/** A single wait with no structure to show: two dots orbiting a soft glow. */
-export function BarScene() {
-  return (
-    <svg className="ll-bar-svg" viewBox="0 0 120 72" focusable="false" aria-hidden="true">
-      <circle className="ll-glow" cx="60" cy="36" r="13" />
-      <circle className="ll-ring ll-ring-a" cx="60" cy="36" r="24" />
-      <circle className="ll-ring ll-ring-b" cx="60" cy="36" r="33" />
-      <g className="ll-orbit-a">
-        <circle className="ll-orbit-dot" cx="60" cy="12" r="3.2" />
-      </g>
-      <g className="ll-orbit-b">
-        <circle className="ll-orbit-dot ll-orbit-dot-soft" cx="60" cy="3" r="2.6" />
-      </g>
-    </svg>
   );
 }

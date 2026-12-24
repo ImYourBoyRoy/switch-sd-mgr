@@ -88,7 +88,7 @@ fn kind_label(meta_type: u8) -> &'static str {
     }
 }
 
-fn title_size(title: &IndexedTitle) -> u64 {
+pub fn title_size(title: &IndexedTitle) -> u64 {
     title
         .contents
         .iter()
@@ -296,6 +296,9 @@ pub struct CardApp {
     pub addons: BTreeMap<String, u32>,
     /// `sd` or `nand`: where the base lives (updates and extras follow it).
     pub storage: &'static str,
+    /// Archived parts (the console lists the update or extra, its files are gone) by title id with where the console keeps
+    /// the entry, `sd` or `nand`: bringing a part back goes to the entry's own storage, not to the base's.
+    pub hollow: BTreeMap<String, &'static str>,
 }
 
 /// The games on a card, by application id. An archived game (the console keeps an entry, the files are gone) is not on the
@@ -307,6 +310,16 @@ pub fn card_apps(inventory: &Inventory) -> BTreeMap<String, CardApp> {
             storage: "nand",
             ..CardApp::default()
         };
+        for record in app.records.iter().filter(|r| r.is_hollow()) {
+            entry.hollow.insert(
+                record.title_id.to_ascii_lowercase(),
+                if record.storage.contains("sd") {
+                    "sd"
+                } else {
+                    "nand"
+                },
+            );
+        }
         for record in app.records.iter().filter(|r| !r.is_hollow()) {
             match record.kind {
                 "application" => {
@@ -510,7 +523,7 @@ pub struct GameRow {
     pub card: Option<CardState>,
 }
 
-fn standin(application_id: &str) -> String {
+pub fn standin(application_id: &str) -> String {
     format!("Game {application_id}")
 }
 
@@ -568,7 +581,9 @@ fn tags_of(game: &Game, card: Option<&CardState>) -> Vec<&'static str> {
         if c.update_ready {
             tags.push("update_ready");
         }
-        if c.extras_to_add > 0 && (c.on_card || c.new_to_card) {
+        // Extras for a game that is already there. A game that is new to the card brings its extras with it, so it is "new to the card", not
+        // "extras ready": counting it would tell the person their card is behind on content for games it does not even hold.
+        if c.extras_to_add > 0 && c.on_card && !c.new_to_card {
             tags.push("extras_ready");
         }
         tags.push(if c.on_card { "on_card" } else { "not_on_card" });
@@ -1371,8 +1386,13 @@ pub fn select(
             });
             continue;
         }
-        let storage = card_app.filter(|c| c.base.is_some()).map(|c| c.storage);
+        let game_storage = card_app.filter(|c| c.base.is_some()).map(|c| c.storage);
         for (part, _) in &parts {
+            // A part the console lists but has no files for goes back where its entry is; the rest follow the base.
+            let storage = card_app
+                .filter(|c| c.base.is_some())
+                .and_then(|c| c.hollow.get(&part.title_id.to_ascii_lowercase()).copied())
+                .or(game_storage);
             let at = *by_path.entry(part.path.clone()).or_insert_with(|| {
                 out.packages.push(SelectedPackage {
                     path: part.path.clone(),
@@ -1437,9 +1457,29 @@ pub struct FolderStatus {
     pub state: &'static str,
     /// Whether the folder answered just now; null when it was not asked (paused folders, other purposes).
     pub reachable: Option<bool>,
-    /// When the index was last brought up to date (unix seconds); null when the folder has nothing indexed.
+    /// When this folder was last looked through (unix seconds; an index from before folders were marked one by one gives the time
+    /// the whole index was last brought up to date); null when the folder has nothing indexed and was never looked through.
     pub last_scan: Option<i64>,
     pub counts: FolderCounts,
+    /// What the packages the index holds for this folder add up to, in bytes (the files themselves).
+    pub size_bytes: u64,
+    /// Free and total space of the drive the folder is on, when it answered and the system could say.
+    pub free_bytes: Option<u64>,
+    pub total_bytes: Option<u64>,
+    /// Whether the folder looks different from when it was last looked through (something added, removed or renamed at its top or
+    /// one level down; changes deeper than that are found by looking through it). Null when that cannot be told: never looked
+    /// through, paused, not reachable, or looked through before folders were marked.
+    pub changed: Option<bool>,
+}
+
+/// What asking one folder just now found (the caller does the reading, with its own time limit).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FolderProbe {
+    pub reachable: bool,
+    /// `library::folder_fingerprint` of the folder now.
+    pub fingerprint: Option<String>,
+    pub free_bytes: Option<u64>,
+    pub total_bytes: Option<u64>,
 }
 
 /// The folders with the counts the saved index holds for each. `reachable` is asked once per enabled games folder.
@@ -1448,26 +1488,49 @@ pub fn folders(
     index: &LibraryIndex,
     reachable: &dyn Fn(&LibrarySource) -> bool,
 ) -> Vec<FolderStatus> {
+    folders_with(config, index, &|source| FolderProbe {
+        reachable: reachable(source),
+        ..FolderProbe::default()
+    })
+}
+
+/// `folders` with everything the probe knows: free space, and whether the folder changed since it was looked through.
+pub fn folders_with(
+    config: &LibraryConfig,
+    index: &LibraryIndex,
+    probe: &dyn Fn(&LibrarySource) -> FolderProbe,
+) -> Vec<FolderStatus> {
     config
         .sources
         .iter()
         .map(|source| {
             let mut counts = FolderCounts::default();
+            let mut size_bytes = 0u64;
             for package in index.packages.values().filter(|p| p.source == source.label) {
                 count_package(&mut counts, package);
+                size_bytes += package.size_bytes;
             }
             let games_folder = source.purpose == PURPOSE_GAMES;
-            let reach = (source.enabled && games_folder).then(|| reachable(source));
+            let asked = (source.enabled && games_folder).then(|| probe(source));
+            let reach = asked.as_ref().map(|p| p.reachable);
+            let mark = index.folder_marks.get(&source.label);
             let state = if !games_folder {
                 "not_scanned_here"
             } else if !source.enabled {
                 "paused"
             } else if reach == Some(false) {
                 "unreachable"
-            } else if counts.files == 0 {
+            } else if counts.files == 0 && mark.is_none() {
                 "not_scanned"
             } else {
                 "ready"
+            };
+            let changed = match (&asked, mark) {
+                (Some(now), Some(mark)) if now.reachable && !mark.fingerprint.is_empty() => now
+                    .fingerprint
+                    .as_ref()
+                    .map(|fingerprint| *fingerprint != mark.fingerprint),
+                _ => None,
             };
             FolderStatus {
                 label: source.label.clone(),
@@ -1477,8 +1540,14 @@ pub fn folders(
                 priority: source.priority,
                 state,
                 reachable: reach,
-                last_scan: (counts.files > 0 && index.updated_at > 0).then_some(index.updated_at),
+                last_scan: mark.map(|m| m.looked_at).or_else(|| {
+                    (counts.files > 0 && index.updated_at > 0).then_some(index.updated_at)
+                }),
                 counts,
+                size_bytes,
+                free_bytes: asked.as_ref().and_then(|p| p.free_bytes),
+                total_bytes: asked.as_ref().and_then(|p| p.total_bytes),
+                changed,
             }
         })
         .collect()
@@ -1878,6 +1947,21 @@ mod tests {
     }
 
     #[test]
+    fn a_game_new_to_the_card_is_not_also_extras_ready() {
+        let apps = card_with(vec![]);
+        let card = CardView {
+            label: "SWITCHTEST".into(),
+            apps: &apps,
+        };
+        let view = list(&library(), &NoNames, Some(&card), &ListQuery::default());
+        let a = view.rows.iter().find(|r| r.id == APP).unwrap();
+        let state = a.card.as_ref().unwrap();
+        assert!(state.new_to_card && state.extras_to_add == 2);
+        assert!(a.tags.contains(&"new_to_card") && !a.tags.contains(&"extras_ready"));
+        assert_eq!(view.counts.extras_ready, 0);
+    }
+
+    #[test]
     fn a_card_makes_rows_say_new_update_ready_and_extras_to_add() {
         let apps = card_with(vec![(
             APP,
@@ -1886,6 +1970,7 @@ mod tests {
                 patch: Some(65536),
                 addons: BTreeMap::from([("0100aaaa00001001".to_string(), 0u32)]),
                 storage: "sd",
+                hollow: BTreeMap::new(),
             },
         )]);
         let card = CardView {
@@ -1934,6 +2019,7 @@ mod tests {
                 patch: Some(65536),
                 addons: BTreeMap::from([("0100bbbb00001001".to_string(), 0u32)]),
                 storage: "nand",
+                hollow: BTreeMap::new(),
             },
         )]);
         let card = CardView {
@@ -2007,6 +2093,7 @@ mod tests {
                 patch: Some(131072),
                 addons: BTreeMap::new(),
                 storage: "sd",
+                hollow: BTreeMap::new(),
             },
         )]);
         let card = CardView {
@@ -2035,6 +2122,91 @@ mod tests {
         );
         assert!(mixed.packages.iter().all(|p| p.storage == Some("sd")));
         assert_eq!(mixed.refused[0].code, "unknown_game");
+    }
+
+    #[test]
+    fn an_archived_part_is_selected_for_the_storage_where_the_console_keeps_its_entry() {
+        // The base runs from the console storage; its update is only remembered, on the memory card.
+        let lib = library();
+        let apps = card_with(vec![(
+            APP,
+            CardApp {
+                base: Some(0),
+                patch: None,
+                addons: BTreeMap::new(),
+                storage: "nand",
+                hollow: BTreeMap::from([("0100aaaa00000800".to_string(), "sd")]),
+            },
+        )]);
+        let card = CardView {
+            label: "T".into(),
+            apps: &apps,
+        };
+        let update = select(
+            &lib,
+            &NoNames,
+            Some(&card),
+            &[SelectItem {
+                application_id: APP.into(),
+                title_ids: vec!["0100aaaa00000800".into()],
+            }],
+        );
+        assert_eq!(update.packages.len(), 1);
+        assert_eq!(update.packages[0].storage, Some("sd"));
+        // An extra with no archived entry still follows the base.
+        let extra = select(
+            &lib,
+            &NoNames,
+            Some(&card),
+            &[SelectItem {
+                application_id: APP.into(),
+                title_ids: vec!["0100aaaa00001001".into()],
+            }],
+        );
+        assert_eq!(extra.packages[0].storage, Some("nand"));
+    }
+
+    #[test]
+    fn card_apps_remember_where_each_archived_part_is_kept() {
+        use crate::core::titles::{App, ContentRef, Record};
+        let record = |id: &str, kind: &'static str, storage: &str, hollow: bool| Record {
+            title_id: id.into(),
+            version: 0,
+            kind,
+            storage: storage.into(),
+            in_content_db: Some(!hollow),
+            contents: if hollow {
+                Vec::new()
+            } else {
+                vec![ContentRef {
+                    content_id: "aa".into(),
+                    size: 1,
+                    content_type: 1,
+                }]
+            },
+            ticket: None,
+        };
+        let inventory = Inventory {
+            apps: vec![App {
+                application_id: APP.into(),
+                registered_at: 0,
+                records: vec![
+                    record(APP, "application", "built-in user", false),
+                    record("0100aaaa00000800", "patch", "sd card", true),
+                    record("0100aaaa00001001", "add-on", "built-in user", true),
+                ],
+                listed_version: None,
+                required_version: None,
+            }],
+            ..Inventory::default()
+        };
+        let apps = card_apps(&inventory);
+        let app = &apps[APP];
+        assert_eq!(app.storage, "nand");
+        assert_eq!(app.patch, None, "an archived update is not on the card");
+        assert_eq!(app.hollow.get("0100aaaa00000800"), Some(&"sd"));
+        assert_eq!(app.hollow.get("0100aaaa00001001"), Some(&"nand"));
+        assert_eq!(app.hollow.len(), 2);
     }
 
     #[test]

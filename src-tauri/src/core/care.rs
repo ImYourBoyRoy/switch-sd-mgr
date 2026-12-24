@@ -713,23 +713,25 @@ fn issues_for(
     // Signature patches and themes
     let change_coming = start_up.atmosphere.status == "behind" || v.code == "update_ready";
     if facts.sigpatches.kind == "both" {
+        let found = facts.sigpatches.describe();
         issues.push(issue(
             "sigpatches_both",
             "attention",
             "warning",
             "sigpatches",
-            format!("{name} has both sys-patch and static signature patches, which can hide which one is working."),
-            "Nothing on the card was changed.",
-            "Keep sys-patch and remove the static patch folders (atmosphere/exefs_patches and atmosphere/kip_patches).",
+            format!("{name} has both sys-patch and static signature patches ({found}), which can hide which one is working."),
+            "Nothing on the card was changed. Your own patches in atmosphere/exefs_patches and atmosphere/kip_patches (Bluetooth, controllers, audio, SaltyNX and the like) are not signature patches and stay.",
+            &format!("Keep sys-patch and remove only the old signature patches ({found}). Every removed file is saved first, so Undo puts it back."),
         ));
     } else if facts.sigpatches.kind == "static" && change_coming {
+        let found = facts.sigpatches.describe();
         issues.push(issue(
             "sigpatches_static_will_break",
             "attention",
             "advice",
             "sigpatches",
-            format!("{name} uses static signature patches, which must match the Atmosphere and firmware versions exactly after an update."),
-            "Nothing on the card was changed.",
+            format!("{name} uses static signature patches ({found}), which must match the Atmosphere and firmware versions exactly after an update."),
+            "Nothing on the card was changed. Your own patches in the same folders are not signature patches and are never touched.",
             "Replace them with sys-patch, which follows updates on its own, or get matching patches after updating.",
         ));
     }

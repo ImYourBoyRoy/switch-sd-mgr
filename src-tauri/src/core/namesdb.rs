@@ -18,7 +18,7 @@
 //! * Settings live in `names-db.json` in the app's config folder (the same for the app, the command line and the MCP server).
 use super::careonline::{self, OnlineSource};
 use super::titlenames::{self, OnlineCache};
-use chrono::{DateTime, Utc};
+use crate::core::clock::{self, Timestamp};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
@@ -175,13 +175,13 @@ fn age_words(seconds: i64) -> String {
 }
 
 /// Is an automatic look due? On, and (no list yet, or the last look older than a day; a failed look is retried after an hour).
-pub fn due(settings: &Settings, cache: Option<&OnlineCache>, now: DateTime<Utc>) -> bool {
+pub fn due(settings: &Settings, cache: Option<&OnlineCache>, now: Timestamp) -> bool {
     if !settings.keep_up_to_date {
         return false;
     }
     let seconds_since = |text: Option<&str>| {
-        text.and_then(|t| DateTime::parse_from_rfc3339(t).ok())
-            .map(|t| (now - t.with_timezone(&Utc)).num_seconds().max(0))
+        text.and_then(clock::parse_rfc3339)
+            .map(|t| clock::seconds_between(now, t).max(0))
     };
     let since_confirmed = cache.and_then(|c| seconds_since(Some(c.fetched_at.as_str())));
     let since_attempt = seconds_since(settings.last_attempt_at.as_deref());
@@ -197,7 +197,7 @@ pub fn due(settings: &Settings, cache: Option<&OnlineCache>, now: DateTime<Utc>)
 }
 
 /// The state of the database on this computer. Never touches the network.
-pub fn status(paths: &Paths, now: DateTime<Utc>) -> Status {
+pub fn status(paths: &Paths, now: Timestamp) -> Status {
     let settings = Settings::load(&paths.settings);
     let cache = OnlineCache::load(&paths.list);
     let age_seconds = cache.as_ref().and_then(|c| c.age_seconds(now));
@@ -283,7 +283,7 @@ pub struct UpdateOutcome {
 pub fn update(
     paths: &Paths,
     source: &dyn OnlineSource,
-    now: DateTime<Utc>,
+    now: Timestamp,
     request: &UpdateRequest,
 ) -> UpdateOutcome {
     let settings = Settings::load(&paths.settings);
@@ -306,7 +306,7 @@ pub fn update(
     let state = titlenames::refresh_online(&paths.list, source, now, !request.auto);
     let mut settings = settings;
     if state.requests > 0 {
-        settings.last_attempt_at = Some(now.to_rfc3339());
+        settings.last_attempt_at = Some(clock::rfc3339(now));
         settings.last_attempt_ok = Some(state.state != "offline");
         let _ = settings.save(&paths.settings);
     }
@@ -329,7 +329,7 @@ pub fn update(
 
 /// Looks at the list over the network (the real source).
 pub fn update_online(paths: &Paths, request: &UpdateRequest) -> Result<UpdateOutcome, String> {
-    let now = Utc::now();
+    let now = clock::now();
     // An automatic look that is not due must not even build a network client.
     if request.auto {
         let settings = Settings::load(&paths.settings);
@@ -476,10 +476,8 @@ mod tests {
         }
     }
 
-    fn now() -> DateTime<Utc> {
-        DateTime::parse_from_rfc3339("2026-12-02T12:00:00Z")
-            .unwrap()
-            .with_timezone(&Utc)
+    fn now() -> Timestamp {
+        clock::parse_rfc3339("2026-12-02T12:00:00Z").unwrap()
     }
 
     const HASH: &str = "572379cee509d9dcd8ca11f8d41217d34889ea83c44aa320e22b7dd87093cedc";
@@ -595,7 +593,7 @@ mod tests {
         let again = update(
             &paths,
             &source,
-            now() + chrono::Duration::days(1),
+            now() + clock::days(1),
             &UpdateRequest { auto: false },
         );
         assert_eq!((again.result, again.requests), ("up_to_date", 1));
@@ -620,12 +618,12 @@ mod tests {
         let soon = update(
             &paths,
             &source,
-            now() + chrono::Duration::hours(5),
+            now() + clock::hours(5),
             &UpdateRequest { auto: true },
         );
         assert_eq!((soon.result, soon.requests), ("not_due", 0));
         // Two days later: due. Offline this time; the copy on this computer stays in use.
-        let late = now() + chrono::Duration::days(2);
+        let late = now() + clock::days(2);
         let offline = update(&paths, &source, late, &UpdateRequest { auto: true });
         assert_eq!(offline.result, "offline");
         assert_eq!(offline.status.entries, 3, "the old list keeps working");
@@ -634,14 +632,14 @@ mod tests {
         let retry_early = update(
             &paths,
             &source,
-            late + chrono::Duration::minutes(10),
+            late + clock::minutes(10),
             &UpdateRequest { auto: true },
         );
         assert_eq!(retry_early.result, "not_due");
         let retry = update(
             &paths,
             &source,
-            late + chrono::Duration::minutes(61),
+            late + clock::minutes(61),
             &UpdateRequest { auto: true },
         );
         assert_eq!((retry.result, retry.requests), ("up_to_date", 1));
@@ -657,7 +655,7 @@ mod tests {
         let off = update(
             &paths,
             &source,
-            late + chrono::Duration::days(30),
+            late + clock::days(30),
             &UpdateRequest { auto: true },
         );
         assert_eq!((off.result, off.requests), ("not_asked", 0));

@@ -397,45 +397,137 @@ pub fn read_firmware_folder(root: &Path) -> FirmwareFolder {
 /// Title id of the sys-patch sysmodule (also named in `contents`).
 const SYS_PATCH_TITLE_ID: &str = "420000000000000B";
 
+/// Where the signature-patch packages put their patches, and what they are called. A folder is a STATIC SIGNATURE PATCH only when it is a direct
+/// child of one of these parents AND its name (compared in lower case) is in the list beside it; everything else in `atmosphere/exefs_patches` and
+/// `atmosphere/kip_patches` (Bluetooth, HID, audio-volume, SaltyNX and game-mod patches, the person's own) is NOT a signature patch, is never
+/// reported as one and is never removed by this app. The names are the ones the signature-patch packages and their generators write:
+/// * `es_patches` and `nfim_ctest` in `atmosphere/exefs_patches`, `fs_patches` and `loader_patches` in `atmosphere/kip_patches`, and the file
+///   `bootloader/patches.ini` (Hekate's list of kip patches): the IPS Patch Creator (the generator of the ITotalJustice/patches sigpatches) says
+///   "the sigpatches are generated on the sub-folder `\atmosphere\exefs_patches\es_patches\`", "...`nfim_ctest`", "...`\atmosphere\kip_patches\fs_patches`",
+///   "...`\atmosphere\kip_patches\loader_patches`" and "the file `\bootloader\patches.ini`" (gamebrew.org/wiki/IPS_Patch_Creator_Switch; the
+///   original ITotalJustice/patches repository was taken down, so its README could not be read).
+/// * `nifm_ctest`: the same patch spelled by the sys-patch README ("nifm ... a ctest patch"; sys-patch applies the fs, es, ldr, nifm and nim patches
+///   itself, github.com/impeeza/sys-patch) and by packs that spell it correctly; the spelling differs between sources.
+/// * `nim-prodinfo-blank-fix`: shipped inside `exefs_patches` by current sigpatch packs, and named with the other folders in the community guide to
+///   moving from sigpatches to sys-patch (GBAtemp, "Hacking Sigpatches for Atmosphere", the folders to delete when sys-patch is installed).
+///
+/// A name that is not here is never touched: the list grows only when a package's own documentation names a new folder.
+pub const SIGNATURE_PATCH_FOLDERS: [(&str, &[&str]); 2] = [
+    (
+        "atmosphere/exefs_patches",
+        &[
+            "es_patches",
+            "nfim_ctest",
+            "nifm_ctest",
+            "nim-prodinfo-blank-fix",
+        ],
+    ),
+    ("atmosphere/kip_patches", &["fs_patches", "loader_patches"]),
+];
+
+/// The file Hekate reads its kip patch list from; the signature-patch packages ship it.
+pub const SIGNATURE_PATCH_FILE: &str = "bootloader/patches.ini";
+
+/// Is `rel_lower` (a path below the card root, lower case, `/`) a file or folder that belongs to a static signature patch: the file
+/// `bootloader/patches.ini`, or a path at or below one of the known folders? The one test the planner and the writer's build use.
+pub fn is_signature_patch_path(rel_lower: &str) -> bool {
+    let rel = rel_lower.trim_end_matches('/');
+    if rel == SIGNATURE_PATCH_FILE {
+        return true;
+    }
+    SIGNATURE_PATCH_FOLDERS.iter().any(|(parent, names)| {
+        rel.strip_prefix(parent)
+            .and_then(|rest| rest.strip_prefix('/'))
+            .is_some_and(|rest| {
+                let top = rest.split('/').next().unwrap_or_default();
+                names.contains(&top)
+            })
+    })
+}
+
 /// How signature patches are provided.
 #[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
 pub struct Sigpatches {
-    /// Static patches (`atmosphere/exefs_patches`, `atmosphere/kip_patches` or `bootloader/patches.ini`).
+    /// Static signature patches are on the card (a known signature folder that holds something, or `bootloader/patches.ini`). Other patch folders
+    /// (the person's own) never count.
     pub static_patches: bool,
     /// The sys-patch sysmodule is installed (its folder exists).
     pub sys_patch: bool,
     /// `static`, `sys_patch`, `both` or `none`.
     pub kind: &'static str,
-    /// Names of the static patch folders (at most 20).
+    /// Names of the static signature patch folders found (at most 20), for example `es_patches`.
     pub folders: Vec<String>,
+    /// The same things as paths below the card root (`atmosphere/exefs_patches/es_patches`, and `bootloader/patches.ini` when it is there).
+    pub paths: Vec<String>,
+}
+
+impl Sigpatches {
+    /// The static patches in plain words for a sentence: "es_patches and nfim_ctest in atmosphere/exefs_patches and fs_patches in
+    /// atmosphere/kip_patches, and bootloader/patches.ini".
+    pub fn describe(&self) -> String {
+        let mut parts: Vec<String> = Vec::new();
+        for (parent, _) in SIGNATURE_PATCH_FOLDERS {
+            let names: Vec<&str> = self
+                .paths
+                .iter()
+                .filter_map(|p| p.strip_prefix(parent).and_then(|r| r.strip_prefix('/')))
+                .collect();
+            if !names.is_empty() {
+                parts.push(format!("{} in {parent}", join_words(&names)));
+            }
+        }
+        if self.paths.iter().any(|p| p == SIGNATURE_PATCH_FILE) {
+            parts.push(SIGNATURE_PATCH_FILE.to_string());
+        }
+        let refs: Vec<&str> = parts.iter().map(String::as_str).collect();
+        join_words(&refs)
+    }
+}
+
+fn join_words(items: &[&str]) -> String {
+    match items {
+        [] => String::new(),
+        [one] => (*one).to_string(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+    }
 }
 
 fn dir_has_entries(path: &Path) -> bool {
     std::fs::read_dir(path).is_ok_and(|mut entries| entries.next().is_some())
 }
 
-/// Reads how signature patches are provided. A folder listing only.
+/// Reads how signature patches are provided. A folder listing only. "Static" means ONLY the known signature-patch folders
+/// (`SIGNATURE_PATCH_FOLDERS`) that hold something, and `bootloader/patches.ini`; the person's own patches in the same parents are not looked at.
 pub fn read_sigpatches(root: &Path) -> Sigpatches {
-    let exefs = root.join("atmosphere/exefs_patches");
-    let kip = root.join("atmosphere/kip_patches");
-    let static_patches = dir_has_entries(&exefs)
-        || dir_has_entries(&kip)
-        || root.join("bootloader/patches.ini").is_file();
+    let mut paths: Vec<String> = Vec::new();
+    for (parent, names) in SIGNATURE_PATCH_FOLDERS {
+        let Ok(entries) = std::fs::read_dir(root.join(parent)) else {
+            continue;
+        };
+        let mut found: Vec<String> = entries
+            .filter_map(Result::ok)
+            .filter(|e| e.path().is_dir())
+            .map(|e| e.file_name().to_string_lossy().to_string())
+            .filter(|name| names.contains(&name.to_ascii_lowercase().as_str()))
+            .filter(|name| dir_has_entries(&root.join(parent).join(name)))
+            .collect();
+        found.sort();
+        paths.extend(found.into_iter().map(|name| format!("{parent}/{name}")));
+    }
+    let mut folders: Vec<String> = paths
+        .iter()
+        .filter_map(|p| p.rsplit('/').next().map(str::to_string))
+        .collect();
+    folders.sort();
+    folders.truncate(20);
+    if root.join(SIGNATURE_PATCH_FILE).is_file() {
+        paths.push(SIGNATURE_PATCH_FILE.to_string());
+    }
+    let static_patches = !paths.is_empty();
     let sys_patch = root
         .join("atmosphere/contents")
         .join(SYS_PATCH_TITLE_ID)
         .is_dir();
-    let mut folders: Vec<String> = std::fs::read_dir(&exefs)
-        .map(|entries| {
-            entries
-                .filter_map(Result::ok)
-                .filter(|e| e.path().is_dir())
-                .map(|e| e.file_name().to_string_lossy().to_string())
-                .collect()
-        })
-        .unwrap_or_default();
-    folders.sort();
-    folders.truncate(20);
     Sigpatches {
         static_patches,
         sys_patch,
@@ -446,6 +538,7 @@ pub fn read_sigpatches(root: &Path) -> Sigpatches {
             (false, false) => "none",
         },
         folders,
+        paths,
     }
 }
 
@@ -564,6 +657,26 @@ pub struct SysmoduleFact {
     pub enabled: bool,
     /// Switched off by this app (its autostart flag is renamed).
     pub switched_off: bool,
+    /// The version the module states in its own `toolbox.json` (`"version"`), when it does; most modules say none.
+    pub version: Option<String>,
+}
+
+/// The version a module states in its `toolbox.json` (a small file; anything that is not a short plain text is no version).
+fn toolbox_version(root: &Path, title_id: &str, switched_off: bool) -> Option<String> {
+    let folder = if switched_off {
+        "atmosphere/contents_quarantine"
+    } else {
+        "atmosphere/contents"
+    };
+    let path = root.join(folder).join(title_id).join("toolbox.json");
+    if std::fs::metadata(&path).ok()?.len() > 64 * 1024 {
+        return None;
+    }
+    let json: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()?;
+    let version = json["version"].as_str()?.trim();
+    (!version.is_empty() && version.len() <= 40 && !version.chars().any(char::is_control))
+        .then(|| version.to_string())
 }
 
 /// Reads themes and sysmodules from `atmosphere/contents` (a listing and a few tiny files; nothing is changed).
@@ -588,6 +701,7 @@ pub fn read_contents(root: &Path) -> ContentsFacts {
                     name: entry.name.clone(),
                     enabled: entry.boot2_enabled,
                     switched_off: entry.quarantined,
+                    version: toolbox_version(root, &entry.title_id, entry.quarantined),
                 })
             }
             _ => {}
@@ -1077,12 +1191,93 @@ mod tests {
             ("static", vec!["es_patches".to_string()])
         );
         std::fs::create_dir_all(root.join("atmosphere/contents/420000000000000B")).unwrap();
-        assert_eq!(read_sigpatches(&root).kind, "both");
+        let both = read_sigpatches(&root);
+        assert_eq!(both.kind, "both");
+        assert_eq!(both.paths, vec!["atmosphere/exefs_patches/es_patches"]);
+        assert_eq!(both.describe(), "es_patches in atmosphere/exefs_patches");
         let _ = std::fs::remove_dir_all(root);
         let only = temp("sig2");
         std::fs::create_dir_all(only.join("atmosphere/contents/420000000000000B")).unwrap();
         assert_eq!(read_sigpatches(&only).kind, "sys_patch");
         let _ = std::fs::remove_dir_all(only);
+    }
+
+    #[test]
+    fn the_real_switchtest_layout_other_peoples_exefs_patches_are_not_signature_patches() {
+        // The owner's test card: sys-patch installed, and in atmosphere/exefs_patches only patches of other tools (Bluetooth, HID, audio volume,
+        // SaltyNX). No es_patches, no nfim_ctest, no kip_patches, no bootloader/patches.ini. This is NOT "both": nothing is reported, nothing is removed.
+        let root = temp("sig-real");
+        std::fs::create_dir_all(root.join("atmosphere/contents/420000000000000B")).unwrap();
+        for folder in [
+            "bluetooth_patches",
+            "btm_patches",
+            "hid_patches",
+            "audio_mastervolume",
+            "SaltyNX_Fixes",
+        ] {
+            write(
+                &root,
+                &format!("atmosphere/exefs_patches/{folder}/0123456789abcdef.ips"),
+                b"IPS",
+            );
+        }
+        let facts = read_sigpatches(&root);
+        assert_eq!(facts.kind, "sys_patch");
+        assert!(!facts.static_patches);
+        assert!(facts.folders.is_empty() && facts.paths.is_empty());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn signature_folders_are_found_by_name_in_both_parents_with_the_ini_and_the_persons_own_patches_stay_out()
+     {
+        let root = temp("sig-all");
+        std::fs::create_dir_all(root.join("atmosphere/contents/420000000000000B")).unwrap();
+        write(&root, "atmosphere/exefs_patches/ES_Patches/a.ips", b"x");
+        write(&root, "atmosphere/exefs_patches/nfim_ctest/b.ips", b"x");
+        write(
+            &root,
+            "atmosphere/exefs_patches/bluetooth_patches/keep.ips",
+            b"x",
+        );
+        write(&root, "atmosphere/kip_patches/fs_patches/c.ips", b"x");
+        write(&root, "atmosphere/kip_patches/my_kip_mod/d.ips", b"x");
+        write(&root, "bootloader/patches.ini", b"[x]");
+        // An empty signature folder holds no patch.
+        std::fs::create_dir_all(root.join("atmosphere/exefs_patches/nifm_ctest")).unwrap();
+        let facts = read_sigpatches(&root);
+        assert_eq!(facts.kind, "both");
+        assert_eq!(
+            facts.paths,
+            vec![
+                "atmosphere/exefs_patches/ES_Patches",
+                "atmosphere/exefs_patches/nfim_ctest",
+                "atmosphere/kip_patches/fs_patches",
+                "bootloader/patches.ini"
+            ]
+        );
+        assert_eq!(
+            facts.describe(),
+            "ES_Patches and nfim_ctest in atmosphere/exefs_patches, fs_patches in atmosphere/kip_patches and bootloader/patches.ini"
+        );
+        assert!(is_signature_patch_path(
+            "atmosphere/exefs_patches/es_patches/a.ips"
+        ));
+        assert!(is_signature_patch_path(
+            "atmosphere/exefs_patches/es_patches"
+        ));
+        assert!(is_signature_patch_path("bootloader/patches.ini"));
+        assert!(!is_signature_patch_path(
+            "atmosphere/exefs_patches/bluetooth_patches/keep.ips"
+        ));
+        assert!(!is_signature_patch_path("atmosphere/exefs_patches"));
+        assert!(!is_signature_patch_path(
+            "atmosphere/kip_patches/my_kip_mod/d.ips"
+        ));
+        assert!(!is_signature_patch_path(
+            "atmosphere/exefs_patches/es_patches_mine/x"
+        ));
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]

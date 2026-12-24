@@ -189,6 +189,7 @@ pub const TABLE: &[Entry] = &[
         &[
             "switch-sd-mgr library-scan --root /games --keys prod.keys",
             "switch-sd-mgr library-scan --root /games --root /more-games --keys prod.keys --save-config",
+            "switch-sd-mgr library-scan --config library.json --keys prod.keys --folder Games",
         ],
     ),
     e(
@@ -335,6 +336,8 @@ pub const TABLE: &[Entry] = &[
         &[
             "switch-sd-mgr games --help",
             "switch-sd-mgr games installed-titles --image card:SWITCHTEST",
+            "switch-sd-mgr games check --image card:SWITCHTEST",
+            "switch-sd-mgr games check --image card:SWITCHTEST --only 0100000000001000 --keys prod.keys",
             "switch-sd-mgr games emummc-games --image card:SWITCHTEST",
             "switch-sd-mgr games names-db-status",
             "switch-sd-mgr games names-db-update",
@@ -352,6 +355,9 @@ pub const TABLE: &[Entry] = &[
             "switch-sd-mgr games care-plan --card card:SWITCHTEST --refresh",
             "switch-sd-mgr games care-plan --card card:SWITCHTEST --only hekate --themes always",
             "switch-sd-mgr games care-plan --card card:SWITCHTEST --only atmosphere --only hekate --leave-alone checkpoint",
+            "switch-sd-mgr games care-plan --card card:SWITCHTEST --only mission_control --replace mission_control",
+            "switch-sd-mgr games care-plan --card card:SWITCHTEST --remove sys_ftpd --remove ftpd_legacy",
+            "switch-sd-mgr games care-plan --card card:SWITCHTEST --tidy static_patches --tidy empty_folders",
             "switch-sd-mgr games care-leave-alone --card card:SWITCHTEST --item checkpoint --dry-run",
             "switch-sd-mgr games care-leave-alone --card card:SWITCHTEST --item checkpoint --stop",
             "switch-sd-mgr games firmware-latest --refresh",
@@ -391,6 +397,10 @@ pub const TABLE: &[Entry] = &[
             "switch-sd-mgr games own-files-save --card card:SWITCHTEST --confirm <plan_hash>",
             "switch-sd-mgr games icon-get --kind nro --card card:SWITCHTEST --path switch/Checkpoint/Checkpoint.nro",
             "switch-sd-mgr games library-folders",
+            "switch-sd-mgr games library-folder-contents --folder Games --filter updates --sort size",
+            "switch-sd-mgr games library-folder-open --folder Games",
+            "switch-sd-mgr games library-folder-rename --folder Games --new-label ServerGames",
+            "switch-sd-mgr games library-scan --folder Games",
             "switch-sd-mgr games library-list --group letter --filters damaged",
             "switch-sd-mgr games library-game --application-id 0100000000001000",
             "switch-sd-mgr games library-select --application-ids 0100000000001000 --card card:SWITCHTEST",

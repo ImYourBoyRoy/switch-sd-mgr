@@ -126,6 +126,11 @@ textarea:disabled {
   color: var(--text);
 }
 
+/* One height for every single-line field, so a search box, a select and a button in one row line up (a field never grows with its text). */
+:where(input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"], [type="color"]), select) {
+  height: var(--control-h);
+}
+
 input::placeholder,
 textarea::placeholder {
   color: var(--muted);

@@ -17,12 +17,13 @@
   /* Type: the system UI font, so the app looks at home on every computer. */
   --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI Variable Text", "Segoe UI", "SF Pro Text", Roboto, "Noto Sans", "Helvetica Neue", Arial, sans-serif;
   --font-mono: ui-monospace, "Cascadia Code", "SF Mono", Menlo, Consolas, monospace;
-  --text-caption: 0.8125rem; /* 13px: metadata, column labels, hints */
+  --text-caption: 0.8125rem; /* 13px: the smallest text there is: the status bar, counts, column labels */
+  --text-small: 0.875rem; /* 14px: secondary text you read (the line under a title, a hint, a tile's detail) */
   --text-body: 0.9375rem; /* 15px: everything you read */
   --text-lead: 1rem; /* 16px: item names, dialog titles, the line under a panel title */
   --text-section: 1.0625rem; /* 17px: section headings */
   --text-headline: 1.25rem; /* 20px: the sentence at the top of a panel, a big value */
-  --text-title: 1.625rem; /* 26px: the page title */
+  --text-title: 1.625rem; /* 26px: a title standing on its own (a dialog or the first-run screen); the page bar uses the 20px headline */
   --leading-heading: 1.2;
   --leading-tight: 1.3;
   --leading-body: 1.5;
@@ -64,6 +65,10 @@
   --tile-icon: 1.5rem; /* an icon beside a heading: the glyph alone, no tile */
   --tile-icon-lg: 2rem;
   --ring-size: 3.5rem; /* the capacity ring of the card tile */
+  --bar-h: 4rem; /* the page bar at the top of the content: the same height on every page */
+  --status-h: 2rem; /* the status bar at the bottom of the window */
+  --content-pad: var(--space-5); /* the gap between the window's bars and the content */
+  --tile-h: 8.5rem; /* a tile of My SD: room for a name, a line and a button */
   --measure: 46rem; /* reading width of a single-column flow */
   --page-max: 64rem; /* the widest a card screen grows */
   --main-pad-b: 0px; /* the page padding a sticky footer must reach past; the main column sets it */
@@ -89,7 +94,7 @@
   --border: #dcd7cb; /* hairlines */
   --control-border: #857e70; /* edge of a control: 3:1 against the page and every surface */
   --text: #201e1a;
-  --muted: #5a554b;
+  --muted: #4f4b41;
   --accent: #1b5cab;
   --accent-hover: #134a8e;
   --accent-on: #ffffff;
@@ -135,7 +140,7 @@
   --border: #302e2a;
   --control-border: #8d877a;
   --text: #efebe3;
-  --muted: #aaa498;
+  --muted: #bab4a8;
   --accent: #8db6f2;
   --accent-hover: #abc9f7;
   --accent-on: #0b1d38;

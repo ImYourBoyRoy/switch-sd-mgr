@@ -673,7 +673,7 @@ impl<'a> RealWorld<'a> {
             image.open_ro()?
         };
         let volume = nand::open_partition_rw(device, image.base, image.keys, "USER")?;
-        let fs = fatfs::FileSystem::new(volume, fatfs::FsOptions::new())
+        let fs = fatfs::FileSystem::new(volume, crate::core::clock::fat_options())
             .map_err(|e| anyhow!("USER is not a readable FAT volume: {e:?}"))?;
         let result = {
             let registered = fs

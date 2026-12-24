@@ -1197,7 +1197,7 @@ pub fn read_firmware<R: Read + Seek>(
         let window = Window::new(&mut source, base + system.first_lba * SECTOR, len);
         let xts = keys.xts("bis_key_02").or_else(|_| keys.xts("bis_key_03"))?;
         let bis = BisXts::new(window, xts, len);
-        let fs = fatfs::FileSystem::new(bis, fatfs::FsOptions::new()).map_err(|e| {
+        let fs = fatfs::FileSystem::new(bis, crate::core::clock::fat_options()).map_err(|e| {
             anyhow!("SYSTEM is not a readable FAT volume (wrong keys or offset?): {e:?}")
         })?;
 
@@ -1348,8 +1348,11 @@ pub fn partition_file_map<R: Read + Seek>(
     let len = (system.last_lba + 1 - system.first_lba) * SECTOR;
     let window = Window::new(source, base + system.first_lba * SECTOR, len);
     let xts = keys.xts("bis_key_02").or_else(|_| keys.xts("bis_key_03"))?;
-    let fs = fatfs::FileSystem::new(BisXts::new(window, xts, len), fatfs::FsOptions::new())
-        .map_err(|e| anyhow!("SYSTEM is not a readable FAT volume: {e:?}"))?;
+    let fs = fatfs::FileSystem::new(
+        BisXts::new(window, xts, len),
+        crate::core::clock::fat_options(),
+    )
+    .map_err(|e| anyhow!("SYSTEM is not a readable FAT volume: {e:?}"))?;
 
     fn walk<IO: fatfs::ReadWriteSeek>(
         dir: fatfs::Dir<'_, IO>,
@@ -1497,8 +1500,11 @@ pub fn extract_partition_files<R: Read + Seek>(
     let len = (system.last_lba + 1 - system.first_lba) * SECTOR;
     let window = Window::new(source, base + system.first_lba * SECTOR, len);
     let xts = keys.xts("bis_key_02").or_else(|_| keys.xts("bis_key_03"))?;
-    let fs = fatfs::FileSystem::new(BisXts::new(window, xts, len), fatfs::FsOptions::new())
-        .map_err(|e| anyhow!("SYSTEM is not a readable FAT volume: {e:?}"))?;
+    let fs = fatfs::FileSystem::new(
+        BisXts::new(window, xts, len),
+        crate::core::clock::fat_options(),
+    )
+    .map_err(|e| anyhow!("SYSTEM is not a readable FAT volume: {e:?}"))?;
     let mut found = Vec::new();
     for path in wanted {
         let mut file = fs
@@ -1571,8 +1577,11 @@ pub fn with_partition_files<R: Read + Seek, T>(
     let len = (part.last_lba + 1 - part.first_lba) * SECTOR;
     let window = Window::new(source, base + part.first_lba * SECTOR, len);
     let xts = keys.xts("bis_key_02").or_else(|_| keys.xts("bis_key_03"))?;
-    let fs = fatfs::FileSystem::new(BisXts::new(window, xts, len), fatfs::FsOptions::new())
-        .map_err(|e| anyhow!("{partition} is not a readable FAT volume: {e:?}"))?;
+    let fs = fatfs::FileSystem::new(
+        BisXts::new(window, xts, len),
+        crate::core::clock::fat_options(),
+    )
+    .map_err(|e| anyhow!("{partition} is not a readable FAT volume: {e:?}"))?;
     f(&FatFiles { fs: &fs })
 }
 
@@ -1594,8 +1603,11 @@ pub fn partition_folder_sizes<R: Read + Seek>(
     let len = (part.last_lba + 1 - part.first_lba) * SECTOR;
     let window = Window::new(source, base + part.first_lba * SECTOR, len);
     let xts = keys.xts("bis_key_02").or_else(|_| keys.xts("bis_key_03"))?;
-    let fs = fatfs::FileSystem::new(BisXts::new(window, xts, len), fatfs::FsOptions::new())
-        .map_err(|e| anyhow!("{partition} is not a readable FAT volume: {e:?}"))?;
+    let fs = fatfs::FileSystem::new(
+        BisXts::new(window, xts, len),
+        crate::core::clock::fat_options(),
+    )
+    .map_err(|e| anyhow!("{partition} is not a readable FAT volume: {e:?}"))?;
     let root = fs.root_dir();
     let dir = if folder.trim_matches('/').is_empty() {
         root

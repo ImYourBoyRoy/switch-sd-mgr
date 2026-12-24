@@ -3,8 +3,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { t } from "../../i18n";
-import type { Plan, UiError } from "../../api/types";
-import { ConfirmDialog, ErrorPanel, FilterMenu, GameArt, GameCard, GameGrid, Modal, PlanReview, SpaceBar, SpaceCheckBar, Stepper, Term, gameStatuses, windowRange } from "./index";
+import type { Plan, SpaceCheck, UiError } from "../../api/types";
+import { ART_TONES, COMPLETE, ConfirmDialog, ErrorPanel, FilterMenu, GameArt, GameCard, GameGrid, Modal, PlanReview, SpaceBar, SpaceCheckBar, Stepper, Term, artLetter, artTone, gameStatuses, windowRange } from "./index";
 import { buildGames } from "../../api/mockData";
 
 afterEach(cleanup);
@@ -142,6 +142,40 @@ describe("PlanReview", () => {
   });
 });
 
+describe("PlanReview rows", () => {
+  const parts = [
+    { gameName: "Pokémon Café ReMix", iconUrl: "data:image/png;base64,AAAA", what: "The game", sizeBytes: 111_000_000 },
+    { gameName: "Pokémon Café ReMix", iconUrl: "data:image/png;base64,AAAA", what: "Update", sizeBytes: 383_000_000 },
+    { gameName: "Aery", what: "The game", sizeBytes: 5_200_000_000 },
+  ];
+
+  it("adding: a game and its update are one row with one picture, each part and its size under the name, and the total on the right", () => {
+    const plan: Plan = { ...basePlan, kind: "add", items: parts };
+    const { container } = render(<PlanReview plan={plan} confirmLabel={CONFIRM} onConfirm={() => undefined} />);
+    const rows = container.querySelectorAll(".plan-game");
+    expect(rows).toHaveLength(2);
+    expect(rows[0].querySelector("img")?.getAttribute("src")).toBe("data:image/png;base64,AAAA");
+    expect(rows[0].querySelectorAll(".plan-part")).toHaveLength(2);
+    expect(rows[0].querySelector(".plan-game-size")?.textContent).toBe("494 MB");
+    // A game with one part shows no per-part size (the total says it).
+    expect(rows[1].querySelector(".plan-part-size")).toBeNull();
+  });
+
+  it("removing: every line stays its own row (a game can have 99 extras)", () => {
+    const plan: Plan = { ...basePlan, kind: "remove", items: parts };
+    const { container } = render(<PlanReview plan={plan} confirmLabel={CONFIRM} onConfirm={() => undefined} />);
+    expect(container.querySelectorAll(".plan-game")).toHaveLength(3);
+  });
+
+  it("says the room left once: the space bar when there is one, the sentence when there is not", () => {
+    const space: SpaceCheck = { storage: "card", neededBytes: 5e9, freeBytes: 20e9, overByBytes: 0, fits: true, suggestions: [] };
+    const { rerender } = render(<PlanReview plan={{ ...basePlan, space, freeAfterBytes: 15e9 }} confirmLabel={CONFIRM} onConfirm={() => undefined} />);
+    expect(screen.queryByText(/will be free/)).toBeNull();
+    rerender(<PlanReview plan={{ ...basePlan, space: undefined, freeAfterBytes: 15e9 }} confirmLabel={CONFIRM} onConfirm={() => undefined} />);
+    expect(screen.getByText(/will be free/)).toBeTruthy();
+  });
+});
+
 describe("PlanReview for a move", () => {
   it("lists the four plain steps and explains the one-time permission", () => {
     const plan: Plan = { ...basePlan, kind: "move", needsHelper: true, bytesAdded: 0, steps: ["Copy.", "Permission.", "Tidy.", "Check."] };
@@ -240,6 +274,24 @@ describe("small pieces", () => {
     expect(screen.getByText("A").closest("li")?.getAttribute("aria-current")).toBeNull();
   });
 
+  it("a finished step is a button that goes back and says what was decided; the current and later ones are not", () => {
+    const picked: string[] = [];
+    render(<Stepper label="Steps" current="c" onSelect={(id) => picked.push(id)} steps={[{ id: "a", label: "A", hint: "2 folders" }, { id: "b", label: "B" }, { id: "c", label: "C" }, { id: "d", label: "D" }]} />);
+    fireEvent.click(screen.getByRole("button", { name: "A: 2 folders" }));
+    fireEvent.click(screen.getByRole("button", { name: "B" }));
+    expect(picked).toEqual(["a", "b"]);
+    expect(screen.queryByRole("button", { name: "C" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "D" })).toBeNull();
+    expect(screen.getByText("2 folders")).toBeTruthy();
+  });
+
+  it("with no way back, finished steps are plain text, and COMPLETE marks every step done", () => {
+    render(<Stepper label="Steps" current={COMPLETE} steps={[{ id: "a", label: "A" }, { id: "b", label: "B" }]} />);
+    expect(screen.queryAllByRole("button")).toHaveLength(0);
+    for (const label of ["A", "B"]) expect(screen.getByText(label).closest("li")?.getAttribute("data-state")).toBe("done");
+    expect(document.querySelector("[aria-current]")).toBeNull();
+  });
+
   it("draws the space bar with a readable label", () => {
     render(<SpaceBar total={100} segments={[{ id: "g", label: "Garden", bytes: 40, kind: "game" }, { id: "free", label: "Free", bytes: 60, kind: "free" }]} />);
     expect(screen.getByRole("img").getAttribute("aria-label")).toContain("of");
@@ -273,14 +325,14 @@ describe("My Games list and marks", () => {
     expect(described?.textContent).toBe(t("games.badge.problem"));
   });
 
-  it("shows the list with a column heading row and a plain glyph tile (no initials) when there is no picture", () => {
+  it("shows the list with a column heading row and a generated tile (a colour and the first letter) when there is no picture", () => {
     const game = { ...buildGames()[0], iconUrl: undefined };
     render(<GameGrid games={[game]} mode="list" favourites={new Set()} onOpen={() => undefined} onToggleFavourite={() => undefined} />);
     expect(screen.getByText(t("games.col.size"))).toBeTruthy();
     expect(document.querySelector(".kit-art img")).toBeNull();
     const tile = document.querySelector(".kit-art");
-    expect(tile?.querySelector("svg")).not.toBeNull();
-    expect(tile?.textContent).toBe("");
+    expect(tile?.getAttribute("data-art")).toBe("generated");
+    expect(tile?.textContent).toBe(game.name.charAt(0).toUpperCase());
   });
 });
 
@@ -334,11 +386,40 @@ describe("Modal (the older tool dialogs)", () => {
 });
 
 describe("the picture of a game or an app with none of its own", () => {
-  it("is a plain glyph on a neutral tile: no initials, no colour chosen by the name", () => {
+  it("is a generated tile: the first letter on a colour chosen by the name (owner direction 2026-12-20), the same every time, with no picture fetched", () => {
     render(<GameArt name="Castle Builders" />);
     const tile = document.querySelector(".kit-art");
-    expect(tile?.hasAttribute("data-mono")).toBe(false);
-    expect(tile?.textContent).toBe("");
-    expect(tile?.querySelector("svg")).not.toBeNull();
+    expect(tile?.getAttribute("data-art")).toBe("generated");
+    expect(tile?.textContent).toBe("C");
+    expect(tile?.querySelector("img")).toBeNull();
+    const tone = tile?.getAttribute("data-tone");
+    cleanup();
+    render(<GameArt name="  castle builders" />);
+    expect(document.querySelector(".kit-art")?.getAttribute("data-tone")).toBe(tone);
+  });
+
+  it("a real picture wins and is not a generated tile", () => {
+    render(<GameArt name="Castle Builders" url="data:image/png;base64,AAAA" />);
+    const tile = document.querySelector(".kit-art");
+    expect(tile?.querySelector("img")).not.toBeNull();
+    expect(tile?.hasAttribute("data-art")).toBe(false);
+  });
+});
+
+describe("artTone and artLetter", () => {
+  it("always give the same tone from 0 to 5, ignore case and accents, and cover the palette", () => {
+    expect(artTone("Zelda")).toBe(artTone("zelda "));
+    expect(artTone("Éclair")).toBe(artTone("eclair"));
+    const tones = new Set(Array.from({ length: 200 }, (_, i) => artTone(`App number ${i}`)));
+    expect(tones.size).toBe(ART_TONES);
+    for (const tone of tones) expect(tone).toBeGreaterThanOrEqual(0);
+  });
+
+  it("takes the first letter or digit, upper case, and never an empty tile", () => {
+    expect(artLetter("castle")).toBe("C");
+    expect(artLetter("  éclair")).toBe("E");
+    expect(artLetter("3D Maker")).toBe("3");
+    expect(artLetter("...")).toBe("·");
+    expect(artLetter("")).toBe("·");
   });
 });

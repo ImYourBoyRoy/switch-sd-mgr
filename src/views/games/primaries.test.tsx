@@ -67,7 +67,8 @@ describe("one filled button per screen", () => {
 
   it("My SD, whatever the card: a card that is behind has the hero's button, and every other state has Look again as the one next step", async () => {
     await show("mysd", "card-test");
-    expect(filled()).toEqual(["Update all 3"]);
+    // The firmware is read by itself and counts as the fourth update.
+    await waitFor(() => expect(filled()).toEqual(["Update all 4"]));
     cleanup();
     await show("mysd", "card-test", { careScenario: "current" });
     expect(filled()).toEqual(["Look again"]);
@@ -86,6 +87,16 @@ describe("one filled button per screen", () => {
       expect(filled().length, `${id}: ${filled().join(" | ")}`).toBeLessThanOrEqual(1);
     }, 10_000);
   }
+
+  it("Card health: with fixes on offer, every fix is a quiet button and the screen has no filled button; with nothing to fix, Check again is the one next step", async () => {
+    await show("cardhealth", "card-test");
+    await waitFor(() => expect(document.querySelectorAll(".finding-actions .btn-secondary").length).toBeGreaterThanOrEqual(4));
+    expect(filled()).toEqual([]);
+    cleanup();
+    await show("cardhealth", "card-main");
+    await waitFor(() => expect(document.querySelectorAll(".finding-card").length).toBeGreaterThan(0));
+    expect(filled()).toEqual(["Check again"]);
+  }, 15_000);
 
   it("the Game library with nothing found has one Look button, not one in the header and one in the empty state", async () => {
     await showGames("folders", "card-test", { libraryScanned: false });

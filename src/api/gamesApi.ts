@@ -8,6 +8,8 @@
 import { createContext, createElement, useContext, useMemo } from "react";
 import type { ReactNode } from "react";
 import type {
+  FolderContents,
+  FolderContentsQuery,
   AppUpdateInfo,
   AppUpdateResult,
   CardInfo,
@@ -44,6 +46,7 @@ import type {
   HealthReport,
   FirmwareInfo,
   FirmwarePlanSummary,
+  GamesCheck,
   UiError,
   UndoEntry,
   Unsubscribe,
@@ -55,6 +58,9 @@ import type { CareApplyView, CareCardsView, CareLeaveAloneRequest, CareLeaveAlon
 import type { BackupReason, EmummcBackup, EmummcBackupPlan, EmummcBackupRecord, EmummcBackupVerify, EmummcBackups, EmummcRestore, RestoreConfirmation } from "./backupTypes";
 import type { StoragePlan, StorageOutcome, StorageRequest, StorageSettings, StorageSettingsChange, StorageStatus } from "./storageTypes";
 import { createRealApi } from "./realApi";
+import { withDataCache } from "./cachedApi";
+import type { CachedApi } from "./cachedApi";
+import type { DataStore } from "./dataStore";
 
 export class UiErrorException extends Error {
   readonly error: UiError;
@@ -88,6 +94,11 @@ export interface GamesApi {
    * the console's name cache for archived games), so a screen can draw rows before the final list arrives (`src/api/gameStream.ts`).
    */
   listGames(cardId: string, onProgress?: ProgressListener): Promise<Game[]>;
+  /**
+   * Optional. Puts what the last look for updates found (a game's offered update, its missing extras) onto a list of games read earlier, so a list kept by the data store
+   * never shows an old offer. An engine that carries that on the list itself leaves it out.
+   */
+  overlayGames?(cardId: string, games: Game[]): Game[];
   getGame(cardId: string, gameId: string): Promise<GameDetail>;
   /** Where this card's games live and what the app may do with them (the engine's `facts.games`); the screens offer a change only when `canChange`. */
   cardGames(cardId: string): Promise<CardGames>;
@@ -124,8 +135,11 @@ export interface GamesApi {
 
   librarySources(): Promise<LibrarySource[]>;
   saveLibrarySources(sources: LibrarySource[]): Promise<LibrarySource[]>;
-  /** Looks through the sources and returns what could be added or updated for this card. */
-  scanLibrary(cardId: string, onProgress?: ProgressListener): Promise<FoundGame[]>;
+  /**
+   * Looks through the sources and returns what could be added or updated for this card. `options.installs: false` plans only for the games
+   * already on the card (updates and extra content), which is much faster.
+   */
+  scanLibrary(cardId: string, onProgress?: ProgressListener, options?: { installs?: boolean }): Promise<FoundGame[]>;
 
   /** The library's folders with state in words and the counts the saved index holds (right before any scan has run in this session). */
   libraryFolders(): Promise<LibraryFolders>;
@@ -135,7 +149,16 @@ export interface GamesApi {
    * Looks through the games folders and fills the saved index. Streams `onProgress` events with running `found` counts (games, updates,
    * extras, damaged) and the things `discovered` along the way. `cancel()` stops it safely; a stopped scan resumes.
    */
-  scanLibraryFolders(options?: { rescan?: boolean }, onProgress?: ProgressListener): Promise<LibraryScanSummary>;
+  scanLibraryFolders(options?: { rescan?: boolean; /** Look through only the folder with this label; the others keep what the saved index holds. */ folder?: string }, onProgress?: ProgressListener): Promise<LibraryScanSummary>;
+  /**
+   * Optional (the folder manager): what is inside one games folder, from the saved index alone (no scan, no hashing), filtered, searched, sorted and paged by the engine.
+   * An engine without it leaves the Contents window out.
+   */
+  libraryFolderContents?(query: FolderContentsQuery): Promise<FolderContents>;
+  /** Optional (the folder manager): opens the folder with this label in the computer's file manager. The engine finds the folder by its label; a path is never sent. */
+  libraryFolderOpen?(label: string): Promise<void>;
+  /** Optional (the folder manager): gives the folder a new name in the app (the list, the saved index and its mark follow; the folder on the computer is not touched). Returns the label now in use. */
+  libraryFolderRename?(label: string, newLabel: string): Promise<string>;
   /** One light row per game, searched, filtered, sorted and grouped by the engine; with `cardId` each row says how that card compares. */
   libraryList(query: LibraryQuery): Promise<LibraryList>;
   /** One game part by part (the game, its update, every extra) and every file with its folder. */
@@ -151,8 +174,14 @@ export interface GamesApi {
   planAdd(cardId: string, selection: AddSelection): Promise<Plan>;
   /** The space check for a selection, before anything is planned in full (needs no confirmation). */
   checkSpace(cardId: string, selection: AddSelection): Promise<SpaceCheck>;
-  /** `exclude`: found ids left out of the update (for example to make it fit). */
-  planUpdates(cardId: string, exclude?: string[]): Promise<{ plan: Plan; offers: Array<{ gameId: string; what: string }> }>;
+  /**
+   * `exclude`: found ids left out of the update (for example to make it fit). `options.extras: false` leaves extra content out;
+   * `options.skipOverBytes` leaves anything bigger out and says how many in `skippedBig`.
+   * Updates the card has no room for are left out of the plan too, and counted in `skippedNoSpace` with the bytes they would need,
+   * so the screen can say so instead of letting them vanish. `options.only` plans just those games (application ids): the Update button in one game's
+   * panel updates that game, never every game on the card.
+   */
+  planUpdates(cardId: string, exclude?: string[], options?: { extras?: boolean; skipOverBytes?: number | null; only?: string[] }): Promise<{ plan: Plan; offers: Array<{ gameId: string; what: string }>; skippedBig?: number; skippedNoSpace?: { count: number; bytes: number } }>;
   planRemove(cardId: string, gameId: string, parts: "everything" | "extras" | "update"): Promise<Plan>;
   /** One plan, one confirmation, one change for many games; optionally saves an NSP copy of each first. Removing is final. */
   planRemoveMany(cardId: string, items: RemoveItem[], options: RemoveOptions): Promise<Plan>;
@@ -169,6 +198,12 @@ export interface GamesApi {
   cardHealth(cardId: string): Promise<HealthReport>;
   /** What the safe clean-ups would do (read-only); run it with runPlan, then undo it like any change. */
   planFix(cardId: string): Promise<Plan>;
+  /**
+   * "Check my games": reads every file of the installed games and compares it with what it should be (the engine's `cmd_games_check`). READ ONLY and slow (about a minute
+   * for every 5 GB). `only` limits it to those games (application ids). Streams stage `check` with `done` and `total` in BYTES and `found.games_done` / `found.games_total`;
+   * `cancel()` stops it and the call rejects with the `cancelled` error. Never cached: it is the person's own action.
+   */
+  checkGames(cardId: string, only?: string[], onProgress?: ProgressListener): Promise<GamesCheck>;
 
   /**
    * Clone to a new SD card: the read-only plan (categories with sizes, the three layouts, whether it fits, what to leave out). It writes
@@ -290,7 +325,7 @@ export interface GamesApi {
   subscribeProgress?(listener: ProgressListener): Unsubscribe;
 }
 
-const GamesApiContext = createContext<GamesApi | null>(null);
+const GamesApiContext = createContext<CachedApi | null>(null);
 
 /** Mock is used in tests, in the browser without Tauri, and with `?mock=1`. */
 export function shouldUseMock(): boolean {
@@ -307,13 +342,42 @@ export function createDefaultApi(): GamesApi {
   return createRealApi();
 }
 
-export function GamesApiProvider({ api, children }: { api?: GamesApi; children: ReactNode }) {
-  const value = useMemo(() => api ?? createDefaultApi(), [api]);
+/**
+ * Every screen reads through one shared store (`cachedApi.ts`): the same read is not asked of the engine twice until something that affects it changed or the person asks
+ * again. `cache: false` hands the screens the bare engine (the few tests that want raw engine behaviour).
+ */
+export function GamesApiProvider({ api, children, cache = true }: { api?: GamesApi; children: ReactNode; cache?: boolean }) {
+  const value = useMemo(() => {
+    const base = api ?? createDefaultApi();
+    return cache ? withDataCache(base) : passThrough(base);
+  }, [api, cache]);
   return createElement(GamesApiContext.Provider, { value }, children);
+}
+
+/** The bare engine with the same extra members as the cached one, doing nothing (nothing is kept: every read goes to the engine). */
+function passThrough(api: GamesApi): CachedApi {
+  return Object.assign({ ...api }, { store: null as unknown as DataStore, peek: () => undefined, fresh: <T,>(read: () => Promise<T>) => read() });
 }
 
 export function useGamesApi(): GamesApi {
   const api = useContext(GamesApiContext);
   if (!api) throw new Error("GamesApiProvider is missing");
   return api;
+}
+
+/** The shared store behind the screens' reads (null when the screens read the bare engine). */
+export function useDataStore(): DataStore | null {
+  const api = useContext(GamesApiContext);
+  if (!api) throw new Error("GamesApiProvider is missing");
+  return api.store;
+}
+
+/**
+ * `peek(() => api.x(id))`: what the shared store already holds for that one read, or undefined (nothing is started), so a screen can draw at once; `fresh(() => api.x(id))`:
+ * the same read with the stored answer skipped (the person pressed Look again or Check again). Both are for a screen's one-call loaders.
+ */
+export function useReadControls(): { peek: CachedApi["peek"]; fresh: CachedApi["fresh"] } {
+  const api = useContext(GamesApiContext);
+  if (!api) throw new Error("GamesApiProvider is missing");
+  return { peek: api.peek, fresh: api.fresh };
 }

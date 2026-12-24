@@ -6,9 +6,19 @@
 import { Layers, Power } from "lucide-react";
 import { t } from "../../i18n";
 import type { AppState, CareApp, StartUpItem } from "../../api/careTypes";
-import { Button, ItemRow, StatusPill } from "../../components/kit";
+import { Button, ItemRow, StatusPill, TickBox } from "../../components/kit";
 import { CareIcon, PlainIcon } from "./CareIcon";
-import { appVersionText, hekateFilesOnly, hekateOldWords, pillToneOf, pillWord } from "./careModel";
+import { appVersionText, cameWithAtmosphere, hekateFilesOnly, hekateOldWords, pillToneOf, pillWord } from "./careModel";
+import { newestFacts, releasedFacts, startUpNewest } from "./releaseFacts";
+
+/** Choosing several things (Homebrew's Select mode): which rows have a box, which are chosen, and what a click does (`shift` is a shift-click: a run of rows). */
+export interface RowSelect {
+  on: boolean;
+  chosen: ReadonlySet<string>;
+  /** This row may be chosen (the start-up files only to update, apps that are not in any list never). */
+  can: (id: string) => boolean;
+  onToggle: (id: string, shift: boolean) => void;
+}
 
 export interface RowContext {
   /** `card:LABEL` of the card being shown (for icons). */
@@ -25,6 +35,16 @@ export interface RowContext {
   onLeaveAlone?: (id: string, name: string, stop: boolean) => void;
   /** The id that is being written right now (its button waits). */
   leaving?: string | null;
+  /** Select mode: a box at the start of every row that can be chosen. Absent on a screen that does not offer it. */
+  select?: RowSelect;
+}
+
+/** The box at the start of a row in Select mode (and whether the row is chosen), named for the thing: "Select sys-patch". */
+function pickOf(ctx: RowContext, id: string, name: string): { check?: React.ReactNode; chosen?: boolean } {
+  const s = ctx.select;
+  if (!s?.on || !s.can(id)) return {};
+  const chosen = s.chosen.has(id);
+  return { check: <TickBox checked={chosen} label={t("homebrew.select.one", { name })} onToggle={(shift) => s.onToggle(id, shift)} />, chosen };
 }
 
 /** The pill of a thing the card's record says to leave alone (words and a mark: never colour alone). */
@@ -94,13 +114,15 @@ export function StartUpRow({ kind, item, ctx }: { kind: "atmosphere" | "hekate";
   const name = t(kind === "atmosphere" ? "care.row.atmosphere" : "care.row.hekate");
   return (
     <ItemRow
-      art={<PlainIcon glyph={kind === "atmosphere" ? Layers : Power} />}
+      art={<PlainIcon glyph={kind === "atmosphere" ? Layers : Power} name={name} />}
       name={name}
       sub={startUpSub(kind, item, ctx)}
       change={behind && item.installed && item.latest && !hekateFilesOnly(item) ? { from: item.installed, to: item.latest } : null}
       version={behind && item.installed && item.latest && !hekateFilesOnly(item) ? undefined : (item.installed ?? undefined)}
       status={left ? <LeftAlonePill /> : <StatePill state={item.status} />}
       lean={behind ? "update" : "quiet"}
+      facts={item.status === "current" || item.status === "ahead" ? null : startUpNewest(item.latest)}
+      {...pickOf(ctx, kind, name)}
       longSub={kind === "hekate" && behind && hekateOldWords(item.set) !== ""}
       action={
         <>
@@ -112,13 +134,37 @@ export function StartUpRow({ kind, item, ctx }: { kind: "atmosphere" | "hekate";
   );
 }
 
+/** The engine's own sentence about this app (`reason.message`), or null when it is empty. */
+function reasonOf(app: CareApp): string | null {
+  const message = app.reason?.message?.trim();
+  return message ? message : null;
+}
+
 function appSub(app: CareApp): string {
+  if (cameWithAtmosphere(app)) return t("care.row.withAtmosphere");
   if (app.status === "behind" || app.status === "current") return app.summary ?? "";
-  if (app.status === "different") return t("care.row.differs");
-  if (app.status === "version_unknown") return t("care.row.versionUnreadable");
+  // The rows whose version is unclear say what the engine found, in its own plain words; the fixed sentence is only the fallback when it said nothing.
+  if (app.status === "different") return reasonOf(app) ?? t("care.row.differs");
+  if (app.status === "version_unknown") return reasonOf(app) ?? t("care.row.versionUnreadable");
   if (app.status === "latest_unknown") return t("care.row.latestUnknown");
+  // Newer than every list this app knows is never a problem: one quiet note, nothing to do.
   if (app.status === "ahead") return t("care.row.ahead");
   return app.summary ?? "";
+}
+
+/** The online facts of a row: the newest version with its day and source for anything that could be updated, added or reinstalled; the quiet release day for what is up to date. */
+function appFacts(app: CareApp): string | null {
+  switch (app.status) {
+    case "behind":
+    case "not_installed":
+    case "different":
+    case "version_unknown":
+      return newestFacts(app);
+    case "current":
+      return releasedFacts(app);
+    default:
+      return null;
+  }
 }
 
 export function AppRow({ app, ctx }: { app: CareApp; ctx: RowContext }) {
@@ -131,16 +177,20 @@ export function AppRow({ app, ctx }: { app: CareApp; ctx: RowContext }) {
   const behind = app.status === "behind" && !left && have !== null && newest !== null;
   // "Update to 1.14" / "Reinstall the current version": the row has a longer action phrase.
   const choice = !left && ctx.canChange && newest !== null && app.installed !== null && (app.status === "different" || app.status === "version_unknown");
+  const longChoice = choice && have !== null;
   return (
     <ItemRow
       art={<CareIcon icon={app.icon} card={ctx.card} network={ctx.network} name={app.name} />}
       name={app.name}
-      sub={[sub, app.kind === "overlay" ? t("care.kind.overlay") : app.kind === "module" ? t("care.kind.module") : null, origin].filter(Boolean).join(" · ") || null}
+      sub={[sub, app.kind === "overlay" ? t("care.kind.overlay") : app.kind === "module" ? t("care.kind.module") : app.kind === "payload" ? t("care.kind.payload") : null, origin].filter(Boolean).join(" · ") || null}
       change={behind ? { from: have, to: newest } : null}
-      version={behind ? undefined : appVersionText(app)}
-      status={left ? <LeftAlonePill /> : <StatePill state={app.status} />}
+      version={behind || (app.status === "not_installed" && newestFacts(app) !== null) ? undefined : appVersionText(app)}
+      status={left ? <LeftAlonePill /> : cameWithAtmosphere(app) ? <StatusPill tone="neutral">{t("care.pill.withAtmosphere")}</StatusPill> : <StatePill state={app.status} />}
       lean={app.status === "behind" && !left ? "update" : "quiet"}
-      wideAction={choice}
+      wideAction={longChoice}
+      facts={appFacts(app)}
+      {...pickOf(ctx, app.id, app.name)}
+      longSub={(app.status === "different" || app.status === "version_unknown") && reasonOf(app) !== null}
       action={
         <>
           {action ? <RowAction ctx={ctx} id={app.id} name={app.name} install={action === "install"} /> : null}
@@ -153,9 +203,9 @@ export function AppRow({ app, ctx }: { app: CareApp; ctx: RowContext }) {
 }
 
 /** A list of rows: one column of cards, or two for the long ones (what is on the card, what could be added). */
-export function ItemList({ children, columns = 1 }: { children: React.ReactNode; columns?: 1 | 2 }) {
+export function ItemList({ children, columns = 1, choosing = false, facts = false }: { children: React.ReactNode; columns?: 1 | 2; /** Select mode: every row keeps room for its box, so rows that have none stay in line. */ choosing?: boolean; /** The rows carry a line of facts: they all have the same room for it, so the list is even. */ facts?: boolean }) {
   return (
-    <ul className="item-list" data-columns={columns === 2 ? "2" : undefined}>
+    <ul className="item-list" data-columns={columns === 2 ? "2" : undefined} data-choosing={choosing ? "true" : undefined} data-facts={facts ? "true" : undefined}>
       {children}
     </ul>
   );

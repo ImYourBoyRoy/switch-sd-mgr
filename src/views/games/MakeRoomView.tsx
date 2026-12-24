@@ -16,6 +16,7 @@ import type { ChecklistRow, SpaceSegment } from "../../components/kit";
 import { ActionFlow } from "./ActionFlow";
 import type { ActionRequest } from "./ActionFlow";
 import { RemoveFlow } from "./RemoveFlow";
+import { LookOnlyNote } from "./LookOnlyNote";
 import { useCardData, useGames } from "./GamesContext";
 
 /** The bytes an idea would free. "folders" counts folders and markers (not bytes), and "balance" frees nothing: neither is a size. */
@@ -25,6 +26,8 @@ export function freeableBytes(advice: readonly Advice[]): number {
 
 /** What the row of a leftover says under its name: the usual line, or, when only some of the empty folders can be removed here, one short sentence that says which. */
 export function leftoverSub(l: Leftover): string {
+  // The ones on the memory card have their own clean-up in Card health: the sentence says so (and never that they "stay" when they can be removed there).
+  if (l.kind === "empty_folders" && l.removable !== undefined && l.removable < l.count && (l.removableOnCard ?? 0) > 0) return t("room.left.partial.card", { removable: l.removable, found: l.count, count: l.removableOnCard ?? 0 });
   if (l.kind === "empty_folders" && l.removable !== undefined && l.removable < l.count) return t("room.left.partial", { removable: l.removable, found: l.count, rest: l.count - l.removable });
   return t("room.left.sub");
 }
@@ -51,7 +54,7 @@ export function selectionLines(sel: RoomSelection): { total: string; parts: stri
   return { total: sel.bytes > 0 ? t("room.rail.frees", { size: formatBytes(sel.bytes) }) : t("room.rail.frees.zero"), parts };
 }
 
-export function MakeRoomView({ openHealth }: { openHealth?: () => void } = {}) {
+export function MakeRoomView({ openHealth, openGames }: { openHealth?: () => void; /** Games > On your card: where a game the app did not suggest is removed. */ openGames?: () => void } = {}) {
   const api = useGamesApi();
   const { card, cardGames } = useGames();
   const { data, loading, error, reload } = useCardData((id) => api.spaceReport(id));
@@ -79,7 +82,11 @@ export function MakeRoomView({ openHealth }: { openHealth?: () => void } = {}) {
 
   // Games in the console's own storage are shown (the space map) but never offered for removal: `facts.games` decides, not this screen.
   const canChange = cardGames?.canChange ?? true;
-  const writable = (card?.writable ?? false) && canChange;
+  // A look-only card shows the same read-only picture as games in the console's own storage: the space, the biggest games, no ticks and no button.
+  const canRemove = canChange && (card?.writable ?? false);
+  const writable = canRemove;
+  // What the engine said about why the games cannot be changed, when it said (never a guess about where they live).
+  const why = cardGames?.why ?? null;
   const safe = data ? freeableBytes(data.advice) : 0;
   const unplayed = data?.advice.find((a) => a.kind === "big_unplayed");
   const balance = data?.advice.some((a) => a.kind === "balance") ?? false;
@@ -138,19 +145,32 @@ export function MakeRoomView({ openHealth }: { openHealth?: () => void } = {}) {
             <SummaryPanel
               id="room-summary-title"
               mood={safe > 0 ? "behind" : "current"}
-              title={!canChange ? t("room.summary.title.sysnand") : safe > 0 ? t("room.summary.title", { size: formatBytes(safe) }) : t("room.summary.title.none")}
+              title={!canChange ? t(cardGames?.home === "sysnand" ? "room.summary.title.sysnand" : "room.summary.title.unknown") : safe > 0 ? t("room.summary.title", { size: formatBytes(safe) }) : t("room.summary.title.none")}
             >
               <p>{t("room.summary.line", { free: formatBytes(data.freeBytes), total: formatBytes(data.totalBytes), percent: freePercent })}</p>
-              {!canChange ? <p>{t("room.sysnand.note")}</p> : null}
+              {!canChange ? <p>{cardGames?.home !== "sysnand" && why ? `${why.stillSafe} ${why.whatToDo}` : t("room.sysnand.note")}</p> : null}
             </SummaryPanel>
+            <LookOnlyNote card={card} />
             <section className="room-map" aria-labelledby="room-space">
               <h2 id="room-space">{t("room.space.title")}</h2>
               <SpaceBar segments={segments} total={data.totalBytes} />
               <p className="care-quiet">{t("room.legend")}</p>
             </section>
-            {canChange ? (
+            {canRemove ? (
               <div className="room-pick">
-                {rows.length === 0 ? <EmptyState title={t("room.pick.none")} /> : null}
+                {rows.length === 0 ? (
+                  <EmptyState
+                    title={t("room.pick.none")}
+                    body={t("room.pick.none.body")}
+                    action={
+                      openGames ? (
+                        <Button onClick={openGames}>
+                          {t("room.pick.none.action")}
+                        </Button>
+                      ) : undefined
+                    }
+                  />
+                ) : null}
                 {rows.length > 0 ? <StepChecklist idPrefix="room-pick" title={t("room.pick.title")} pickLabel={(name) => t("room.choose.pick", { name })} rows={rows} onToggle={toggle} /> : null}
                 {balance ? <p className="care-quiet">{t("room.advice.balance")}</p> : null}
               </div>
@@ -160,14 +180,14 @@ export function MakeRoomView({ openHealth }: { openHealth?: () => void } = {}) {
                   {data.slices.slice(0, 5).map((s) => (
                     <li key={s.gameId}>
                       <span className="room-fact-name">{s.name}</span>
-                      <span className="room-fact-sub">{t("room.biggest.sub")}</span>
+                      <span className="room-fact-sub">{s.storage ? t(`games.storage.${s.storage}` as StringKey) : t("room.biggest.sub")}</span>
                       <span className="room-fact-value num">{formatBytes(s.sizeBytes)}</span>
                     </li>
                   ))}
                 </ul>
               </ListSection>
             )}
-            {canChange && otherLeftovers.length > 0 ? (
+            {canRemove && otherLeftovers.length > 0 ? (
               <ListSection title={t("room.left.title")} count={otherLeftovers.length}>
                 <ul className="room-facts">
                   {otherLeftovers.map((l) => (
@@ -196,6 +216,7 @@ export function MakeRoomView({ openHealth }: { openHealth?: () => void } = {}) {
                 <p className="room-rail-total num">{lines.total}</p>
                 <p className="room-rail-parts">{lines.parts}</p>
               </div>
+              <p className="care-quiet">{t("room.rail.safe")}</p>
               <Button variant="primary" size="lg" disabled={nothing} onClick={go}>
                 {t("room.rail.action")}
               </Button>

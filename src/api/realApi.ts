@@ -25,6 +25,7 @@
  *   runPlan (move)       -> cmd_games_move_build -> cmd_games_delta_apply -> cmd_games_move_finish
  *   planFix / runPlan    -> cmd_games_fix_plan -> cmd_games_fix_build (confirm = plan_hash) -> cmd_games_delta_apply (no finish step)
  *   spaceReport/cardHealth -> cmd_games_card_health (one cached report serves both screens)
+ *   checkGames           -> cmd_games_check { target, only? } (read only, minutes; stage `check` streams BYTES as done/total, found.games_done/games_total)
  *   firmwareStatus/Plan  -> cmd_games_firmware_status / cmd_games_firmware_plan
  *   clonePlan            -> cmd_games_clone_plan { request } (read-only; the engine finds the keys; progress on games://progress)
  *   listUndo/undo        -> cmd_games_undo_files, cmd_games_delta_verify, cmd_games_undo (installs and fixes only: a finished move or
@@ -62,8 +63,11 @@ import type { EmummcBackup, EmummcBackupPlan, EmummcBackupRecord, EmummcBackupVe
 import type { AddSelection, GamesApi, ProgressListener } from "./gamesApi";
 import { UiErrorException } from "./gamesApi";
 import { extraLine } from "./partLabel";
-import { selectionKey } from "./libraryKeys";
+import { isLibraryKey, selectionKey } from "./libraryKeys";
 import { mapDetail, mapFolders, mapList, mapScanEvent, mapScanSummary, mapSelection } from "./libraryMap";
+import { createRealFolderApi } from "./realFolders";
+import { mapGamesCheck, withCheckBytes } from "./checkMap";
+import type { RustGamesCheck } from "./checkMap";
 import type { RustDetail, RustFolder, RustList, RustProgress, RustSelection } from "./libraryMap";
 import {
   mapSpace,
@@ -96,6 +100,7 @@ import type {
   CardInfo,
   ClonePlan,
   Discovery,
+  GamesCheck,
   FoundGame,
   Game,
   GameDetail,
@@ -320,6 +325,8 @@ export function createRealApi(): GamesApi & { setKeysPath: (path: string) => voi
   const found = new Map<string, FoundEntry>();
   const offers = new Map<string, Map<string, UpdateOffer>>();
   const extraCounts = new Map<string, Map<string, number>>();
+  /** What the last scan of each card left out for lack of room: the kind (update or extra) and the bytes it would need. */
+  const noRoom = new Map<string, Array<{ kind: "update" | "extra"; bytes: number }>>();
   const gamesCache = new Map<string, Game[]>();
   const gamesInflight = new Map<string, Promise<Game[]>>();
   const iconCache = new Map<string, Promise<string | undefined>>();
@@ -367,6 +374,12 @@ export function createRealApi(): GamesApi & { setKeysPath: (path: string) => voi
       iconCache.set(path, cached);
     }
     return cached;
+  };
+
+  /** The picture of each library game by application id: what Add games ticks is planned and reviewed with the same cover the list showed. */
+  const libraryCovers = new Map<string, string>();
+  const rememberIcons = (rows: Array<{ id: string; iconPath?: string }>) => {
+    for (const row of rows) if (row.iconPath) libraryCovers.set(row.id, row.iconPath);
   };
 
   async function loadIcons(paths: string[]): Promise<Map<string, string>> {
@@ -666,6 +679,7 @@ export function createRealApi(): GamesApi & { setKeysPath: (path: string) => voi
 
   // ---- the interface --------------------------------------------------------------------------
   const api: GamesApi & { setKeysPath: (path: string) => void } = {
+    ...createRealFolderApi(call),
     setKeysPath(path) {
       keysPath = path;
     },
@@ -680,6 +694,13 @@ export function createRealApi(): GamesApi & { setKeysPath: (path: string) => voi
 
     async listGames(cardId, onProgress) {
       return withOffers(cardId, await loadGames(cardId, onProgress));
+    },
+
+    // A list kept by the data store is read once; what the last look for updates found is put on it again at every use (a game that has an update now shows it, one that no longer does does not).
+    overlayGames(cardId, games) {
+      const o = offers.get(cardId);
+      const e = extraCounts.get(cardId);
+      return games.map((g) => ({ ...g, update: o?.get(g.id), extraMissing: e?.get(g.id) ?? 0 }));
     },
 
     async cardGames(cardId) {
@@ -826,7 +847,7 @@ export function createRealApi(): GamesApi & { setKeysPath: (path: string) => voi
         });
       }
       try {
-        const report = await serial(() => call<{ sources?: typeof lastScan; packages?: number; inspected?: number; reused?: number; failed?: number; cancelled?: boolean; elapsed_ms?: number }>("cmd_games_library_scan", { keys, request: { rescan: options?.rescan === true } }));
+        const report = await serial(() => call<{ sources?: typeof lastScan; packages?: number; inspected?: number; reused?: number; failed?: number; cancelled?: boolean; elapsed_ms?: number }>("cmd_games_library_scan", { keys, request: { rescan: options?.rescan === true, ...(options?.folder ? { folder: options.folder } : {}) } }));
         lastScan = report.sources ?? lastScan;
         return mapScanSummary(report);
       } finally {
@@ -837,11 +858,15 @@ export function createRealApi(): GamesApi & { setKeysPath: (path: string) => voi
     async libraryList(query: LibraryQuery): Promise<LibraryList> {
       const request = { query: query.query, filters: query.filters, folder: query.folder ?? null, sort: query.sort, group: query.group, offset: 0, limit: 5000 };
       try {
-        return mapList(await call<RustList>("cmd_games_library_list", { target: query.cardId ? targetOf(query.cardId) : null, request }));
+        const list = mapList(await call<RustList>("cmd_games_library_list", { target: query.cardId ? targetOf(query.cardId) : null, request }));
+        rememberIcons(list.rows);
+        return list;
       } catch (raw) {
         // A card that cannot be read right now must not hide the library: show it without the comparison.
         if (!query.cardId) throw raw;
-        return mapList(await call<RustList>("cmd_games_library_list", { target: null, request }));
+        const list = mapList(await call<RustList>("cmd_games_library_list", { target: null, request }));
+        rememberIcons(list.rows);
+        return list;
       }
     },
 
@@ -867,14 +892,16 @@ export function createRealApi(): GamesApi & { setKeysPath: (path: string) => voi
         }
         const kinds = new Set(game.parts.map((p) => p.kind));
         const storage = packages.find((p) => p.storage)?.storage;
-        found.set(key, { packages: packages.map((p) => p.path), name: game.label, applicationId: item.applicationId, state: kinds.has("application") ? "new" : kinds.has("patch") ? "update" : "extra", storage: storage === "nand" ? "nand" : "sd", fixedStorage: storage === "nand" || storage === "sd" ? storage : undefined });
+        const cover = libraryCovers.get(item.applicationId);
+        const iconUrl = cover ? await iconOf(cover) : undefined;
+        found.set(key, { packages: packages.map((p) => p.path), name: game.label, ...(iconUrl ? { iconUrl } : {}), applicationId: item.applicationId, state: kinds.has("application") ? "new" : kinds.has("patch") ? "update" : "extra", storage: storage === "nand" ? "nand" : "sd", fixedStorage: storage === "nand" || storage === "sd" ? storage : undefined });
       }
       return mapSelection(raw);
     },
 
     libraryIcon: (iconPath: string) => iconOf(iconPath),
 
-    async scanLibrary(cardId, onProgress): Promise<FoundGame[]> {
+    async scanLibrary(cardId, onProgress, scanOptions): Promise<FoundGame[]> {
       const keys = await ensureKeys();
       const report = await withProgress(onProgress, () => serial(() => call<{ sources?: typeof lastScan }>("cmd_games_library_scan", { keys, request: { rescan: false } })));
       lastScan = report.sources ?? [];
@@ -890,13 +917,15 @@ export function createRealApi(): GamesApi & { setKeysPath: (path: string) => voi
             storage?: string | null;
             verdict?: { installable: boolean; refusals?: unknown[]; no_space?: boolean } | null;
           }>;
-          blocked: Array<{ application_id: string; bytes?: number; package?: { path: string; display_hint: string; source: string } | null; verdict?: { no_space?: boolean } | null }>;
+          blocked: Array<{ kind?: string; application_id: string; bytes?: number; package?: { path: string; display_hint: string; source: string } | null; verdict?: { no_space?: boolean } | null }>;
         };
-      }>("cmd_games_library_plan", { target: targetOf(cardId), request: { include_dlc: true, include_installs: true } });
+      }>("cmd_games_library_plan", { target: targetOf(cardId), request: { include_dlc: true, include_installs: scanOptions?.installs !== false } });
       const games = new Map((await gamesOf(cardId)).map((g) => [g.id, g]));
-      found.clear();
+      // A scan replaces only its own earlier results. What the person ticked on Add games (`lib:` keys, kept by `librarySelect`) stays, so looking again for updates never empties that screen.
+      for (const key of [...found.keys()]) if (!isLibraryKey(key)) found.delete(key);
       const cardOffers = new Map<string, UpdateOffer>();
       const cardExtras = new Map<string, number>();
+      const cardNoRoom: Array<{ kind: "update" | "extra"; bytes: number }> = [];
       const out: FoundGame[] = [];
       for (const [index, a] of view.plan.actions.entries()) {
         const state: FoundGame["state"] | null = a.kind === "install" ? "new" : a.kind === "update" ? "update" : a.kind === "add_dlc" ? "extra" : null;
@@ -910,6 +939,7 @@ export function createRealApi(): GamesApi & { setKeysPath: (path: string) => voi
         if (refused) {
           // A package refused for lack of space is "does not fit", not damaged.
           const noSpace = a.verdict?.no_space === true;
+          if (noSpace && state !== "new") cardNoRoom.push({ kind: state, bytes: a.bytes });
           out.push({ id, name, publisher: known?.publisher ?? "", iconUrl: known?.iconUrl, sizeBytes: noSpace ? a.bytes : 0, state: "problem", brings: [], sourceLabel: a.package.source, problem: noSpace ? "no_space" : "content_missing" });
           continue;
         }
@@ -920,9 +950,11 @@ export function createRealApi(): GamesApi & { setKeysPath: (path: string) => voi
       }
       for (const b of view.plan.blocked) {
         const noSpace = b.verdict?.no_space === true;
+        if (noSpace && b.kind !== "install") cardNoRoom.push({ kind: b.kind === "add_dlc" ? "extra" : "update", bytes: b.bytes ?? 0 });
         out.push({ id: `blocked:${b.application_id}`, name: b.package?.display_hint ?? t("games.unnamed"), publisher: "", sizeBytes: noSpace ? (b.bytes ?? 0) : 0, state: "problem", brings: [], sourceLabel: b.package?.source ?? "", problem: noSpace ? "no_space" : "content_missing" });
       }
       offers.set(cardId, cardOffers);
+      noRoom.set(cardId, cardNoRoom);
       extraCounts.set(cardId, cardExtras);
       return out;
     },
@@ -986,12 +1018,19 @@ export function createRealApi(): GamesApi & { setKeysPath: (path: string) => voi
       return plan;
     },
 
-    async planUpdates(cardId, exclude = []) {
-      const scan = await api.scanLibrary(cardId);
-      const all = scan.filter((f) => f.state === "update" || f.state === "extra");
-      const updates = all.filter((u) => !exclude.includes(u.id));
+    async planUpdates(cardId, exclude = [], options = {}) {
+      // Only what the games already on this card can use: planning installs of every game in the folders took half a minute and listed hundreds of things for games that are not here.
+      const scan = await api.scanLibrary(cardId, undefined, { installs: false });
+      const only = options.only;
+      const all = scan.filter((f) => (f.state === "update" || (f.state === "extra" && options.extras !== false)) && (!only || only.includes(found.get(f.id)?.applicationId ?? "")));
+      // Big ones wait for the person's say-so (the "ask me before" setting): they are left out and counted, not hidden.
+      const big = new Set(options.skipOverBytes ? all.filter((u) => u.sizeBytes > (options.skipOverBytes ?? 0)).map((u) => u.id) : []);
+      const updates = all.filter((u) => !exclude.includes(u.id) && !big.has(u.id));
+      // Updates the card has no room for come back from the engine as problems: say how many and how much room they need, never drop them silently.
+      const noRoomNow = (noRoom.get(cardId) ?? []).filter((n) => n.kind === "update" || options.extras !== false);
+      const skippedNoSpace = { count: noRoomNow.length, bytes: noRoomNow.reduce((sum, n) => sum + n.bytes, 0) };
       if (updates.length === 0) {
-        return { plan: { id: "none", kind: "update", items: [], bytesAdded: 0, bytesFreed: 0, freeAfterBytes: -1, refusals: [], warnings: [], changesCard: false, needsHelper: false, details: [] }, offers: [] };
+        return { plan: { id: "none", kind: "update", items: [], bytesAdded: 0, bytesFreed: 0, freeAfterBytes: -1, refusals: [], warnings: [], changesCard: false, needsHelper: false, details: [] }, offers: [], skippedBig: big.size, skippedNoSpace };
       }
       // Updates and extra content go where the game already lives, so plan one group per storage.
       const card = await cardOf(cardId);
@@ -1020,7 +1059,7 @@ export function createRealApi(): GamesApi & { setKeysPath: (path: string) => voi
       // The check shown is the storage that does not fit, else the memory card's (the one the person sees).
       plan.space = spaces.find((x) => !x.fits) ?? spaces.find((x) => x.storage === "card") ?? spaces[0];
       registry.set(plan.id, { kind: "install", planKind: "update", groups, description: plan.items.map((i) => i.gameName).join(", "), bytes: plan.bytesAdded });
-      return { plan, offers: all.map((u) => ({ gameId: found.get(u.id)?.applicationId ?? u.id, what: u.brings.join(", ") })) };
+      return { plan, offers: all.map((u) => ({ gameId: found.get(u.id)?.applicationId ?? u.id, what: u.brings.join(", ") })), skippedBig: big.size, skippedNoSpace };
     },
 
     planRemove: (cardId, gameId, parts) => api.planRemoveMany(cardId, [{ gameId, parts }], { exportFirst: false }),
@@ -1109,6 +1148,12 @@ export function createRealApi(): GamesApi & { setKeysPath: (path: string) => voi
 
     async cardHealth(cardId): Promise<HealthReport> {
       return mapHealth(await healthOf(cardId, true));
+    },
+
+    async checkGames(cardId, only, onProgress): Promise<GamesCheck> {
+      // Reads every game file (minutes): it waits its turn behind other heavy work, and its bytes drive the shared progress panel.
+      const listener: ProgressListener | undefined = onProgress ? (event) => onProgress(withCheckBytes(event)) : undefined;
+      return withProgress(listener, () => serial(async () => mapGamesCheck(await call<RustGamesCheck>("cmd_games_check", { target: targetOf(cardId), ...(only && only.length > 0 ? { only } : {}) }))));
     },
 
     async planFix(cardId): Promise<Plan> {
@@ -1374,8 +1419,18 @@ export function createRealApi(): GamesApi & { setKeysPath: (path: string) => voi
           () => undefined,
         );
       };
-      const timer = window.setInterval(poll, 5000);
-      return () => window.clearInterval(timer);
+      // The list of attached cards is a quick look at the computer's disks (it reads no card). It pauses while the window is hidden and looks once when it is shown again.
+      const timer = window.setInterval(() => {
+        if (typeof document === "undefined" || !document.hidden) poll();
+      }, 5000);
+      const shown = () => {
+        if (!document.hidden) poll();
+      };
+      if (typeof document !== "undefined") document.addEventListener("visibilitychange", shown);
+      return () => {
+        window.clearInterval(timer);
+        if (typeof document !== "undefined") document.removeEventListener("visibilitychange", shown);
+      };
     },
   };
   return api;

@@ -112,6 +112,19 @@ export function buildMockLibrary(count: number): MockGame[] {
   return games;
 }
 
+/**
+ * Files the library holds for archived parts of games on the test card (the console keeps their entries, the files are gone): the update of
+ * Starfall Drifter and the fifth extra of Kart Kingdom Deluxe. They answer `libraryGame` and `librarySelect` only, so the folder counts and the
+ * list of the Game library stay as they were. Every other archived part has no file here, which is how "Install again" shows its "not in your folders" answer.
+ */
+export function buildReinstallLibrary(): MockGame[] {
+  const fileOf = (id: string, name: string, publisher: string, part: Partial<Pick<MockGame, "update" | "extras">>): MockGame => ({ id, name, publisher, ...part, extras: part.extras ?? [], folders: [FOLDERS[0]], damaged: false, duplicate: false, needsNewerGame: false, mtime: 1_790_000_000, displayVersion: "1.0.0" });
+  return [
+    fileOf("0100853015e86000", "Starfall Drifter", "Orbit Orange", { update: { titleId: "0100853015e86800", version: 65536 * 77, sizeBytes: Math.round(1.2 * GB) } }),
+    fileOf("0100aa00bbcc4000", "Kart Kingdom Deluxe", "Turbo Fox", { extras: [{ titleId: "0100aa00bbcc5005", version: 65536, sizeBytes: Math.round(0.4 * GB) }] }),
+  ];
+}
+
 export interface MockCardGame {
   base?: number;
   patch?: number;
@@ -121,14 +134,17 @@ export interface MockCardGame {
 /** What the test card holds: the first games, a few with an older update or missing extras. */
 export function buildMockCard(games: readonly MockGame[]): Map<string, MockCardGame> {
   const card = new Map<string, MockCardGame>();
-  games.slice(0, Math.min(12, Math.floor(games.length / 3))).forEach((g, i) => {
+  const held = games.slice(0, Math.min(12, Math.floor(games.length / 3)));
+  // The first game on the card that has extras always lacks the last one, so "extra content ready" shows for a game that is really there.
+  const firstWithExtras = held.findIndex((g) => g.base && g.extras.length > 0);
+  held.forEach((g, i) => {
     if (!g.base) return;
     card.set(g.id, {
       base: 0,
       // Every third game on the card has an older update than the library, so "Update ready" shows.
       patch: g.update ? (i % 3 === 0 ? Math.max(0, g.update.version - 65536) : g.update.version) : undefined,
       // Every fourth has all but the last extra.
-      addons: new Set(g.extras.slice(0, i % 4 === 0 ? Math.max(0, g.extras.length - 1) : g.extras.length).map((e) => e.titleId)),
+      addons: new Set(g.extras.slice(0, i % 4 === 0 || i === firstWithExtras ? Math.max(0, g.extras.length - 1) : g.extras.length).map((e) => e.titleId)),
     });
   });
   return card;
@@ -213,7 +229,7 @@ function tagsOf(game: MockGame, card: LibraryCardState | undefined): LibraryTag[
   if (card) {
     if (card.newToCard) tags.push("new_to_card");
     if (card.updateReady) tags.push("update_ready");
-    if (card.extrasToAdd > 0 && (card.onCard || card.newToCard)) tags.push("extras_ready");
+    if (card.extrasToAdd > 0 && card.onCard && !card.newToCard) tags.push("extras_ready");
     tags.push(card.onCard ? "on_card" : "not_on_card");
     if (card.cantAdd) tags.push("cant_add");
   }

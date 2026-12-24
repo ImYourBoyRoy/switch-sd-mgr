@@ -1,7 +1,7 @@
 /* ./src/styles/games-workspace.css */
 /*
- * Games: one heading and one row of tabs over the screens of the games. The two views of the collection come first, a hairline
- * separates the two things you do with it. Under the tabs the screens keep their own layout; the list views fill the window and scroll themselves.
+ * Games: the page bar (frame.css) holds the heading, the segmented view switch and the two task buttons; under it the screens keep their own layout.
+ * The list views fill the content area and scroll themselves.
  */
 .games-workspace {
   display: flex;
@@ -9,61 +9,15 @@
   gap: var(--space-4);
 }
 
+/* The list views fill the content area (the page itself does not scroll, so there is one scrollbar: the list's own). */
 .games-workspace[data-fill="true"] {
-  height: calc(100vh - var(--space-5) - var(--space-6));
-  min-height: 28rem;
+  height: 100%;
+  min-height: 24rem;
 }
 
-.games-head {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-}
-
-.games-head .subtitle {
-  margin: 0;
-}
-
-.games-tabs {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-1);
-  margin-top: var(--space-3);
-  border-bottom: 1px solid var(--border);
-}
-
-.games-tabs [role="tab"] {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-2);
-  min-height: var(--control-h);
-  padding: 0 var(--space-3);
-  border: 0;
-  border-bottom: 3px solid transparent;
-  border-radius: var(--radius) var(--radius) 0 0;
-  background: transparent;
-  color: var(--muted);
-  font-weight: var(--weight-medium);
-}
-
-.games-tabs [role="tab"]:hover {
-  background: var(--sunken);
-  color: var(--text);
-}
-
-.games-tabs [role="tab"][aria-selected="true"] {
-  border-bottom-color: var(--accent);
-  color: var(--accent);
-  font-weight: var(--weight-strong);
-}
-
-.games-tabs [role="tab"]:focus-visible {
-  box-shadow: inset 0 0 0 2px var(--accent);
-}
-
-/* The two views of the collection, then (after a gap) the two things you do with it. */
-.games-tabs [role="tab"]:not([data-action]) + [role="tab"][data-action] {
-  margin-inline-start: var(--space-4);
+/* On its own (no frame around it) the page bar is the head of the workspace. */
+.games-workspace > .page-bar[data-slot="inline"] {
+  padding-block: 0 var(--space-3);
 }
 
 .games-panel {
@@ -92,19 +46,28 @@
   height: max(24rem, calc(100vh - 24rem));
 }
 
-/* Narrow windows: the four tabs become a two by two grid instead of a ragged wrapped row. */
+/* Narrow windows: the page bar's views and buttons wrap under the title (page-bar rules in frame.css), the segmented control keeps its words. */
 @media (max-width: 40rem) {
-  .games-tabs {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
+  .page-bar-views .view-switch {
+    width: 100%;
   }
 
-  .games-tabs [role="tab"] {
+  .page-bar-views .view-switch [role="tab"] {
+    flex: 1;
     justify-content: center;
-    padding: 0 var(--space-2);
+    padding-inline: var(--space-2);
   }
+}
 
-  .games-tabs [role="tab"]:not([data-action]) + [role="tab"][data-action] {
-    margin-inline-start: 0;
-  }
+/* A look-only note sits above the list like the SysNAND note does. */
+.look-only-note {
+  margin-bottom: var(--space-3);
+}
+
+/* What the last "Look again" found, under the button, so a press never seems to do nothing. */
+.onboarding-result {
+  min-height: 1.5em;
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--text-caption);
 }

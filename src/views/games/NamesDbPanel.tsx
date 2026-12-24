@@ -102,7 +102,7 @@ export function NamesDbLine({ unnamed = 0 }: { unnamed?: number }) {
         {ready ? t("namesdb.games.line", { count: namesDb.entries.toLocaleString(), when: daysWords(namesDb.ageDays) }) : unnamed > 0 ? t("namesdb.games.none.unnamed") : t("namesdb.games.none")}
         {result ? <span className="names-line-result" role="status"> {result}</span> : null}
       </span>
-      <button type="button" className="btn-ghost" onClick={() => void updateNamesDb()} disabled={namesDbBusy}>
+      <button type="button" className="btn-ghost" onClick={() => void updateNamesDb()} disabled={namesDbBusy} aria-label={namesDbBusy ? t("namesdb.action.busy") : ready ? t("namesdb.games.update.aria") : t("namesdb.action.get")}>
         {namesDbBusy ? t("namesdb.action.busy") : ready ? t("namesdb.games.update") : t("namesdb.action.get")}
       </button>
     </p>

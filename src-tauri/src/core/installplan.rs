@@ -7,7 +7,7 @@
 //! typed (`RefusalCode`) so tests, the CLI and the UI can rely on them; warnings never block.
 //! Rules come from the survey of 530 real packages (docs/FORMATS.md) and from the install labs.
 use super::nspfile::{ContentInfo, MetaInfo, PackageReport};
-use super::titles::Inventory;
+use super::titles::{Inventory, Record};
 use serde::Serialize;
 use std::collections::BTreeSet;
 
@@ -49,6 +49,9 @@ pub enum RefusalCode {
     NoTicketSlot,
     /// The package holds no installable title.
     Empty,
+    /// Every title in the selection is already on the card at this version, so there is nothing to write
+    /// (the reason is spelled out in the message; a reinstall writes it again).
+    NothingToInstall,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -92,6 +95,11 @@ pub struct PlannedTitle {
     pub ticket_rights_id: Option<String>,
     /// Version the title replaces, when it is an upgrade or a reinstall.
     pub replaces_version: Option<u32>,
+    /// The console lists this title (an archived game, update or extra: its entry and ticket are kept, its files are
+    /// gone) and this install brings the files back into that entry. Then `action` is `add`.
+    pub restores_archived: bool,
+    /// Where the console keeps the entry of this title now (`console` or `card`), when it keeps one, archived or not.
+    pub entry_storage: Option<&'static str>,
     /// What the write path will do, in order.
     pub steps: Vec<String>,
 }
@@ -277,12 +285,18 @@ pub fn plan(package: &PackageReport, ctx: &InstallContext) -> InstallPlan {
         );
     }
 
-    // What the card already registers, to avoid copying shared content twice.
+    // What the target storage already registers, to avoid copying shared content twice. Content kept on the
+    // other storage does not count: a file there is not a file here.
+    let other_storage = match ctx.target {
+        Target::NandUser => "sd card",
+        Target::SdCard => "built-in user",
+    };
     let registered: BTreeSet<&str> = ctx
         .installed
         .apps
         .iter()
         .flat_map(|a| a.records.iter())
+        .filter(|r| r.storage != other_storage)
         .flat_map(|r| r.contents.iter().map(|c| c.content_id.as_str()))
         .collect();
     let mut free_slots = ctx.free_ticket_slots;
@@ -375,13 +389,47 @@ fn plan_title(
     let id = id_value(title);
     // An archived game, update or extra is not installed: the console keeps an entry but no files, so a
     // package of it is a fresh install (the writer reuses the entry and the ticket that are already there).
+    let same_title = |r: &&Record| id_value(&r.title_id) == id;
     let existing = ctx
         .installed
         .apps
         .iter()
         .flat_map(|a| a.records.iter())
         .filter(|r| !r.is_hollow())
-        .find(|r| id_value(&r.title_id) == id);
+        .find(same_title);
+    let hollow = ctx
+        .installed
+        .apps
+        .iter()
+        .flat_map(|a| a.records.iter())
+        .filter(|r| r.is_hollow())
+        .find(same_title);
+    let restores_archived = existing.is_none() && hollow.is_some();
+    // Where the console keeps this title's entry now: the entry itself says, archived or not.
+    let entry_storage = existing.or(hollow).and_then(|r| match r.storage.as_str() {
+        "built-in user" => Some("console"),
+        "sd card" => Some("card"),
+        _ => None,
+    });
+    let target_storage = match ctx.target {
+        Target::NandUser => "console",
+        Target::SdCard => "card",
+    };
+    // A record whose storage's content list could not be read says nothing about its files: "installed" here
+    // is only what the console's records say, so say so instead of letting the skip look certain.
+    if let Some(r) = existing
+        && r.in_content_db.is_none()
+    {
+        out.warnings.push(format!(
+            "{title} v{} is on the {} in the console's records, but that storage's content list could not be read, so its files were not checked",
+            r.version,
+            if entry_storage == Some("card") {
+                "memory card"
+            } else {
+                "console storage"
+            }
+        ));
+    }
     let base_id = match meta.meta_type {
         0x80 => id,
         _ => meta.related_id.as_deref().map(id_value).unwrap_or(0),
@@ -463,7 +511,9 @@ fn plan_title(
         .iter()
         .find(|t| t.rights_id.get(..16).is_some_and(|r| id_value(r) == id))
         .map(|t| t.rights_id.clone());
-    if action != Action::Skip && ticket.is_some() {
+    // An archived title keeps its ticket on the console: installing it again writes over that slot.
+    let ticket_slot_kept = hollow.is_some_and(|r| r.ticket.is_some());
+    if action != Action::Skip && ticket.is_some() && !ticket_slot_kept {
         match free_slots {
             Some(0) => out.refusals.push(Refusal {
                 code: RefusalCode::NoTicketSlot,
@@ -481,6 +531,27 @@ fn plan_title(
     };
     let mut steps = Vec::new();
     if action != Action::Skip {
+        if restores_archived {
+            steps.push(
+                "bring the archived entry back: the console already lists it with its ticket, only the files are missing"
+                    .into(),
+            );
+            if entry_storage.is_some_and(|s| s != target_storage) {
+                steps.push(format!(
+                    "the entry moves from the {} to the {}, where the files go",
+                    if target_storage == "card" {
+                        "console storage"
+                    } else {
+                        "memory card"
+                    },
+                    if target_storage == "card" {
+                        "memory card"
+                    } else {
+                        "console storage"
+                    }
+                ));
+            }
+        }
         let new = contents.iter().filter(|c| !c.already_registered).count();
         steps.push(format!("copy {new} content file(s) to {storage}"));
         steps.push(match ctx.target {
@@ -511,6 +582,8 @@ fn plan_title(
         contents,
         ticket_rights_id: ticket,
         replaces_version: replaces,
+        restores_archived,
+        entry_storage,
         steps,
     });
 }
@@ -951,5 +1024,145 @@ mod tests {
         let mut c = ctx(&dlc_inv);
         c.reinstall = true;
         assert_eq!(plan(&dlc, &c).titles[0].action, Action::Reinstall);
+    }
+
+    /// The inventory of the owner's card in miniature: the base game runs from the console storage, its
+    /// update is only remembered (hollow) on the memory card, with the ticket kept.
+    fn base_with_archived_update_on_the_card() -> Inventory {
+        let mut inv = installed("01005d100807a000", "application", 0, "cc");
+        inv.apps[0].records.push(Record {
+            title_id: "01005d100807a800".into(),
+            version: 65536,
+            kind: "patch",
+            storage: "sd card".into(),
+            in_content_db: Some(false),
+            contents: Vec::new(),
+            ticket: Some(crate::core::titles::Ticket {
+                slot: 9,
+                rights_id: "01005d100807a800000000000000000e".into(),
+                key_type: "common",
+                master_key_revision: 14,
+                issuer: "Root-CA00000003-XS00000020".into(),
+                signature_type: 0x10004,
+            }),
+        });
+        inv
+    }
+
+    fn the_update_package() -> PackageReport {
+        package(
+            vec![meta(
+                "01005d100807a800",
+                0x81,
+                65536,
+                Some("01005d100807a000"),
+                &["aa", "bb"],
+            )],
+            vec![ticket("01005d100807a800", "common")],
+        )
+    }
+
+    #[test]
+    fn an_archived_update_is_planned_as_a_restore_on_either_storage_and_says_where_its_entry_is() {
+        let inv = base_with_archived_update_on_the_card();
+        let p = the_update_package();
+        // Written to the memory card, where the console keeps the entry: nothing moves.
+        let mut on_card = ctx(&inv);
+        on_card.target = Target::SdCard;
+        let plan1 = plan(&p, &on_card);
+        let title = &plan1.titles[0];
+        assert_eq!(title.action, Action::Add);
+        assert!(title.restores_archived);
+        assert_eq!(title.entry_storage, Some("card"));
+        assert_eq!(title.replaces_version, None);
+        assert!(plan1.installable(), "{:?}", plan1.refusals);
+        assert_eq!(plan1.bytes_to_copy, 2000);
+        assert!(title.steps[0].contains("archived entry"));
+        assert!(!title.steps.iter().any(|s| s.contains("moves from")));
+        // Written to the console storage: the entry follows the files, and the plan says so.
+        let plan2 = plan(&p, &ctx(&inv));
+        assert!(plan2.titles[0].restores_archived && plan2.installable());
+        assert!(
+            plan2.titles[0]
+                .steps
+                .iter()
+                .any(|s| s.contains("moves from the memory card to the console storage")),
+            "{:?}",
+            plan2.titles[0].steps
+        );
+        // A title the console does not list is a plain add.
+        let fresh = plan(
+            &p,
+            &ctx(&installed("01005d100807a000", "application", 0, "cc")),
+        );
+        assert!(!fresh.titles[0].restores_archived);
+        assert_eq!(fresh.titles[0].entry_storage, None);
+    }
+
+    #[test]
+    fn an_archived_title_keeps_its_ticket_slot_so_a_full_ticket_list_does_not_refuse_it() {
+        let inv = base_with_archived_update_on_the_card();
+        let p = the_update_package();
+        let mut c = ctx(&inv);
+        c.free_ticket_slots = Some(0);
+        assert!(
+            plan(&p, &c).installable(),
+            "the ticket of the archived entry is written over its own slot"
+        );
+        // A title with no entry at all still needs a free slot.
+        let fresh = installed("01005d100807a000", "application", 0, "cc");
+        let mut c = ctx(&fresh);
+        c.free_ticket_slots = Some(0);
+        assert_eq!(plan(&p, &c).refusals[0].code, RefusalCode::NoTicketSlot);
+    }
+
+    #[test]
+    fn content_kept_on_the_other_storage_is_not_counted_as_already_there() {
+        // The same content id is registered by a title on the memory card; installing to the console storage
+        // must copy it, installing to the memory card may reuse it.
+        let mut inv = installed("01005d100807a000", "application", 0, "aa");
+        inv.apps[0].records[0].storage = "sd card".into();
+        let p = package(
+            vec![meta(
+                "01005d100807b001",
+                0x82,
+                0,
+                Some("01005d100807a000"),
+                &["aa", "bb"],
+            )],
+            vec![],
+        );
+        let nand = plan(&p, &ctx(&inv));
+        assert_eq!(nand.bytes_to_copy, 2000);
+        assert!(
+            nand.titles[0]
+                .contents
+                .iter()
+                .all(|c| !c.already_registered)
+        );
+        let mut sd = ctx(&inv);
+        sd.target = Target::SdCard;
+        let sd = plan(&p, &sd);
+        assert_eq!(sd.bytes_to_copy, 1000);
+        assert!(sd.titles[0].contents[0].already_registered);
+    }
+
+    #[test]
+    fn a_record_whose_content_list_could_not_be_read_is_skipped_with_a_warning_not_in_silence() {
+        let mut inv = installed("01005d100807a800", "patch", 65536, "cc");
+        inv.apps[0].records[0].storage = "sd card".into();
+        inv.apps[0].records[0].in_content_db = None;
+        let p = the_update_package();
+        let plan1 = plan(&p, &ctx(&inv));
+        assert_eq!(plan1.titles[0].action, Action::Skip);
+        assert!(!plan1.titles[0].restores_archived);
+        assert!(
+            plan1
+                .warnings
+                .iter()
+                .any(|w| w.contains("could not be read")),
+            "{:?}",
+            plan1.warnings
+        );
     }
 }

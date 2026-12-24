@@ -231,7 +231,7 @@ fn open_new_private(path: &Path, replace: bool) -> io::Result<std::fs::File> {
 }
 
 /// `emummc-<card>-<yyyymmdd-hhmmss>`: the id of a backup and the stem of its files.
-pub fn backup_id(label: Option<&str>, created: chrono::DateTime<chrono::Utc>) -> String {
+pub fn backup_id(label: Option<&str>, created: crate::core::clock::Timestamp) -> String {
     let card: String = label
         .unwrap_or("card")
         .chars()
@@ -247,7 +247,7 @@ pub fn backup_id(label: Option<&str>, created: chrono::DateTime<chrono::Utc>) ->
     format!(
         "emummc-{}-{}",
         if card.is_empty() { "card" } else { card },
-        created.format("%Y%m%d-%H%M%S")
+        crate::core::clock::stamp(created)
     )
 }
 
@@ -1049,9 +1049,7 @@ mod tests {
 
     #[test]
     fn names_are_made_from_the_card_and_the_time_and_never_collide() {
-        let when = chrono::DateTime::parse_from_rfc3339("2026-12-02T10:15:00Z")
-            .unwrap()
-            .with_timezone(&chrono::Utc);
+        let when = crate::core::clock::parse_rfc3339("2026-12-02T10:15:00Z").unwrap();
         assert_eq!(
             backup_id(Some("SWITCHTEST"), when),
             "emummc-SWITCHTEST-20261202-101500"

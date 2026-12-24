@@ -40,7 +40,9 @@ const mount = (api: GamesApi = createMockApi({ delayMs: 0, extraCards: true }), 
       <Host first={first} />
     </Providers>,
   );
-const tab = (key: Parameters<typeof t>[0]) => screen.findByRole("tab", { name: new RegExp(`^${t(key)}`) });
+/** The two views are tabs of the segmented control; Add games and Update my games are buttons in the page bar. */
+const TASKS = ["games.view.add", "games.view.update"];
+const tab = (key: Parameters<typeof t>[0]) => screen.findByRole(TASKS.includes(key) ? "button" : "tab", { name: new RegExp(`^${t(key)}`) });
 
 beforeEach(() => {
   window.localStorage.clear();
@@ -49,11 +51,13 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe("one workspace for the games", () => {
-  it("has one h1 and four tabs, the two views first and the two actions after, with On your card showing the card's games", async () => {
+  it("has one h1, a segmented control with the two views and the two tasks as buttons in the page bar, with On your card showing the card's games", async () => {
     mount();
     expect(await screen.findByRole("heading", { level: 1, name: t("games.workspace.title") })).toBeTruthy();
     const tabs = within(screen.getByRole("tablist", { name: t("games.views") })).getAllByRole("tab");
-    expect(tabs.map((b) => b.textContent?.replace(/\d+$/, ""))).toEqual([t("games.view.card"), t("games.view.folders"), t("games.view.add"), t("games.view.update")]);
+    expect(tabs.map((b) => b.textContent)).toEqual([t("games.view.card"), t("games.view.folders")]);
+    const bar = document.querySelector(".page-bar-actions") as HTMLElement;
+    expect(within(bar).getAllByRole("button").map((b) => b.textContent?.replace(/\d+$/, ""))).toEqual([t("games.view.add"), t("games.view.update")]);
     expect((await tab("games.view.card")).getAttribute("aria-selected")).toBe("true");
     // The inner screen's own title sits one level down.
     expect(await screen.findByRole("heading", { level: 2, name: /games on / })).toBeTruthy();
@@ -90,7 +94,7 @@ describe("one workspace for the games", () => {
     mount(api);
     fireEvent.click(await tab("games.view.update"));
     const expected = (await api.planUpdates("card-test")).plan.items.length;
-    await waitFor(() => expect(within(screen.getByRole("tab", { name: new RegExp(`^${t("games.view.update")}`) })).getByText(String(expected))).toBeTruthy());
+    await waitFor(() => expect(within(screen.getByRole("button", { name: new RegExp(`^${t("games.view.update")}`) })).getByText(String(expected))).toBeTruthy());
   });
 
   it("shows the games of the folders on a computer with no card at all", async () => {

@@ -12,17 +12,23 @@ import { mapCloneError } from "./errors";
 import { cardBeats, libraryBeats, play, playGames, updateBeats } from "./mockLoading";
 import type { Narration } from "./mockLoading";
 import { createBootMock } from "./mockBoot";
+import { withCheckBytes } from "./checkMap";
+import { buildMockGamesCheck, mockCheckEvents } from "./mockGamesCheck";
+import type { MockCheckOutcome } from "./mockGamesCheck";
 import { createOwnMock } from "./mockOwn";
 import { createStorageMock } from "./mockStorage";
 import { careBeats, mockCareCards, mockCareStatus, mockIcon, mockOnline } from "./mockCare";
 import type { CareOnline, CareScenario } from "./mockCare";
-import { mockCareApplied, mockCarePlan, mockCareUndone, mockCareWorkBeats } from "./mockCareChange";
+import { mockCareApplied, mockCarePlan, mockCareUndone, mockCareWorkBeats, mockIsRemoval, mockRemovals } from "./mockCareChange";
+import { createHealthFixes } from "./mockHealthFixes";
 import { MOCK_RESTORE_HASH, createMockRepository, mockApplyBeats, mockBackupBeats, mockCheckBeats, mockCompareBeats, mockLayoutRefusal, mockRestoreApplied, mockRestorePlan } from "./mockBackups";
 import type { MockBackupsKind } from "./mockBackups";
 import type { CareLeaveAloneView, CarePlan } from "./careTypes";
-import { buildMockCard, buildMockLibrary, detailMock, mockFolders, queryMock, selectMock } from "./mockLibrary";
+import { buildMockCard, buildMockLibrary, buildReinstallLibrary, detailMock, mockFolders, queryMock, selectMock } from "./mockLibrary";
+import { buildArchivedLibrary, withOffline } from "./mockArchived";
 import { isLibraryKey, selectionKey } from "./libraryKeys";
-import { artwork, buildArchivedGames, buildCards, buildGames, buildSysnandCapability, buildSysnandCard, buildSysnandEmummcGames, buildSysnandGames, buildSysnandHealth, buildGameWith99Extras, buildGameWithExtras, buildPartlyArchivedGame, buildHealth, buildSources, MOCK_NOW } from "./mockData";
+import { MOCK_DRIVE, answerContents, folderRows } from "./mockFolderContents";
+import { artwork, buildArchivedGames, buildCards, buildGames, buildSysnandCapability, buildSysnandCard, buildSysnandEmummcGames, buildSysnandGames, buildSysnandHealth, buildGameWith99Extras, buildGameWithExtras, buildPartlyArchivedGame, buildHealth, buildSources, withArchivedUpdate, MOCK_NOW } from "./mockData";
 import type {
   AppUpdateInfo,
   AppUpdateResult,
@@ -37,6 +43,7 @@ import type {
   CardGames,
   HealthReport,
   LibraryFolderEdit,
+  LibraryFolder,
   LibraryFolders,
   LibraryScanSummary,
   LibrarySelectItem,
@@ -74,6 +81,8 @@ export interface MockOptions {
   helperInstalled?: boolean;
   /** Free space of the test card in bytes (to test the space check); default is the demo card's. */
   freeBytes?: number;
+  /** Like the engine, Update my games leaves out the updates the card has no room for and counts them (default: they stay in the plan, which then shows the space check). */
+  leaveOutNoRoom?: boolean;
   /** Free space where NSP copies go (to test the export check). */
   exportFreeBytes?: number;
   /** What the app's own update check answers (default: up to date). */
@@ -86,6 +95,14 @@ export interface MockOptions {
   libraryScanned?: boolean;
   /** Start with no game folders at all (the centred "Add a folder" state). */
   libraryEmpty?: boolean;
+  /** Game folders (by label) that were never looked through: their games are not listed and the row says "Not looked through yet" until a scan runs. */
+  libraryUnscannedFolders?: string[];
+  /** Game folders that do not answer (by label; default: the USB drive, as always). A test names others, or none, to force "folder unreachable" or a plain "not in your folders". */
+  libraryOffline?: string[];
+  /** Game folders (by label) that look different from when they were last looked through (the row says so and offers "Look through this folder"). */
+  libraryChangedFolders?: string[];
+  /** How long ago the game folders were last looked through, in seconds (default two hours; a scan in this session makes it "just now"). */
+  libraryAgeSeconds?: number;
   /** The Game names database has not been downloaded yet (the panel offers "Get the list"). */
   namesDbEmpty?: boolean;
   /** Looking at the Game names list finds nobody (offline). */
@@ -100,6 +117,12 @@ export interface MockOptions {
   careOnline?: CareOnline;
   /** Adds an empty card to the made-up cards (on by default in the browser preview, off in tests). */
   extraCards?: boolean;
+  /** What "Check my games" finds on the made-up cards: one damaged add-on and one game missing a file (`mixed`, the default) or nothing wrong (`good`). */
+  gamesCheck?: MockCheckOutcome;
+  /** Milliseconds between the steps of a games check (default: a calm pace in the browser preview, none in tests; tests that stop a check or look at its progress set it). */
+  gamesCheckStepMs?: number;
+  /** Card health lists "Whether a game file is damaged" among the checks that could not run, as the engine does until Check my games has been run (default: not listed). */
+  healthNotHashed?: boolean;
   /** Adds a card shaped like the owner's real SWITCH2: its games live in the console's own storage (the app only shows them) and its emuMMC keeps none (`?mock=1&card=switch2`). */
   switch2Card?: boolean;
 }
@@ -113,6 +136,7 @@ const LIBRARY_ONLY: Array<[string, string, number]> = [
 
 export function createMockApi(options: MockOptions = {}): GamesApi {
   const delay = options.delayMs ?? 120;
+  const leaveOutNoRoom = options.leaveOutNoRoom === true;
   let failNext = options.failNextRun;
   let stopSystem = options.careSystemStops === true;
   const helperInstalled = options.helperInstalled ?? true;
@@ -124,7 +148,7 @@ export function createMockApi(options: MockOptions = {}): GamesApi {
     if (test) test.freeBytes = options.freeBytes;
   }
   const gamesByCard = new Map<string, Game[]>([
-    ["card-test", [...buildGames().slice(0, 12), buildPartlyArchivedGame(), buildGameWithExtras(), buildGameWith99Extras(), ...buildArchivedGames()]],
+    ["card-test", [...buildGames().slice(0, 12).map((g) => (g.name === "Ninja Noodle Run" ? withArchivedUpdate(g) : g)), buildPartlyArchivedGame(), buildGameWithExtras(), buildGameWith99Extras(), ...buildArchivedGames()]],
     ["card-main", [...buildGames(), ...buildArchivedGames(3)]],
     ["card-rcm", []],
     ["card-blank", []],
@@ -144,12 +168,27 @@ export function createMockApi(options: MockOptions = {}): GamesApi {
   const cardHeld = buildMockCard(lib);
   let libRevealed = options.libraryScanned ?? !options.paced ? lib.length : 0;
   let libScanned = libRevealed > 0;
+  const unscannedFolders = new Set(options.libraryUnscannedFolders ?? []);
+  let libScanAt = Math.floor(Date.now() / 1000) - (options.libraryAgeSeconds ?? 7200);
+  // The folder manager: each folder is looked through on its own too, a folder can be given a new name (the made-up games keep the name they were made with), and opening one is recorded.
+  const changedFolders = new Set(options.libraryChangedFolders ?? []);
+  const folderScanAt = new Map<string, number>();
+  const originalLabel = new Map<string, string>();
+  const originOf = (label: string) => originalLabel.get(label) ?? label;
   let libFolders: LibraryFolderEdit[] = options.libraryEmpty ? [] : mockFolders(lib, true, null).map((f) => ({ label: f.label, path: f.path, purpose: f.purpose, enabled: f.enabled, priority: f.priority }));
-  const libSelections = new Map<string, { name: string; iconUrl?: string; sizeBytes: number; what: string; hasBase: boolean }>();
+  /** What each remembered selection stands for (`librarySelect`): the parts of a game, so an install again can put an archived part back. */
+  const libSelections = new Map<string, { name: string; iconUrl?: string; sizeBytes: number; what: string; hasBase: boolean; applicationId: string; parts: Array<{ titleId: string; sizeBytes: number }> }>();
+  /** Files the library holds for a few archived parts of games on the test card (they answer `libraryGame` and `librarySelect` only). */
+  const reinstallLib = buildReinstallLibrary();
+  /** What the game folders hold of the archived games on the cards (answers `libraryList` only when the Archived list asks, `libraryGame` and `librarySelect`). */
+  const archivedLib = buildArchivedLibrary(buildArchivedGames());
+  const offlineFolders = new Set(options.libraryOffline ?? ["USB drive"]);
   const plans = new Map<string, { plan: Plan; apply: () => void; revert?: () => void }>();
   const reverts = new Map<string, () => void>();
   const exportDirs = new Map<string, string[]>();
   let tidy = true;
+  /** The tidy-ups Card health offers besides the console's (the memory card's empty folders, the old signature patches). */
+  const fixes = createHealthFixes();
   const repaired = new Set<string>();
   const updateListeners = new Set<(info: AppUpdateInfo) => void>();
   let queue: QueueEntry[] = [
@@ -166,6 +205,11 @@ export function createMockApi(options: MockOptions = {}): GamesApi {
   /** Runs that only changed the record: Undo puts the old set back. */
   const leftAloneRuns = new Map<string, { label: string; before: Set<string> }>();
   const leftSet = (label: string) => careLeftAlone.get(label) ?? new Set<string>();
+  /** The apps a confirmed removal took off each card (card label to ids): they read as not on the card until the removal is undone. */
+  const careTaken = new Map<string, Set<string>>();
+  /** Removal runs (run id to the card and the plan), so Undo puts the apps back. */
+  const removalRuns = new Map<string, { label: string; plan: CarePlan }>();
+  const takenSet = (label: string) => careTaken.get(label) ?? new Set<string>();
   const boot = createBootMock(() => options.careEmummc !== false);
   const own = createOwnMock();
   const mockOwnCard = (cardRef: string) => {
@@ -279,7 +323,7 @@ export function createMockApi(options: MockOptions = {}): GamesApi {
         await sleep(delay);
       }
       const now = new Date().toISOString();
-      const status = mockCareStatus(found, careApplied.has(label) ? "current" : (options.careScenario ?? "updates"), request.deep === true, now, firmwarePlaced.get(label) ?? null, options.careEmummc !== false, leftSet(label));
+      const status = mockCareStatus(found, careApplied.has(label) ? "current" : (options.careScenario ?? "updates"), request.deep === true, now, firmwarePlaced.get(label) ?? null, options.careEmummc !== false, leftSet(label), takenSet(label));
       return { looked_at: now, write_lock: mockCareCards(cards, now).write_lock, online: mockOnline(options.careOnline ?? "ok", request.refresh), cards: [status] };
     },
     async iconGet(request) {
@@ -297,7 +341,13 @@ export function createMockApi(options: MockOptions = {}): GamesApi {
       const now = new Date().toISOString();
       // The engine reads the emuMMC's firmware itself when the card has an emuMMC and the keys are found (it decides whether the firmware is behind).
       const deep = options.careEmummc !== false && options.careKeys !== false;
-      const plan = mockCarePlan(mockCareStatus(found, careApplied.has(label) ? "current" : (options.careScenario ?? "updates"), deep, now, firmwarePlaced.get(label) ?? null, options.careEmummc !== false, leftSet(label)), request, now, firmwarePlaced.get(label) ?? null, options.firmwareFolderFiles ?? 0, options.careKeys !== false);
+      // A tidy-up from Card health plans only itself.
+      const tidied = fixes.plan(mockCareStatus(found, careApplied.has(label) ? "current" : (options.careScenario ?? "updates"), deep, now, firmwarePlaced.get(label) ?? null, options.careEmummc !== false, leftSet(label), takenSet(label)), request, now);
+      if (tidied) {
+        carePlans.set(tidied.plan_hash, tidied);
+        return tidied;
+      }
+      const plan = mockCarePlan(mockCareStatus(found, careApplied.has(label) ? "current" : (options.careScenario ?? "updates"), deep, now, firmwarePlaced.get(label) ?? null, options.careEmummc !== false, leftSet(label), takenSet(label)), request, now, firmwarePlaced.get(label) ?? null, options.firmwareFolderFiles ?? 0, options.careKeys !== false);
       carePlans.set(plan.plan_hash, plan);
       return plan;
     },
@@ -329,6 +379,13 @@ export function createMockApi(options: MockOptions = {}): GamesApi {
         }
       }
       const run = `20261128-1800${carePlans.size}-${planHash.slice(0, 8)}`;
+      if (fixes.isTidy(plan)) return fixes.apply(plan, run);
+      // A removal only takes its apps off the card: nothing else becomes current, and Undo puts the apps back.
+      if (mockIsRemoval(plan)) {
+        removalRuns.set(run, { label, plan });
+        careTaken.set(label, new Set([...takenSet(label), ...mockRemovals(plan).map((s) => s.id)]));
+        return mockCareApplied(plan, run);
+      }
       careApplied.set(label, { run, plan });
       if (plan.firmware) firmwarePlaced.set(label, plan.firmware.version);
       return mockCareApplied(plan, run);
@@ -339,7 +396,7 @@ export function createMockApi(options: MockOptions = {}): GamesApi {
       if (!found) throw new UiErrorException({ kind: "card_removed", subject: label });
       if (!found.writable) throw new UiErrorException({ kind: "protected", subject: label, detail: `${label} is the main card, and this app does not change it while it is being tested.` });
       await sleep(options.paced ? 300 : delay / 2);
-      const status = mockCareStatus(found, careApplied.has(label) ? "current" : (options.careScenario ?? "updates"), options.careEmummc !== false && options.careKeys !== false, new Date().toISOString(), firmwarePlaced.get(label) ?? null, options.careEmummc !== false, leftSet(label));
+      const status = mockCareStatus(found, careApplied.has(label) ? "current" : (options.careScenario ?? "updates"), options.careEmummc !== false && options.careKeys !== false, new Date().toISOString(), firmwarePlaced.get(label) ?? null, options.careEmummc !== false, leftSet(label), takenSet(label));
       const name = request.item === "atmosphere" ? "Atmosphere" : request.item === "hekate" ? "Hekate" : request.item === "system_software" ? "Firmware" : (status.apps.items.find((a) => a.id === request.item)?.name ?? "");
       const present = request.item === "atmosphere" || request.item === "hekate" || request.item === "system_software" || status.apps.items.some((a) => a.id === request.item && a.installed);
       if (!present) throw new UiErrorException({ kind: "refused", subject: label, detail: `${name || request.item} is not on this card, so there is nothing to leave alone.`, stillSafe: "Nothing was changed.", hint: "Leave alone only what is on the card." });
@@ -362,6 +419,20 @@ export function createMockApi(options: MockOptions = {}): GamesApi {
         await sleep(options.paced ? 400 : delay);
         return own.undo(cardRef, runId);
       }
+      const tidied = fixes.undo(cardRef, runId);
+      if (tidied) {
+        await sleep(options.paced ? 400 : delay);
+        return tidied;
+      }
+      const removal = removalRuns.get(runId);
+      if (removal) {
+        await sleep(options.paced ? 400 : delay);
+        const back = takenSet(removal.label);
+        for (const step of mockRemovals(removal.plan)) back.delete(step.id);
+        careTaken.set(removal.label, back);
+        removalRuns.delete(runId);
+        return mockCareUndone(cardRef, runId, removal.plan);
+      }
       const record = leftAloneRuns.get(runId);
       if (record) {
         careLeftAlone.set(record.label, record.before);
@@ -380,7 +451,8 @@ export function createMockApi(options: MockOptions = {}): GamesApi {
       const done = careApplied.get(label);
       const ownRuns = own.undoable(cardRef).map((r) => ({ run: r.run, plan_hash: r.hash, card: label, state: "applied", started_at: new Date().toISOString(), finished_at: new Date().toISOString(), files_changed: r.files, themes_switched_off: 0, can_undo: true }));
       const bootRuns = boot.undoable(cardRef).map((r) => ({ run: r.run, plan_hash: r.hash, card: label, state: "applied", started_at: new Date().toISOString(), finished_at: new Date().toISOString(), files_changed: 1, themes_switched_off: 0, can_undo: true }));
-      return { card: cardRef, runs: [...ownRuns.reverse(), ...bootRuns.reverse(), ...(done ? [{ run: done.run, plan_hash: done.plan.plan_hash, card: label, state: "applied", started_at: new Date().toISOString(), finished_at: new Date().toISOString(), files_changed: 40, themes_switched_off: done.plan.themes.length, can_undo: true, system_software: done.plan.firmware?.route === "emummc" ? ("applied" as const) : null, system_software_target: done.plan.firmware?.route === "emummc" ? done.plan.firmware.version : null }] : [])], unfinished: [] };
+      const removalList = [...removalRuns.entries()].filter(([, r]) => r.label === label).map(([run, r]) => ({ run, plan_hash: r.plan.plan_hash, card: label, state: "applied", started_at: new Date().toISOString(), finished_at: new Date().toISOString(), files_changed: mockRemovals(r.plan).reduce((n, s) => n + s.changes_total, 0), themes_switched_off: 0, can_undo: true }));
+      return { card: cardRef, runs: [...removalList.reverse(), ...ownRuns.reverse(), ...bootRuns.reverse(), ...(done ? [{ run: done.run, plan_hash: done.plan.plan_hash, card: label, state: "applied", started_at: new Date().toISOString(), finished_at: new Date().toISOString(), files_changed: 40, themes_switched_off: done.plan.themes.length, can_undo: true, system_software: done.plan.firmware?.route === "emummc" ? ("applied" as const) : null, system_software_target: done.plan.firmware?.route === "emummc" ? done.plan.firmware.version : null }] : [])], unfinished: [] };
     },
     async emummcBackups(cardRef) {
       await sleep(options.paced ? 300 : delay / 2);
@@ -612,14 +684,22 @@ export function createMockApi(options: MockOptions = {}): GamesApi {
     async libraryFolders(): Promise<LibraryFolders> {
       await sleep(delay / 4);
       const shown = libRevealed > 0 || libScanned;
-      const lastScan = Math.floor(Date.now() / 1000) - 7200;
+      const lastScan = libScanAt;
       const all = mockFolders(lib.slice(0, libRevealed), shown, lastScan);
+      const never = (f: LibraryFolder): LibraryFolder => (unscannedFolders.has(f.label) && f.purpose === "games" && f.enabled ? { ...f, state: "not_scanned", lastScan: null, counts: { files: 0, games: 0, updates: 0, extras: 0, damaged: 0 } } : f);
       const folders = libFolders.map((edit) => {
-        const known = all.find((f) => f.label === edit.label);
+        const known = all.find((f) => f.label === originOf(edit.label));
         // A folder added in this session has nothing indexed until the next scan, and it can be reached.
-        return known ? { ...known, path: edit.path, purpose: edit.purpose, enabled: edit.enabled, priority: edit.priority, state: edit.purpose !== "games" ? ("not_scanned_here" as const) : !edit.enabled ? ("paused" as const) : known.state } : { id: edit.label, label: edit.label, path: edit.path, purpose: edit.purpose, enabled: edit.enabled, priority: edit.priority, state: edit.purpose !== "games" ? ("not_scanned_here" as const) : !edit.enabled ? ("paused" as const) : ("not_scanned" as const), reachable: edit.enabled && edit.purpose === "games" ? true : null, lastScan: null, counts: { files: 0, games: 0, updates: 0, extras: 0, damaged: 0 } };
+        return known ? { ...known, id: edit.label, label: edit.label, path: edit.path, purpose: edit.purpose, enabled: edit.enabled, priority: edit.priority, state: edit.purpose !== "games" ? ("not_scanned_here" as const) : !edit.enabled ? ("paused" as const) : known.state } : { id: edit.label, label: edit.label, path: edit.path, purpose: edit.purpose, enabled: edit.enabled, priority: edit.priority, state: edit.purpose !== "games" ? ("not_scanned_here" as const) : !edit.enabled ? ("paused" as const) : ("not_scanned" as const), reachable: edit.enabled && edit.purpose === "games" ? true : null, lastScan: null, counts: { files: 0, games: 0, updates: 0, extras: 0, damaged: 0 } };
+      }).map(never).map((f) => withOffline(f, offlineFolders, originOf(f.label), libRevealed > 0 || libScanned, lastScan)).map((f): LibraryFolder => {
+        // What the folder manager adds: the size of the files, the drive's free space, the folder's own look-through time and whether it changed since.
+        const origin = originOf(f.label);
+        const looked = f.purpose === "games" && f.state !== "not_scanned" && f.state !== "not_scanned_here" && f.state !== "unreachable";
+        const sizeBytes = looked ? folderRows(lib.slice(0, libRevealed), origin, f.path, false).reduce((sum, r) => sum + r.fileSizeBytes, 0) : 0;
+        const drive = f.reachable === false ? undefined : MOCK_DRIVE[origin];
+        return { ...f, lastScan: looked ? (folderScanAt.get(origin) ?? f.lastScan) : f.lastScan, sizeBytes, freeBytes: drive?.free ?? null, totalBytes: drive?.total ?? null, changed: looked && f.state === "ready" ? changedFolders.has(origin) : null };
       });
-      return { folders, packages: lib.slice(0, libRevealed).reduce((sum, g) => sum + (g.base ? 1 : 0) + (g.update ? 1 : 0) + g.extras.length, 0), lastScan: libRevealed > 0 ? lastScan : null };
+      return { folders, packages: lib.slice(0, libRevealed).reduce((sum, g) => sum + (g.base ? 1 : 0) + (g.update ? 1 : 0) + g.extras.length, 0), lastScan: libRevealed > 0 || libScanned ? lastScan : null };
     },
     async saveLibraryFolders(next: LibraryFolderEdit[]): Promise<LibraryFolders> {
       libFolders = next.map((f) => ({ ...f }));
@@ -658,35 +738,79 @@ export function createMockApi(options: MockOptions = {}): GamesApi {
         }
       }
       libScanned = true;
+      // A scan that ran to the end brings every folder up to date (the engine reuses what has not changed); a look through one folder brings only that one.
+      if (libRevealed >= total && scanOptions?.folder) {
+        const origin = originOf(scanOptions.folder);
+        unscannedFolders.delete(scanOptions.folder);
+        changedFolders.delete(origin);
+        folderScanAt.set(origin, Math.floor(Date.now() / 1000));
+      } else if (libRevealed >= total) {
+        unscannedFolders.clear();
+        changedFolders.clear();
+        folderScanAt.clear();
+        libScanAt = Math.floor(Date.now() / 1000);
+      }
       return { packages: allFiles, inspected: libRevealed, reused: 0, failed: 0, cancelled: libRevealed < total, elapsedMs: 0 };
+    },
+    async libraryFolderContents(query) {
+      await sleep(delay / 4);
+      const folder = (await api.libraryFolders()).folders.find((f) => f.label === query.folder && f.purpose === "games");
+      if (!folder) throw new UiErrorException({ kind: "not_found", subject: query.folder, detail: query.folder });
+      const origin = originOf(folder.label);
+      // From what the last look-through saved: a folder never looked through holds nothing yet.
+      const rows = folder.state === "not_scanned" ? [] : folderRows(lib.slice(0, libRevealed), origin, folder.path, origin === "Games on my server" && lib.length > 6);
+      return answerContents(folder, rows, query);
+    },
+    async libraryFolderOpen(label) {
+      await sleep(delay / 4);
+      const folder = (await api.libraryFolders()).folders.find((f) => f.label === label);
+      if (!folder) throw new UiErrorException({ kind: "not_found", subject: label, detail: label });
+      if (folder.reachable === false) throw new UiErrorException({ kind: "io", subject: label, detail: `${folder.path} does not answer` });
+    },
+    async libraryFolderRename(label, newLabel) {
+      await sleep(delay / 4);
+      const next = newLabel.trim();
+      if (next === "" || libFolders.some((f) => f.label !== label && f.label.toLowerCase() === next.toLowerCase())) throw new UiErrorException({ kind: "invalid", subject: next, detail: next === "" ? "the name is empty" : "another folder already has this name" });
+      if (!libFolders.some((f) => f.label === label)) throw new UiErrorException({ kind: "not_found", subject: label, detail: label });
+      libFolders = libFolders.map((f) => (f.label === label ? { ...f, label: next } : f));
+      if (next !== label) {
+        originalLabel.set(next, originOf(label));
+        originalLabel.delete(label);
+        if (unscannedFolders.delete(label)) unscannedFolders.add(next);
+      }
+      return next;
     },
     async libraryList(query) {
       await sleep(delay / 4);
       const held = query.cardId ? (query.cardId === "card-test" ? cardHeld : new Map()) : null;
       const label = query.cardId ? card(query.cardId).label : undefined;
-      const active = new Set(libFolders.filter((f) => f.enabled && f.purpose === "games").map((f) => f.label));
-      return queryMock(lib, libRevealed, query, held, label, active);
+      const active = new Set(libFolders.filter((f) => f.enabled && f.purpose === "games" && !unscannedFolders.has(f.label)).map((f) => originOf(f.label)));
+      // The review of the archived games asks for what the card does not hold: the library then also has the files of the card's archived games (the console lists them, the card
+      // has none). Only in the default made-up library: a test that sizes the library itself (`libraryGames`) counts exactly its own games.
+      const archivedAsk = query.cardId !== undefined && query.filters.length === 1 && query.filters[0] === "not_on_card" && options.libraryGames === undefined;
+      const pool = [...lib.slice(0, libRevealed), ...(archivedAsk && libRevealed > 0 ? archivedLib : [])];
+      return queryMock(pool, pool.length, query, held, label, active);
     },
     async libraryGame(applicationId, cardId) {
       await sleep(delay / 4);
-      const game = lib.find((g) => g.id === applicationId);
+      const game = lib.find((g) => g.id === applicationId) ?? reinstallLib.find((g) => g.id === applicationId) ?? archivedLib.find((g) => g.id === applicationId);
       if (!game) throw new UiErrorException({ kind: "not_found", detail: applicationId });
       return detailMock(game, cardId === "card-test" ? cardHeld.get(game.id) : undefined, cardId !== undefined);
     },
     async librarySelect(cardId, items: LibrarySelectItem[]) {
       await sleep(delay / 4);
       const held = cardId ? (cardId === "card-test" ? cardHeld : new Map()) : null;
-      const picked = selectMock(lib, held, items);
+      const picked = selectMock([...lib, ...reinstallLib, ...archivedLib], held, items);
       for (const item of items) {
         const key = selectionKey(item);
         const g = picked.games.find((x) => x.applicationId === item.applicationId);
-        const game = lib.find((x) => x.id === item.applicationId);
+        const game = [...lib, ...reinstallLib, ...archivedLib].find((x) => x.id === item.applicationId);
         if (!g || !game) {
           libSelections.delete(key);
           continue;
         }
         const what = g.parts.map((p) => (p.kind === "base" ? t("found.brings.game") : p.kind === "update" ? t("found.brings.update") : t("found.brings.extra"))).filter((w, i, all) => all.indexOf(w) === i).join(", ");
-        libSelections.set(key, { name: game.name, iconUrl: game.iconUrl, sizeBytes: g.parts.reduce((sum, p) => sum + p.sizeBytes, 0), what, hasBase: g.parts.some((p) => p.kind === "base") });
+        libSelections.set(key, { name: game.name, iconUrl: game.iconUrl, sizeBytes: g.parts.reduce((sum, p) => sum + p.sizeBytes, 0), what, hasBase: g.parts.some((p) => p.kind === "base"), applicationId: game.id, parts: g.parts.map((p) => ({ titleId: p.titleId, sizeBytes: p.sizeBytes })) });
       }
       return picked;
     },
@@ -734,6 +858,8 @@ export function createMockApi(options: MockOptions = {}): GamesApi {
       const items: PlanItem[] = [...chosen.map((f) => ({ gameName: f.name, iconUrl: f.iconUrl, what: f.brings.join(", "), sizeBytes: f.sizeBytes })), ...fromLibrary.map((l) => ({ gameName: l.name, iconUrl: l.iconUrl, what: l.what, sizeBytes: l.sizeBytes }))];
       const added = items.reduce((s, i) => s + i.sizeBytes, 0);
       const space = spaceFor(cardId, selection.storage, [...chosen.filter((f) => f.state !== "problem").map((f) => ({ id: f.id, name: f.name, sizeBytes: f.sizeBytes })), ...fromLibrary.map((l) => ({ id: l.id, name: l.name, sizeBytes: l.sizeBytes }))]);
+      /** What an install again brought back, so Undo can put the entries back as they were. */
+      const restored: Array<{ game: Game; part: GamePart; size: number; gameWasArchived: boolean; partWasArchived: boolean }> = [];
       const plan = makePlan(cardId, "add", items, added, 0, () => {
         const list = gamesOf(cardId);
         chosen.forEach((f) => {
@@ -742,8 +868,33 @@ export function createMockApi(options: MockOptions = {}): GamesApi {
           }
         });
         fromLibrary.forEach((l) => {
+          const there = list.find((g) => g.id === l.applicationId);
+          if (there) {
+            // An install again: the parts the console kept an entry for get their files back (an archived game gets its game back).
+            const back = new Set(l.parts.map((p) => p.titleId));
+            const wasArchived = there.archived === true;
+            for (const p of there.parts) {
+              const size = l.parts.find((x) => x.titleId === p.titleId)?.sizeBytes;
+              // A whole archived game has no files for any of its parts: each part the folders bring back gets its files (and the game is no longer archived).
+              if (back.has(p.titleId) && (p.archived || wasArchived) && size !== undefined) {
+                restored.push({ game: there, part: p, size, gameWasArchived: wasArchived, partWasArchived: p.archived === true });
+                p.archived = undefined;
+                p.sizeBytes = size;
+                there.sizeBytes += size;
+              }
+            }
+            if (there.archived) there.archived = undefined;
+            return;
+          }
           if (l.hasBase) list.unshift({ id: nextId("g"), name: l.name, publisher: "", displayVersion: "1.0.0", iconUrl: l.iconUrl, sizeBytes: l.sizeBytes, storage: selection.storage, parts: [], extraMissing: 0, problems: [] });
         });
+      }, {}, () => {
+        for (const r of restored) {
+          if (r.partWasArchived) r.part.archived = true;
+          r.part.sizeBytes = 0;
+          r.game.sizeBytes -= r.size;
+          if (r.gameWasArchived) r.game.archived = true;
+        }
       });
       plan.space = space;
       chosen.forEach((f) => {
@@ -752,13 +903,26 @@ export function createMockApi(options: MockOptions = {}): GamesApi {
       });
       return plan;
     },
-    async planUpdates(cardId, exclude = []) {
+    async planUpdates(cardId, exclude = [], options = {}) {
       await sleep(delay / 2);
       protect(cardId);
       requireCanChange(cardId);
       await play("updates:check", updateBeats(), narrate());
-      const all = gamesOf(cardId).filter((g) => g.update);
-      const games = all.filter((g) => !exclude.includes(g.id));
+      const all = gamesOf(cardId).filter((g) => g.update && (!options.only || options.only.includes(g.id)));
+      const big = new Set(options.skipOverBytes ? all.filter((g) => (g.update?.sizeBytes ?? 0) > (options.skipOverBytes ?? 0)).map((g) => g.id) : []);
+      const wanted = all.filter((g) => !exclude.includes(g.id) && !big.has(g.id));
+      // Like the engine: updates are taken in order while the card has room; the ones that no longer fit are left out and counted, with the room they need.
+      let room = leaveOutNoRoom ? card(cardId).freeBytes : null;
+      const noRoom: typeof wanted = [];
+      const games = wanted.filter((g) => {
+        const size = g.update?.sizeBytes ?? 0;
+        if (room !== null && size > room) {
+          noRoom.push(g);
+          return false;
+        }
+        if (room !== null) room -= size;
+        return true;
+      });
       const items: PlanItem[] = games.map((g) => ({ gameName: g.name, iconUrl: g.iconUrl, what: `Update ${g.update?.toVersion}`, sizeBytes: g.update?.sizeBytes ?? 0 }));
       const added = items.reduce((s, i) => s + i.sizeBytes, 0);
       const space = spaceFor(cardId, "card", games.map((g) => ({ id: g.id, name: g.name, sizeBytes: g.update?.sizeBytes ?? 0 })));
@@ -768,7 +932,7 @@ export function createMockApi(options: MockOptions = {}): GamesApi {
           g.update = undefined;
         });
       }, { space });
-      return { plan, offers: all.map((g) => ({ gameId: g.id, what: `Update ${g.update?.toVersion}` })) };
+      return { plan, offers: all.map((g) => ({ gameId: g.id, what: `Update ${g.update?.toVersion}` })), skippedBig: big.size, skippedNoSpace: { count: noRoom.length, bytes: noRoom.reduce((sum, g) => sum + (g.update?.sizeBytes ?? 0), 0) } };
     },
     async planRemove(cardId, gameId, parts) {
       return api.planRemoveMany(cardId, [{ gameId, parts }], { exportFirst: false });
@@ -871,7 +1035,8 @@ export function createMockApi(options: MockOptions = {}): GamesApi {
       for (let i = 0; i < steps.length; i += 1) {
         if (cancelled) throw new UiErrorException({ kind: "cancelled" });
         onProgress?.({ stage: `step-${i}`, message: steps[i], done: i, total: steps.length });
-        await sleep(delay);
+        // In the browser preview each step lasts long enough to look at (the real engine sends the same numbered steps and no byte counts for a game change).
+        await sleep(options.paced ? 1800 : delay);
         if (failNext && i === 2) {
           const kind = failNext;
           failNext = undefined;
@@ -892,6 +1057,21 @@ export function createMockApi(options: MockOptions = {}): GamesApi {
     async cancel() {
       cancelled = true;
     },
+    async checkGames(cardId, only, onProgress) {
+      await sleep(delay / 2);
+      const found = card(cardId);
+      const check = buildMockGamesCheck(found.label, gamesOf(cardId), options.gamesCheck ?? "mixed", only);
+      const narration = narrate(onProgress);
+      const stepMs = options.gamesCheckStepMs ?? (options.paced ? 160 : 0);
+      cancelled = false;
+      for (const event of mockCheckEvents(check, options.paced || stepMs > 0 ? 4 : 1)) {
+        // The real adapter turns the engine's byte counts into the numbers the progress panel reads; the mock does the same.
+        narration.emit(withCheckBytes(event));
+        await sleep(stepMs);
+        if (cancelled) throw new UiErrorException({ kind: "cancelled", detail: "The check was stopped.", stillSafe: "Nothing was changed." });
+      }
+      return { ...check, checkedAt: new Date().toISOString() };
+    },
     async spaceReport(cardId): Promise<SpaceReport> {
       await sleep(delay / 2);
       const c = card(cardId);
@@ -908,7 +1088,7 @@ export function createMockApi(options: MockOptions = {}): GamesApi {
         // The same numbers the health report carries: 6 empty folders found (4 on the console storage are removed by the clean-up, 2 on the memory card stay), 2 folder markers.
         leftovers: [
           { id: "lo1", kind: "unused_content", sizeBytes: 0.9 * GB, count: 3 },
-          { id: "lo2", kind: "empty_folders", sizeBytes: 0, count: tidy ? 6 : 2, removable: tidy ? 4 : 0, fixId: tidy ? "fix-folders" : undefined },
+          ...((tidy ? 4 : 0) + fixes.cardFolders() > 0 ? [{ id: "lo2", kind: "empty_folders" as const, sizeBytes: 0, count: (tidy ? 4 : 0) + fixes.cardFolders(), removable: tidy ? 4 : 0, removableOnCard: fixes.cardFolders(), fixId: tidy ? "fix-folders" : undefined }] : []),
         ],
         advice: big.length ? [{ id: "ad1", kind: "big_unplayed", gameIds: big.map((b) => b.gameId), savesBytes: big.reduce((s, b) => s + b.sizeBytes, 0) }, { id: "ad2", kind: "leftovers", gameIds: [], savesBytes: 0.9 * GB }, ...(tidy ? [{ id: "ad3", kind: "folders" as const, gameIds: [], savesBytes: 0, folders: 4, markers: 2, fixId: "fix-folders" }] : [])] : [{ id: "ad2", kind: "leftovers", gameIds: [], savesBytes: 0.9 * GB }, ...(tidy ? [{ id: "ad3", kind: "folders" as const, gameIds: [], savesBytes: 0, folders: 4, markers: 2, fixId: "fix-folders" }] : [])],
       };
@@ -934,10 +1114,10 @@ export function createMockApi(options: MockOptions = {}): GamesApi {
       if (stuck && !repaired.has(stuck.id)) {
         report.findings.push({ id: "f5", code: "half_moved_game", severity: "problem", repairGameIds: [stuck.id], title: "A game move was left half done", whatHappened: "1 game is stored in two places at once, probably because a move was interrupted.", stillSafe: "Your save data and the game files that are still in their original place were not touched.", whatToDo: "Pick where the game should end up." });
       }
-      if (!tidy) {
-        report.findings = report.findings.filter((f) => !f.fixId);
-        report.tidy = { emptyFoldersFound: 2, emptyFoldersRemovable: 0, archiveMarkers: 0 };
-      }
+      if (options.healthNotHashed) report.unchecked = [{ id: "not_hashed:0", code: "not_hashed", title: "Whether a game file is damaged", whatHappened: "The app looked at your games, but it did not read every file to see whether one is damaged.", stillSafe: "Nothing is known to be wrong, and nothing was changed.", whatToDo: "Press Check my games to read every game file. It takes a few minutes and changes nothing." }];
+      if (!tidy) report.findings = report.findings.filter((f) => !f.fixId);
+      // The memory card's empty folders, the old signature patches and the archived games' leftover entries, as the card is now.
+      fixes.decorate(report, { consoleTidy: tidy, games: gamesOf(cardId) });
       return report;
     },
     async clonePlan(request, onProgress): Promise<ClonePlan> {

@@ -10,7 +10,7 @@ import type { StringKey } from "../i18n";
 import type { ActiveTab } from "../app-types";
 import { TAB_LABELS } from "../utils/pageTitle";
 
-export type ShortcutGroup = "general" | "goto";
+export type ShortcutGroup = "general" | "lists" | "goto";
 
 export interface ShortcutDef {
   id: string;
@@ -64,6 +64,22 @@ const GENERAL: ShortcutDef[] = [
     command: "search.focus",
   },
   {
+    id: "refresh",
+    group: "general",
+    label: "keys.refresh",
+    keys: ["F5"],
+    command: "page.refresh",
+    inInput: true,
+  },
+  {
+    // The same action on the key that a browser or a file manager would also use.
+    id: "refresh-alt",
+    group: "general",
+    label: "keys.refresh",
+    keys: ["mod+r"],
+    command: "page.refresh",
+  },
+  {
     id: "escape",
     group: "general",
     label: "keys.escape",
@@ -72,8 +88,23 @@ const GENERAL: ShortcutDef[] = [
   },
 ];
 
+/**
+ * How a list of games, apps or folders is used from the keyboard. These only DESCRIBE what a focused row does (`useListSelection` handles the keys), so they have no command and
+ * the key handler never runs them; they are here so the help window and the hints next to the controls come from the same place.
+ */
+const LISTS: ShortcutDef[] = [
+  { id: "list-open", group: "lists", label: "keys.list.open", keys: ["Enter"], command: null },
+  { id: "list-toggle", group: "lists", label: "keys.list.toggle", keys: [" "], command: null },
+  { id: "list-all", group: "lists", label: "keys.list.all", keys: ["mod+a"], command: null },
+  { id: "list-remove", group: "lists", label: "keys.list.remove", keys: ["Delete"], command: null },
+  { id: "list-menu", group: "lists", label: "keys.list.menu", keys: ["shift+F10"], command: null },
+  { id: "list-one", group: "lists", label: "keys.list.one", keys: ["mod+Click"], command: null },
+  { id: "list-run", group: "lists", label: "keys.list.run", keys: ["shift+Click"], command: null },
+];
+
 export const SHORTCUTS: readonly ShortcutDef[] = [
   ...GENERAL,
+  ...LISTS,
   ...(Object.keys(GO_KEYS) as ActiveTab[]).map((tab): ShortcutDef => ({
     id: `go-${tab}`,
     group: "goto",
@@ -175,6 +206,8 @@ export function chordKeys(chord: string, mac: boolean): string[] {
   return chord.split("+").map((part) => {
     if (part === "mod") return mac ? "⌘" : "Ctrl";
     if (part === "Escape") return "Esc";
+    if (part === " ") return "Space";
+    if (part === "shift") return "Shift";
     return part.length === 1 ? part.toUpperCase() : part;
   });
 }

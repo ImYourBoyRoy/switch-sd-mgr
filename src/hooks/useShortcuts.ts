@@ -12,7 +12,7 @@ import {
   isTypingTarget,
   otherWindowOpen,
 } from "../lib/pageFocus";
-import { chordOf, isMacPlatform, resolveShortcut } from "../lib/shortcuts";
+import { SHORTCUTS, chordOf, isMacPlatform, resolveShortcut } from "../lib/shortcuts";
 
 const SEQUENCE_TIMEOUT_MS = 1500;
 
@@ -57,7 +57,9 @@ export function useShortcuts(
         return;
       }
       const withModifier = chord.startsWith("mod+");
-      if (isTypingTarget(event.target) && !withModifier) {
+      // A key that does nothing to the text (F5, Look again) works from a field too, so the browser's own reload never gets it.
+      const worksInFields = SHORTCUTS.some((entry) => entry.inInput && entry.keys.length === 1 && entry.keys[0] === chord);
+      if (isTypingTarget(event.target) && !withModifier && !worksInFields) {
         reset();
         return;
       }

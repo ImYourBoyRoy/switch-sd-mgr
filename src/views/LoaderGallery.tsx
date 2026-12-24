@@ -1,7 +1,7 @@
 // ./src/views/LoaderGallery.tsx
 /**
- * The loader gallery (`?mock=1&gallery=1`): every loading scene played with made-up progress and discoveries, a reduced-motion switch and
- * the skeleton rows, so the loading look can be judged in the real app or a browser without waiting for a card. It reads and changes nothing.
+ * The loader gallery (`?mock=1&gallery=1`): every loading scene and every shape of the long-job progress panel played with made-up
+ * progress and discoveries, a reduced-motion switch and the skeleton rows, so the loading look can be judged in the real app or a browser without waiting for a card. It reads and changes nothing.
  */
 import { useEffect, useMemo, useState } from "react";
 import type { ReactNode } from "react";
@@ -15,7 +15,8 @@ import { cardBeats, libraryBeats, updateBeats } from "../api/mockLoading";
 import type { Beat } from "../api/mockLoading";
 import type { JobProgress } from "../api/types";
 import { EMPTY_SNAPSHOT, InlineLoader, LiveLoader, MotionContext, SkeletonRows, mergeProgress } from "../components/kit";
-import type { LoaderScene, LoaderSnapshot } from "../components/kit";
+import type { LoaderSnapshot, PictureScene } from "../components/kit";
+import { JobDemo, JobDemoDone } from "./LoaderJobDemos";
 
 export const GALLERY_STEP_MS = 140;
 const HOLD_STEPS = 10;
@@ -35,16 +36,8 @@ export function eventAt(beats: Beat[], index: number, stage: string, determinate
   return event;
 }
 
-/** A staged job: four steps of ten ticks each, named like the engine's stages (plan, build, apply, verify). */
-export function stageBeats(): Beat[] {
-  const messages = [t("loader.gallery.demo.stage.plan"), t("loader.gallery.demo.stage.build"), t("loader.gallery.demo.stage.apply"), t("loader.gallery.demo.stage.verify")];
-  return Array.from({ length: 40 }, (_, i) => ({ message: messages[Math.floor(i / 10)] }));
-}
-
-const PIPELINE = ["plan", "build", "apply", "verify"];
-
 /** Plays a script again and again: each tick folds one more event into the snapshot, then it holds the finished picture a moment and restarts. */
-export function useBeatPlayer(beats: Beat[], opts: { stage: string; determinate: boolean; replay: number; staged?: boolean }): LoaderSnapshot {
+export function useBeatPlayer(beats: Beat[], opts: { stage: string; determinate: boolean; replay: number }): LoaderSnapshot {
   const [tick, setTick] = useState(0);
   useEffect(() => {
     setTick(0);
@@ -56,11 +49,10 @@ export function useBeatPlayer(beats: Beat[], opts: { stage: string; determinate:
     let snapshot = EMPTY_SNAPSHOT;
     // Fold the events in order so counts, discoveries and numbered steps accumulate exactly as a real run's would.
     for (let i = 0; i <= index; i += 1) {
-      const stage = opts.staged ? PIPELINE[Math.min(3, Math.floor((i * 4) / beats.length))] : opts.stage;
-      snapshot = mergeProgress(snapshot, eventAt(beats, i, stage, opts.determinate));
+      snapshot = mergeProgress(snapshot, eventAt(beats, i, opts.stage, opts.determinate));
     }
     return snapshot;
-  }, [beats, tick, opts.stage, opts.determinate, opts.staged]);
+  }, [beats, tick, opts.stage, opts.determinate]);
 }
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
@@ -79,25 +71,23 @@ function Scene({
   determinate,
   replay,
   size,
-  staged,
 }: {
-  scene: LoaderScene;
+  scene: PictureScene;
   beats: Beat[];
   title: string;
   determinate: boolean;
   replay: number;
   size?: "md" | "sm";
-  staged?: boolean;
 }) {
-  const snapshot = useBeatPlayer(beats, { stage: scene === "card" ? "card:read" : scene, determinate, replay, staged });
+  const snapshot = useBeatPlayer(beats, { stage: scene === "card" ? "card:read" : scene, determinate, replay });
   return <LiveLoader scene={scene} snapshot={snapshot} title={title} size={size} note={t("progress.canUse")} />;
 }
 
 /** The snapshot after every beat of a script (the picture a finished, failed or stopped run leaves behind). */
-function endSnapshot(beats: Beat[], stage: string, staged = false): LoaderSnapshot {
+function endSnapshot(beats: Beat[], stage: string): LoaderSnapshot {
   let snapshot = EMPTY_SNAPSHOT;
   beats.forEach((_, i) => {
-    snapshot = mergeProgress(snapshot, eventAt(beats, i, staged ? PIPELINE[Math.min(3, Math.floor((i * 4) / beats.length))] : stage, true));
+    snapshot = mergeProgress(snapshot, eventAt(beats, i, stage, true));
   });
   return snapshot;
 }
@@ -105,11 +95,11 @@ function endSnapshot(beats: Beat[], stage: string, staged = false): LoaderSnapsh
 const ENDINGS = ["working", "done", "error", "cancelled"] as const;
 
 /** Every scene in each of its endings, side by side: working, finished, went wrong, stopped. Still pictures, with the words that say how it ended. */
-function Endings({ scenes }: { scenes: Array<{ scene: LoaderScene; beats: Beat[]; title: string; staged?: boolean; stage: string }> }) {
+function Endings({ scenes }: { scenes: Array<{ scene: PictureScene; beats: Beat[]; title: string; stage: string }> }) {
   return (
     <div className="lg-endings">
-      {scenes.map(({ scene, beats, title, staged, stage }) => {
-        const snapshot = endSnapshot(beats, stage, staged);
+      {scenes.map(({ scene, beats, title, stage }) => {
+        const snapshot = endSnapshot(beats, stage);
         return ENDINGS.map((state) => (
           <div className="lg-ending" key={`${scene}-${state}`}>
             <h3 className="lg-ending-label">{`${title}: ${t(`loader.gallery.state.${state}` as StringKey)}`}</h3>
@@ -129,8 +119,6 @@ export function LoaderGallery() {
   const card = useMemo(cardBeats, []);
   const library = useMemo(libraryBeats, []);
   const updates = useMemo(updateBeats, []);
-  const stages = useMemo(stageBeats, []);
-  const wait = useMemo(() => Array.from({ length: 30 }, () => ({ message: t("loader.gallery.demo.message.bar") })), []);
 
   const chooseTheme = (choice: ThemeChoice) => {
     setTheme(choice);
@@ -175,12 +163,6 @@ export function LoaderGallery() {
             <Section title={t("loader.gallery.scene.updates")}>
               <Scene scene="updates" beats={updates} title={t("loader.title.updates")} determinate={determinate} replay={replay} />
             </Section>
-            <Section title={t("loader.gallery.scene.stages")}>
-              <Scene scene="stages" beats={stages} title={t("loader.title.stages")} determinate={determinate} replay={replay} staged />
-            </Section>
-            <Section title={t("loader.gallery.scene.bar")}>
-              <Scene scene="bar" beats={wait} title={t("loader.title.generic")} determinate={determinate} replay={replay} size="sm" />
-            </Section>
             <Section title={t("loader.gallery.scene.inline")}>
               <div className="lg-inline">
                 <button type="button" className="btn-secondary" disabled>
@@ -193,13 +175,23 @@ export function LoaderGallery() {
             </Section>
           </div>
 
+          <Section title={t("loader.gallery.jobs")}>
+            <p className="drawer-note">{t("loader.gallery.jobs.intro")}</p>
+            <div className="lg-jobs">
+              <JobDemo kind="bytes" title={t("loader.gallery.job.bytes")} replay={replay} />
+              <JobDemo kind="steps" title={t("loader.gallery.job.steps")} replay={replay} />
+              <JobDemo kind="single" title={t("loader.gallery.job.single.title")} replay={replay} />
+              <JobDemo kind="waiting" title={t("loader.gallery.job.waiting")} replay={replay} />
+              <JobDemoDone title={t("loader.gallery.job.done")} />
+            </div>
+          </Section>
+
           <Section title={t("loader.gallery.states")}>
             <Endings
               scenes={[
                 { scene: "card", beats: card, title: t("loader.title.card"), stage: "card:read" },
                 { scene: "library", beats: library, title: t("loader.title.library"), stage: "library" },
                 { scene: "updates", beats: updates, title: t("loader.title.updates"), stage: "updates" },
-                { scene: "stages", beats: stages, title: t("loader.title.stages"), stage: "stages", staged: true },
               ]}
             />
           </Section>

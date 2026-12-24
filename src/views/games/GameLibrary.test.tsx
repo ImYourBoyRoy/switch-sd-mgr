@@ -63,7 +63,8 @@ describe("folders", () => {
     expect(screen.getAllByText(t("library.folder.state.ready")).length).toBe(2);
     expect(screen.getByText(t("library.folders.purpose.firmware"))).toBeTruthy();
     expect(screen.getAllByText(/\d+ games, .* updates, .* extras/, { selector: ".folder-meta" }).length).toBe(2);
-    expect(document.body.textContent).not.toContain("/mnt/server");
+    // The manager writes each folder's path out in full (click to copy it); the compact strip above kept it to a tooltip.
+    expect(screen.getByRole("button", { name: t("folders.mgr.path.copy", { name: "Games on my server" }) }).textContent).toBe("/mnt/server/Games/Switch");
     expect(screen.getByText("Games on my server", { selector: ".folder-name" }).getAttribute("title")).toBe("/mnt/server/Games/Switch");
     fireEvent.click(screen.getByRole("button", { name: t("library.folders.done") }));
     expect(document.querySelectorAll(".folder-chip").length).toBe(3);

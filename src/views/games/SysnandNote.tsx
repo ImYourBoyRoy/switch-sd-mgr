@@ -1,7 +1,9 @@
 // ./src/views/games/SysnandNote.tsx
 /**
- * The one sentence at the top of a card's games when this app cannot change them: they live in the console's own storage (SysNAND), which the app cannot
- * reach from the card, so it shows them and says where changes are made. It also says what the app CAN do on such a card and which keys it read them with.
+ * The note at the top of a card's games when this app cannot change them. It says it in the engine's own three parts (`facts.games.why`: what
+ * happened, what is still safe, what to do), so the words are never a guess about where the games live: the console's own storage (SysNAND) or a
+ * card whose games could not be placed. With no engine words (an older engine) it falls back to the SysNAND sentences, which are only used when the
+ * engine says `sysnand`. It also says which keys the games were read with.
  */
 import { t } from "../../i18n";
 import type { CardGames } from "../../api/types";
@@ -16,18 +18,25 @@ function keysLine(games: CardGames): string | null {
 
 export function SysnandNote({ games }: { games: CardGames }) {
   const keys = games.home === "sysnand" ? keysLine(games) : null;
+  const why = games.why;
   return (
-    <div className="plan-notes sysnand-note" role="note" aria-label={t("games.sysnand.title")}>
-      {games.home === "sysnand" || !games.why ? (
+    <div className="plan-notes sysnand-note" role="note" aria-label={t(games.home === "sysnand" ? "games.sysnand.title" : "games.unknown.title")}>
+      {why ? (
         <p>
-          <strong>{t("games.sysnand.title")}</strong> {t("games.sysnand.body")}
+          <strong>{why.whatHappened}</strong> {why.stillSafe} {why.whatToDo}
         </p>
+      ) : games.home === "sysnand" ? (
+        <>
+          <p>
+            <strong>{t("games.sysnand.title")}</strong> {t("games.sysnand.body")}
+          </p>
+          {games.canInstall ? <p className="drawer-note">{t("games.sysnand.canDo")}</p> : null}
+        </>
       ) : (
         <p>
-          <strong>{games.why.whatHappened}</strong> {games.why.whatToDo}
+          <strong>{t("games.unknown.title")}</strong> {t("games.unknown.body")}
         </p>
       )}
-      {games.canInstall ? <p className="drawer-note">{t("games.sysnand.canDo")}</p> : null}
       {keys ? <p className="drawer-note">{keys}</p> : null}
     </div>
   );

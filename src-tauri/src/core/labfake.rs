@@ -238,7 +238,15 @@ pub enum CardAge {
     Blank,
     /// The newest Atmosphere and Hekate, and a `firmware/` folder that already holds an older system update, a note and a file in a sub-folder.
     FirmwareFolder,
+    /// The newest Atmosphere and Hekate, sys-patch, old signature patches next to the person's own patches, and an emuMMC kept as files whose
+    /// Nintendo folder holds empty hash folders next to one that holds a game file: what the card tidy-up works on.
+    Tidy,
 }
+
+/// The empty hash folders `CardAge::Tidy` puts under the emuMMC's `Contents/registered`, and the one that holds a file.
+pub const TIDY_EMPTY_FOLDERS: usize = 6;
+pub const TIDY_REGISTERED: &str = "emuMMC/SD00/Nintendo/Contents/registered";
+pub const TIDY_KEPT_FOLDER: &str = "0000007F";
 
 fn put(root: &Path, rel: &str, bytes: &[u8]) -> Result<(), String> {
     let path = root.join(rel);
@@ -268,7 +276,7 @@ pub fn build_card(dir: &Path, age: CardAge) -> Result<(), String> {
         Err(e) => return Err(format!("{} could not be read: {e}", dir.display())),
     }
     let (release, supports, hekate_fix) = match age {
-        CardAge::Current | CardAge::FirmwareFolder => (0x010c0200, 0x17050000, 5),
+        CardAge::Current | CardAge::FirmwareFolder | CardAge::Tidy => (0x010c0200, 0x17050000, 5),
         CardAge::Behind => (0x010c0100, 0x17000000, 4),
         CardAge::Blank => (0, 0, 0),
     };
@@ -315,6 +323,59 @@ pub fn build_card(dir: &Path, age: CardAge) -> Result<(), String> {
         put(dir, "firmware/notes.txt", b"the person's own note")?;
         put(dir, "firmware/old/keep.bin", &filler(5, 2048))?;
     }
+    if age == CardAge::Tidy {
+        build_tidy_extras(dir)?;
+    }
+    Ok(())
+}
+
+/// What `CardAge::Tidy` adds to a current card.
+fn build_tidy_extras(dir: &Path) -> Result<(), String> {
+    // sys-patch is installed (its title id folder), so the old signature patches are redundant.
+    put(
+        dir,
+        "atmosphere/contents/420000000000000B/exefs.nsp",
+        b"sys-patch",
+    )?;
+    put(
+        dir,
+        "atmosphere/exefs_patches/es_patches/x.ips",
+        b"PATCH-es",
+    )?;
+    put(
+        dir,
+        "atmosphere/exefs_patches/nfim_ctest/y.ips",
+        b"PATCH-nfim",
+    )?;
+    // The person's own patch: another folder name, so it is never a signature patch.
+    put(
+        dir,
+        "atmosphere/exefs_patches/bluetooth_patches/keep.ips",
+        b"PATCH-bluetooth",
+    )?;
+    put(dir, "atmosphere/kip_patches/fs_patches/z.ips", b"PATCH-fs")?;
+    // An emuMMC kept as files (sparse and tiny: only the layout is read), paired with its own Nintendo folder.
+    put(
+        dir,
+        "emuMMC/emummc.ini",
+        b"[emummc]\nenabled=1\nsector=0x0\npath=emuMMC/SD00\nnintendo_path=emuMMC/SD00/Nintendo\n",
+    )?;
+    put(dir, "emuMMC/SD00/file_based", b"")?;
+    for (name, len) in [("BOOT0", 4u64 << 20), ("BOOT1", 4 << 20), ("00", 1 << 20)] {
+        let path = dir.join("emuMMC/SD00/eMMC").join(name);
+        fs::create_dir_all(path.parent().expect("a parent")).map_err(|e| format!("{name}: {e}"))?;
+        let file = fs::File::create(&path).map_err(|e| format!("{name}: {e}"))?;
+        file.set_len(len).map_err(|e| format!("{name}: {e}"))?;
+    }
+    for n in 0..TIDY_EMPTY_FOLDERS {
+        let folder = dir.join(format!("{TIDY_REGISTERED}/{:08X}", 0x10 + n));
+        fs::create_dir_all(&folder).map_err(|e| format!("{}: {e}", folder.display()))?;
+    }
+    put(
+        dir,
+        &format!("{TIDY_REGISTERED}/{TIDY_KEPT_FOLDER}/00aa11bb22cc33dd44ee55ff66778899.nca"),
+        &filler(3, 512),
+    )?;
     Ok(())
 }
 

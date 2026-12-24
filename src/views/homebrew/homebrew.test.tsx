@@ -48,12 +48,12 @@ describe("what is on the card", () => {
     // Atmosphere is behind and so are sys-patch and Ultrahand.
     const updates = await section(t("homebrew.section.updates", { count: 3 }));
     for (const name of ["Atmosphere", "sys-patch", "Ultrahand"]) expect(updates.getByText(name)).toBeTruthy();
-    // Two are worth a look (the versions cannot be put in order, or cannot be read); nothing is claimed.
-    const look = await section(t("homebrew.section.look", { count: 2 }));
+    // Two have an unclear version (the versions cannot be put in order, or cannot be read); nothing is claimed.
+    const look = await section(t("homebrew.section.unclear", { count: 2 }));
     expect(look.getByText("JKSV")).toBeTruthy();
     expect(look.getByText("sys-clk")).toBeTruthy();
-    // Up to date: Hekate and six apps.
-    expect((await section(t("homebrew.section.installed", { count: 7 }))).getByText("Checkpoint")).toBeTruthy();
+    // Installed: Hekate, six apps that are up to date and one that is newer than the lists.
+    expect((await section(t("homebrew.section.installed", { count: 8 }))).getByText("Checkpoint")).toBeTruthy();
     // On the card but in no list: said so.
     const byHand = await section(t("homebrew.section.byHand", { count: 1 }));
     expect(byHand.getByText("My Tool")).toBeTruthy();

@@ -1,0 +1,140 @@
+/* ./src/styles/job-progress-motion.css */
+/* The long-job panel's moving look (job-progress.css has the still one): the ring's sweep, glow and settle, the check burst. */
+/* The rays (a burst of dots round a check): where they start and stop, by the size of what they leave. Hidden until the burst plays. */
+.jp-rays {
+  --a: 0deg; /* each ray sets its own angle inline */
+  --r0: 3.4rem;
+  --r1: 5.6rem;
+}
+
+.jp-done .jp-rays {
+  --r0: 1.9rem;
+  --r1: 3.3rem;
+}
+
+.jp-donemark .jp-rays {
+  --r0: 1.1rem;
+  --r1: 2rem;
+}
+
+/* ---- Motion: only when allowed and only while the panel is alive and the window is visible; transform and opacity only ---- */
+@media (prefers-reduced-motion: no-preference) {
+  .job-panel[data-motion="alive"]:not([data-paused="true"]) .jp-turn {
+    animation: jp-turn 1.4s linear infinite;
+  }
+
+  .job-panel[data-motion="alive"]:not([data-paused="true"]) .jp-ring[data-state="working"] .jp-glow {
+    animation: jp-breathe 3.2s ease-in-out infinite;
+  }
+
+  .job-panel[data-motion="alive"]:not([data-paused="true"]) .jp-ring[data-state="working"]:not([data-mode="waiting"]) .jp-sheen {
+    display: block;
+    animation: jp-turn 3.4s linear infinite;
+  }
+
+  .job-panel[data-motion="alive"]:not([data-paused="true"]) .jp-now {
+    animation: jp-pulse 1.8s ease-in-out infinite;
+  }
+
+  .job-panel[data-motion="alive"]:not([data-paused="true"]) .jp-head-halo {
+    animation: jp-pulse 1.8s ease-in-out infinite;
+  }
+
+  .job-panel[data-motion="alive"]:not([data-paused="true"]) .jp-step[data-state="current"] .jp-mark {
+    animation: jp-turn 1s linear infinite;
+  }
+
+  .job-panel[data-motion="alive"] .jp-ring[data-state="done"] {
+    animation: jp-settle 600ms var(--ease) both;
+  }
+
+  .job-panel[data-motion="alive"] .jp-ring[data-state="done"] .jp-check,
+  .jp-done-disc,
+  .jp-donemark > svg {
+    animation: jp-pop 520ms var(--ease) both;
+  }
+
+  .job-panel[data-motion="alive"] .jp-rays i,
+  .jp-done .jp-rays i,
+  .jp-donemark .jp-rays i {
+    animation: jp-ray 760ms var(--ease) 120ms both;
+  }
+
+  .job-panel[data-motion="alive"] .jp-ring .jp-rays i:nth-child(even),
+  .jp-done .jp-rays i:nth-child(even),
+  .jp-donemark .jp-rays i:nth-child(even) {
+    animation-delay: 200ms;
+    background: var(--accent);
+  }
+}
+
+@keyframes jp-turn {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes jp-breathe {
+  0%,
+  100% {
+    opacity: 0.55;
+  }
+
+  50% {
+    opacity: 1;
+  }
+}
+
+@keyframes jp-pulse {
+  0%,
+  100% {
+    opacity: 0.35;
+  }
+
+  50% {
+    opacity: 1;
+  }
+}
+
+@keyframes jp-settle {
+  0% {
+    transform: scale(1);
+  }
+
+  45% {
+    transform: scale(1.05);
+  }
+
+  100% {
+    transform: scale(1);
+  }
+}
+
+@keyframes jp-pop {
+  0% {
+    opacity: 0;
+    transform: scale(0.4);
+  }
+
+  65% {
+    opacity: 1;
+    transform: scale(1.14);
+  }
+
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes jp-ray {
+  0% {
+    opacity: 1;
+    transform: rotate(var(--a)) translateY(calc(var(--r0) * -1)) scale(0.6);
+  }
+
+  100% {
+    opacity: 0;
+    transform: rotate(var(--a)) translateY(calc(var(--r1) * -1)) scale(1.1);
+  }
+}

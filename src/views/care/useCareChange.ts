@@ -6,7 +6,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toUiError, useGamesApi } from "../../api/gamesApi";
-import type { CareApplyView, CarePlan, CarePlanChoice, CareUndoView } from "../../api/careTypes";
+import type { CareApplyView, CarePlan, CarePlanChoice, CarePlanRequest, CareUndoView } from "../../api/careTypes";
 import type { JobProgress, UiError } from "../../api/types";
 
 /** What the review says after "Leave this one alone" was pressed: which thing, which way, and the run that puts the card's note back. */
@@ -47,10 +47,25 @@ export interface CareChangeControls {
    * person can tick and untick; one thing is shown as it always was.
    */
   start: (label: string, items?: string[], emptyFirmwareFolder?: boolean) => void;
+  /**
+   * Ask for the plan that takes these apps OFF the card (`remove`; read-only, like every plan). Nothing else is planned with it (no `items` are sent), and the review is a plain one:
+   * what is taken off, what stays (the apps' settings and saves), the saved copy and Undo. Nothing is removed until the person confirms.
+   */
+  remove: (label: string, ids: string[]) => void;
+  /**
+   * Ask for the plan of a card tidy-up from Card health (`tidy`: `static_patches` and/or `empty_folders`; read-only, like every plan). Nothing else is planned with it, and the review is a plain one:
+   * what goes, what stays, the saved copy and Undo. Nothing is taken off until the person confirms.
+   */
+  tidyUp: (label: string, tidy: string[]) => void;
   /** Tick or untick one thing in the review: the plan is made again (read-only, after a short pause) for what is ticked. */
   toggle: (id: string) => void;
   /** Remember (or with `stop` forget) "leave this one alone" for one thing on the card, then plan again without it (or with it). */
   leaveAlone: (id: string, stop: boolean) => void;
+  /**
+   * The person chose "Use the newest build" for one app whose version cannot be proven: plan again with it added to `replace` (and ticked), keeping every other choice.
+   * Nothing is written now: the file is saved first when the plan is confirmed, and Undo puts it back.
+   */
+  replaceWithNewest: (id: string) => void;
   /** Put the card's "leave alone" note back as it was (the Undo of the line that says it was written). */
   undoLeaveAlone: () => void;
   dismissNote: () => void;
@@ -66,12 +81,19 @@ export interface CareChangeControls {
   close: () => void;
 }
 
+/** The plan request for these things, with the person's own choices that travel with every plan of this review. */
+function requestFor(card: string, items: string[] | undefined, replace: string[], empty?: boolean, remove: string[] = [], tidy: string[] = []): CarePlanRequest {
+  return { card, refresh: true, items, ...(empty ? { replace_firmware_folder: true } : {}), ...(replace.length > 0 ? { replace } : {}), ...(remove.length > 0 ? { remove } : {}), ...(tidy.length > 0 ? { tidy } : {}) };
+}
+
 export function useCareChange(cardRef: string | null, onChanged: () => void): CareChangeControls {
   const api = useGamesApi();
   const [state, setState] = useState<CareChangeState>({ phase: "idle" });
   const [progress, setProgress] = useState<JobProgress | null>(null);
   const ticket = useRef(0);
-  const last = useRef<{ items?: string[]; label: string; empty?: boolean } | null>(null);
+  const last = useRef<{ items?: string[]; label: string; empty?: boolean; replace?: string[]; remove?: string[]; tidy?: string[] } | null>(null);
+  /** The apps the person chose to replace with the newest build in this review (sent with every plan of it). */
+  const replacing = useRef<string[]>([]);
   const alive = useRef(true);
   /** What is on screen, readable at once from an event handler (a click right after another click sees the first one). */
   const shown = useRef<CareChangeState>({ phase: "idle" });
@@ -95,20 +117,21 @@ export function useCareChange(cardRef: string | null, onChanged: () => void): Ca
   /** The ids the engine says are ticked in a plan. */
   const tickedIn = (plan: CarePlan) => plan.choices.filter((c: CarePlanChoice) => c.selected).map((c: CarePlanChoice) => c.id);
 
-  const start = useCallback(
-    (label: string, items?: string[], emptyFirmwareFolder?: boolean) => {
+  const begin = useCallback(
+    (label: string, items: string[] | undefined, emptyFirmwareFolder: boolean | undefined, replace: string[], remove: string[] = [], tidy: string[] = []) => {
       if (!cardRef) return;
       const mine = (ticket.current += 1);
       if (pause.current !== null) window.clearTimeout(pause.current);
-      last.current = { items, label, empty: emptyFirmwareFolder };
+      replacing.current = replace;
+      last.current = { items, label, empty: emptyFirmwareFolder, replace, remove, tidy };
       setProgress(null);
       put({ phase: "planning", label });
       // The click is the person's say-so for the online lookup (a plan needs the downloads' addresses and checksums).
-      api.carePlan({ card: cardRef, refresh: true, items, ...(emptyFirmwareFolder ? { replace_firmware_folder: true } : {}) }, onProgress(mine)).then(
+      api.carePlan(requestFor(cardRef, items, replace, emptyFirmwareFolder, remove, tidy), onProgress(mine)).then(
         (plan) => {
           if (!alive.current || mine !== ticket.current) return;
-          // More than one thing can be chosen: a checklist. One thing (or the firmware with the folder approval) is shown as a plain review.
-          const choose = (items === undefined || items.length > 1) && plan.choices.length > 0;
+          // More than one thing can be chosen: a checklist. One thing (or the firmware with the folder approval) is shown as a plain review, and so is a removal or a tidy-up: what is taken off is said, not ticked.
+          const choose = remove.length === 0 && tidy.length === 0 && (items === undefined || items.length > 1) && plan.choices.length > 0;
           ticked.current = tickedIn(plan);
           put({ phase: "review", label, plan, choose: choose ? { selection: ticked.current, scope: items ?? null, busy: false, note: null } : null });
           // The plan compared the real files: when it found nothing to change, the page's own counts may still say "behind", so read it again.
@@ -120,6 +143,14 @@ export function useCareChange(cardRef: string | null, onChanged: () => void): Ca
     [api, cardRef, onChanged, onProgress, put],
   );
 
+  const start = useCallback((label: string, items?: string[], emptyFirmwareFolder?: boolean) => begin(label, items, emptyFirmwareFolder, []), [begin]);
+
+  // A removal asks for no other change: with `remove` and no `items` the engine plans only the removals.
+  const remove = useCallback((label: string, ids: string[]) => begin(label, undefined, undefined, [], ids), [begin]);
+
+  // A tidy-up asks for no other change: with `tidy` and no `items` the engine plans only the tidy-up.
+  const tidyUp = useCallback((label: string, tidy: string[]) => begin(label, undefined, undefined, [], [], tidy), [begin]);
+
   /** Plans again for a selection (read-only, the same call as the first plan): the shown plan is replaced only by the answer to the newest selection. */
   const replan = useCallback(
     (selection: string[], note: LeaveNote | null) => {
@@ -127,8 +158,9 @@ export function useCareChange(cardRef: string | null, onChanged: () => void): Ca
       if (!cardRef || current.phase !== "review" || !current.choose) return;
       const { label, choose } = current;
       const mine = (ticket.current += 1);
-      last.current = { items: selection, label };
-      api.carePlan({ card: cardRef, refresh: true, items: selection }, onProgress(mine)).then(
+      const remove = last.current?.remove ?? [];
+      last.current = { items: selection, label, replace: replacing.current, remove };
+      api.carePlan(requestFor(cardRef, selection, replacing.current, undefined, remove), onProgress(mine)).then(
         (plan) => {
           if (!alive.current || mine !== ticket.current) return;
           ticked.current = tickedIn(plan);
@@ -183,6 +215,29 @@ export function useCareChange(cardRef: string | null, onChanged: () => void): Ca
       );
     },
     [api, cardRef, onChanged, onProgress, put, replan],
+  );
+
+  const replaceWithNewest = useCallback(
+    (id: string) => {
+      const current = shown.current;
+      if (!cardRef || current.phase !== "review") return;
+      if (pause.current !== null) window.clearTimeout(pause.current);
+      const replace = [...new Set([...replacing.current, id])];
+      if (current.choose) {
+        // The checklist keeps what the person ticked and left alone; the app joins the ticked things and the plan is made again (read-only).
+        replacing.current = replace;
+        const next = [...new Set([...ticked.current, id])];
+        ticked.current = next;
+        ticket.current += 1;
+        put({ ...current, choose: { ...current.choose, selection: next, busy: true, note: null } });
+        replan(next, null);
+      } else {
+        // One thing was asked for: the same thing is planned again with the choice.
+        const items = last.current?.items;
+        begin(current.label, items ? [...new Set([...items, id])] : items, last.current?.empty, replace, last.current?.remove ?? [], last.current?.tidy ?? []);
+      }
+    },
+    [begin, cardRef, put, replan],
   );
 
   const undoLeaveAlone = useCallback(() => {
@@ -272,14 +327,14 @@ export function useCareChange(cardRef: string | null, onChanged: () => void): Ca
   const retry = useCallback(() => {
     const current = shown.current;
     if (current.phase !== "error") return;
-    if (current.where === "plan" && last.current) start(last.current.label, last.current.items, last.current.empty);
+    if (current.where === "plan" && last.current) begin(last.current.label, last.current.items, last.current.empty, last.current.replace ?? [], last.current.remove ?? [], last.current.tidy ?? []);
     // The card's files were already updated and only the firmware did not go in: running the same plan again would find the files changed,
     // so it is planned again from what the card holds now (the files are current, so the plan is the firmware alone), shown, and confirmed once more.
     else if (current.where === "work" && current.error.kind === "partly_updated") start(current.label, ["system_software"]);
     else if (current.where === "work" && current.plan) run(current.label, current.plan, current.plan.plan_hash);
     else if (current.where === "undo" && current.applied) undo(current.applied.undo_id, current.label, current.applied);
     else put({ phase: "idle" });
-  }, [put, run, start, undo]);
+  }, [begin, put, run, start, undo]);
 
   const stop = useCallback(() => void api.cancel(), [api]);
   const close = useCallback(() => {
@@ -289,7 +344,7 @@ export function useCareChange(cardRef: string | null, onChanged: () => void): Ca
     setProgress(null);
   }, [put]);
 
-  return { state, progress, start, toggle, leaveAlone, undoLeaveAlone, dismissNote, confirm, undo, resume, retry, stop, close };
+  return { state, progress, start, remove, tidyUp, toggle, leaveAlone, replaceWithNewest, undoLeaveAlone, dismissNote, confirm, undo, resume, retry, stop, close };
 }
 
 /** The pause after the last tick before the plan is made again (a quick run of ticks makes one plan, for the final selection). */

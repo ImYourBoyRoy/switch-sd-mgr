@@ -18,7 +18,7 @@ use super::catalog::{self, Catalogue};
 use super::downloader::{Downloader, TextFetch};
 use super::firmware::{self, FirmwareRelease};
 use super::fwverdict::{CatalogEntry, Hos};
-use chrono::{DateTime, Utc};
+use crate::core::clock::{self, Timestamp};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -243,11 +243,10 @@ impl OnlineCache {
     }
 
     /// Until when `host` should be left alone, when that is still in the future.
-    pub fn limited_until(&self, host: &str, now: DateTime<Utc>) -> Option<DateTime<Utc>> {
+    pub fn limited_until(&self, host: &str, now: Timestamp) -> Option<Timestamp> {
         self.limits
             .get(host)
-            .and_then(|until| DateTime::parse_from_rfc3339(until).ok())
-            .map(|until| until.with_timezone(&Utc))
+            .and_then(|until| clock::parse_rfc3339(until))
             .filter(|until| *until > now)
     }
 
@@ -303,13 +302,13 @@ pub struct Gate<'a> {
     source: &'a dyn OnlineSource,
     mode: Mode,
     cache: OnlineCache,
-    now: DateTime<Utc>,
+    now: Timestamp,
     requests: usize,
     answered: usize,
     failed: usize,
     used: usize,
     notes: Vec<String>,
-    oldest: Option<DateTime<Utc>>,
+    oldest: Option<Timestamp>,
     dirty: bool,
     /// Hosts that asked to be left alone during this run (the note is said once).
     limited: Vec<String>,
@@ -329,10 +328,8 @@ fn host_name(host: &str) -> String {
 }
 
 /// The local clock time of `time`, `18:42`.
-fn clock(time: DateTime<Utc>) -> String {
-    time.with_timezone(&chrono::Local)
-        .format("%H:%M")
-        .to_string()
+fn clock_text(time: Timestamp) -> String {
+    clock::local_clock(time)
 }
 
 impl<'a> Gate<'a> {
@@ -340,7 +337,7 @@ impl<'a> Gate<'a> {
         source: &'a dyn OnlineSource,
         mode: Mode,
         cache: OnlineCache,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Self {
         Self {
             source,
@@ -361,11 +358,11 @@ impl<'a> Gate<'a> {
     /// Counts an answer as used. An answer that never goes stale (a file at a release tag) does not set the age.
     fn remember(&mut self, fetched_at: &str, ages: bool) {
         self.used += 1;
-        if ages && let Ok(time) = DateTime::parse_from_rfc3339(fetched_at) {
-            let time = time.with_timezone(&Utc);
-            if self.oldest.is_none_or(|oldest| time < oldest) {
-                self.oldest = Some(time);
-            }
+        if ages
+            && let Some(time) = clock::parse_rfc3339(fetched_at)
+            && self.oldest.is_none_or(|oldest| time < oldest)
+        {
+            self.oldest = Some(time);
         }
     }
 
@@ -373,19 +370,19 @@ impl<'a> Gate<'a> {
     fn limit(&mut self, host: &str, retry_after: Option<u64>, reset_epoch: Option<i64>) {
         let wait = retry_after
             .map(|s| s as i64)
-            .or_else(|| reset_epoch.map(|epoch| epoch - self.now.timestamp()))
+            .or_else(|| reset_epoch.map(|epoch| epoch - self.now.as_second()))
             .filter(|s| *s > 0)
             .unwrap_or(DEFAULT_LIMIT_SECONDS)
             .min(MAX_LIMIT_SECONDS);
-        let until = self.now + chrono::Duration::seconds(wait);
+        let until = self.now + clock::seconds(wait);
         self.cache
             .limits
-            .insert(host.to_string(), until.to_rfc3339());
+            .insert(host.to_string(), clock::rfc3339(until));
         self.dirty = true;
         self.say_limited(host, until);
     }
 
-    fn say_limited(&mut self, host: &str, until: DateTime<Utc>) {
+    fn say_limited(&mut self, host: &str, until: Timestamp) {
         if self.limited.iter().any(|h| h == host) {
             return;
         }
@@ -393,7 +390,7 @@ impl<'a> Gate<'a> {
         self.notes.push(format!(
             "{} is limiting requests from this computer; this app will not ask again before {}",
             host_name(host),
-            clock(until)
+            clock_text(until)
         ));
     }
 
@@ -409,9 +406,8 @@ impl<'a> Gate<'a> {
         let cached = self.cache.entries.get(url).cloned();
         let host = host_of(url);
         let recently = cached.as_ref().is_some_and(|e| {
-            DateTime::parse_from_rfc3339(&e.fetched_at).is_ok_and(|t| {
-                (self.now - t.with_timezone(&Utc)).num_seconds() < MIN_RECHECK_SECONDS
-            })
+            clock::parse_rfc3339(&e.fetched_at)
+                .is_some_and(|t| clock::seconds_between(self.now, t) < MIN_RECHECK_SECONDS)
         });
         // A host that said "slow down" is left alone until the time it named, however often the person looks again.
         let blocked = self.cache.limited_until(&host, self.now);
@@ -432,7 +428,7 @@ impl<'a> Gate<'a> {
             match result {
                 Ok(Fetched::NotModified) if cached.is_some() => {
                     let mut entry = cached.expect("checked above");
-                    entry.fetched_at = self.now.to_rfc3339();
+                    entry.fetched_at = clock::rfc3339(self.now);
                     self.cache.entries.insert(url.to_string(), entry.clone());
                     self.dirty = true;
                     self.answered += 1;
@@ -461,7 +457,7 @@ impl<'a> Gate<'a> {
                         let entry = CacheEntry {
                             etag,
                             last_modified,
-                            fetched_at: self.now.to_rfc3339(),
+                            fetched_at: clock::rfc3339(self.now),
                             body: text.clone(),
                         };
                         self.remember(&entry.fetched_at, !immutable);
@@ -500,8 +496,10 @@ impl<'a> Gate<'a> {
                 "the answers could not be saved for next time: {error}"
             ));
         }
-        let age_seconds = self.oldest.map(|t| (self.now - t).num_seconds().max(0));
-        let checked_at = self.oldest.map(|t| t.to_rfc3339());
+        let age_seconds = self
+            .oldest
+            .map(|t| clock::seconds_between(self.now, t).max(0));
+        let checked_at = self.oldest.map(clock::rfc3339);
         // The latest "try again at" among the hosts still waiting.
         let waiting = self
             .cache
@@ -528,7 +526,7 @@ impl<'a> Gate<'a> {
             format!(
                 "{} is limiting requests from this computer. Try again at {}",
                 host_name(host),
-                clock(*until)
+                clock_text(*until)
             )
         });
         let message = match (state, age.as_deref()) {
@@ -567,7 +565,7 @@ impl<'a> Gate<'a> {
             failed: self.failed,
             notes: self.notes,
             message,
-            limited_until: waiting.as_ref().map(|(_, until)| until.to_rfc3339()),
+            limited_until: waiting.as_ref().map(|(_, until)| clock::rfc3339(*until)),
             limited_host: waiting.map(|(host, _)| host),
         }
     }
@@ -614,8 +612,7 @@ pub fn parse_ninupdates_feed(text: &str) -> Option<OfficialFirmware> {
             continue;
         }
         let published = between(item, "<pubDate>", "</pubDate>")
-            .and_then(|date| DateTime::parse_from_rfc2822(date.trim()).ok())
-            .map(|date| date.format("%Y-%m-%d").to_string());
+            .and_then(|date| clock::rfc2822_day(date.trim()));
         best = Some(OfficialFirmware {
             version,
             published,
@@ -1071,7 +1068,7 @@ pub fn fetch_catalogue(
     source: &dyn OnlineSource,
     mode: Mode,
     cache_path: Option<&Path>,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> CatalogueFetch {
     let cache = cache_path
         .map(OnlineCache::load)
@@ -1102,7 +1099,7 @@ pub fn collect(
     source: &dyn OnlineSource,
     mode: Mode,
     cache_path: Option<&Path>,
-    now: DateTime<Utc>,
+    now: Timestamp,
     firmware_repo: &str,
 ) -> Latest {
     collect_with(
@@ -1121,7 +1118,7 @@ pub fn collect_with(
     source: &dyn OnlineSource,
     mode: Mode,
     cache_path: Option<&Path>,
-    now: DateTime<Utc>,
+    now: Timestamp,
     firmware_repo: &str,
     wants: &Wants<'_>,
     step: &mut dyn FnMut(&Step),
@@ -1460,10 +1457,8 @@ mod tests {
         }
     }
 
-    fn at(text: &str) -> DateTime<Utc> {
-        DateTime::parse_from_rfc3339(text)
-            .unwrap()
-            .with_timezone(&Utc)
+    fn at(text: &str) -> Timestamp {
+        clock::parse_rfc3339(text).unwrap()
     }
 
     fn temp_cache(name: &str) -> std::path::PathBuf {
@@ -1900,10 +1895,9 @@ mod tests {
         );
         assert_eq!(latest.hekate.as_ref().unwrap().release, Hos(6, 5, 5));
         assert_eq!(latest.online.state, "partial");
-        let until =
-            DateTime::parse_from_rfc3339(latest.online.limited_until.as_deref().unwrap()).unwrap();
+        let until = at(latest.online.limited_until.as_deref().unwrap());
         assert_eq!(
-            until.with_timezone(&Utc),
+            until,
             at("2026-11-28T16:00:00Z"),
             "Retry-After is respected"
         );
@@ -1981,9 +1975,8 @@ mod tests {
             latest.official.is_none() && latest.atmosphere.is_none() && latest.hekate.is_none()
         );
         // No time named: the default wait is used (a short, remembered one).
-        let until =
-            DateTime::parse_from_rfc3339(latest.online.limited_until.as_deref().unwrap()).unwrap();
-        assert_eq!(until.with_timezone(&Utc), at("2026-11-28T14:30:00Z"));
+        let until = at(latest.online.limited_until.as_deref().unwrap());
+        assert_eq!(until, at("2026-11-28T14:30:00Z"));
         assert!(
             latest
                 .online
@@ -1999,7 +1992,7 @@ mod tests {
     fn a_rate_limit_reset_time_is_used_when_there_is_no_retry_after_and_is_capped() {
         let mut fake = Fake::all();
         let now = at("2026-11-28T14:00:00Z");
-        fake.limited = vec![("github", None, Some(now.timestamp() + 1500))];
+        fake.limited = vec![("github", None, Some(now.as_second() + 1500))];
         let latest = collect(
             &fake,
             Mode::Refresh,
@@ -2007,12 +2000,8 @@ mod tests {
             now,
             firmware::DEFAULT_FIRMWARE_REPO,
         );
-        let until =
-            DateTime::parse_from_rfc3339(latest.online.limited_until.as_deref().unwrap()).unwrap();
-        assert_eq!(
-            until.with_timezone(&Utc),
-            now + chrono::Duration::seconds(1500)
-        );
+        let until = at(latest.online.limited_until.as_deref().unwrap());
+        assert_eq!(until, now + clock::seconds(1500));
         // A host that names a week is asked again after a day at most.
         fake.limited = vec![("github", Some(7 * 86_400), None)];
         let latest = collect(
@@ -2022,12 +2011,8 @@ mod tests {
             now,
             firmware::DEFAULT_FIRMWARE_REPO,
         );
-        let until =
-            DateTime::parse_from_rfc3339(latest.online.limited_until.as_deref().unwrap()).unwrap();
-        assert_eq!(
-            until.with_timezone(&Utc),
-            now + chrono::Duration::seconds(86_400)
-        );
+        let until = at(latest.online.limited_until.as_deref().unwrap());
+        assert_eq!(until, now + clock::seconds(86_400));
     }
 
     #[test]

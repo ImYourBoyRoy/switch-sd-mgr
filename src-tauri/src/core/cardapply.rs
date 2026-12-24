@@ -268,7 +268,7 @@ fn home_dir() -> Option<PathBuf> {
 
 /// `~/switch-sd-backups/deltas/undo-<stamp>-<delta file name>`.
 pub fn default_undo_path(delta: &Path) -> Option<PathBuf> {
-    let stamp = chrono::Utc::now().format("%Y%m%d-%H%M%S");
+    let stamp = crate::core::clock::stamp_now();
     let name = delta.file_name()?.to_string_lossy().to_string();
     Some(
         home_dir()?
@@ -358,7 +358,7 @@ pub fn create_result_file() -> io::Result<PathBuf> {
         let name = format!(
             "ssm-apply-{}-{}-{attempt}.json",
             std::process::id(),
-            chrono::Utc::now().timestamp_micros()
+            crate::core::clock::unix_micros()
         );
         let path = dir.join(name);
         let mut options = std::fs::OpenOptions::new();

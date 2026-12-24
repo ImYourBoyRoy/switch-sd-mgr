@@ -83,3 +83,10 @@
   font-size: var(--text-caption);
   font-weight: var(--weight-medium);
 }
+
+/* ---- The long-job progress panel in every shape ---- */
+.lg-jobs {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 28rem), 1fr));
+  gap: var(--space-5);
+}

@@ -7,7 +7,7 @@ use super::*;
 use crate::core::appstorage as store;
 
 fn now_secs() -> i64 {
-    chrono::Utc::now().timestamp()
+    crate::core::clock::unix_seconds()
 }
 
 /// The app's own folders and files, from the same functions the rest of the engine uses, so what is listed is what is kept.

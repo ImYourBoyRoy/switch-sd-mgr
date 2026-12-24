@@ -118,6 +118,8 @@ export function ExtrasList({ game, writable, names, onRemove }: { game: Game; wr
   const visible = useMemo(() => sortExtras(filterExtras(rows, query, state), sort), [rows, query, state, sort]);
   const page = visible.slice(0, shown);
   const allVisibleSelected = visible.length > 0 && visible.every((r) => selected.has(r.part.titleId));
+  // Ticked rows whose files are already gone: removing only their leftover entries can be held back, which would block the whole removal.
+  const selectedArchived = rows.filter((r) => r.archived && selected.has(r.part.titleId)).length;
   const toggle = useCallback(
     (id: string) =>
       setSelected((current) => {
@@ -189,6 +191,7 @@ export function ExtrasList({ game, writable, names, onRemove }: { game: Game; wr
           </span>
         </div>
       ) : null}
+      {writable && selectedArchived > 0 ? <p className="drawer-note">{t("extras.selected.archived", { count: selectedArchived })}</p> : null}
       {visible.length === 0 ? (
         <p className="drawer-note">{t("extras.none")}</p>
       ) : (

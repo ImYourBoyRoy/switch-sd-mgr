@@ -34,7 +34,18 @@ function RefreshButton() {
   );
 }
 
-export function CardSwitcher() {
+/** The health chip; with somewhere to go it is a button to Card health (which checks the card as it opens), so "Not checked yet" always has a next step. */
+function HealthChip({ card, openHealth }: { card: CardInfo; openHealth?: () => void }) {
+  const chip = <StatusPill tone={HEALTH_TONE[card.health]}>{t(`card.health.${card.health}` as StringKey)}</StatusPill>;
+  if (!openHealth) return chip;
+  return (
+    <button type="button" className="card-health-link" onClick={openHealth} aria-label={t("card.health.open", { state: t(`card.health.${card.health}` as StringKey) })} title={t(card.health === "unknown" ? "card.health.open.check" : "card.health.open.look")}>
+      {chip}
+    </button>
+  );
+}
+
+export function CardSwitcher({ openHealth }: { openHealth?: () => void } = {}) {
   const { cards, card, selectCard } = useGames();
   const id = useId();
   if (cards.length === 0) {
@@ -77,7 +88,7 @@ export function CardSwitcher() {
         kind={card ? t(`card.role.${card.role}` as StringKey) : t("card.tile.label")}
         usedPercent={used}
         space={space}
-        health={card ? <StatusPill tone={HEALTH_TONE[card.health]}>{t(`card.health.${card.health}` as StringKey)}</StatusPill> : null}
+        health={card ? <HealthChip card={card} openHealth={openHealth} /> : null}
         extra={card && !card.writable ? <StatusPill tone="neutral" icon={<Lock size={13} aria-hidden="true" />}>{t("card.switcher.lookOnly")}</StatusPill> : null}
       />
       <RefreshButton />

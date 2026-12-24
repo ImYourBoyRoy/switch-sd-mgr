@@ -7,9 +7,9 @@
 .sidebar {
   display: flex;
   flex-direction: column;
-  gap: var(--space-4);
+  gap: var(--space-3);
   min-height: 0;
-  padding: var(--space-4) var(--space-3);
+  padding: var(--space-3);
   background: var(--sidebar);
   border-right: 1px solid var(--border);
 }
@@ -51,7 +51,7 @@
 .sidebar-body {
   display: flex;
   flex-direction: column;
-  gap: var(--space-4);
+  gap: var(--space-3);
   flex: 1;
   min-height: 0;
 }
@@ -64,8 +64,8 @@
 .card-tile {
   display: flex;
   flex-direction: column;
-  gap: var(--space-3);
-  padding: var(--space-3) var(--space-4) var(--space-4);
+  gap: var(--space-2);
+  padding: var(--space-3);
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
   background: var(--surface);
@@ -229,7 +229,7 @@
   display: flex;
   align-items: center;
   gap: var(--space-3);
-  min-height: var(--control-h);
+  min-height: 2.25rem; /* the whole list, Settings and Help included, fits the smallest window without the sidebar scrolling */
   padding: 0 var(--space-3);
   border: 0;
   border-radius: var(--radius);
@@ -283,7 +283,7 @@
   display: flex;
   flex-direction: column;
   gap: 2px;
-  margin-top: var(--space-3);
+  margin-top: var(--space-2);
 }
 
 .nav-section-label {
@@ -343,4 +343,15 @@
   .nav-item {
     min-height: var(--target-min);
   }
+}
+
+/* The card's health chip is the way to Card health: a button that looks like the chip. */
+.card-health-link {
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
 }

@@ -276,7 +276,7 @@ pub fn analyze_device<D: Read + Write + Seek>(
     titles: impl Into<BootTitles>,
 ) -> Result<Analysis> {
     let volume = open_system_rw(device, base, keys)?;
-    let fs = fatfs::FileSystem::new(volume, fatfs::FsOptions::new())
+    let fs = fatfs::FileSystem::new(volume, crate::core::clock::fat_options())
         .map_err(|e| anyhow!("SYSTEM is not a readable FAT volume: {e:?}"))?;
     analyze(&fs, fw_dir, keys, titles)
 }
@@ -354,7 +354,7 @@ pub fn discover_boot_titles<D: Read + Write + Seek, R: Read + Seek>(
     keys: &Keys,
 ) -> Result<BootDiscovery> {
     let volume = open_system_rw(device, base, keys)?;
-    let fs = fatfs::FileSystem::new(volume, fatfs::FsOptions::new())
+    let fs = fatfs::FileSystem::new(volume, crate::core::clock::fat_options())
         .map_err(|e| anyhow!("SYSTEM is not a readable FAT volume: {e:?}"))?;
     let mut save_bytes = Vec::new();
     fs.root_dir()
@@ -501,7 +501,7 @@ pub fn apply_on<D: Read + Write + Seek>(
         .map_err(|_| anyhow!("save_mac_key has the wrong length"))?;
 
     let volume = open_system_rw(open()?, base, keys)?;
-    let fs = fatfs::FileSystem::new(volume, fatfs::FsOptions::new())
+    let fs = fatfs::FileSystem::new(volume, crate::core::clock::fat_options())
         .map_err(|e| anyhow!("SYSTEM is not a readable FAT volume: {e:?}"))?;
     let root = fs.root_dir();
     let registered = root

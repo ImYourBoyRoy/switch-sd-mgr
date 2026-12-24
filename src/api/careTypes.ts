@@ -188,7 +188,7 @@ export interface CareApp {
   author: string | null;
   license: string | null;
   project_url: string | null;
-  kind: "app" | "overlay" | "module";
+  kind: "app" | "overlay" | "module" | "payload";
   status: AppState;
   installed: { version: string | null; read_from: string; path: string | null } | null;
   latest: { version: string; from: "appstore" | "github"; updated: string | null } | null;
@@ -303,7 +303,8 @@ export interface CarePlanTheme {
 export type CarePlanStepKind = "startup" | "app" | "system" | "cleanup";
 /** `place`: firmware put in the card's firmware folder (nothing on the console changes until the person runs Daybreak). */
 /** `place`: firmware put in the firmware folder (Daybreak route); `emummc_update`: installed into the card's emuMMC offline. */
-export type CarePlanAction = "update" | "install" | "place" | "emummc_update" | "quarantine" | "none";
+/** `remove`: an app taken off the card (its program files only; its settings and saves stay). */
+export type CarePlanAction = "update" | "install" | "place" | "emummc_update" | "quarantine" | "remove" | "none";
 
 /** A layout move: the newest package keeps the app somewhere else than where the card has it, so its files go to the new place and the one old program file is removed (saved first; Undo puts it back). */
 export interface CarePlanMove {
@@ -347,6 +348,10 @@ export interface CarePlanStep {
   moves: CarePlanMove[];
   /** The ids of the things that need this step (empty: it is a choice of its own). The Home Menu themes follow Atmosphere (or the firmware). */
   required_by: string[];
+  /** A removal only: the settings and saves that stay on the card (the first 80, as paths below the card root; a path ending in "/" is a folder). */
+  kept?: string[];
+  /** A removal only: how many settings and saves stay (`kept` may be shorter). */
+  kept_total?: number;
   /** Why, in plain words, when `required_by` is not empty. */
   why: string | null;
 }
@@ -377,7 +382,7 @@ export interface CarePlanChoice {
 
 export interface CarePlanChange {
   path: string;
-  action: "create" | "replace";
+  action: "create" | "replace" | "remove";
 }
 
 /** A finding in the engine's own three plain parts. */
@@ -388,6 +393,10 @@ export interface CarePlanNote {
   what_happened: string;
   still_safe: string;
   what_to_do: string;
+  /** Present when the person may choose to replace this app with the newest known good build (the app's id): the version cannot be proven older, so the engine kept it and offers the choice. */
+  replace_id?: string;
+  /** A plain sentence about the file dates (a clue only, never proof). */
+  clue?: string;
 }
 
 /** The firmware a plan puts in the card's firmware folder, and what happens next on the console. */
@@ -418,7 +427,7 @@ export interface CarePlan {
   plan_hash: string;
   card: string;
   executable: boolean;
-  sentence: { updates: number; adds: number; /** How many of the updates move an app into its own folder. */ moves: number; bytes: number; themes_switched_off: number; /** The firmware version the plan puts in the firmware folder. */ system: string | null; themes_because: "atmosphere" | "system_software"; text: string };
+  sentence: { updates: number; adds: number; /** How many apps the plan takes off the card (absent: counted from the steps). */ removes?: number; /** A removal: how many bytes it frees. */ freed_bytes?: number; /** How many of the updates move an app into its own folder. */ moves: number; bytes: number; themes_switched_off: number; /** The firmware version the plan puts in the firmware folder. */ system: string | null; themes_because: "atmosphere" | "system_software"; text: string };
   steps: CarePlanStep[];
   /** Everything that can be ticked or unticked for this card; plan again with `items` set to the ids that stay ticked. */
   choices: CarePlanChoice[];
@@ -450,6 +459,18 @@ export interface CarePlanRequest {
   include_missing_startup?: boolean;
   include_recommended?: boolean;
   leave_alone?: string[];
+  /** Apps (ids) the person chose to replace with the newest known good build, where their version cannot be proven: each file is saved first and Undo puts it back. */
+  replace?: string[];
+  /**
+   * Apps (ids) to take OFF the card. Never the same id as in `items` or `replace` (the engine refuses that as `remove_and_change`). A removal plan names each file it takes
+   * off and the settings and saves that stay; the files are saved first and Undo puts them back. With `remove` and no `items`, only the removals are planned.
+   */
+  remove?: string[];
+  /**
+   * Card tidy-ups to plan (Card health): `static_patches` (the old signature patches; the other patch folders stay) and `empty_folders` (the empty folders on the memory card).
+   * Like `remove`, with no `items` only these are planned; the plan lists them as steps with the same ids, and Undo puts them back.
+   */
+  tidy?: string[];
   /** null or left out: switch the Home Menu themes off when Atmosphere is updated. */
   switch_off_themes?: boolean | null;
   allow_unproven?: boolean;
@@ -484,7 +505,8 @@ export interface CareVerifiedItem {
   name: string;
   expected: string | null;
   found: string | null;
-  state: "current" | "ahead" | "behind" | "unknown" | "missing";
+  /** `removed` / `still_there`: an app a removal took off the card (or one the check still finds). */
+  state: "current" | "ahead" | "behind" | "unknown" | "missing" | "removed" | "still_there";
 }
 
 export interface CareVerifyView {

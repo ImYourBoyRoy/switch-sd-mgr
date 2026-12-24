@@ -726,6 +726,231 @@ fn care_set_up(c: &mut Ctx, rec: &mut Rec) -> Result<(), Stop> {
     )
 }
 
+fn care_tidy(c: &mut Ctx, rec: &mut Rec) -> Result<(), Stop> {
+    let before = c.base.clone();
+    let signature_files = [
+        "atmosphere/exefs_patches/es_patches/x.ips",
+        "atmosphere/exefs_patches/nfim_ctest/y.ips",
+        "atmosphere/kip_patches/fs_patches/z.ips",
+    ];
+    let own = "atmosphere/exefs_patches/bluetooth_patches/keep.ips";
+    let registered = labfake::TIDY_REGISTERED;
+    let kept_folder = format!("{registered}/{}", labfake::TIDY_KEPT_FOLDER);
+    let empty: Vec<String> = (0..labfake::TIDY_EMPTY_FOLDERS)
+        .map(|n| format!("{registered}/{:08X}", 0x10 + n))
+        .collect();
+    rec.check(
+        "The card has sys-patch, old signature patches next to the person's own patch, and empty hash folders next to one that holds a game file",
+        {
+            let has_file = |p: &str| before.files.iter().any(|f| f.path == p);
+            let has_dir = |p: &str| before.dirs.iter().any(|d| d == p);
+            if signature_files.iter().all(|p| has_file(p))
+                && has_file(own)
+                && has_file("atmosphere/contents/420000000000000B/exefs.nsp")
+                && empty.iter().all(|p| has_dir(p))
+                && has_dir(&kept_folder)
+            {
+                Ok(format!(
+                    "{} signature files, 1 own patch, {} empty folders",
+                    signature_files.len(),
+                    empty.len()
+                ))
+            } else {
+                Err("the generated card is not the tidy-up card".to_string())
+            }
+        },
+    )?;
+    rec.check(
+        "An unknown tidy-up is refused in three parts before anything is planned",
+        match c.engine.plan_tidy(&["everything".to_string()]) {
+            Err(e) if e.code == "tidy_unknown" && e.message.contains("Nothing was changed") => {
+                Ok(e.message.clone())
+            }
+            Err(e) => Err(format!(
+                "refused with the wrong code or words: {} {}",
+                e.code, e.message
+            )),
+            Ok(_) => Err("an unknown tidy-up was planned".to_string()),
+        },
+    )?;
+    let plan = {
+        let result = (|| {
+            let plan = c
+                .engine
+                .plan_tidy(&["static_patches".to_string(), "empty_folders".to_string()])
+                .map_err(eng)?;
+            let ids: Vec<&str> = plan.steps.iter().map(|s| s.id.as_str()).collect();
+            if !plan.executable
+                || ids != ["static_patches", "empty_folders"]
+                || !plan.steps.iter().all(|s| s.action == "remove")
+            {
+                return Err(format!(
+                    "expected the two tidy-ups as removals and nothing else; the plan has steps {ids:?} (executable: {}) and left out {:?}",
+                    plan.executable,
+                    plan.left_out
+                        .iter()
+                        .map(|l| l.code.as_str())
+                        .collect::<Vec<_>>()
+                ));
+            }
+            let statics = plan.step("static_patches").expect("checked");
+            let files: Vec<&str> = statics
+                .changes
+                .iter()
+                .filter(|(p, _)| !p.ends_with('/'))
+                .map(|(p, _)| p.as_str())
+                .collect();
+            let mut want = signature_files.to_vec();
+            want.sort_unstable();
+            let mut got = files.clone();
+            got.sort_unstable();
+            if got != want {
+                return Err(format!(
+                    "the old signature patches step lists files {got:?}, expected exactly {want:?} (the person's own patch must never be listed)"
+                ));
+            }
+            let folders: Vec<&str> = statics
+                .changes
+                .iter()
+                .filter(|(p, _)| p.ends_with('/'))
+                .map(|(p, _)| p.as_str())
+                .collect();
+            if folders.contains(&"atmosphere/exefs_patches/")
+                || !folders.contains(&"atmosphere/kip_patches/")
+                || !folders.contains(&"atmosphere/exefs_patches/es_patches/")
+            {
+                return Err(format!(
+                    "the folders listed are {folders:?}: the signature folders and the emptied kip_patches must go, exefs_patches (it holds the person's own patch) must stay"
+                ));
+            }
+            let empties = plan.step("empty_folders").expect("checked");
+            let mut listed: Vec<String> = empties
+                .changes
+                .iter()
+                .map(|(p, _)| p.trim_end_matches('/').to_string())
+                .collect();
+            listed.sort();
+            if listed != empty {
+                return Err(format!(
+                    "the empty folders step lists {listed:?}, expected {empty:?} (the folder with a game file must stay)"
+                ));
+            }
+            Ok((
+                plan.clone(),
+                format!(
+                    "steps {ids:?}: {} files, {} folders",
+                    files.len(),
+                    folders.len() + listed.len()
+                ),
+            ))
+        })();
+        rec.run(
+            "Plan the tidy-up of both (old signature patches, empty folders)",
+            result,
+        )?
+    };
+    let build = build_untouched(c, rec, &plan.plan_hash, &before)?;
+    rec.check(
+        "The build only removes the three signature files and the emptied folders",
+        {
+            let folders = build.paths("remove_folder");
+            let ok = build.paths("remove") == {
+                let mut w: Vec<String> = signature_files.iter().map(|s| s.to_string()).collect();
+                w.sort();
+                w
+            } && build.paths("create").is_empty()
+                && build.paths("replace").is_empty()
+                && folders.len() == 4 + empty.len()
+                && !folders.iter().any(|f| f.contains("bluetooth"));
+            if ok {
+                Ok(format!(
+                    "{} files and {} folders to remove",
+                    build.paths("remove").len(),
+                    folders.len()
+                ))
+            } else {
+                Err(format!(
+                    "unexpected operations: remove {:?}, folders {folders:?}, create {:?}",
+                    build.paths("remove"),
+                    build.paths("create")
+                ))
+            }
+        },
+    )?;
+    let run = apply_checked(c, rec, &plan.plan_hash, &build)?;
+    verify_checked(c, rec, &run)?;
+    let after = rec.run(
+        "Look at the card again",
+        snapshot_of(c).map(|m| {
+            let detail = format!("{} files, {} folders", m.files.len(), m.dirs.len());
+            (m, detail)
+        }),
+    )?;
+    rec.check(
+        "Exactly the planned files are gone and nothing else changed",
+        expect_changes(&before, &after, &build),
+    )?;
+    rec.check(
+        "The signature folders and the empty folders are gone, the person's own patch, its folder, the folder that holds a game file and the folder with the person's patches stay",
+        {
+            let diff = labfiles::diff(&before, &after);
+            let mut gone: Vec<String> = diff.dirs_removed.clone();
+            gone.sort();
+            let mut want: Vec<String> = vec![
+                "atmosphere/exefs_patches/es_patches".to_string(),
+                "atmosphere/exefs_patches/nfim_ctest".to_string(),
+                "atmosphere/kip_patches".to_string(),
+                "atmosphere/kip_patches/fs_patches".to_string(),
+            ];
+            want.extend(empty.iter().cloned());
+            want.sort();
+            let own_same = |m: &Manifest| m.files.iter().find(|f| f.path == own).map(|f| f.sha256.clone());
+            let nca_kept = after.files.iter().any(|f| f.path.starts_with(&format!("{kept_folder}/")));
+            if gone != want {
+                Err(format!("the folders that went are {gone:?}, expected {want:?}"))
+            } else if !diff.dirs_added.is_empty() {
+                Err(format!("folders appeared: {:?}", diff.dirs_added))
+            } else if own_same(&before) != own_same(&after) || own_same(&after).is_none() {
+                Err("the person's own patch changed or is gone".to_string())
+            } else if !after.dirs.iter().any(|d| d == "atmosphere/exefs_patches" ) || !nca_kept {
+                Err("exefs_patches or the folder with the game file is gone".to_string())
+            } else {
+                Ok(format!("{} folders removed, own patch intact", gone.len()))
+            }
+        },
+    )?;
+    rec.check(
+        "The next tidy plan has nothing left to remove (both are left out in three parts)",
+        c.engine
+            .plan_tidy(&["static_patches".to_string(), "empty_folders".to_string()])
+            .map_err(eng)
+            .and_then(|next| {
+                let codes: Vec<&str> = next.left_out.iter().map(|l| l.code.as_str()).collect();
+                if next.steps.is_empty()
+                    && !next.executable
+                    && codes == ["tidy_nothing", "tidy_nothing"]
+                {
+                    Ok(format!("left out: {codes:?}"))
+                } else {
+                    Err(format!(
+                        "steps {:?}, left out {codes:?}",
+                        next.steps.iter().map(|s| s.id.as_str()).collect::<Vec<_>>()
+                    ))
+                }
+            }),
+    )?;
+    undo_checked(
+        c,
+        rec,
+        &run,
+        "Undo the tidy-up (every removed file back from its saved copy, every folder made again)",
+    )?;
+    rec.check(
+        "After the undo the card equals the baseline, folders included",
+        same_as(&*c.engine, &before, "the card"),
+    )
+}
+
 fn care_themes(c: &mut Ctx, rec: &mut Rec) -> Result<(), Stop> {
     let before = c.base.clone();
     rec.check(
@@ -827,7 +1052,7 @@ fn boot_apply(
             &identity,
             &hash,
             &plan.files,
-            &chrono::Utc::now().to_rfc3339(),
+            &crate::core::clock::now_rfc3339(),
         )?;
         let applied = c.engine.apply_stage(&stage, &Hooks::none()).map_err(eng)?;
         labfixture::note_run(
@@ -1094,7 +1319,7 @@ fn boot_menu(c: &mut Ctx, rec: &mut Rec) -> Result<(), Stop> {
             let plan = bootmenu::plan_change(&CardInfo::from_folder(&root), &change);
             let hash = bootmenu::plan_hash(&identity, &change, &plan.files);
             let stage = c.engine.stage(&hash);
-            bootmenu::build_stage(&stage, &identity, &hash, &plan.files, &chrono::Utc::now().to_rfc3339())?;
+            bootmenu::build_stage(&stage, &identity, &hash, &plan.files, &crate::core::clock::now_rfc3339())?;
             Ok((stage, "staged a wait of 7 seconds".to_string()))
         })(),
     )?;
@@ -1612,6 +1837,15 @@ pub const SCENARIOS: &[Scenario] = &[
         run: Some(care_themes),
     },
     Scenario {
+        name: "care-tidy",
+        about: "Card tidy-up: the old signature patch folders (es_patches, nfim_ctest, fs_patches) and the empty hash folders of the emuMMC's Nintendo folder are removed as planned, the person's own patch and the folder with a game file stay, the next plan has nothing left, and the undo returns the baseline with every folder made again. Generated card only.",
+        real_ok: false,
+        age: CardAge::Tidy,
+        fixed_item: None,
+        heavy: false,
+        run: Some(care_tidy),
+    },
+    Scenario {
         name: "boot-menu",
         about: "The boot menu: an emuMMC entry refused on a card with no emuMMC, a SysNAND entry added as the default, the original firmware entry added with its fuse warning and never the default, a move that keeps the default on its entry, a rename, a removal, the waiting time; each change read back byte for byte with only the menu file differing, a stale plan and an undo out of order refused, and the undo of every change returning the baseline. Generated card only.",
         real_ok: false,
@@ -1731,7 +1965,7 @@ fn execute(
     mode: &str,
     sink: &mut dyn FnMut(&StepReport),
 ) -> Report {
-    let started_at = chrono::Utc::now().to_rfc3339();
+    let started_at = crate::core::clock::now_rfc3339();
     let mut rec = Rec::new(sink);
     let target = engine.describe();
     let passed = (|| {
@@ -1782,7 +2016,7 @@ fn execute(
         passed,
         steps: rec.steps,
         started_at,
-        finished_at: chrono::Utc::now().to_rfc3339(),
+        finished_at: crate::core::clock::now_rfc3339(),
         tool: tool(),
     }
 }
@@ -1841,7 +2075,7 @@ fn emummc_files_steps(dir: &Path, rec: &mut Rec<'_>) -> Result<(), Stop> {
 }
 
 fn emummc_files_report(dir: &Path, sink: &mut dyn FnMut(&StepReport)) -> Report {
-    let started_at = chrono::Utc::now().to_rfc3339();
+    let started_at = crate::core::clock::now_rfc3339();
     let mut rec = Rec::new(sink);
     let passed = emummc_files_steps(dir, &mut rec).is_ok();
     let scenario = find("emummc-files").expect("the scenario is listed");
@@ -1854,13 +2088,13 @@ fn emummc_files_report(dir: &Path, sink: &mut dyn FnMut(&StepReport)) -> Report 
         passed,
         steps: rec.steps,
         started_at,
-        finished_at: chrono::Utc::now().to_rfc3339(),
+        finished_at: crate::core::clock::now_rfc3339(),
         tool: tool(),
     }
 }
 
 fn interrupt_report(sink: &mut dyn FnMut(&StepReport)) -> Report {
-    let started_at = chrono::Utc::now().to_rfc3339();
+    let started_at = crate::core::clock::now_rfc3339();
     let mut rec = Rec::new(sink);
     let passed = interrupt_steps(&mut rec).is_ok();
     let scenario = find("care-interrupt").expect("the scenario is listed");
@@ -1873,7 +2107,7 @@ fn interrupt_report(sink: &mut dyn FnMut(&StepReport)) -> Report {
         passed,
         steps: rec.steps,
         started_at,
-        finished_at: chrono::Utc::now().to_rfc3339(),
+        finished_at: crate::core::clock::now_rfc3339(),
         tool: tool(),
     }
 }
@@ -2034,6 +2268,15 @@ mod tests {
         assert!(report.steps.iter().any(|s| {
             s.name
                 .starts_with("Plan: a blank card gets Atmosphere and Hekate")
+        }));
+    }
+
+    #[test]
+    fn care_tidy_passes_on_a_generated_card() {
+        let report = run("care-tidy");
+        assert!(report.steps.iter().any(|s| {
+            s.name
+                .starts_with("Undo the tidy-up (every removed file back from its saved copy")
         }));
     }
 

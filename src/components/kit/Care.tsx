@@ -9,15 +9,18 @@ import type { ReactNode } from "react";
 import type { LucideIcon } from "lucide-react";
 import { t } from "../../i18n";
 import { PageHeadingLevel } from "../ui";
+import { PageBar } from "../shell/PageBar";
 
-/** The head of a card-care screen: the title, one line about it, and at most one button on the right. */
+/**
+ * The head of a card-care screen: the title, one line about it, and the page's actions on the right. On a page of its own it is the page bar (fixed above the
+ * scrolling content; `PageBar`); inside a workspace that already has the page's bar (Games) it is a section head with an h2.
+ */
 export function ScreenHead({ title, subtitle, action }: { title: string; subtitle?: ReactNode; action?: ReactNode }) {
-  // One h1 per page: inside the Games workspace (which has its own) the title is an h2.
-  const Heading = useContext(PageHeadingLevel) === 2 ? "h2" : "h1";
+  if (useContext(PageHeadingLevel) === 1) return <PageBar title={title} context={subtitle} actions={action} />;
   return (
     <header className="care-head">
       <div className="care-head-copy">
-        <Heading>{title}</Heading>
+        <h2>{title}</h2>
         {subtitle ? <p className="subtitle">{subtitle}</p> : null}
       </div>
       {action ? <div className="care-head-actions">{action}</div> : null}

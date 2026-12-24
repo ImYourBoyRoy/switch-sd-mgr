@@ -5,76 +5,160 @@
   width: min(44rem, 100%);
 }
 
-/* The steps of the setup: the same rail as every wizard (numbered, the current one an accent pill, finished ones green). */
-.setup-dots {
+/* The header: the title and one calm sentence on the left, a plain close mark on the right. The progress is the shared wizard stepper. */
+.setup-head {
   display: flex;
-  gap: var(--space-1);
-  margin: 0;
-  padding: var(--space-1);
-  overflow-x: auto;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-pill);
-  background: var(--bg);
-  list-style: none;
-  counter-reset: setup-dot;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-4);
 }
 
-.setup-dots li {
+.setup-head h2 {
+  margin: 0;
+}
+
+.setup-head p {
+  margin: var(--space-1) 0 0;
+  color: var(--muted);
+}
+
+/* The modal opens over the app: a strong soft blur, so the half-drawn screen behind it never competes with the question. */
+.modal-overlay:has(.setup-modal) {
+  background: color-mix(in srgb, var(--bg) 78%, transparent);
+  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(14px);
+}
+
+/* The card choice: real radio rows (the card in use, or the only card, is already picked); the whole row is the target. */
+.setup-cards {
   display: flex;
-  flex: 1 1 0;
-  align-items: center;
-  justify-content: center;
+  flex-direction: column;
   gap: var(--space-2);
-  min-height: 2.25rem;
-  padding: 0 var(--space-3);
-  border-radius: var(--radius-pill);
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.setup-card {
+  cursor: pointer;
+  box-shadow: none;
+}
+
+.setup-card input[type="radio"] {
+  flex: none;
+  width: 1.125rem;
+  height: 1.125rem;
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.setup-card:has(input:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.setup-link {
+  gap: var(--space-2);
+  padding-inline: 0;
+  color: var(--accent);
+}
+
+.setup-folder-now {
+  margin: 0;
   color: var(--muted);
   font-size: var(--text-caption);
-  font-weight: var(--weight-medium);
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
-.setup-dots li::before {
-  content: counter(setup-dot);
-  counter-increment: setup-dot;
+/* The checklist: one ruled line per thing the app needs, a check and one sentence on where it stands; a line that needs the person opens under itself. */
+.setup-checks {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-top: 1px solid var(--border);
+}
+
+.setup-check {
+  border-bottom: 1px solid var(--border);
+}
+
+.setup-check-head {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: 3.5rem;
+  padding: var(--space-2) 0;
+}
+
+.setup-check-mark {
   display: inline-grid;
-  place-items: center;
-  width: 1.5rem;
-  height: 1.5rem;
-  border: 1px solid var(--control-border);
-  border-radius: var(--radius-pill);
-  font-variant-numeric: tabular-nums;
+  color: var(--muted);
 }
 
-.setup-dots li.active {
-  background: var(--tint);
-  color: var(--accent);
-  font-weight: var(--weight-strong);
+.setup-check[data-state="done"] .setup-check-mark {
+  color: var(--good);
 }
 
-.setup-dots li.active::before {
-  border-color: var(--accent);
-  background: var(--accent);
-  color: var(--accent-on);
+.setup-check-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
 }
 
-.setup-dots li.past {
+.setup-check-value {
+  overflow-wrap: anywhere;
+  color: var(--muted);
+  font-size: var(--text-caption);
+}
+
+.setup-check[data-state="todo"] .setup-check-value {
   color: var(--text);
 }
 
-.setup-dots li.past::before {
-  border-color: var(--good);
-  background: var(--good);
-  color: var(--good-on);
+.setup-check-toggle {
+  color: var(--accent);
 }
 
-@media (max-width: 40rem) {
-  .setup-dots li:not(.active) {
-    flex: 0 0 auto;
-    padding: 0 var(--space-2);
-    font-size: 0;
-    gap: 0;
-  }
+.setup-check-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: 0 0 var(--space-4) calc(22px + var(--space-3));
+}
+
+.setup-check-body p {
+  margin: 0;
+}
+
+/* The bar: Back and Skip (quiet) on the left, the one filled button on the right. */
+.setup-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--border);
+}
+
+.setup-footer .bar-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.setup-footer .bar-primary {
+  margin-left: auto;
+}
+
+.setup-footer .btn-primary,
+.setup-footer .btn-secondary {
+  min-height: var(--target-min);
+  padding-inline: var(--space-5);
 }
 
 .setup-step {

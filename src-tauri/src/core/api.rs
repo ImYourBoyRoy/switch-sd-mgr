@@ -13,11 +13,11 @@
 use super::deltaapply::{ApplyReport, ApplyStatus};
 use super::{
     bootmenu, cardapply, cardgames, cardhealth, cardrecord, cards, care, careapps, carecontent,
-    carecurrent, carefirmware, careonline, carestage, carewrite, catalog, emmcbackup, emmcfw,
-    emmcrestore, finishjournal, fwinstall, gamelibrary, guard, healthfiles, installer as inst,
-    installplan, keyfile, library, moveplan, mover, namesdb, nand, nandstore, nspfile, nspwrite,
-    overlay as ov, sdinstall as sdi, sdstorage as sdx, setup, sysnand, titleinfo, titlenames,
-    titles, uninstallplan as up, userdata,
+    carecurrent, carefirmware, careonline, carestage, caretidy, carewrite, catalog, emmcbackup,
+    emmcfw, emmcrestore, finishjournal, fwinstall, gamelibrary, gamescheck, guard, healthfiles,
+    installer as inst, installplan, keyfile, library, libraryfolders, moveplan, mover, namesdb,
+    nand, nandstore, nspfile, nspwrite, overlay as ov, sdinstall as sdi, sdstorage as sdx, setup,
+    sysnand, titleinfo, titlenames, titles, uninstallplan as up, userdata,
 };
 use crate::platform::{self, GateError};
 use anyhow::{Context, anyhow};
@@ -859,7 +859,7 @@ pub struct SysnandView {
 /// The sources of names for extras and for games the card cannot name: the Game names list already on this computer (when there is one: it is
 /// always used, the card's own names still win) and the library's file names. Never asks the network.
 fn name_book() -> (titlenames::Names, NameSources) {
-    let now = chrono::Utc::now();
+    let now = crate::core::clock::now();
     let cache_path = title_names_cache_path();
     let list = titlenames::cached_online_names(&cache_path);
     let library = titlenames::library_names_from(&library_index_path());
@@ -887,7 +887,7 @@ pub struct TitleNamesRequest {
 /// Names of extras (and any title) from the optional online list and the library's file names. Read-only: the network is
 /// used only with `refresh`, one conditional request for one public file (nothing about a card or a person is sent).
 pub fn title_names(request: &TitleNamesRequest) -> ApiResult<titlenames::TitleNamesView> {
-    let now = chrono::Utc::now();
+    let now = crate::core::clock::now();
     let cache_path = title_names_cache_path();
     let online = if request.refresh {
         let http = careonline::HttpSource::for_large_list(titlenames::ONLINE_LIST_MAX_BYTES)
@@ -924,7 +924,10 @@ pub struct NamesDbPicturesRequest {
 /// How the Game names database stands on this computer, without asking anyone: what it is, how many titles, when it changed and was last checked,
 /// and the two switches. Read-only.
 pub fn names_db_status() -> ApiResult<namesdb::Status> {
-    Ok(namesdb::status(&names_db_paths(), chrono::Utc::now()))
+    Ok(namesdb::status(
+        &names_db_paths(),
+        crate::core::clock::now(),
+    ))
 }
 
 /// Looks at the Game names database now (`auto` false: one conditional request, a few hundred bytes when nothing changed, the whole list once when
@@ -1900,7 +1903,7 @@ fn install_hash_parts(
             serde_json::json!({
                 "package": p.package,
                 "titles": p.plan.titles.iter().map(|t|
-                    serde_json::json!([t.title_id, t.version, t.kind, t.action])).collect::<Vec<_>>(),
+                    serde_json::json!([t.title_id, t.version, t.kind, t.action, t.restores_archived])).collect::<Vec<_>>(),
                 "bytes": p.plan.bytes_to_copy,
                 "refusals": p.plan.refusals.len(),
             })
@@ -1972,6 +1975,71 @@ fn space_of(
     (space, refusals, deselect)
 }
 
+/// The inventory an install onto the console storage plans against: with the memory card mounted it holds the
+/// memory card's entries too, so an archived update or extra whose entry the console keeps on the memory card
+/// (listed, files gone) is seen as archived, not as installed. Without the memory card's list those entries
+/// cannot be told apart and the plan says so in a warning.
+fn install_inventory(target: &Target, image: &inst::Image) -> ApiResult<titles::Inventory> {
+    uninstall_inventory(target, image)
+}
+
+/// Why a plan with nothing to write cannot go ahead: every title in it is already on the card at this version.
+/// Plain words with the way out, so a person is never left with an empty plan and no reason.
+fn nothing_to_install(views: &[PackagePlanView]) -> installplan::Refusal {
+    let mut parts: Vec<String> = Vec::new();
+    let mut first = None;
+    for title in views.iter().flat_map(|v| v.plan.titles.iter()) {
+        if title.action != installplan::Action::Skip {
+            continue;
+        }
+        first.get_or_insert_with(|| title.title_id.clone());
+        let what = match title.kind {
+            "application" => "the game",
+            "patch" => "the update",
+            _ => "the extra",
+        };
+        parts.push(format!(
+            "{what} {} (version {}, release {}) is already on the card at this version",
+            title.title_id,
+            title.version,
+            title.version >> 16
+        ));
+    }
+    let message = if parts.is_empty() {
+        "The selected packages hold nothing this card needs, so there is nothing to write."
+            .to_string()
+    } else {
+        format!(
+            "Nothing needs installing: {}. Its files are there already, so nothing would be written. To write it again anyway, ask for a reinstall.",
+            parts.join("; ")
+        )
+    };
+    installplan::Refusal {
+        code: installplan::RefusalCode::NothingToInstall,
+        title_id: if parts.len() == 1 { first } else { None },
+        message,
+    }
+}
+
+/// The error of a build that has nothing to build: the plan's own reasons in plain words, what is still safe and what to do.
+fn install_refused(view: &InstallPlanView) -> ApiError {
+    let reasons: Vec<String> = view
+        .packages
+        .iter()
+        .flat_map(|p| p.plan.refusals.iter())
+        .chain(view.refusals.iter())
+        .map(|r| r.message.clone())
+        .collect();
+    let message = if reasons.is_empty() {
+        "The install has nothing to write: the plan holds no title this card needs.".to_string()
+    } else {
+        reasons.join("; ")
+    };
+    ApiError::refused(message)
+        .safe("Nothing was written to the card.")
+        .hint("plan the install again and read why it cannot go ahead; reinstall writes an installed title again")
+}
+
 fn plan_install_inner(
     target: &Target,
     packages: &[PathBuf],
@@ -1998,7 +2066,7 @@ fn plan_install_inner(
         )?;
         (plans, inventory)
     } else {
-        let inventory = image.inventory()?;
+        let inventory = install_inventory(target, image)?;
         let plans = inst::plan_packages(
             image,
             packages,
@@ -2024,11 +2092,17 @@ fn plan_install_inner(
         use super::preflight::{SystemProbe, VolumeProbe};
         SystemProbe.probe(root).free_bytes
     });
-    let (space, refusals, deselect_to_fit) = space_of(&views, options.to_sd, free_nand, free_sd);
+    let (space, mut refusals, deselect_to_fit) =
+        space_of(&views, options.to_sd, free_nand, free_sd);
     let installable = !views.is_empty()
         && refusals.is_empty()
         && views.iter().all(|v| v.plan.refusals.is_empty())
         && views.iter().any(|v| v.plan.installable());
+    // A plan that cannot go ahead always says why: when no package was refused, every title in it is already
+    // on the card, and that is spelled out instead of leaving an empty plan with no reason.
+    if !installable && refusals.is_empty() && views.iter().all(|v| v.plan.refusals.is_empty()) {
+        refusals.push(nothing_to_install(&views));
+    }
     let hash = plan_hash(
         "install",
         target.label.as_deref(),
@@ -2225,18 +2299,7 @@ pub fn install_build(
     let (view, _, _) = plan_install_inner(target, packages, options, &probe)?;
     check_confirm(&view.plan_hash, confirm, "install plan")?;
     if !view.installable {
-        let reasons: Vec<String> = view
-            .packages
-            .iter()
-            .flat_map(|p| p.plan.refusals.iter())
-            .chain(view.refusals.iter())
-            .map(|r| format!("{:?}: {}", r.code, r.message))
-            .collect();
-        return Err(ApiError::refused(if reasons.is_empty() {
-            "nothing to install".to_string()
-        } else {
-            reasons.join("; ")
-        }));
+        return Err(install_refused(&view));
     }
     let names: Vec<String> = packages
         .iter()
@@ -2268,7 +2331,7 @@ pub fn install_build(
             )?;
             (plans, inventory, Some(sd_root.clone()))
         } else {
-            let inventory = image.inventory()?;
+            let inventory = install_inventory(target, image)?;
             let plans = inst::plan_packages(
                 image,
                 packages,
@@ -2298,7 +2361,7 @@ pub fn install_build(
             )?);
         }
         if work.is_empty() {
-            return Err(ApiError::refused("nothing to install"));
+            return Err(install_refused(&view));
         }
         stage(
             progress,
@@ -4232,7 +4295,11 @@ fn prune_library_index(config: &library::LibraryConfig) {
         .retain(|_, p| labels.contains(p.source.as_str()));
     let kept: BTreeSet<String> = index.packages.keys().cloned().collect();
     index.controls.retain(|path, _| kept.contains(path));
-    if index.packages.len() != before {
+    let marks = index.folder_marks.len();
+    index
+        .folder_marks
+        .retain(|label, _| labels.contains(label.as_str()));
+    if index.packages.len() != before || index.folder_marks.len() != marks {
         let _ = index.save(&path);
     }
 }
@@ -4245,15 +4312,45 @@ pub struct LibraryScanRequest {
     /// Stop after this many packages (quick look).
     #[serde(default)]
     pub limit: Option<usize>,
+    /// Look through only the games folder with this label (as `library_folders` lists it); the other folders are not walked and
+    /// keep what the saved index holds for them. Leave it out (or null) to look through every folder that is switched on.
+    #[serde(default)]
+    pub folder: Option<String>,
 }
 
-/// Scans the configured sources into the cached index (headers only; unchanged packages are reused).
+/// Scans the configured sources into the cached index (headers only; unchanged packages are reused). With `request.folder` only
+/// that games folder is looked through; a folder that is not in the list, is not for games, is paused or does not answer is
+/// refused in three parts before anything is read.
 pub fn library_scan(
     config: &library::LibraryConfig,
     keys_path: &Path,
     request: &LibraryScanRequest,
     progress: &dyn Progress,
 ) -> ApiResult<library::ScanReport> {
+    if let Some(label) = request.folder.as_deref() {
+        let source = libraryfolders::find_games_source(config, label)?;
+        if !source.enabled {
+            return Err(ApiError::new(
+                ErrorCode::Refused,
+                format!(
+                    "The folder \u{201c}{label}\u{201d} is paused, so it was not looked through."
+                ),
+            )
+            .safe("Nothing was changed. The games it held before are still in the saved list.")
+            .hint("Use the folder again first, then look through it."));
+        }
+        let answers = libraryfolders::probe_sources(&[source]);
+        if !answers.get(label).is_some_and(|probe| probe.reachable) {
+            return Err(ApiError::new(
+                ErrorCode::Io,
+                format!(
+                    "The folder \u{201c}{label}\u{201d} can't be reached right now, so it was not looked through."
+                ),
+            )
+            .safe("Nothing was changed. What was saved about it is still shown.")
+            .hint("Check that the drive is plugged in or the network share is connected, then try again."));
+        }
+    }
     let _guard = OperationGuard::acquire("library_scan")?;
     let keys = nand::Keys::load(keys_path)?;
     let index_path = library_index_path();
@@ -4302,6 +4399,7 @@ pub fn library_scan(
             rescan: request.rescan,
             limit: request.limit,
             flush_every: 25,
+            only_source: request.folder.clone(),
         },
         &library::ScanControl {
             cancel: Some(&cancel),
@@ -4503,47 +4601,205 @@ pub struct LibraryFoldersView {
     pub last_scan: Option<i64>,
 }
 
-/// Which games folders answer a directory read within three seconds (a dead network share can hang much longer, so the
-/// reads run on their own threads and a folder that does not answer in time counts as not reachable).
-fn reachable_folders(config: &library::LibraryConfig) -> BTreeMap<String, bool> {
-    let (tx, rx) = std::sync::mpsc::channel();
-    let mut asked = 0usize;
-    for source in config.sources.iter().filter(|s| s.scans_games()) {
-        let tx = tx.clone();
-        let label = source.label.clone();
-        let path = source.path.clone();
-        asked += 1;
-        std::thread::spawn(move || {
-            let _ = tx.send((label, std::fs::read_dir(&path).is_ok()));
-        });
+type IndexSlot = Mutex<
+    Option<(
+        PathBuf,
+        (std::time::SystemTime, u64),
+        std::sync::Arc<library::LibraryIndex>,
+    )>,
+>;
+static LIBRARY_INDEX: IndexSlot = Mutex::new(None);
+
+/// The saved index, kept in memory until the file changes (a scan saves it through an atomic replace, so its size or time moves).
+/// The folder screens ask for it often: a folder of thousands of files must not be parsed again for every page.
+fn cached_index() -> ApiResult<std::sync::Arc<library::LibraryIndex>> {
+    let path = library_index_path();
+    let stamp = std::fs::metadata(&path)
+        .ok()
+        .map(|m| (m.modified().unwrap_or(std::time::UNIX_EPOCH), m.len()));
+    if let Some(stamp) = stamp
+        && let Ok(slot) = LIBRARY_INDEX.lock()
+        && let Some((p, s, index)) = slot.as_ref()
+        && *p == path
+        && *s == stamp
+    {
+        return Ok(index.clone());
     }
-    drop(tx);
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
-    let mut answers = BTreeMap::new();
-    while answers.len() < asked {
-        let left = deadline.saturating_duration_since(std::time::Instant::now());
-        match rx.recv_timeout(left) {
-            Ok((label, ok)) => {
-                answers.insert(label, ok);
-            }
-            Err(_) => break,
-        }
+    let index = std::sync::Arc::new(library::LibraryIndex::load(&path)?);
+    if let Some(stamp) = stamp
+        && let Ok(mut slot) = LIBRARY_INDEX.lock()
+    {
+        *slot = Some((path, stamp, index.clone()));
     }
-    answers
+    Ok(index)
 }
 
 /// Read-only: every library folder with its purpose, state in words (`ready`, `not_scanned`, `paused`, `unreachable`), the last
-/// scan and the counts the saved index holds for it (files, games, updates, extras, damaged).
+/// time it was looked through, the counts the saved index holds for it (files, games, updates, extras, damaged), what its files add
+/// up to, the free space of its drive and `changed` (whether it looks different from when it was last looked through).
 pub fn library_folders(config: &library::LibraryConfig) -> ApiResult<LibraryFoldersView> {
-    let index = library::LibraryIndex::load(&library_index_path())?;
-    let reach = reachable_folders(config);
-    let folders = gamelibrary::folders(config, &index, &|source| {
-        reach.get(&source.label).copied().unwrap_or(false)
+    let index = cached_index()?;
+    let asked: Vec<&library::LibrarySource> =
+        config.sources.iter().filter(|s| s.scans_games()).collect();
+    let answers = libraryfolders::probe_sources(&asked);
+    let folders = gamelibrary::folders_with(config, &index, &|source| {
+        answers.get(&source.label).cloned().unwrap_or_default()
     });
     Ok(LibraryFoldersView {
         folders,
         packages: index.packages.len(),
         last_scan: (!index.packages.is_empty() && index.updated_at > 0).then_some(index.updated_at),
+    })
+}
+
+/// What `library_folder_contents` is asked.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct LibraryFolderContentsRequest {
+    /// The folder's label, as `library_folders` lists it.
+    pub folder: String,
+    /// `all` (default), `games`, `updates`, `extras` or `unrecognised`.
+    #[serde(default)]
+    pub filter: Option<String>,
+    /// Words to find (every word must match) in the game's name, its ids, the file name and where the file lives.
+    #[serde(default)]
+    pub query: String,
+    /// `name` (default), `size` or `version`: how the games are ordered (a game's rows always stay together).
+    #[serde(default)]
+    pub sort: Option<String>,
+    #[serde(default)]
+    pub offset: usize,
+    /// Rows to send (0: 1,000; at most 20,000).
+    #[serde(default)]
+    pub limit: usize,
+}
+
+/// What is inside one games folder as the app understands it, from the SAVED index: no scan, no package read, no hashing. One row
+/// per game, update or extra a file holds (named by its content, never its file name), one per file the scan could not identify
+/// with a reason, grouped by game, filtered, searched, sorted and paged, with the folder's state, counts and total size. A folder
+/// that does not answer right now still lists what was saved, and its state says so. Read-only.
+pub fn library_folder_contents(
+    config: &library::LibraryConfig,
+    request: &LibraryFolderContentsRequest,
+) -> ApiResult<libraryfolders::ContentsView> {
+    let source = libraryfolders::find_games_source(config, &request.folder)?;
+    let query = libraryfolders::ContentQuery {
+        filter: libraryfolders::ContentFilter::parse(request.filter.as_deref())
+            .map_err(ApiError::invalid)?,
+        query: request.query.clone(),
+        sort: libraryfolders::ContentSort::parse(request.sort.as_deref())
+            .map_err(ApiError::invalid)?,
+        offset: request.offset,
+        limit: request.limit,
+    };
+    let index = cached_index()?;
+    let answers = libraryfolders::probe_sources(&[source]);
+    let one = library::LibraryConfig {
+        version: config.version,
+        sources: vec![source.clone()],
+    };
+    let status = gamelibrary::folders_with(&one, &index, &|s| {
+        answers.get(&s.label).cloned().unwrap_or_default()
+    })
+    .remove(0);
+    let (names, _) = name_book();
+    Ok(libraryfolders::contents(
+        source, status, &index, &names, &query,
+    ))
+}
+
+/// Opens one of the library's folders in the computer's file manager. The folder is found by its label in the saved list (a path is
+/// never taken from the caller), must answer within three seconds, and is started as one argument of `explorer`, `open` or
+/// `xdg-open`. Changes no file.
+pub fn library_folder_open(
+    config: &library::LibraryConfig,
+    folder: &str,
+) -> ApiResult<libraryfolders::OpenedFolder> {
+    library_folder_open_with(config, folder, &libraryfolders::open_in_file_manager)
+}
+
+/// `library_folder_open` with the program that opens the folder given (the tests record the path instead of starting a window).
+pub fn library_folder_open_with(
+    config: &library::LibraryConfig,
+    folder: &str,
+    opener: &dyn Fn(&Path) -> std::io::Result<()>,
+) -> ApiResult<libraryfolders::OpenedFolder> {
+    libraryfolders::open_registered(
+        config,
+        folder,
+        &|source| {
+            libraryfolders::probe_sources(&[source])
+                .get(&source.label)
+                .is_some_and(|probe| probe.reachable)
+        },
+        opener,
+    )
+}
+
+/// What `library_folder_rename` did.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct LibraryFolderRenamed {
+    pub renamed: bool,
+    pub from: String,
+    pub label: String,
+}
+
+/// Gives a folder a new name in the app: the saved list, the saved index and the folder's look-through mark follow, so its games
+/// stay listed. The folder on the computer is not touched. Refused while a scan is running, for a name that is empty, too long or
+/// already another folder's (letter case aside).
+pub fn library_folder_rename(
+    config_path: Option<&Path>,
+    folder: &str,
+    new_label: &str,
+) -> ApiResult<LibraryFolderRenamed> {
+    let _guard = OperationGuard::acquire("library_folder_rename")?;
+    let config_path = config_path
+        .map(Path::to_path_buf)
+        .unwrap_or_else(library_config_path);
+    let mut config = library_config(Some(&config_path))?;
+    libraryfolders::find_source(&config, folder)?;
+    let index_path = library_index_path();
+    let mut index = library::LibraryIndex::load(&index_path)?;
+    let kept = libraryfolders::rename_source(&mut config, &mut index, folder, new_label).map_err(
+        |problem| {
+            use libraryfolders::RenameError;
+            let (what, hint) = match problem {
+                RenameError::Unknown => (
+                    format!("\u{201c}{folder}\u{201d} is not one of your library folders."),
+                    "Choose one of the folders in your list.".to_string(),
+                ),
+                RenameError::Empty => (
+                    "A folder's name can't be empty.".to_string(),
+                    "Type a short name, for example \u{201c}Games on my server\u{201d}."
+                        .to_string(),
+                ),
+                RenameError::TooLong => (
+                    "That name is too long (64 letters at most).".to_string(),
+                    "Use a shorter name.".to_string(),
+                ),
+                RenameError::BadCharacter => (
+                    "A folder's name can only hold letters, numbers, spaces and marks.".to_string(),
+                    "Take out the line break or the odd character.".to_string(),
+                ),
+                RenameError::Taken(other) => (
+                    format!("Another folder is already called \u{201c}{other}\u{201d}."),
+                    "Choose a name that none of your folders has.".to_string(),
+                ),
+            };
+            ApiError::invalid(what)
+                .safe("Nothing was changed. The folder keeps its name and its games.")
+                .hint(hint)
+        },
+    )?;
+    if kept != folder {
+        // The index first: a list that names a folder the index does not know only costs a look-through, while the other way
+        // round would hide the folder's games until the next one.
+        index.save(&index_path)?;
+        config.save(&config_path).map_err(ApiError::from)?;
+    }
+    Ok(LibraryFolderRenamed {
+        renamed: kept != folder,
+        from: folder.to_string(),
+        label: kept,
     })
 }
 
@@ -4836,7 +5092,7 @@ pub fn care_cache_path() -> PathBuf {
 /// header reads per card. The main card is listed and marked `writable: false` (the testing lock in `guard`).
 pub fn care_cards(main_label: &str) -> ApiResult<care::CareCardsView> {
     let list = list_cards(main_label)?;
-    Ok(care::care_cards(&list, &chrono::Utc::now().to_rfc3339()))
+    Ok(care::care_cards(&list, &crate::core::clock::now_rfc3339()))
 }
 
 /// The error for a card that could not be chosen by name.
@@ -4909,7 +5165,7 @@ fn care_latest_with(
         .filter(|r| !r.is_empty())
         .unwrap_or(super::firmware::DEFAULT_FIRMWARE_REPO);
     let path = care_cache_path();
-    let now = chrono::Utc::now();
+    let now = crate::core::clock::now();
     Ok(if refresh {
         // The catalogue is a list of a couple of megabytes: asked for compressed, with room for it to grow.
         let http = careonline::HttpSource::for_large_list(12 * 1024 * 1024).map_err(|message| {
@@ -5079,7 +5335,7 @@ pub fn care_status(
         Some(label) => vec![care::find_card(&all, label).map_err(care_card_error)?],
         None => all.iter().collect(),
     };
-    let looked_at = chrono::Utc::now().to_rfc3339();
+    let looked_at = crate::core::clock::now_rfc3339();
     let starters = care_starters();
     // Stage 1: read every card's own files (its apps): fast, no network.
     let total_cards = selected.len() as u64;
@@ -5237,7 +5493,7 @@ pub fn firmware_latest(request: &FirmwareLatestRequest) -> ApiResult<care::Firmw
     let latest = care_latest(request.refresh, request.firmware_repo.as_deref())?;
     Ok(care::firmware_latest(
         &latest,
-        &chrono::Utc::now().to_rfc3339(),
+        &crate::core::clock::now_rfc3339(),
     ))
 }
 
@@ -5556,7 +5812,7 @@ pub struct CatalogListView {
 /// app, with its origins), searched, filtered and paged here. The network is used only with `refresh`.
 pub fn catalog_list(request: &CatalogListRequest) -> ApiResult<CatalogListView> {
     let path = care_cache_path();
-    let now = chrono::Utc::now();
+    let now = crate::core::clock::now();
     let fetched = if request.refresh {
         let http = careonline::HttpSource::for_large_list(12 * 1024 * 1024).map_err(|message| {
             ApiError::new(
@@ -5587,7 +5843,7 @@ pub fn catalog_list(request: &CatalogListRequest) -> ApiResult<CatalogListView> 
         },
     );
     Ok(CatalogListView {
-        looked_at: now.to_rfc3339(),
+        looked_at: crate::core::clock::rfc3339(now),
         online: fetched.online,
         source: fetched.from,
         available: fetched.catalogue.is_some(),
@@ -5699,7 +5955,7 @@ fn care_find(main_label: &str, card_ref: &str) -> ApiResult<(cards::Card, String
 
 /// The card as the writer sees it (identity, folder, kind, free space). Building it grants nothing: `open_writable` does.
 fn care_handle(card: &cards::Card, label: &str) -> ApiResult<carewrite::CardHandle> {
-    let looked = care::care_card(card, &chrono::Utc::now().to_rfc3339());
+    let looked = care::care_card(card, &crate::core::clock::now_rfc3339());
     let mount = looked
         .mount
         .clone()
@@ -5739,7 +5995,7 @@ fn care_plan_refusal(refusal: carecurrent::PlanRefusal) -> ApiError {
 }
 
 fn care_time() -> String {
-    chrono::Utc::now().to_rfc3339()
+    crate::core::clock::now_rfc3339()
 }
 
 /// The release of the firmware that the card's status recommends (the newest version that Atmosphere and Hekate both support and that
@@ -5829,7 +6085,7 @@ pub fn care_plan_with(
         &careonline::NoNetwork,
         careonline::Mode::CacheOnly,
         Some(&care_cache_path()),
-        chrono::Utc::now(),
+        crate::core::clock::now(),
     )
     .catalogue;
     let sources =
@@ -5874,7 +6130,7 @@ pub fn care_plan_with(
 /// One staged operation as shown after a build.
 #[derive(Debug, Clone, Serialize)]
 pub struct CareStagedOp {
-    /// `create`, `replace`, `remove` or `switch_off`.
+    /// `create`, `replace`, `remove`, `remove_folder` (an empty folder) or `switch_off`.
     pub action: &'static str,
     pub path: String,
     pub item: String,
@@ -5892,6 +6148,8 @@ pub struct CareBuildView {
     pub files_replaced: usize,
     pub files_created: usize,
     pub files_removed: usize,
+    /// Empty folders the update removes (`remove_folder` operations).
+    pub folders_removed: usize,
     pub themes_switched_off: usize,
     pub bytes_new: u64,
     /// What the card needs free for this update.
@@ -6086,6 +6344,12 @@ pub fn care_build_with(
                 item: item.clone(),
                 bytes: old.size,
             },
+            carewrite::Op::RemoveDir { path, item, .. } => CareStagedOp {
+                action: "remove_folder",
+                path: path.clone(),
+                item: item.clone(),
+                bytes: 0,
+            },
             carewrite::Op::Quarantine { title_id, .. } => CareStagedOp {
                 action: "switch_off",
                 path: title_id.clone(),
@@ -6127,10 +6391,14 @@ pub fn care_build_with(
         plan_hash: manifest.plan_hash.clone(),
         stage_id: manifest.plan_hash.clone(),
         card: format!("card:{}", handle.identity.label),
-        files: ops.iter().filter(|o| o.action != "switch_off").count(),
+        files: ops
+            .iter()
+            .filter(|o| !matches!(o.action, "switch_off" | "remove_folder"))
+            .count(),
         files_replaced: count("replace"),
         files_created: count("create"),
         files_removed: count("remove"),
+        folders_removed: count("remove_folder"),
         themes_switched_off: count("switch_off"),
         bytes_new: manifest.bytes_new,
         bytes_needed: manifest.bytes_needed,
@@ -6201,7 +6469,11 @@ fn emummc_prepare(
     .map_err(|p| care_stage_error(p.into_stage(&item.id)))?;
     let fw_dir = stage.files_root().join(carefirmware::FOLDER);
     let work = std::env::temp_dir();
-    let tag = format!("{}-{}", std::process::id(), chrono::Utc::now().timestamp());
+    let tag = format!(
+        "{}-{}",
+        std::process::id(),
+        crate::core::clock::unix_seconds()
+    );
     let emm_target = emmcfw::EmummcTarget {
         image: &target.image,
         base: target.base_offset,
@@ -6239,7 +6511,7 @@ fn emummc_prepare(
         )
         .safe("Your card was not changed.")
     })?;
-    let stamp = chrono::Utc::now().format("%Y%m%d-%H%M%S");
+    let stamp = crate::core::clock::stamp_now();
     let delta = delta_dir.join(format!(
         "emummc-firmware-{label}-{target_text}-{stamp}.delta"
     ));
@@ -6255,7 +6527,7 @@ fn emummc_prepare(
         &plan,
         &delta,
         &emmcfw::spill_path(&work, &format!("cbuild-{tag}")),
-        chrono::Utc::now().timestamp() as u32,
+        crate::core::clock::unix_seconds() as u32,
         format!("system software {target_text} into the emuMMC of {card_ref}"),
     )
     .map_err(emmc_refusal)?;
@@ -6393,7 +6665,11 @@ fn emummc_apply_saved(
     .map_err(before)?;
     let keys = target.keys().map_err(before)?;
     let work = std::env::temp_dir();
-    let tag = format!("{}-{}", std::process::id(), chrono::Utc::now().timestamp());
+    let tag = format!(
+        "{}-{}",
+        std::process::id(),
+        crate::core::clock::unix_seconds()
+    );
     let emm_target = emmcfw::EmummcTarget {
         image: &target.image,
         base: target.base_offset,
@@ -6635,7 +6911,8 @@ pub struct CareVerifiedItem {
     pub expected: Option<String>,
     /// The version the card now shows (read from its own files).
     pub found: Option<String>,
-    /// `current`, `ahead` (newer than the last look at the newest version), `behind`, `unknown` or `missing`.
+    /// `current`, `ahead` (newer than the last look at the newest version), `behind`, `unknown` or `missing`; for an app the run took off the card:
+    /// `removed` (every file is gone) or `still_there` (a file of it is still on the card).
     pub state: &'static str,
 }
 
@@ -6654,15 +6931,19 @@ pub struct CareVerifyView {
     pub summary: String,
 }
 
-fn care_steps_of(record: &carewrite::RunRecord) -> Vec<(String, String, Option<String>, String)> {
+fn care_steps_of(
+    record: &carewrite::RunRecord,
+) -> Vec<(String, String, Option<String>, String, String)> {
     record
         .steps
         .iter()
         .filter(|s| {
-            matches!(
+            // The `cleanup` kind is the Home Menu themes step too: only a card tidy-up (a removal) is a thing the run changed.
+            (matches!(
                 s["kind"].as_str(),
                 Some("startup") | Some("app") | Some("system")
-            ) && !matches!(s["action"].as_str(), Some("none") | Some("emummc_update"))
+            ) || (s["kind"].as_str() == Some("cleanup") && s["action"].as_str() == Some("remove")))
+                && !matches!(s["action"].as_str(), Some("none") | Some("emummc_update"))
         })
         .map(|s| {
             (
@@ -6670,9 +6951,50 @@ fn care_steps_of(record: &carewrite::RunRecord) -> Vec<(String, String, Option<S
                 s["name"].as_str().unwrap_or_default().to_string(),
                 s["to"].as_str().map(str::to_string),
                 s["kind"].as_str().unwrap_or_default().to_string(),
+                s["action"].as_str().unwrap_or_default().to_string(),
             )
         })
         .collect()
+}
+
+/// For the apps a run took off the card: the settings and folders that had to stay, checked on the card (a file by its checksum, a folder by being
+/// there). Each check is one more entry of the report; a setting that is gone or changed is a mismatch like any file that is not as the run left it.
+fn care_check_kept(
+    record: &carewrite::RunRecord,
+    root: &Path,
+    verify: &mut carewrite::VerifyReport,
+) {
+    for step in record
+        .steps
+        .iter()
+        .filter(|s| s["action"].as_str() == Some("remove"))
+    {
+        let Some(list) = step["kept_check"].as_array() else {
+            continue;
+        };
+        for entry in list {
+            let Some(path) = entry[0].as_str() else {
+                continue;
+            };
+            let problem: Option<&'static str> = match entry[1].as_str() {
+                Some(sha) => match carewrite::file_state(root, path) {
+                    Ok(Some(b)) if b.sha256.eq_ignore_ascii_case(sha) => None,
+                    Ok(Some(_)) => Some("different"),
+                    Ok(None) => Some("missing"),
+                    Err(_) => Some("unreadable"),
+                },
+                None => (!root.join(path.trim_end_matches('/')).is_dir()).then_some("missing"),
+            };
+            verify.checked += 1;
+            match problem {
+                None => verify.ok += 1,
+                Some(problem) => verify.mismatches.push(carewrite::Mismatch {
+                    path: path.to_string(),
+                    problem,
+                }),
+            }
+        }
+    }
 }
 
 /// Compares a run's operations with the card and re-reads the card's status (from the last online answers).
@@ -6691,7 +7013,35 @@ fn care_verify_run(
             .ok_or_else(|| care_not_mounted(label))?,
     );
     let ops: Vec<carewrite::Op> = record.ops.iter().map(|o| o.op.clone()).collect();
-    let verify = carewrite::verify_ops(&root, &ops);
+    let mut verify = carewrite::verify_ops(&root, &ops);
+    // What the run took off the card, per app, is read from the plain operations (before the settings that stay are added to the report).
+    let still_there = |id: &str| {
+        record.ops.iter().any(|o| match &o.op {
+            carewrite::Op::Remove { path, item, .. } if item == id => verify
+                .mismatches
+                .iter()
+                .any(|m| m.problem == "still_there" && m.path == *path),
+            // A folder a tidy-up removes is reported under its label (the path and a closing slash).
+            carewrite::Op::RemoveDir { item, .. } if item == id => verify
+                .mismatches
+                .iter()
+                .any(|m| m.problem == "still_there" && m.path == o.op.label()),
+            _ => false,
+        })
+    };
+    let removal_state: BTreeMap<String, &'static str> = care_steps_of(record)
+        .into_iter()
+        .filter(|(_, _, _, _, action)| action == "remove")
+        .map(|(id, ..)| {
+            let state = if still_there(&id) {
+                "still_there"
+            } else {
+                "removed"
+            };
+            (id, state)
+        })
+        .collect();
+    care_check_kept(record, &root, &mut verify);
     let status_view = care_status(
         &CareStatusRequest {
             card: Some(format!("card:{label}")),
@@ -6705,7 +7055,17 @@ fn care_verify_run(
     )?;
     let status = status_view.cards.first();
     let mut items = Vec::new();
-    for (id, name, expected, kind) in care_steps_of(record) {
+    for (id, name, expected, kind, action) in care_steps_of(record) {
+        if action == "remove" {
+            items.push(CareVerifiedItem {
+                state: removal_state.get(&id).copied().unwrap_or("removed"),
+                id,
+                name,
+                expected: None,
+                found: None,
+            });
+            continue;
+        }
         let (found, state) = match (status, kind.as_str(), id.as_str()) {
             // The firmware is a set of files in the firmware folder: it is right when every one of them is as the run made it.
             (_, "system", _) => {
@@ -6752,10 +7112,22 @@ fn care_verify_run(
     }
     let now_current = verify.mismatches.is_empty()
         && items.iter().all(|i| {
-            matches!(i.state, "current" | "ahead")
+            matches!(i.state, "current" | "ahead" | "removed")
                 || (i.state == "unknown" && i.found.is_some() && i.found == i.expected)
         });
-    let summary = if now_current {
+    let only_removals = !items.is_empty()
+        && items
+            .iter()
+            .all(|i| matches!(i.state, "removed" | "still_there"));
+    let only_tidy = only_removals
+        && care_steps_of(record)
+            .iter()
+            .all(|(id, ..)| caretidy::is_tidy_id(id));
+    let summary = if now_current && only_tidy {
+        "The card is tidied: what was removed is gone, and your own patches, settings, saves and games are untouched.".to_string()
+    } else if now_current && only_removals {
+        "The apps are removed: every file of them is gone, and your settings and saves are untouched.".to_string()
+    } else if now_current {
         "Your card is now current: every file is as the update made it.".to_string()
     } else if !verify.mismatches.is_empty() {
         format!(
@@ -6878,6 +7250,8 @@ pub struct CareApplyView {
     pub resumed: bool,
     pub files_written: usize,
     pub files_removed: usize,
+    /// Empty folders removed (a card tidy-up).
+    pub folders_removed: usize,
     pub themes_switched_off: usize,
     pub bytes_written: u64,
     /// The card re-read after the apply: every file compared, and every item's version.
@@ -6947,6 +7321,12 @@ fn care_step_names(saved: &carecurrent::SavedPlan) -> BTreeMap<String, String> {
         .iter()
         .map(|i| (i.id.clone(), i.name.clone()))
         .collect();
+    names.extend(
+        saved
+            .removals
+            .iter()
+            .map(|r| (r.id.clone(), r.name.clone())),
+    );
     names.insert("themes".to_string(), "Home Menu themes".to_string());
     names.insert("record".to_string(), "the card's record".to_string());
     names
@@ -7057,34 +7437,67 @@ fn care_apply_steps(
         progress,
         step,
     )?;
-    let summary_files = format!(
-        "Done. {} file{} put on the card{}{}. {}",
-        outcome.files_written,
-        if outcome.files_written == 1 { "" } else { "s" },
-        if outcome.files_removed > 0 {
-            format!(
-                ", {} old file{} removed",
-                outcome.files_removed,
-                if outcome.files_removed == 1 { "" } else { "s" }
-            )
-        } else {
-            String::new()
-        },
-        if outcome.themes_switched_off > 0 {
-            format!(
-                ", {} Home Menu theme{} switched off",
-                outcome.themes_switched_off,
-                if outcome.themes_switched_off == 1 {
-                    ""
-                } else {
-                    "s"
-                }
-            )
-        } else {
-            String::new()
-        },
-        verify.summary
-    );
+    let only_tidy = !saved.removals.is_empty()
+        && saved.items.is_empty()
+        && saved.themes.is_empty()
+        && saved.removals.iter().all(|r| r.tidy);
+    let summary_files = if only_tidy {
+        format!(
+            "Done. Tidied up: {} file{} and {} folder{} removed, and every removed file is saved so Undo puts it all back. {}",
+            outcome.files_removed,
+            if outcome.files_removed == 1 { "" } else { "s" },
+            outcome.folders_removed,
+            if outcome.folders_removed == 1 {
+                ""
+            } else {
+                "s"
+            },
+            verify.summary
+        )
+    } else if !saved.removals.is_empty() && saved.items.is_empty() && saved.themes.is_empty() {
+        format!(
+            "Done. {} app{} removed ({} file{}), and every removed file is saved so Undo puts {} back. {}",
+            saved.removals.len(),
+            if saved.removals.len() == 1 { "" } else { "s" },
+            outcome.files_removed,
+            if outcome.files_removed == 1 { "" } else { "s" },
+            if saved.removals.len() == 1 {
+                "it"
+            } else {
+                "them"
+            },
+            verify.summary
+        )
+    } else {
+        format!(
+            "Done. {} file{} put on the card{}{}. {}",
+            outcome.files_written,
+            if outcome.files_written == 1 { "" } else { "s" },
+            if outcome.files_removed > 0 {
+                format!(
+                    ", {} old file{} removed",
+                    outcome.files_removed,
+                    if outcome.files_removed == 1 { "" } else { "s" }
+                )
+            } else {
+                String::new()
+            },
+            if outcome.themes_switched_off > 0 {
+                format!(
+                    ", {} Home Menu theme{} switched off",
+                    outcome.themes_switched_off,
+                    if outcome.themes_switched_off == 1 {
+                        ""
+                    } else {
+                        "s"
+                    }
+                )
+            } else {
+                String::new()
+            },
+            verify.summary
+        )
+    };
     let summary = match &emummc {
         Some(e) => format!("{summary_files} {}", e.summary),
         None => summary_files,
@@ -7097,6 +7510,7 @@ fn care_apply_steps(
         resumed: outcome.resumed,
         files_written: outcome.files_written,
         files_removed: outcome.files_removed,
+        folders_removed: outcome.folders_removed,
         themes_switched_off: outcome.themes_switched_off,
         bytes_written: outcome.bytes_written,
         verify,
@@ -7114,6 +7528,8 @@ pub struct CareUndoView {
     pub state: &'static str,
     pub files_restored: usize,
     pub files_removed: usize,
+    /// Folders made again (the empty folders a card tidy-up had removed).
+    pub folders_restored: usize,
     pub themes_switched_on: usize,
     /// The run had updated the card's emuMMC and that was put back first (the emuMMC is on its older firmware again).
     pub system_software_put_back: bool,
@@ -7179,8 +7595,21 @@ fn care_undo_steps(
         })
         .map_err(care_apply_error)
     })?;
+    let folders_text = if outcome.folders_restored > 0 {
+        format!(
+            " {} folder{} made again.",
+            outcome.folders_restored,
+            if outcome.folders_restored == 1 {
+                ""
+            } else {
+                "s"
+            }
+        )
+    } else {
+        String::new()
+    };
     let summary = format!(
-        "Your card is back as it was: {} file{} restored, {} added file{} removed, {} theme{} switched back on.{}",
+        "Your card is back as it was: {} file{} restored, {} added file{} removed, {} theme{} switched back on.{}{}",
         outcome.files_restored,
         if outcome.files_restored == 1 { "" } else { "s" },
         outcome.files_removed,
@@ -7191,6 +7620,7 @@ fn care_undo_steps(
         } else {
             "s"
         },
+        folders_text,
         if system_put_back {
             " The firmware in the emuMMC is back on its older version."
         } else {
@@ -7203,6 +7633,7 @@ fn care_undo_steps(
         state: outcome.state,
         files_restored: outcome.files_restored,
         files_removed: outcome.files_removed,
+        folders_restored: outcome.folders_restored,
         themes_switched_on: outcome.themes_switched_on,
         system_software_put_back: system_put_back,
         summary,
@@ -8349,7 +8780,11 @@ pub fn emummc_firmware_with(
     let keys = target.keys()?;
     let fw_dir = emmc_firmware_folder(request, main_label, progress, dirs)?;
     let work = std::env::temp_dir();
-    let tag = format!("{}-{}", std::process::id(), chrono::Utc::now().timestamp());
+    let tag = format!(
+        "{}-{}",
+        std::process::id(),
+        crate::core::clock::unix_seconds()
+    );
     let emm_target = emmcfw::EmummcTarget {
         image: &target.image,
         base: target.base_offset,
@@ -8473,7 +8908,7 @@ pub fn emummc_firmware_with(
         )
         .safe("Nothing was written to your card.")
     })?;
-    let stamp = chrono::Utc::now().format("%Y%m%d-%H%M%S");
+    let stamp = crate::core::clock::stamp_now();
     let name = format!(
         "emummc-firmware-{}-{target_text}-{stamp}.delta",
         target.label.as_deref().unwrap_or("image")
@@ -8492,7 +8927,7 @@ pub fn emummc_firmware_with(
             &plan,
             &delta,
             &emmcfw::spill_path(&work, &format!("build-{tag}")),
-            chrono::Utc::now().timestamp() as u32,
+            crate::core::clock::unix_seconds() as u32,
             format!("system software {target_text} into the emuMMC of {card_ref}"),
         )
         .map_err(emmc_refusal)?
@@ -9314,7 +9749,7 @@ pub fn emummc_restore_with(
             .safe("Nothing was written to your card."));
         }
     }
-    let stamp = chrono::Utc::now().format("%Y%m%d-%H%M%S");
+    let stamp = crate::core::clock::stamp_now();
     let delta = delta_dir.join(format!(
         "emummc-restore-{}-{}-{stamp}.delta",
         plan.side.label.as_deref().unwrap_or("image"),
@@ -9346,7 +9781,7 @@ pub fn emummc_restore_with(
                     plan.side.card_ref,
                     &plan.compared.image_sha256[..16]
                 ),
-                created: chrono::Utc::now().timestamp() as u64,
+                created: crate::core::clock::unix_seconds() as u64,
             },
             &delta,
             &mut throttled_bytes_progress(progress, "build", "Preparing the change", 128 << 20),
@@ -9621,6 +10056,94 @@ pub fn card_health(
 ) -> ApiResult<cardhealth::HealthReport> {
     let _guard = OperationGuard::acquire("card_health")?;
     stage(progress, "card_health", "check", "checking the card")?;
+    let mut report = card_health_games(target, verify, progress)?;
+    add_care_findings(target, &mut report);
+    Ok(report)
+}
+
+/// The card's own care checks (signature patches, themes, firmware limits) join the health report, read offline from the same card, so Card health and My SD
+/// never tell two stories. If they could not be read, the report says so as a check that did not run (never as a problem).
+fn add_care_findings(target: &Target, report: &mut cardhealth::HealthReport) {
+    let Some(label) = target.label.as_deref().filter(|_| target.is_card) else {
+        return;
+    };
+    let request = CareStatusRequest {
+        card: Some(format!("card:{label}")),
+        ..Default::default()
+    };
+    match care_status(&request, MAIN_CARD_LABEL, &NoProgress) {
+        Ok(view) => {
+            let issues = view
+                .cards
+                .first()
+                .map(|c| c.issues.as_slice())
+                .unwrap_or(&[]);
+            let facts = view.cards.first().and_then(|c| c.card.facts.as_ref());
+            cardhealth::add_findings(
+                report,
+                cardhealth::care_findings(issues, facts.map(|f| &f.sigpatches)),
+                None,
+            );
+            annotate_tidy_fixes(target, label, facts.map(|f| &f.games), report);
+        }
+        Err(_) => cardhealth::add_findings(
+            report,
+            Vec::new(),
+            Some(cardhealth::Unchecked::new(
+                "care_checks",
+                "The card's start-up files and settings",
+                "The app could not read the start-up files, signature patches and themes of this card this time.",
+                "Open My SD and press Look again.",
+            )),
+        ),
+    }
+}
+
+/// Which findings carry a fix the app can really run on THIS card, decided once here (the screens only read `fix_kind`): the memory card's empty
+/// folders get `card_tidy` when the card is emuMMC-paired and its games are ones the app may change (`caretidy::card_empty_folders` is the one rule the
+/// tidy plan uses too), and a card whose games the app cannot reach loses the fixes that would change those games (`console_tidy`, `archived_entries`).
+fn annotate_tidy_fixes(
+    target: &Target,
+    label: &str,
+    care_games: Option<&cardgames::GamesFacts>,
+    report: &mut cardhealth::HealthReport,
+) {
+    let games = report.games.clone().or_else(|| care_games.cloned());
+    let can_change = games.as_ref().is_some_and(|g| g.can_change);
+    if games.is_some() && !can_change {
+        for finding in &mut report.findings {
+            if matches!(finding.fix_kind, Some("console_tidy" | "archived_entries")) {
+                finding.fix_kind = None;
+                finding.fix_ids.clear();
+                if finding.code == "archived_games" {
+                    finding.fix_count = None;
+                }
+            }
+        }
+    }
+    let (Some(games), Some(root)) = (games, target.sd_root.as_deref()) else {
+        return;
+    };
+    let Ok(folders) = caretidy::card_empty_folders(root, &games, label) else {
+        return;
+    };
+    if folders.is_empty() {
+        return;
+    }
+    for finding in &mut report.findings {
+        if finding.code == "empty_folders" && finding.fix_kind.is_none() && !finding.safe_fix {
+            finding.fix_kind = Some("card_tidy");
+            finding.fix_count = Some(folders.len());
+        }
+    }
+    report.tidy.empty_folders_removable_on_card = folders.len();
+}
+
+fn card_health_games(
+    target: &Target,
+    verify: usize,
+    progress: &dyn Progress,
+) -> ApiResult<cardhealth::HealthReport> {
     let keys = target.keys()?;
     let games = target.games_facts();
     // A card whose games live in the console's own storage is checked from its own files: there is no registry of ours to compare with.
@@ -9718,6 +10241,228 @@ fn card_health_sysnand(
         }),
     };
     Ok(report)
+}
+
+/// The full integrity check of the games on a card ("Check my games"): every content file of every game is read from where it lives and compared with
+/// its content id and with what the console's records state (`core::gamescheck`). Read-only; it reads every file, so it takes minutes (about one minute per
+/// 5 GB on a typical card). `only` limits it to those application ids. Progress is in bytes (`games_check`, stage `check`). A check that cannot run
+/// is `unchecked` or `not_checked` in the result, never a problem; a stopped check is the `Cancelled` error.
+pub fn games_check(
+    target: &Target,
+    only: Option<&[String]>,
+    progress: &dyn Progress,
+) -> ApiResult<gamescheck::GamesCheck> {
+    let only = only.map(gamescheck::parse_only).transpose()?;
+    let _guard = OperationGuard::acquire("games_check")?;
+    stage(
+        progress,
+        "games_check",
+        "check",
+        "Getting ready to check the games",
+    )?;
+    let card = target
+        .label
+        .clone()
+        .or_else(|| {
+            target
+                .image
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+        })
+        .unwrap_or_default();
+    let keys = match target.keys() {
+        Ok(keys) => keys,
+        Err(error) => {
+            return Ok(gamescheck::cannot_run(
+                &card,
+                only.is_some(),
+                cardhealth::Unchecked::new(
+                    "keys",
+                    "The console key file",
+                    format!("The key file could not be opened ({}).", error.message),
+                    "Put the prod.keys of this card's console in the switch folder of the card, then check again.",
+                ),
+            ));
+        }
+    };
+    let games = target.games_facts();
+    // A card whose games live in the console's own storage is listed, not read: the check cannot open those files yet.
+    if let Some(facts) = games.clone()
+        && facts.home == cardgames::Home::Sysnand
+    {
+        return games_check_sysnand(target, facts, &card, only);
+    }
+    let image = inst::Image::file(&target.image, target.base_offset, &keys);
+    let health = match cardhealth::gather(
+        &image,
+        target.sd_root.as_deref(),
+        &cardhealth::HealthOptions::default(),
+    ) {
+        Ok(health) => health,
+        Err(error) => {
+            return Ok(gamescheck::cannot_run(
+                &card,
+                only.is_some(),
+                cardhealth::Unchecked::new(
+                    "games_list",
+                    "The list of games on the console storage",
+                    format!(
+                        "The console's list of games could not be read from the emuMMC ({error:#})."
+                    ),
+                    "Check that the card is plugged in and that this is the emuMMC you use, then check again.",
+                ),
+            ));
+        }
+    };
+    stage(
+        progress,
+        "games_check",
+        "check",
+        "Getting the names of the games",
+    )?;
+    // Names the way the other screens give them: the card's own, else the Game names list on this computer; none known stays null.
+    let (names, _) = name_book();
+    let one = only
+        .as_ref()
+        .filter(|o| o.len() == 1)
+        .and_then(|o| o.iter().next())
+        .and_then(|id| u64::from_str_radix(id, 16).ok());
+    let (mut meta, _) = app_metadata_for(target, &keys, one, None);
+    fill_from_database(&mut meta, &names);
+    let labels: BTreeMap<String, gamescheck::GameLabel> = meta
+        .into_iter()
+        .map(|(id, m)| {
+            (
+                id,
+                gamescheck::GameLabel {
+                    name: m.name.filter(|n| !n.is_empty()),
+                    version: m.display_version.filter(|v| !v.is_empty()),
+                },
+            )
+        })
+        .collect();
+    stage(
+        progress,
+        "games_check",
+        "check",
+        "Getting ready to check the games",
+    )?;
+    // The memory card's side, opened only when the card was proven to belong to this emuMMC.
+    let mut unchecked: Vec<cardhealth::Unchecked> = health
+        .unchecked
+        .iter()
+        .filter(|u| matches!(u.code, "card_pairing" | "card_not_given"))
+        .cloned()
+        .collect();
+    let mut card_unavailable = unchecked.first().cloned();
+    let sd_target = match (health.card_token_ok, target.sd_root.as_deref()) {
+        (Some(true), Some(root)) => match sdi::SdTarget::for_image(root, &image) {
+            Ok(sd) => Some(sd),
+            Err(_) => {
+                let note = cardhealth::Unchecked::new(
+                    "card_pairing",
+                    "Whether the card belongs to this emuMMC",
+                    "The memory card could not be opened with this console's keys, so the games it keeps on the card were not read.",
+                    "Check that the key file on the card belongs to this console, then check again.",
+                );
+                card_unavailable = Some(note.clone());
+                unchecked.push(note);
+                None
+            }
+        },
+        (Some(false), _) => {
+            let note = cardhealth::Unchecked::new(
+                "card_pairing",
+                "Whether the card belongs to this emuMMC",
+                "This memory card belongs to another emuMMC's storage, so the games it keeps were not read.",
+                "Check the emuMMC that goes with this card, then check again.",
+            );
+            card_unavailable = Some(note.clone());
+            unchecked.push(note);
+            None
+        }
+        _ => None,
+    };
+    let volume = nand::open_partition_rw(image.open_ro()?, image.base, &keys, "USER")
+        .map_err(ApiError::from)?;
+    let fs = fatfs::FileSystem::new(volume, crate::core::clock::fat_options()).map_err(|e| {
+        ApiError::new(
+            ErrorCode::Io,
+            format!("the console storage is not a readable FAT volume: {e:?}"),
+        )
+    })?;
+    let console_store = gamescheck::FatStore { fs: &fs };
+    let card_store = sd_target.as_ref().map(|sd| gamescheck::CardStore {
+        nintendo: &sd.nintendo,
+        keys: sd.keys(),
+    });
+    let inputs = gamescheck::Inputs {
+        card,
+        inventory: &health.inventory,
+        console_scan: health.console_scan.as_ref(),
+        card_scan: card_store.as_ref().and(health.card_scan.as_ref()),
+        console_store: Some(&console_store),
+        card_store: card_store
+            .as_ref()
+            .map(|store| store as &dyn gamescheck::ContentStore),
+        card_unavailable,
+        labels: &labels,
+        only,
+        unchecked,
+    };
+    gamescheck::check(&inputs, progress)
+}
+
+/// The games check of a card whose games live in the console's own storage: the games are listed by name and every one is `not_checked`, in three plain
+/// parts (the full check cannot open those files yet).
+fn games_check_sysnand(
+    target: &Target,
+    facts: cardgames::GamesFacts,
+    card: &str,
+    only: Option<BTreeSet<String>>,
+) -> ApiResult<gamescheck::GamesCheck> {
+    let view = installed_titles_sysnand(target, facts, &NoProgress, false)?;
+    let (names, _) = name_book();
+    let games: Vec<(String, gamescheck::GameLabel)> = view
+        .inventory
+        .apps
+        .iter()
+        .map(|app| {
+            let name =
+                titlenames::resolve_known_game(&app.application_id, &names, &default_icon_dir())
+                    .map(|known| known.name);
+            (
+                app.application_id.clone(),
+                gamescheck::GameLabel {
+                    name,
+                    version: None,
+                },
+            )
+        })
+        .collect();
+    let mut unchecked = Vec::new();
+    if let Some(why) = view.sysnand.as_ref().and_then(|s| s.problem.as_ref()) {
+        let mut note = cardhealth::Unchecked::new(
+            "sysnand_games",
+            "The games in the console's own storage",
+            why.what_happened.clone(),
+            why.what_to_do.clone(),
+        );
+        note.still_safe = why.still_safe.clone();
+        unchecked.push(note);
+    }
+    let why = gamescheck::Reason {
+        what_happened: "This card's games are in the console's own storage, and the full check cannot read those files yet.".into(),
+        still_safe: "Nothing was changed, and nothing is known to be wrong with these games.".into(),
+        what_to_do: "Nothing to do for now: the games work as before. If one of them misbehaves, install it again from a copy you trust.".into(),
+    };
+    Ok(gamescheck::not_read(
+        card,
+        &games,
+        only.as_ref(),
+        &why,
+        unchecked,
+    ))
 }
 
 /// What the safe clean-ups of the card health check would do (console storage only).
@@ -11961,6 +12706,100 @@ mod tests {
         assert_eq!(deselect, vec!["one.nsp"]);
     }
 
+    fn skipped_title(title: &str, kind: &'static str, version: u32) -> PackagePlanView {
+        let mut view = view_of("update.nsp", 0);
+        view.plan.titles.push(installplan::PlannedTitle {
+            title_id: title.into(),
+            version,
+            kind,
+            action: installplan::Action::Skip,
+            contents: Vec::new(),
+            ticket_rights_id: None,
+            replaces_version: Some(version),
+            restores_archived: false,
+            entry_storage: Some("card"),
+            steps: Vec::new(),
+        });
+        view
+    }
+
+    #[test]
+    fn a_plan_with_nothing_to_write_says_which_titles_are_already_there() {
+        // Release 77 of No Man's Sky's update (version 5046272) that the card already holds.
+        let one = nothing_to_install(&[skipped_title("0100853015e86800", "patch", 5_046_272)]);
+        assert_eq!(one.code, installplan::RefusalCode::NothingToInstall);
+        assert_eq!(one.title_id.as_deref(), Some("0100853015e86800"));
+        for part in [
+            "the update 0100853015e86800",
+            "version 5046272",
+            "release 77",
+            "already on the card",
+            "reinstall",
+        ] {
+            assert!(one.message.contains(part), "{part} in {}", one.message);
+        }
+        // Several titles are all named, and no single title is blamed.
+        let two = nothing_to_install(&[
+            skipped_title("0100853015e86800", "patch", 5_046_272),
+            skipped_title("0100853015e86000", "application", 0),
+        ]);
+        assert!(two.title_id.is_none());
+        assert!(
+            two.message.contains("the update 0100853015e86800")
+                && two.message.contains("the game 0100853015e86000"),
+            "{}",
+            two.message
+        );
+        // Even when nothing names a title there is a reason, never an empty message.
+        let none = nothing_to_install(&[view_of("empty.nsp", 0)]);
+        assert_eq!(none.code, installplan::RefusalCode::NothingToInstall);
+        assert!(
+            none.message.contains("nothing to write"),
+            "{}",
+            none.message
+        );
+    }
+
+    #[test]
+    fn a_build_that_cannot_go_ahead_is_refused_with_the_reason_and_what_is_safe() {
+        let skipped = skipped_title("0100853015e86800", "patch", 5_046_272);
+        let reason = nothing_to_install(std::slice::from_ref(&skipped));
+        let view = InstallPlanView {
+            packages: vec![skipped],
+            installable: false,
+            bytes_to_copy: 0,
+            space: SpaceBudgets {
+                nand: installplan::StorageBudget::default(),
+                sd: installplan::StorageBudget::default(),
+            },
+            refusals: vec![reason.clone()],
+            deselect_to_fit: Vec::new(),
+            plan_hash: "x".into(),
+        };
+        let error = install_refused(&view);
+        assert_eq!(error.code, ErrorCode::Refused);
+        assert_eq!(error.message, reason.message, "the reason, not a bare code");
+        assert!(!error.message.contains("NothingToInstall"));
+        assert_eq!(
+            error.still_safe.as_deref(),
+            Some("Nothing was written to the card.")
+        );
+        assert!(error.hint.is_some());
+        // Without any reason in the plan the message still says what happened.
+        let bare = InstallPlanView {
+            refusals: Vec::new(),
+            packages: Vec::new(),
+            ..view
+        };
+        let error = install_refused(&bare);
+        assert!(
+            error.message.contains("nothing to write"),
+            "{}",
+            error.message
+        );
+        assert_ne!(error.message, "nothing to install");
+    }
+
     fn game_inventory() -> titles::Inventory {
         use crate::core::titles::{App, ContentRef, Record};
         let record = |id: &str,
@@ -13249,5 +14088,142 @@ mod tests {
         };
         assert!(image.games_facts().is_none() && image.require_can_change().is_ok());
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    fn folder_config(root: &Path) -> library::LibraryConfig {
+        let source =
+            |label: &str, dir: &str, enabled: bool, purpose: &str| library::LibrarySource {
+                label: label.into(),
+                path: root.join(dir),
+                priority: 1,
+                enabled,
+                include: vec![],
+                exclude: vec![],
+                purpose: purpose.into(),
+            };
+        library::LibraryConfig {
+            version: 1,
+            sources: vec![
+                source("Games", "games", true, "games"),
+                source("Paused", "paused", false, "games"),
+                source("Firmware", "firmware", true, "firmware"),
+                source("Gone", "no-such-share", true, "games"),
+            ],
+        }
+    }
+
+    #[test]
+    fn looking_through_one_folder_is_refused_in_three_parts_before_anything_is_read() {
+        let root = std::env::temp_dir().join(format!(
+            "switch-sd-mgr-api-{}-folder-scan",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        for dir in ["games", "paused", "firmware"] {
+            std::fs::create_dir_all(root.join(dir)).unwrap();
+        }
+        let config = folder_config(&root);
+        let ask = |folder: &str| {
+            library_scan(
+                &config,
+                &root.join("no-keys-needed"),
+                &LibraryScanRequest {
+                    folder: Some(folder.into()),
+                    ..LibraryScanRequest::default()
+                },
+                &NoProgress,
+            )
+            .unwrap_err()
+        };
+        for (folder, code, words) in [
+            (
+                "Nope",
+                ErrorCode::NotFound,
+                "not one of your library folders",
+            ),
+            ("Firmware", ErrorCode::Refused, "not for games"),
+            ("Paused", ErrorCode::Refused, "is paused"),
+            ("Gone", ErrorCode::Io, "can't be reached right now"),
+        ] {
+            let error = ask(folder);
+            assert_eq!(error.code, code, "{folder}: {error:?}");
+            assert!(error.message.contains(words), "{folder}: {}", error.message);
+            assert!(
+                error.still_safe.is_some() && error.hint.is_some(),
+                "{folder}"
+            );
+        }
+        // The request still reads the old JSON: no folder means every folder, and the field is optional.
+        let old: LibraryScanRequest = serde_json::from_str(r#"{"rescan":true}"#).unwrap();
+        assert!(old.rescan && old.folder.is_none() && old.limit.is_none());
+        let scoped: LibraryScanRequest = serde_json::from_str(r#"{"folder":"Games"}"#).unwrap();
+        assert_eq!(scoped.folder.as_deref(), Some("Games"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn opening_a_library_folder_goes_through_its_label_and_a_recording_opener() {
+        let root = std::env::temp_dir().join(format!(
+            "switch-sd-mgr-api-{}-folder-open",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("games")).unwrap();
+        let config = folder_config(&root);
+        let seen = Mutex::new(Vec::<PathBuf>::new());
+        let opener = |path: &Path| -> std::io::Result<()> {
+            seen.lock().unwrap().push(path.to_path_buf());
+            Ok(())
+        };
+        let done = library_folder_open_with(&config, "Games", &opener).unwrap();
+        assert!(done.opened);
+        assert_eq!(done.folder, "Games");
+        let opened = seen.lock().unwrap().clone();
+        assert_eq!(opened.len(), 1);
+        assert_eq!(opened[0], root.join("games").canonicalize().unwrap());
+        // A path is never opened, a folder that does not answer is refused, and nothing more was started.
+        let root_path = root.display().to_string();
+        for bad in [root_path.as_str(), "/", "games"] {
+            let error = library_folder_open_with(&config, bad, &opener).unwrap_err();
+            assert_eq!(error.code, ErrorCode::NotFound, "{bad}");
+        }
+        let error = library_folder_open_with(&config, "Gone", &opener).unwrap_err();
+        assert_eq!(error.code, ErrorCode::Io);
+        assert_eq!(seen.lock().unwrap().len(), 1);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn the_contents_request_reads_filters_and_sorts_from_plain_words() {
+        let request: LibraryFolderContentsRequest =
+            serde_json::from_str(r#"{"folder":"Games","filter":"updates","query":"zelda","sort":"size","offset":10,"limit":50}"#).unwrap();
+        assert_eq!(request.folder, "Games");
+        assert_eq!((request.offset, request.limit), (10, 50));
+        let minimal: LibraryFolderContentsRequest =
+            serde_json::from_str(r#"{"folder":"Games"}"#).unwrap();
+        assert!(minimal.filter.is_none() && minimal.query.is_empty() && minimal.limit == 0);
+        let config = folder_config(&std::env::temp_dir());
+        for (filter, sort) in [(Some("moon"), None), (None, Some("moon"))] {
+            let error = library_folder_contents(
+                &config,
+                &LibraryFolderContentsRequest {
+                    folder: "Games".into(),
+                    filter: filter.map(str::to_string),
+                    sort: sort.map(str::to_string),
+                    ..LibraryFolderContentsRequest::default()
+                },
+            )
+            .unwrap_err();
+            assert_eq!(error.code, ErrorCode::InvalidArgument);
+        }
+        let error = library_folder_contents(
+            &config,
+            &LibraryFolderContentsRequest {
+                folder: "Firmware".into(),
+                ..LibraryFolderContentsRequest::default()
+            },
+        )
+        .unwrap_err();
+        assert_eq!(error.code, ErrorCode::Refused);
     }
 }

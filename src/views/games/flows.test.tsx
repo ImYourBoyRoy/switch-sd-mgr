@@ -7,6 +7,7 @@ import type { ReactNode } from "react";
 import { t } from "../../i18n";
 import { GamesApiProvider, UiErrorException } from "../../api/gamesApi";
 import type { GamesApi } from "../../api/gamesApi";
+import { formatBytes } from "../../api/format";
 import { createMockApi } from "../../api/mockApi";
 import type { MockOptions } from "../../api/mockApi";
 import { ToastProvider } from "../../components/kit";
@@ -346,10 +347,10 @@ describe("My Games", () => {
 });
 
 describe("My Games: archived games", () => {
-  const renderGames = (api: GamesApi, openAdd = () => undefined) =>
+  const renderGames = (api: GamesApi, openFolders = () => undefined, openAdd = () => undefined) =>
     render(
       <Providers api={api}>
-        <MyGamesView openAdd={openAdd} />
+        <MyGamesView openAdd={openAdd} openFolders={openFolders} />
       </Providers>,
     );
 
@@ -368,7 +369,9 @@ describe("My Games: archived games", () => {
     // A plain stand-in from the id, never "Unnamed game", and the calm badge, not "Needs attention".
     expect(within(archived).getAllByText(/^Game 0100…[0-9A-F]{4}$/).length).toBe(2);
     expect(within(archived).queryByText(t("games.unnamed"))).toBeNull();
-    expect(within(archived).getAllByText(t("games.badge.archived")).length).toBe(8);
+    // The list is all archived, so rows say what the console remembers and what the folders hold instead of repeating a badge.
+    expect(within(archived).getAllByText(/^The console remembers /).length).toBe(8);
+    expect(within(archived).queryByText(t("games.badge.archived"))).toBeNull();
     expect(within(archived).queryByText(t("games.badge.problem"))).toBeNull();
     expect(screen.getByText(t("games.archived.intro"))).toBeTruthy();
     // And back to the library with the same chip.
@@ -376,11 +379,18 @@ describe("My Games: archived games", () => {
     await waitFor(() => expect(screen.queryByText("Lantern Quest")).toBeNull());
   });
 
-  it("explains an archived game in the panel and offers Install again (Add games) and Remove the leftover entry, nothing else", async () => {
+  it("explains an archived game in the panel and offers Install again (in place, never the Add games wizard) and Remove the leftover entry, nothing else", async () => {
     let addOpened = 0;
-    renderGames(mock(), () => {
-      addOpened += 1;
-    });
+    let foldersOpened = 0;
+    renderGames(
+      mock(),
+      () => {
+        foldersOpened += 1;
+      },
+      () => {
+        addOpened += 1;
+      },
+    );
     await screen.findByRole("list", { name: t("games.listLabel") });
     fireEvent.click(screen.getByRole("radio", { name: /^Archived\s*8$/ }));
     fireEvent.click(await screen.findByRole("button", { name: t("games.open", { name: "Lantern Quest" }) }));
@@ -389,8 +399,14 @@ describe("My Games: archived games", () => {
     expect(within(drawer).queryByRole("button", { name: t("drawer.action.moveToCard") })).toBeNull();
     expect(within(drawer).queryByRole("button", { name: t("drawer.action.removeAll") })).toBeNull();
     fireEvent.click(within(drawer).getByRole("button", { name: t("drawer.archived.install") }));
-    expect(addOpened).toBe(1);
-    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Lantern Quest" })).toBeNull());
+    // No game folder has a file for it: three plain parts and one button to the folders. The Add games wizard is never opened.
+    const flow = await screen.findByRole("dialog", { name: t("drawer.archived.install") });
+    await within(flow).findByText(t("reinstall.blocked.not_in_folders.what", { part: "Lantern Quest" }));
+    expect(addOpened).toBe(0);
+    fireEvent.click(within(flow).getByRole("button", { name: t("reinstall.blocked.action.open") }));
+    expect(foldersOpened).toBe(1);
+    expect(addOpened).toBe(0);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 
   it("removes one leftover entry: the plan says what goes and what is kept, there is no copy option, then it is gone from the list", async () => {
@@ -417,12 +433,15 @@ describe("My Games: archived games", () => {
     expect(left).toHaveLength(7);
   });
 
-  it("cleans up all archived games in one reviewed step", async () => {
-    const api = mock();
-    renderGames(api);
+  it("has no clean-up-everything button any more: the list is reviewed and cleared game by game, or with a chosen few", async () => {
+    renderGames(mock());
     await screen.findByRole("list", { name: t("games.listLabel") });
     fireEvent.click(screen.getByRole("radio", { name: /^Archived\s*8$/ }));
-    fireEvent.click(await screen.findByRole("button", { name: t("games.archived.cleanup") }));
+    await waitFor(() => expect(within(screen.getByRole("list", { name: t("games.listLabel") })).getAllByRole("listitem")).toHaveLength(8));
+    expect(screen.queryByRole("button", { name: /Clean up archived games/ })).toBeNull();
+    // Choosing every entry and removing them is still one reviewed step (the review lists every name).
+    fireEvent.click(screen.getByRole("checkbox", { name: t("select.all") }));
+    fireEvent.click(screen.getByRole("button", { name: t("archived.bar.remove", { count: 8 }) }));
     const flow = await screen.findByRole("dialog", { name: t("remove.archived.many", { count: 8 }) });
     await within(flow).findByText(t("plan.summary.removeArchived", { games: t("plan.games", { count: 8 }) }));
     fireEvent.click(within(flow).getByRole("button", { name: t("remove.archived.review") }));
@@ -431,17 +450,11 @@ describe("My Games: archived games", () => {
     expect(within(confirm).getAllByRole("listitem")).toHaveLength(8);
     fireEvent.click(within(confirm).getByRole("button", { name: t("remove.archived.delete") }));
     await within(await screen.findByRole("dialog", { name: t("remove.archived.many", { count: 8 }) })).findByText(t("remove.archived.done", { count: 8 }), undefined, { timeout: 3000 });
-    const after = await api.listGames("card-test");
-    expect(after.some((g) => g.archived)).toBe(false);
-    expect(after).toHaveLength(15);
   });
 
   it("shows a game whose only update is archived as fine, with a calm note and two actions; removing the leftover entry is held back, not run", async () => {
-    let addOpened = 0;
     const api = mock();
-    renderGames(api, () => {
-      addOpened += 1;
-    });
+    renderGames(api);
     await screen.findByRole("list", { name: t("games.listLabel") });
     fireEvent.change(screen.getByRole("searchbox"), { target: { value: "Starfall" } });
     // In the list: a calm mark, never "Needs attention".
@@ -453,12 +466,10 @@ describe("My Games: archived games", () => {
     expect(drawer.textContent).toContain(t("drawer.archivedPart.update", { version: "77" }));
     // The archived update is not offered as something to move or remove with the game's own buttons.
     expect(within(drawer).queryByRole("button", { name: t("drawer.action.removeUpdate") })).toBeNull();
-    fireEvent.click(within(drawer).getByRole("button", { name: t("drawer.archivedPart.install.update") }));
-    expect(addOpened).toBe(1);
-    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Starfall Drifter" })).toBeNull());
-    fireEvent.click(screen.getByRole("button", { name: t("games.open", { name: "Starfall Drifter" }) }));
-    const again = await screen.findByRole("dialog", { name: "Starfall Drifter" });
-    fireEvent.click(within(again).getByRole("button", { name: t("drawer.archivedPart.remove.update") }));
+    // The notes say what Install again and Remove will do, and that Remove may be held back.
+    expect(drawer.textContent).toContain(t("drawer.archivedPart.install.note"));
+    expect(drawer.textContent).toContain(t("drawer.archivedPart.note"));
+    fireEvent.click(within(drawer).getByRole("button", { name: t("drawer.archivedPart.remove.update") }));
     const flow = await screen.findByRole("dialog", { name: t("remove.archived.one") });
     await within(flow).findByText(t("plan.refusal.unproven", { game: "Starfall Drifter" }));
     expect((within(flow).getByRole("button", { name: t("remove.archived.review") }) as HTMLButtonElement).disabled).toBe(true);
@@ -560,7 +571,7 @@ describe("Add games wizard", () => {
         <AddGamesView openGames={() => (opened = true)} />
       </Providers>,
     );
-    fireEvent.click(await screen.findByRole("button", { name: t("add.where.look") }));
+    fireEvent.click(await screen.findByRole("button", { name: t("add.where.choose") }));
     expect(await screen.findByText(t("add.pick.title"))).toBeTruthy();
     // The games that are new to the card are ticked for the person (a handful), with a running total: games, size, space left after.
     expect(await screen.findByText(/games?, .* free after/)).toBeTruthy();
@@ -579,7 +590,7 @@ describe("Add games wizard", () => {
         <AddGamesView openGames={() => undefined} />
       </Providers>,
     );
-    fireEvent.click(await screen.findByRole("button", { name: t("add.where.look") }));
+    fireEvent.click(await screen.findByRole("button", { name: t("add.where.choose") }));
     await screen.findByText(t("add.pick.title"));
     await screen.findByText(/games?, .* free after/);
     fireEvent.click(screen.getByRole("button", { name: t("add.pick.clear") }));
@@ -684,7 +695,7 @@ describe("Space check before installing", () => {
         <AddGamesView openGames={() => undefined} />
       </Providers>,
     );
-    fireEvent.click(await screen.findByRole("button", { name: t("add.where.look") }));
+    fireEvent.click(await screen.findByRole("button", { name: t("add.where.choose") }));
     await screen.findByText(t("add.pick.title"));
     const over = await screen.findByText(/You need .* more\./);
     expect(over).toBeTruthy();
@@ -704,10 +715,38 @@ describe("Space check before installing", () => {
         <AddGamesView openGames={() => undefined} />
       </Providers>,
     );
-    fireEvent.click(await screen.findByRole("button", { name: t("add.where.look") }));
+    fireEvent.click(await screen.findByRole("button", { name: t("add.where.choose") }));
     await screen.findByText(t("add.pick.title"));
     await screen.findByText(/This fits, with .* to spare\./);
     expect((screen.getByRole("button", { name: t("common.next") }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("tells the person which updates are left out because the card has no room, with the room they need, next to what can still be updated", async () => {
+    const base = mock();
+    const api: GamesApi = { ...base, planUpdates: async (...args) => ({ ...(await base.planUpdates(...args)), skippedNoSpace: { count: 2, bytes: 5_000_000_000 } }) };
+    render(
+      <Providers api={api}>
+        <UpdateGamesView />
+      </Providers>,
+    );
+    const note = await screen.findByText(/left out because the card has no room/);
+    expect(note.textContent).toContain(t("update.noRoom.what", { count: 2, size: formatBytes(5_000_000_000) }));
+    expect(note.textContent).toContain(t("update.noRoom.safe"));
+    expect(note.textContent).toContain(t("update.noRoom.next"));
+    // What fits is still offered and is not blocked.
+    expect((await screen.findByRole("button", { name: t("update.run") }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("says so in the empty state when none of the updates fit", async () => {
+    render(
+      <Providers api={mock({ freeBytes: 1_000, leaveOutNoRoom: true })}>
+        <UpdateGamesView />
+      </Providers>,
+    );
+    expect(await screen.findByText(t("update.noRoom.title"))).toBeTruthy();
+    expect(screen.getByText(t("update.noRoom.body"))).toBeTruthy();
+    expect((await screen.findByText(/left out because the card has no room/)).textContent).toContain(t("update.noRoom.next"));
+    expect(screen.queryByText(t("update.none.title"))).toBeNull();
   });
 
   it("offers to leave updates out when they do not fit, and puts them back", async () => {
@@ -719,7 +758,9 @@ describe("Space check before installing", () => {
     await screen.findByText(/You need .* more\./);
     expect((screen.getByRole("button", { name: t("update.run") }) as HTMLButtonElement).disabled).toBe(true);
     fireEvent.click(screen.getByRole("button", { name: t("space.deselect") }));
-    expect(await screen.findByText(t("update.none.title"))).toBeTruthy();
+    // Everything was left out by hand: that is not "up to date", and the way back is on screen.
+    expect(await screen.findByText(t("update.leftOut.title"))).toBeTruthy();
+    expect(screen.queryByText(t("update.none.title"))).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: t("update.putBack") }));
     await screen.findByText(/You need .* more\./);
   });

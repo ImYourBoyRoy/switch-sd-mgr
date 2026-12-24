@@ -1,7 +1,7 @@
 // ./src/views/SettingsView.tsx
 /**
  * Settings: a list of sections on the left and the groups on the right (one column on a narrow window), each setting on one row with its control beside its
- * label. Appearance; Cards and keys (the key file in use, run setup again); Game names and pictures (the database's one-line state, its two switches);
+ * label. Appearance; Cards and keys (the key file in use, run setup again); Game names and pictures (the names list's panel: what it holds, how fresh it is, Update the list and its two switches; it moved here from My SD);
  * Updates and downloads (the app's own updates); Folders and storage (the data folder, what the app keeps and a safe way to free it); About.
  */
 import { useEffect, useState } from "react";
@@ -14,7 +14,7 @@ import { Button, Disclosure, ErrorPanel, InlineLoader, SettingRow, SettingsGroup
 import type { ThemeChoice } from "../theme";
 import type { PathConfig, UiSettings } from "../app-types";
 import { useGames } from "./games/GamesContext";
-import { daysWords } from "./games/NamesDbPanel";
+import { NamesDbPanel } from "./games/NamesDbPanel";
 import { StoragePanel } from "./StoragePanel";
 
 interface SettingsViewProps {
@@ -29,8 +29,6 @@ interface SettingsViewProps {
   openPathInManager: (value: string) => void;
   /** The start-up check found a newer version (quiet notice); null when nothing was found. */
   availableUpdate?: AppUpdateInfo | null;
-  /** Opens My SD, where the Game names list has its panel. */
-  openMySd?: () => void;
 }
 
 const OLD_POLICY_KEY = "ssm.updatePolicy";
@@ -183,29 +181,6 @@ function UpdatesSection({ uiSettings, saveUiSettings, notice }: Pick<SettingsVie
   );
 }
 
-/** The Game names database has its own panel on My SD (status and update); Settings holds its two switches and says how it stands. */
-function NamesSection({ openMySd }: { openMySd?: () => void }) {
-  const { namesDb, changeNamesDb } = useGames();
-  const line = namesDb && namesDb.state === "ready" ? t("settings.names.state", { count: namesDb.entries.toLocaleString(), when: daysWords(namesDb.ageDays) }) : namesDb ? t("settings.names.none") : null;
-  return (
-    <>
-      <SettingRow label={t("settings.names.title")} hint={line ? <span aria-live="polite">{line}</span> : undefined}>
-        {openMySd ? <Button onClick={openMySd}>{t("settings.names.open")}</Button> : null}
-      </SettingRow>
-      {namesDb ? (
-        <>
-          <SettingRow label={t("settings.names.keep")}>
-            <input type="checkbox" aria-label={t("settings.names.keep")} checked={namesDb.keepUpToDate} onChange={(e) => void changeNamesDb({ keepUpToDate: e.target.checked })} />
-          </SettingRow>
-          <SettingRow label={t("settings.names.pictures")} hint={t("settings.names.pictures.hint")}>
-            <input type="checkbox" aria-label={t("settings.names.pictures")} checked={namesDb.fetchPictures} onChange={(e) => void changeNamesDb({ fetchPictures: e.target.checked })} />
-          </SettingRow>
-        </>
-      ) : null}
-    </>
-  );
-}
-
 /** The key file the app uses by default: where it came from and which console it belongs to (a short code, never a key). Each console has its own. */
 function KeyFileSection() {
   const api = useGamesApi();
@@ -242,7 +217,7 @@ const SECTIONS = [
   { id: "settings-about", label: "settings.about.title" },
 ] as const;
 
-export function SettingsView({ themeChoice, setThemeChoice, setShowWalkthrough, uiSettings, saveUiSettings, pathConfig, choosePath, copyToClipboard, openPathInManager, availableUpdate = null, openMySd }: SettingsViewProps) {
+export function SettingsView({ themeChoice, setThemeChoice, setShowWalkthrough, uiSettings, saveUiSettings, pathConfig, choosePath, copyToClipboard, openPathInManager, availableUpdate = null }: SettingsViewProps) {
   const [version, setVersion] = useState("");
   const api = useGamesApi();
   useEffect(() => {
@@ -274,7 +249,7 @@ export function SettingsView({ themeChoice, setThemeChoice, setShowWalkthrough, 
           </SettingsGroup>
 
           <SettingsGroup id="settings-names" title={t("settings.names.group")}>
-            <NamesSection openMySd={openMySd} />
+            <NamesDbPanel />
           </SettingsGroup>
 
           <SettingsGroup id="settings-updates" title={t("settings.updates.title")}>

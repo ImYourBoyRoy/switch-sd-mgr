@@ -40,45 +40,6 @@
     animation: ll-wait 1.5s ease-in-out infinite;
     animation-delay: var(--cell-delay, 0ms);
   }
-
-  .live-loader[data-motion="alive"] .ll-stage[data-state="doing"] .ll-node::after {
-    content: "";
-    position: absolute;
-    inset: -2px;
-    border: 2px solid var(--accent);
-    border-radius: 50%;
-    animation: ll-ping 1.8s ease-out infinite;
-  }
-
-  .live-loader[data-motion="alive"] .ll-link i {
-    transition: transform 500ms var(--ease);
-  }
-
-  .live-loader[data-motion="alive"] .ll-stage[data-state="doing"] .ll-link i {
-    transform: none;
-    animation: ll-travel 1.8s ease-in-out infinite;
-    width: 45%;
-  }
-
-  .live-loader[data-motion="alive"] .ll-stages[data-layout="list"] .ll-stage[data-state="doing"] .ll-link i {
-    width: auto;
-    height: 45%;
-    animation: ll-travel-y 1.8s ease-in-out infinite;
-  }
-
-  .live-loader[data-motion="alive"] .ll-orbit-a {
-    animation: ll-turn 7s linear infinite;
-  }
-
-  .live-loader[data-motion="alive"] .ll-orbit-b {
-    animation: ll-turn 11s linear infinite reverse;
-  }
-
-  .live-loader[data-motion="alive"] .ll-glow {
-    transform-box: fill-box;
-    transform-origin: center;
-    animation: ll-breathe 3.2s ease-in-out infinite;
-  }
 }
 
 @keyframes ll-pip-in {
@@ -164,34 +125,3 @@
   }
 }
 
-@keyframes ll-ping {
-  from {
-    opacity: 0.6;
-    transform: scale(1);
-  }
-  to {
-    opacity: 0;
-    transform: scale(1.6);
-  }
-}
-
-@keyframes ll-travel-y {
-  from {
-    transform: translateY(-100%);
-  }
-  to {
-    transform: translateY(300%);
-  }
-}
-
-@keyframes ll-breathe {
-  0%,
-  100% {
-    opacity: 0.7;
-    transform: scale(0.9);
-  }
-  50% {
-    opacity: 1;
-    transform: scale(1.15);
-  }
-}

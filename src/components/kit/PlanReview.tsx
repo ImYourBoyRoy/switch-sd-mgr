@@ -6,7 +6,7 @@ import { CheckCircle2, ChevronDown, ChevronRight, Eye, ShieldCheck } from "lucid
 import { t } from "../../i18n";
 import type { StringKey } from "../../i18n";
 import { formatBytes } from "../../api/format";
-import type { Plan } from "../../api/types";
+import type { Plan, PlanItem } from "../../api/types";
 import { GameArt } from "./basics";
 import { Button } from "./Button";
 import { StatusPill } from "./StatusPill";
@@ -48,13 +48,40 @@ export function planHeadline(plan: Plan): string {
   return t(`plan.summary.${plan.kind}` as StringKey, { games, size });
 }
 
-/** A plan of many items (a game with 99 extras) shows the first lines and a button for the rest. */
+/** A plan of many games (or a game with 99 extras) shows the first lines and a button for the rest. */
 const ITEM_LINES = 12;
 
-export function PlanReview({ plan, confirmLabel, confirmTone = "primary", confirmDisabled, onConfirm, onBack, onDeselect, busy }: { plan: Plan; confirmLabel: string; confirmTone?: "primary" | "danger"; confirmDisabled?: boolean; onConfirm: () => void; onBack?: () => void; onDeselect?: (ids: string[]) => void; busy?: boolean }) {
+/** One game of the plan with every part that is added, updated or removed for it (the engine lists one line per package). */
+interface PlanGame {
+  key: string;
+  name: string;
+  iconUrl?: string;
+  parts: PlanItem[];
+  sizeBytes: number;
+}
+
+/**
+ * The plan's lines grouped by game, in the order they came: a game and its update are one row with one picture, not two rows with the same name.
+ * Only for adding and updating, where a game has a handful of parts; a removal or a move lists what it touches line by line (a game can have 99 extras).
+ */
+export function groupByGame(items: readonly PlanItem[], grouped: boolean): PlanGame[] {
+  if (!grouped) return items.map((item, i) => ({ key: `${item.gameName}-${i}`, name: item.gameName, iconUrl: item.iconUrl, parts: [item], sizeBytes: item.sizeBytes }));
+  const games = new Map<string, PlanGame>();
+  for (const item of items) {
+    const key = `${item.gameName}\u0000${item.iconUrl ?? ""}`;
+    const game = games.get(key) ?? { key, name: item.gameName, iconUrl: item.iconUrl, parts: [], sizeBytes: 0 };
+    game.parts.push(item);
+    game.sizeBytes += item.sizeBytes;
+    games.set(key, game);
+  }
+  return [...games.values()];
+}
+
+export function PlanReview({ plan, confirmLabel, confirmTone = "primary", confirmDisabled, onConfirm, onBack, onDeselect, busy, where }: { plan: Plan; confirmLabel: string; confirmTone?: "primary" | "danger"; confirmDisabled?: boolean; onConfirm: () => void; onBack?: () => void; onDeselect?: (ids: string[]) => void; busy?: boolean; /** One quiet line under the sentence saying where it goes ("Putting new games on the memory card"). */ where?: string }) {
   const [showAll, setShowAll] = useState(false);
   const blocked = plan.refusals.length > 0;
-  const items = showAll ? plan.items : plan.items.slice(0, ITEM_LINES);
+  const allGames = groupByGame(plan.items, plan.kind === "add" || plan.kind === "update");
+  const games = showAll ? allGames : allGames.slice(0, ITEM_LINES);
   const nothing = plan.items.length === 0;
   const refusalText = (r: Plan["refusals"][number]) => t(`plan.refusal.${r.code}` as StringKey, { game: r.gameName ?? "", detail: r.detail ?? "" });
   const warningText = (w: Plan["warnings"][number]) => t(`plan.warning.${w.code}` as StringKey, { game: w.gameName ?? "", detail: w.detail ?? "" });
@@ -69,30 +96,38 @@ export function PlanReview({ plan, confirmLabel, confirmTone = "primary", confir
       <h2 className="plan-headline" id="plan-headline">
         {nothing ? t("plan.nothing") : planHeadline(plan)}
       </h2>
+      {where ? <p className="plan-where">{where}</p> : null}
       {plan.items.length > 0 ? (
         <ul className="plan-items">
-          {items.map((item, i) => (
-            <li className="plan-item" key={`${item.gameName}-${i}`}>
-              <GameArt url={item.iconUrl} name={item.gameName} size="sm" />
-              <span>
-                <span className="plan-item-name">{item.gameName}</span>
-                <br />
-                <span className="plan-item-what">{item.what}</span>
+          {games.map((game) => (
+            <li className="plan-item plan-game" key={game.key}>
+              <GameArt url={game.iconUrl} name={game.name} size="md" />
+              <span className="plan-game-text">
+                <span className="plan-item-name">{game.name}</span>
+                <span className="plan-parts">
+                  {game.parts.map((part, i) => (
+                    <span key={i} className="plan-part">
+                      <span className="plan-item-what">{part.what}</span>
+                      {game.parts.length > 1 ? <span className="plan-part-size">{formatBytes(part.sizeBytes)}</span> : null}
+                    </span>
+                  ))}
+                </span>
               </span>
-              <span>{formatBytes(item.sizeBytes)}</span>
+              <span className="plan-game-size">{formatBytes(game.sizeBytes)}</span>
             </li>
           ))}
-          {plan.items.length > items.length ? (
+          {allGames.length > games.length ? (
             <li className="plan-item plan-item-more">
               <button type="button" className="btn-ghost" onClick={() => setShowAll(true)}>
-                {t("plan.items.more", { count: plan.items.length - items.length })}
+                {t("plan.items.more", { count: allGames.length - games.length })}
               </button>
             </li>
           ) : null}
         </ul>
       ) : null}
       {plan.space ? <SpaceCheckBar check={plan.space} onDeselect={onDeselect} /> : null}
-      {plan.freeAfterBytes >= 0 && !blocked && !nothing ? <p>{t("plan.space.after", { size: formatBytes(plan.freeAfterBytes) })}</p> : null}
+      {/* The space bar already says what is left ("fits, with 14.2 GB to spare"): the line below is for plans that have no bar. */}
+      {!plan.space && plan.freeAfterBytes >= 0 && !blocked && !nothing ? <p>{t("plan.space.after", { size: formatBytes(plan.freeAfterBytes) })}</p> : null}
       {blocked ? (
         <div className="plan-notes" data-tone="danger" role="alert">
           <h3>{t("plan.blocked.title")}</h3>

@@ -247,6 +247,85 @@ export interface LibraryFolder {
   /** Unix seconds the index was last brought up to date; null when nothing is indexed for the folder. */
   lastScan: number | null;
   counts: LibraryFolderCounts;
+  /** What the files the index holds for the folder add up to, in bytes. Absent from an engine that does not say. */
+  sizeBytes?: number;
+  /** Free and total space of the drive the folder is on; null when the folder did not answer or the system could not say. */
+  freeBytes?: number | null;
+  totalBytes?: number | null;
+  /** The folder looks different from when it was last looked through (something added or removed at its top or one level down); null when that cannot be told. */
+  changed?: boolean | null;
+}
+
+// ---- What is inside one games folder (the folder manager's Contents window) --------------------------------------------
+
+/** One row is a title a package holds, or a file the scan could not identify. */
+export type FolderContentKind = "base" | "update" | "extra" | "unrecognised";
+export type FolderContentFilter = "all" | "games" | "updates" | "extras" | "unrecognised";
+export type FolderContentSort = "name" | "size" | "version";
+/** Why a file is not recognised, in a code the screen puts in words. */
+export type FolderContentReason = "damaged" | "needs_keys" | "not_a_game";
+
+export interface FolderContentRow {
+  /** The file's full path (for copying and for opening its folder). */
+  path: string;
+  /** Where it lives inside the folder, with `/` between folders. */
+  relative: string;
+  file: string;
+  /** The folders between the library folder and the file (empty when it sits at the top). */
+  dir: string;
+  kind: FolderContentKind;
+  applicationId?: string;
+  titleId?: string;
+  version?: number;
+  /** The version the game shows ("1.0.4") when the package says it. */
+  versionLabel?: string;
+  /** The game's own name when something can name it. */
+  name?: string;
+  /** The name to show: the game's name, a stand-in built from its id, or (unrecognised) the file name. */
+  label: string;
+  /** An extra's own name when the optional online list knows it. */
+  partName?: string;
+  sizeBytes: number;
+  fileSizeBytes: number;
+  titlesInFile: number;
+  compressed: boolean;
+  damaged: boolean;
+  reason?: FolderContentReason;
+  /** The technical text behind the reason, for Details only. */
+  problem?: string;
+}
+
+export interface FolderContentCounts {
+  rows: number;
+  files: number;
+  games: number;
+  updates: number;
+  extras: number;
+  unrecognised: number;
+  damaged: number;
+}
+
+export interface FolderContents {
+  folder: LibraryFolder;
+  counts: FolderContentCounts;
+  /** What the files add up to (each file once), whatever filter is on. */
+  sizeBytes: number;
+  /** Rows that match the filter and the search, and what their files add up to. */
+  matched: number;
+  matchedBytes: number;
+  offset: number;
+  limit: number;
+  rows: FolderContentRow[];
+}
+
+export interface FolderContentsQuery {
+  /** The folder's label. */
+  folder: string;
+  filter?: FolderContentFilter;
+  query?: string;
+  sort?: FolderContentSort;
+  offset?: number;
+  limit?: number;
 }
 
 export interface LibraryFolders {
@@ -646,6 +725,8 @@ export interface Leftover {
   count: number;
   /** Empty folders: how many of them the safe clean-up removes (the memory card's are found and left alone). Less than `count` says so in one sentence. */
   removable?: number;
+  /** Empty folders: how many more are on the memory card and have their own clean-up in Card health. */
+  removableOnCard?: number;
   /** Present when the engine can tidy this up with one click (the same plan as the idea above). */
   fixId?: string;
 }
@@ -707,7 +788,14 @@ export interface HealthFinding {
   safeFix?: boolean;
   /** For `half_moved_game`: the games whose move was left half done (each can be repaired on its own). */
   repairGameIds?: string[];
+  /** Which fix this finding offers (the engine decides; a finding without one has no button). `archived_entries` carries `fixIds`. */
+  fixKind?: FixKind;
+  /** `archived_entries` only: the application ids of the leftover entries the fix removes. */
+  fixIds?: string[];
 }
+
+/** The four fixes Card health can offer: empty folders on the console storage, empty folders on the memory card, the old signature patches, and the console's leftover entries for archived games. */
+export type FixKind = "console_tidy" | "card_tidy" | "static_patches" | "archived_entries";
 
 /** `not_checked`: nothing could be checked, which is neither good nor a problem. */
 export type OverallHealth = "good" | "attention" | "problem" | "not_checked";
@@ -726,6 +814,8 @@ export interface UncheckedItem {
 export interface TidyCounts {
   emptyFoldersFound: number;
   emptyFoldersRemovable: number;
+  /** How many of the empty folders on the memory card the card clean-up removes (an older engine does not say: 0). */
+  emptyFoldersRemovableOnCard: number;
   archiveMarkers: number;
 }
 
@@ -738,6 +828,60 @@ export interface HealthReport {
   notChecked: string[];
   /** The same, each in three plain parts; listed apart from the findings. */
   unchecked?: UncheckedItem[];
+}
+
+/** "Check my games" (the engine's `GamesCheck`, docs/API_SURFACE.md): the full integrity check of the installed games. Read only. */
+export type GameCheckStatus = "good" | "damaged" | "incomplete" | "unreadable" | "archived" | "not_checked";
+export type GameCheckKind = "base" | "update" | "add_on" | "other";
+export type GameCheckWhat = "does_not_match" | "missing" | "wrong_size" | "unreadable";
+
+/** One file of a game that is not as it should be (the end of its id is shown quietly; nobody is asked to read an id). */
+export interface GameCheckProblem {
+  contentId: string;
+  kind: GameCheckKind;
+  what: GameCheckWhat;
+  bytes: number | null;
+}
+
+export interface GameCheckGame {
+  applicationId: string;
+  name: string | null;
+  version: string | null;
+  status: GameCheckStatus;
+  storage: StorageKind | "both";
+  filesChecked: number;
+  filesTotal: number;
+  bytesChecked: number;
+  problems: GameCheckProblem[];
+  /** The three plain parts, in the engine's words (null for a game that is fine). */
+  whatHappened: string | null;
+  stillSafe: string | null;
+  whatToDo: string | null;
+}
+
+export interface GamesCheckTotals {
+  games: number;
+  good: number;
+  damaged: number;
+  incomplete: number;
+  unreadable: number;
+  archived: number;
+  notChecked: number;
+  files: number;
+  bytes: number;
+}
+
+export interface GamesCheck {
+  card: string;
+  /** When the check ended, as the engine wrote it (a date and time). */
+  checkedAt: string;
+  scope: "all" | "some";
+  overall: "good" | "problem" | "not_checked";
+  headline: string;
+  games: GameCheckGame[];
+  totals: GamesCheckTotals;
+  /** What could not be looked at, three plain parts each (the same shape as Card health's). */
+  unchecked: UncheckedItem[];
 }
 
 export interface FirmwareInfo {

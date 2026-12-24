@@ -13,6 +13,8 @@ use super::archive::ArchiveHandler;
 use super::cardfacts;
 use super::cardrecord::{self, InstalledRecord, Origin, RecordFile, RecordItem};
 use super::carefirmware;
+use super::careremove::{self, StageRemoval};
+use super::caretidy;
 use super::carewrite::{self, Blob, CardIdentity, CareDirs, Op, StageDir, StageManifest};
 use super::catalog;
 use super::downloader::{Asset, Downloader};
@@ -114,6 +116,14 @@ pub struct StageItem {
     /// program files that differ are replaced, the person's settings still never are.
     #[serde(default)]
     pub force: bool,
+    /// The card's version came from a trusted source (`trusted_version_source`): with a proven older version a boot file of this app that
+    /// differs is replaced too (the person still sees the plan first, every replaced file is saved and Undo puts it back).
+    #[serde(default)]
+    pub trusted_version: bool,
+    /// Files the card has byte for byte as an OLDER remembered version of this same app shipped them (by lower case path, the card's checksum):
+    /// each counts like a file the install record proves untouched, so the newest package's copy replaces it.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub proven_files: BTreeMap<String, String>,
     /// The app's old program file is replaced by the package's own (see `StageMove`). A move installs the package's files at the new places
     /// like a fresh install (the card has none of them) and removes the old program file after they are written.
     #[serde(default)]
@@ -129,8 +139,9 @@ pub struct StageMove {
     pub from: String,
     /// The package's program file that replaces it.
     pub to: String,
-    /// How the old file was proven to be this app: `record` (the install record names it with its checksum) or `nacp` (the name inside the
-    /// file matches the new version's).
+    /// How the old file was proven to be this app: `record` (the install record names it with its checksum), `nacp` (the name inside the
+    /// file matches the new version's) or `chosen` (nothing could prove it, and the person chose to use the newest build, so the files this app
+    /// knows belong to the app are replaced: they are saved first and Undo puts them back).
     pub proof: String,
     /// The proof in plain words.
     pub why: String,
@@ -307,7 +318,7 @@ impl Sources for NetSources {
                 Ok(meta) => {
                     let info = ReleaseInfo {
                         tag: meta.tag_name,
-                        published: meta.published_at.map(|d| d.to_rfc3339()),
+                        published: meta.published_at.map(crate::core::clock::rfc3339),
                         repo: meta.repo.unwrap_or_else(|| query.repo.clone()),
                         assets: meta.assets,
                         from_cache: false,
@@ -727,6 +738,53 @@ fn single_file_dir(name: &str, install_dir: Option<&str>) -> Result<String, Stri
     Ok(dir.to_string())
 }
 
+/// Where an app's boot payload goes: a loose `.bin` at the top of an app's archive (`TegraExplorer.bin`, `Lockpick_RCM.bin`) is a payload for the
+/// Hekate boot menu, so it is put in `bootloader/payloads/` (where the card's own payloads are, and where a loose `.bin` release already goes), not
+/// at the card's top level. None for any other path. Atmosphere and Hekate themselves are not apps: their archives keep their own layout.
+pub fn app_payload_home(rel: &str) -> Option<String> {
+    (!rel.contains('/') && rel.to_ascii_lowercase().ends_with(".bin"))
+        .then(|| format!("bootloader/payloads/{rel}"))
+}
+
+/// Whether an archive is a payload package: its files hold no program of their own (an app, an overlay, a module or a content file). A package that
+/// ships a `.bin` beside such a program keeps its layout, because the `.bin` is part of that program and not a payload for the boot menu.
+pub fn is_payload_package<'a>(paths: impl IntoIterator<Item = &'a str>) -> bool {
+    !paths.into_iter().any(|p| {
+        let lower = p.to_ascii_lowercase();
+        [".nro", ".ovl", ".nsp", ".kip", ".nso"]
+            .iter()
+            .any(|ext| lower.ends_with(ext))
+    })
+}
+
+/// Moves the payloads at the top of an app's unpacked archive into `bootloader/payloads/` (see [`app_payload_home`]) when the archive is a payload
+/// package (see [`is_payload_package`]); a payload whose place is already taken in the same archive stays where it is.
+fn relocate_app_payloads(
+    work: &Path,
+    written: &mut [PathBuf],
+    item: &str,
+) -> Result<(), StageError> {
+    let rels: Vec<String> = written.iter().filter_map(|f| rel_of(work, f)).collect();
+    if !is_payload_package(rels.iter().map(String::as_str)) {
+        return Ok(());
+    }
+    for file in written.iter_mut() {
+        let Some(home) = rel_of(work, file).and_then(|rel| app_payload_home(&rel)) else {
+            continue;
+        };
+        let target = work.join(&home);
+        if target.exists() {
+            continue;
+        }
+        if let Some(parent) = target.parent() {
+            fs::create_dir_all(parent).map_err(|e| stage_error("io", Some(item), e.to_string()))?;
+        }
+        fs::rename(&*file, &target).map_err(|e| stage_error("io", Some(item), e.to_string()))?;
+        *file = target;
+    }
+    Ok(())
+}
+
 /// Files the person's own settings live in: a release may ship a copy, an existing one is kept (never replaced).
 fn user_owned(rel_lower: &str) -> bool {
     rel_lower == "bootloader/hekate_ipl.ini"
@@ -777,6 +835,19 @@ pub struct Facts {
     pub in_record: bool,
     /// The person asked for exactly this version (the order of the versions cannot be proven): a differing program file is replaced.
     pub forced: bool,
+    /// The card's version came from something that can be trusted (see [`trusted_version_source`]): the record, the Homebrew App Store's
+    /// records, the module's own `toolbox.json` or the package's files byte for byte, and not a file's own label or a title id. With a proven
+    /// older version it lets a boot file of an ordinary app be replaced like any other program file.
+    pub trusted_version: bool,
+}
+
+/// True when the version on the card was read from the card's own content: `toolbox` (the module's own `toolbox.json`) or `files` (every file
+/// of one remembered package is on the card byte for byte). A record (this app's or the Homebrew App Store's) says what was installed, not what
+/// the bytes are now: a program file the person changed afterwards still has the old version in the record, so it proves nothing about the
+/// file (`record` and `libget` are therefore not trusted here; a file the record proves untouched is replaced by the record check instead).
+/// A file's own label (`nro`), a title id and a file name prove nothing.
+pub fn trusted_version_source(read_from: &str) -> bool {
+    matches!(read_from, "toolbox" | "files")
 }
 
 /// Files whose replacement by another build can stop the console from starting: only Atmosphere and Hekate themselves replace them, with proven versions.
@@ -800,12 +871,28 @@ pub fn facts_of(kind: &str, from: Option<&str>, to: &str, update: bool) -> Facts
         record_has_item: false,
         in_record: false,
         forced: false,
+        trusted_version: false,
+    }
+}
+
+/// The checksum that proves the card's copy of one file is a known older one: what the install record says this app put there, or (when the card
+/// has exactly that) the bytes an older remembered version of the same app shipped (`StageItem::proven_files`, by lower case path).
+pub fn proof_sha<'a>(
+    recorded: Option<&'a str>,
+    proven_files: &'a BTreeMap<String, String>,
+    rel_lower: &str,
+    card_sha: Option<&str>,
+) -> Option<&'a str> {
+    match (proven_files.get(rel_lower), card_sha) {
+        (Some(proven), Some(card)) if proven.eq_ignore_ascii_case(card) => Some(proven.as_str()),
+        _ => recorded,
     }
 }
 
 /// The one rule for a file of a package against the card: `mode` is `G` for what is written once and kept, `recorded_sha` is what the install
 /// record says this app put there before. Safe by default: a file the card has that differs is replaced only when the record proves the card's
-/// bytes are what this app installed, or a trusted version proves the card's is older (and for boot files, only Atmosphere and Hekate themselves).
+/// bytes are what this app installed (or the same bytes an older version of the same app shipped), or a proven older version says the card's is
+/// older (and for boot files, only Atmosphere and Hekate themselves, or an app whose version came from a trusted source).
 pub fn decide(
     rel_lower: &str,
     mode: &str,
@@ -837,7 +924,8 @@ pub fn decide(
                 }
             } else if untouched
                 || facts.forced
-                || (facts.older_proven && (facts.startup || !boot_critical(rel_lower)))
+                || (facts.older_proven
+                    && (facts.startup || facts.trusted_version || !boot_critical(rel_lower)))
             {
                 Decision::Replace
             } else {
@@ -898,6 +986,10 @@ pub struct ItemFile {
     pub action: String,
 }
 
+fn is_zero(n: &usize) -> bool {
+    *n == 0
+}
+
 /// What one item contributed.
 #[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
 pub struct ItemReport {
@@ -908,6 +1000,9 @@ pub struct ItemReport {
     pub files_same: usize,
     pub files_kept: usize,
     pub files_removed: usize,
+    /// Empty folders a card tidy-up removes (`Op::RemoveDir`), after the files.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub folders_removed: usize,
     pub bytes: u64,
     pub download_reused: bool,
     /// The real sizes of what was downloaded (the main file, then each extra), measured on this computer.
@@ -939,6 +1034,8 @@ pub struct BuildInput<'a> {
     pub card_root: &'a Path,
     pub free_bytes: Option<u64>,
     pub items: &'a [StageItem],
+    /// Apps taken off the card: every file is removed through the writer (saved first), and the app leaves the card's record.
+    pub removals: &'a [StageRemoval],
     pub themes: &'a [ThemeStep],
     pub steps: Vec<serde_json::Value>,
     pub allow_unproven: bool,
@@ -1175,6 +1272,9 @@ pub fn build_stage(
                         )
                     })?,
             );
+            if item.kind != "startup" {
+                relocate_app_payloads(&work, &mut written, &item.id)?;
+            }
             if let Some(text) = zip_entry_text(&main.path, "manifest.install") {
                 for file in cardrecord::parse_manifest_install(&text) {
                     manifest_modes.insert(
@@ -1345,6 +1445,7 @@ pub fn build_stage(
         );
         facts.older_proven |= item.proven_older;
         facts.forced = item.force;
+        facts.trusted_version = item.trusted_version;
         if let Some(entry) = full.record.as_ref().and_then(|r| r.items.get(&item.id))
             && !entry.files.is_empty()
         {
@@ -1367,7 +1468,12 @@ pub fn build_stage(
                 mode,
                 &new.sha256,
                 old.as_ref().map(|o| o.sha256.as_str()),
-                recorded_sha.as_deref(),
+                proof_sha(
+                    recorded_sha.as_deref(),
+                    &item.proven_files,
+                    &rel_lower,
+                    old.as_ref().map(|o| o.sha256.as_str()),
+                ),
                 &facts,
             )
         };
@@ -1586,6 +1692,135 @@ pub fn build_stage(
         }
     }
 
+    // 3b. Apps taken off the card: every file the plan proved to be the app's, looked at once more against the plan's checksum, then removed by the
+    // writer (which saves it first, so Undo puts it back). Only these files: never a folder, a setting or a save.
+    for removal in input.removals {
+        let mut item_report = ItemReport {
+            id: removal.id.clone(),
+            name: removal.name.clone(),
+            ..Default::default()
+        };
+        for file in &removal.files {
+            let lower = file.path.to_ascii_lowercase();
+            // A card tidy-up removes only provable signature patch files (the known folders and bootloader/patches.ini); an app's files are held to the
+            // app rules, which never allow anything below bootloader/.
+            let not_allowed = if removal.tidy {
+                !cardfacts::is_signature_patch_path(&lower)
+            } else {
+                careremove::never_remove(&lower) || clean_up_protected(&lower)
+            };
+            if not_allowed {
+                return Err(stage_error(
+                    "unsafe_removal",
+                    Some(&removal.id),
+                    format!(
+                        "{} is not a file this app removes, so {} is not removed. Nothing was changed.",
+                        file.path, removal.name
+                    ),
+                ));
+            }
+            if removed_lower.contains(&lower) || new_paths_lower.contains(&lower) {
+                continue;
+            }
+            match carewrite::file_state(input.card_root, &file.path) {
+                Ok(Some(now)) if now.sha256.eq_ignore_ascii_case(&file.sha256) => {
+                    removed_lower.insert(lower);
+                    item_report.files_removed += 1;
+                    item_report.files.push(ItemFile {
+                        path: file.path.clone(),
+                        sha256: now.sha256.clone(),
+                        size: now.size,
+                        mode: "U".to_string(),
+                        action: "remove".to_string(),
+                    });
+                    ops.push(Op::Remove {
+                        path: file.path.clone(),
+                        item: removal.id.clone(),
+                        old: now,
+                        reason: if removal.tidy {
+                            "a signature patch, now provided by sys-patch".to_string()
+                        } else {
+                            format!(
+                                "{} was taken off the card ({})",
+                                removal.name,
+                                careremove::proof_words(&file.proof)
+                            )
+                        },
+                    });
+                }
+                _ => {
+                    return Err(stage_error(
+                        "card_changed",
+                        Some(&removal.id),
+                        format!(
+                            "{} is not the file it was when the plan was made, so {} is not removed. Nothing was changed.",
+                            file.path, removal.name
+                        ),
+                    ));
+                }
+            }
+        }
+        // The folders of a card tidy-up, after the files they held: each must still hold nothing but what this run removes first.
+        for dir in &removal.dirs {
+            let op = Op::RemoveDir {
+                path: dir.path.clone(),
+                item: removal.id.clone(),
+                reason: if removal.id == caretidy::STATIC_PATCHES {
+                    "left empty once its signature patches are removed".to_string()
+                } else {
+                    "an empty folder the console left behind".to_string()
+                },
+                holds: dir.holds.clone(),
+            };
+            match carewrite::state_of(input.card_root, &op) {
+                Ok(carewrite::OpState::Old) => {}
+                Ok(_) => {
+                    return Err(stage_error(
+                        "card_changed",
+                        Some(&removal.id),
+                        format!(
+                            "{}/ is not the folder it was when the plan was made (it has gained content or is gone), so {} is not removed. Nothing was changed.",
+                            dir.path, removal.name
+                        ),
+                    ));
+                }
+                Err(message) => {
+                    return Err(stage_error("unsafe_removal", Some(&removal.id), message));
+                }
+            }
+            item_report.folders_removed += 1;
+            ops.push(op);
+        }
+        item_report.notes.push(if removal.tidy {
+            format!(
+                "removed {} file{} and {} folder{}; your other files stay",
+                item_report.files_removed,
+                if item_report.files_removed == 1 {
+                    ""
+                } else {
+                    "s"
+                },
+                item_report.folders_removed,
+                if item_report.folders_removed == 1 {
+                    ""
+                } else {
+                    "s"
+                }
+            )
+        } else {
+            format!(
+                "removed {} file{}; its settings and saves stay",
+                item_report.files_removed,
+                if item_report.files_removed == 1 {
+                    ""
+                } else {
+                    "s"
+                }
+            )
+        });
+        report.items.push(item_report);
+    }
+
     // 4. Home Menu themes: switched off, folder and all kept.
     for theme in input.themes {
         ops.push(Op::Quarantine {
@@ -1597,8 +1832,15 @@ pub fn build_stage(
     report.themes = input.themes.len();
 
     // 5. The card's own record: what was put there, from where, with which checksum.
-    let record_op = record_op(input, &stage, &full, &item_proofs, &placed, &removed_lower)?;
-    ops.push(record_op);
+    // A removal that the record does not know about and that changes nothing else leaves the record alone (no empty record is made for it).
+    let record_needed = !input.items.is_empty()
+        || !input.themes.is_empty()
+        || input.removals.is_empty()
+        || input.removals.iter().any(|r| r.in_record);
+    if record_needed {
+        let record_op = record_op(input, &stage, &full, &item_proofs, &placed, &removed_lower)?;
+        ops.push(record_op);
+    }
 
     // 6. Seal, check the space, write stage.json.
     let manifest = StageManifest {
@@ -1655,6 +1897,7 @@ pub fn probe_item(
         card_root,
         free_bytes: None,
         items: std::slice::from_ref(item),
+        removals: &[],
         themes: &[],
         steps: Vec::new(),
         allow_unproven,
@@ -1792,6 +2035,17 @@ fn record_op(
                 left_alone,
             },
         );
+    }
+    // An app that was taken off the card is no longer installed: it leaves the record too.
+    for removal in input.removals {
+        let key = record
+            .items
+            .keys()
+            .find(|k| k.eq_ignore_ascii_case(&removal.id))
+            .cloned();
+        if let Some(key) = key {
+            record.items.remove(&key);
+        }
     }
     let text = cardrecord::record_text(&record);
     let rel = carewrite::RECORD_REL.to_string();
@@ -1964,6 +2218,8 @@ mod tests {
             route: String::new(),
             proven_older: false,
             force: false,
+            trusted_version: false,
+            proven_files: BTreeMap::new(),
             moves: Vec::new(),
         }
     }
@@ -1980,6 +2236,7 @@ mod tests {
             card_root: root,
             free_bytes: None,
             items,
+            removals: &[],
             themes,
             steps: Vec::new(),
             allow_unproven: false,
@@ -2819,6 +3076,153 @@ mod tests {
     }
 
     #[test]
+    fn a_trusted_older_version_replaces_a_boot_file_of_an_app_and_an_untrusted_one_does_not() {
+        use Decision::*;
+        let nsp = "atmosphere/contents/420000000007e51a/exefs.nsp";
+        let trusted = Facts {
+            update: true,
+            older_proven: true,
+            trusted_version: true,
+            ..Default::default()
+        };
+        // The version came from the record, the store's records, the module's own toolbox.json or the package's files: the boot file is replaced.
+        assert_eq!(decide(nsp, "U", "n", Some("o"), None, &trusted), Replace);
+        assert_eq!(
+            decide("bootloader/ini/x.bin", "U", "n", Some("o"), None, &trusted),
+            Replace
+        );
+        // The same older version read from a file's own label or a title id proves nothing about the card's boot file.
+        let untrusted = Facts {
+            trusted_version: false,
+            ..trusted
+        };
+        assert_eq!(
+            decide(nsp, "U", "n", Some("o"), None, &untrusted),
+            KeepBuild
+        );
+        // Trusted but not proven older (the numbers cannot be ordered, or the card is current): kept.
+        let not_older = Facts {
+            older_proven: false,
+            ..trusted
+        };
+        assert_eq!(
+            decide(nsp, "U", "n", Some("o"), None, &not_older),
+            KeepBuild
+        );
+        // The person's settings and the files the store says to write once are never replaced by this proof.
+        assert_eq!(
+            decide("config/a/c.ini", "U", "n", Some("o"), None, &trusted),
+            Keep
+        );
+        assert_eq!(decide(nsp, "G", "n", Some("o"), None, &trusted), Keep);
+        for source in ["toolbox", "files"] {
+            assert!(trusted_version_source(source), "{source}");
+        }
+        for source in [
+            "record",
+            "libget",
+            "nro",
+            "title_id",
+            "file_name",
+            "",
+            "package3_header",
+        ] {
+            assert!(!trusted_version_source(source), "{source}");
+        }
+    }
+
+    #[test]
+    fn the_bytes_of_an_older_build_count_like_a_record_proof_only_when_the_card_has_exactly_them() {
+        let proven = BTreeMap::from([("a/x.nro".to_string(), "AAAA".to_string())]);
+        assert_eq!(
+            proof_sha(None, &proven, "a/x.nro", Some("aaaa")),
+            Some("AAAA")
+        );
+        // The card's file is something else now: the record's proof (if any) is what is left.
+        assert_eq!(proof_sha(None, &proven, "a/x.nro", Some("bbbb")), None);
+        assert_eq!(
+            proof_sha(Some("rec"), &proven, "a/x.nro", Some("bbbb")),
+            Some("rec")
+        );
+        assert_eq!(
+            proof_sha(Some("rec"), &proven, "a/y.nro", Some("aaaa")),
+            Some("rec")
+        );
+        assert_eq!(proof_sha(None, &proven, "a/x.nro", None), None);
+    }
+
+    #[test]
+    fn the_build_replaces_a_boot_file_when_the_version_is_trusted_or_the_bytes_are_an_older_builds_own()
+     {
+        let base = temp("stage-trusted-boot");
+        let card = base.join("card");
+        fs::create_dir_all(&card).unwrap();
+        let nsp = "atmosphere/contents/420000000007e51a/exefs.nsp";
+        put(&card, nsp, b"old module");
+        put(&card, "switch/app/app.nro", b"old program");
+        let zip = zip_of(&[(nsp, b"new module"), ("switch/app/app.nro", b"new program")]);
+        let sources = FakeSources::default();
+        sources
+            .files
+            .borrow_mut()
+            .insert("https://x/a.zip".into(), zip.clone());
+        let make = || {
+            item(
+                "app",
+                &zip,
+                "https://x/a.zip",
+                Proof::Sha256 {
+                    value: sha256_hex(&zip),
+                },
+            )
+        };
+        let id = identity();
+        let actions = |it: &StageItem| {
+            let report = probe_item(it, &id, &card, &sources, &dirs_in(&base), false).unwrap();
+            let action = |p: &str| {
+                report
+                    .files
+                    .iter()
+                    .find(|f| f.path == p)
+                    .map(|f| f.action.clone())
+                    .unwrap_or_default()
+            };
+            (action(nsp), action("switch/app/app.nro"))
+        };
+        // The version is older (1.0.0 against 1.1.0) but not from a trusted source: the program is replaced, the boot file is kept.
+        let it = make();
+        assert_eq!(
+            actions(&it),
+            ("kept_build".to_string(), "replace".to_string())
+        );
+        // The version came from a trusted source: the boot file is replaced too.
+        let mut trusted = make();
+        trusted.trusted_version = true;
+        assert_eq!(
+            actions(&trusted),
+            ("replace".to_string(), "replace".to_string())
+        );
+        // Trusted, but the order is not proven older: kept.
+        let mut same = make();
+        same.trusted_version = true;
+        same.from = Some("1.1.0".to_string());
+        assert_eq!(actions(&same).0, "kept_build");
+        // The card has exactly the bytes an older remembered version of this app shipped: they count like the record's proof.
+        let mut older_bytes = make();
+        older_bytes
+            .proven_files
+            .insert(nsp.to_string(), sha256_hex(b"old module"));
+        assert_eq!(actions(&older_bytes).0, "replace");
+        // A proof for other bytes than the card has proves nothing.
+        let mut wrong = make();
+        wrong
+            .proven_files
+            .insert(nsp.to_string(), sha256_hex(b"some other build"));
+        assert_eq!(actions(&wrong).0, "kept_build");
+        let _ = fs::remove_dir_all(base);
+    }
+
+    #[test]
     fn the_rule_for_one_file_is_the_same_everywhere() {
         use Decision::*;
         let fresh = Facts::default();
@@ -2931,6 +3335,78 @@ mod tests {
         for name in ["a.nro", "b.ovl", "c.kip", "d.nsp", "e.bin", "f.nso"] {
             assert!(!is_config_like(name), "{name}");
         }
+    }
+
+    #[test]
+    fn an_apps_loose_payload_is_staged_in_the_payload_folder_and_atmosphere_and_hekate_keep_their_layout()
+     {
+        assert_eq!(
+            app_payload_home("TegraExplorer.bin").as_deref(),
+            Some("bootloader/payloads/TegraExplorer.bin")
+        );
+        assert_eq!(app_payload_home("switch/x.bin"), None);
+        assert_eq!(app_payload_home("hbmenu.nro"), None);
+        let base = temp("payload-home");
+        let card = base.join("card");
+        fs::create_dir_all(&card).unwrap();
+        assert!(is_payload_package(["Lockpick_RCM.bin", "README.md"]));
+        assert!(!is_payload_package([
+            "LabPad.bin",
+            "switch/labpad/labpad.nro"
+        ]));
+        let zip = zip_of(&[
+            ("Lockpick_RCM.bin", b"payload"),
+            ("switch/other.txt", b"notes"),
+        ]);
+        let sources = FakeSources::default();
+        sources
+            .files
+            .borrow_mut()
+            .insert("https://x/p.zip".into(), zip.clone());
+        let proof = Proof::Sha256 {
+            value: sha256_hex(&zip),
+        };
+        let id = identity();
+        let dirs = dirs_in(&base);
+        let app = item("lockpick", &zip, "https://x/p.zip", proof.clone());
+        let report = probe_item(&app, &id, &card, &sources, &dirs, false).unwrap();
+        let mut paths: Vec<&str> = report.files.iter().map(|f| f.path.as_str()).collect();
+        paths.sort();
+        assert_eq!(
+            paths,
+            vec!["bootloader/payloads/Lockpick_RCM.bin", "switch/other.txt"]
+        );
+        // A package that ships a program beside its `.bin` keeps its layout: the `.bin` belongs to that program.
+        let mixed = zip_of(&[
+            ("LabPad.bin", b"part of the program"),
+            ("switch/labpad/labpad.nro", b"program"),
+        ]);
+        sources
+            .files
+            .borrow_mut()
+            .insert("https://x/m.zip".into(), mixed.clone());
+        let kept = item(
+            "labpad",
+            &mixed,
+            "https://x/m.zip",
+            Proof::Sha256 {
+                value: sha256_hex(&mixed),
+            },
+        );
+        let report = probe_item(&kept, &id, &card, &sources, &dirs, false).unwrap();
+        assert!(report.files.iter().any(|f| f.path == "LabPad.bin"));
+        assert!(
+            !report
+                .files
+                .iter()
+                .any(|f| f.path.starts_with("bootloader/payloads/"))
+        );
+        // Hekate's own release keeps its payload at the top level (its layout is its own).
+        let mut hekate = item("hekate", &zip, "https://x/p.zip", proof);
+        hekate.kind = "startup".to_string();
+        let report = probe_item(&hekate, &id, &card, &sources, &dirs, false).unwrap();
+        assert!(report.files.iter().any(|f| f.path == "Lockpick_RCM.bin"));
+        let _ = fs::remove_dir_all(base);
     }
 
     /// Real store packages unpacked by the staging code, to see their layout (file lists only; nothing is written to any card).

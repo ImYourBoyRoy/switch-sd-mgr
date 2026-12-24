@@ -16,6 +16,7 @@ import type { CommandLayers } from "../../hooks/useCommandLayers";
 
 const GROUPS: { group: ShortcutGroup; title: StringKey }[] = [
   { group: "general", title: "keys.group.general" },
+  { group: "lists", title: "keys.group.lists" },
   { group: "goto", title: "keys.group.goto" },
 ];
 
@@ -83,6 +84,7 @@ export function ShortcutHelp({ layers }: { layers: CommandLayers }) {
           </section>
         ))}
         <p className="shortcut-note">{t("keys.note")}</p>
+        <p className="shortcut-note">{t("keys.lists.note")}</p>
       </div>
     </div>
   );

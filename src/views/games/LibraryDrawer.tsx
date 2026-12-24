@@ -146,9 +146,11 @@ export function LibraryDrawer({ applicationId, cardId, cardLabel, onClose, onAdd
   const api = useGamesApi();
   const [detail, setDetail] = useState<LibraryGameDetail | null>(null);
   const [error, setError] = useState<UiError | null>(null);
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     let live = true;
     setDetail(null);
+    setError(null);
     api.libraryGame(applicationId, cardId).then(
       (found) => live && setDetail(found),
       (raw) => live && setError(toUiError(raw)),
@@ -156,7 +158,7 @@ export function LibraryDrawer({ applicationId, cardId, cardLabel, onClose, onAdd
     return () => {
       live = false;
     };
-  }, [api, applicationId, cardId]);
+  }, [api, applicationId, cardId, attempt]);
   const choosing = onChoice !== undefined;
   const parts = useMemo(() => (detail ? [detail.base, detail.update, ...detail.extras].filter((p): p is LibraryPart => p !== undefined) : []), [detail]);
   const defaults = useMemo(() => new Set(parts.filter((p) => p.selectedByDefault).map((p) => p.titleId)), [parts]);
@@ -164,10 +166,10 @@ export function LibraryDrawer({ applicationId, cardId, cardLabel, onClose, onAdd
   const toggle = (titleId: string) => onChoice?.(applicationId, toggledPart([...defaults], choice, titleId));
   const withCard = Boolean(cardId && detail?.game.card);
   const game = detail?.game;
-  const label = game?.label ?? t("common.loading");
+  const label = game?.label ?? t(error ? "library.drawer.unavailable" : "common.loading");
   return (
     <Drawer label={label} onClose={onClose}>
-      {error ? <ErrorPanel error={error} /> : null}
+      {error ? <ErrorPanel error={error} onRetry={() => setAttempt((n) => n + 1)} /> : null}
       {game && detail ? (
         <>
           <div className="drawer-head">

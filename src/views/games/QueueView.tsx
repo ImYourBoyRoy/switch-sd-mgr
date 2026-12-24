@@ -105,6 +105,7 @@ export function QueueView() {
             {open.length > 0 ? (
               <div className="footer-group">
                 <p className="job-note">{t("queue.summary", { count: open.length })}</p>
+                {!writable ? <p className="job-note">{t("queue.lookOnly")}</p> : null}
                 <Button variant="primary" size="lg" onClick={() => void run()} disabled={!writable || job.state === "running"}>
                   {needsRetry ? t("queue.retry") : t("queue.run")}
                 </Button>

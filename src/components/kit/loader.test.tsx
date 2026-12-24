@@ -10,7 +10,6 @@ import { buildGames } from "../../api/mockData";
 import type { GamesApi } from "../../api/gamesApi";
 import type { JobProgress } from "../../api/types";
 import { GameRow } from "./GameViews";
-import { JobProgress as JobProgressView } from "./JobProgress";
 import { LiveLoader } from "./LiveLoader";
 import { LoadingPanel } from "./LoadingPanel";
 import { LoadingStrip } from "./LoadingStrip";
@@ -32,12 +31,11 @@ import {
   percentOf,
   shelfBooks,
   snapshotOf,
-  stageItems,
   updateCells,
   updateCounts,
   useThrottledText,
 } from "./loaderModel";
-import type { LoaderScene } from "./loaderModel";
+import type { PictureScene } from "./loaderModel";
 
 afterEach(() => {
   cleanup();
@@ -113,18 +111,6 @@ describe("scene state from progress and discoveries", () => {
     expect(counted.slice(0, 4)).toEqual(["current", "current", "update", "missing"]);
   });
 
-  it("names the steps of a staged job and where it is", () => {
-    const labelled = stageItems(snapshotOf(ev({ stage: "x", message: "Copy" })), ["Check", "Copy", "Finish"]);
-    expect(labelled.map((i) => i.state)).toEqual(["done", "doing", "todo"]);
-    let s = mergeProgress(EMPTY_SNAPSHOT, ev({ stage: "step-0", message: "Checking the card", done: 0, total: 3 }));
-    s = mergeProgress(s, ev({ stage: "step-1", message: "Copying", done: 1, total: 3 }));
-    const numbered = stageItems(s);
-    expect(numbered.map((i) => i.label)).toEqual(["Checking the card", "Copying", t("progress.step", { done: 3, total: 3 })]);
-    expect(numbered.map((i) => i.state)).toEqual(["done", "doing", "todo"]);
-    expect(stageItems(mergeProgress(s, ev({ stage: "done", message: "Done", done: 3, total: 3 }))).every((i) => i.state === "done")).toBe(true);
-    expect(stageItems(snapshotOf(ev({ stage: "apply" }))).map((i) => i.state)).toEqual(["done", "done", "doing", "todo"]);
-  });
-
   it("writes the counter and the spoken sentence in plain words", () => {
     const s = snapshotOf(ev({ message: "Reading apps", done: 21, total: 28 }));
     expect(counterText(s, "card")).toBe(t("loader.countOf", { done: 21, total: 28 }));
@@ -132,7 +118,7 @@ describe("scene state from progress and discoveries", () => {
     expect(announcement(s, "card")).toContain(t("a11y.progress", { percent: 75 }));
     expect(counterText(snapshotOf(ev({ found: { games: 47 } })), "library")).toBe(t("loader.found", { count: 47 }));
     expect(counterText(snapshotOf(ev({ done: 9 })), "card")).toBe(t("loader.readSoFar", { count: 9 }));
-    expect(counterText(EMPTY_SNAPSHOT, "bar")).toBe("");
+    expect(counterText(EMPTY_SNAPSHOT)).toBe("");
   });
 
   it("routes events to the loader that asked for them", () => {
@@ -185,7 +171,7 @@ describe("the live region", () => {
 });
 
 describe("LiveLoader", () => {
-  const scenes: LoaderScene[] = ["card", "library", "updates", "stages", "bar"];
+  const scenes: PictureScene[] = ["card", "library", "updates"];
 
   it("exposes a determinate progressbar with its value, and an indeterminate one without", () => {
     const { rerender } = render(<LiveLoader scene="card" title="Reading your card" snapshot={snapshotOf(ev({ done: 21, total: 28 }))} />);
@@ -236,7 +222,7 @@ describe("LiveLoader", () => {
 
   it("follows the system's reduced-motion setting", () => {
     window.matchMedia = vi.fn().mockImplementation((query: string) => ({ matches: query.includes("reduce"), media: query, addEventListener: () => undefined, removeEventListener: () => undefined })) as unknown as typeof window.matchMedia;
-    const { container } = render(<LiveLoader scene="bar" title="T" snapshot={EMPTY_SNAPSHOT} />);
+    const { container } = render(<LiveLoader scene="card" title="T" snapshot={mergeProgress(EMPTY_SNAPSHOT, ev({ found: { homebrew: 2 } }))} />);
     expect(container.querySelector("[data-motion]")?.getAttribute("data-motion")).toBe("still");
     // @ts-expect-error the test removes the stub again
     delete window.matchMedia;
@@ -271,18 +257,6 @@ describe("LiveLoader", () => {
     const games = screen.getByText(t("loader.card.games")).closest("li");
     expect(games?.textContent).toContain("47");
     expect(screen.getByText(t("loader.card.homebrew")).closest("li")?.textContent).toContain("12");
-  });
-});
-
-describe("JobProgress", () => {
-  it("shows a stepper with the steps it was given and the Stop button", () => {
-    const stop = vi.fn();
-    render(<JobProgressView title="Updating" progress={{ stage: "x", message: "Copy", done: 1, total: 3 }} steps={["Check", "Copy", "Finish"]} onCancel={stop} />);
-    expect(screen.getAllByRole("listitem").map((li) => li.getAttribute("aria-current"))).toEqual([null, "step", null]);
-    screen.getByRole("button", { name: t("progress.cancel") }).click();
-    expect(stop).toHaveBeenCalled();
-    expect(screen.getByText(t("progress.cancelSafe"))).toBeTruthy();
-    expect(screen.getByText(t("progress.keepPlugged"))).toBeTruthy();
   });
 });
 
@@ -451,7 +425,7 @@ describe("the shelf and the named package tiles", () => {
       expect(root.querySelector(".ll-state-badge")?.getAttribute("data-state")).toBe(state);
       view.unmount();
     }
-    render(<LiveLoader scene="bar" title="T" snapshot={snapshot} state="done" stateText="Saved 3 games" />);
+    render(<LiveLoader scene="library" title="T" snapshot={snapshot} state="done" stateText="Saved 3 games" />);
     expect(screen.getAllByText("Saved 3 games").length).toBeGreaterThan(0);
   });
 });

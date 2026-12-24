@@ -87,3 +87,27 @@ describe("keys", () => {
     expect(describeKeysText(["g", "h"], false, "then")).toBe("G then H");
   });
 });
+
+describe("the native behaviours' shortcuts", () => {
+  it("runs Look again on F5 and on Ctrl+R, and shows F5 as its hint", () => {
+    const f5 = resolveShortcut([], "F5");
+    expect(f5.kind === "run" && f5.shortcut.command).toBe("page.refresh");
+    const r = resolveShortcut([], "mod+r");
+    expect(r.kind === "run" && r.shortcut.command).toBe("page.refresh");
+    expect(shortcutForCommand("page.refresh")?.keys).toEqual(["F5"]);
+  });
+
+  it("only describes the list keys: pressing them in the shortcut layer runs nothing", () => {
+    const lists = SHORTCUTS.filter((s) => s.group === "lists");
+    expect(lists.map((s) => s.id)).toEqual(["list-open", "list-toggle", "list-all", "list-remove", "list-menu", "list-one", "list-run"]);
+    for (const shortcut of lists) expect(shortcut.command, shortcut.id).toBeNull();
+    expect(resolveShortcut([], "Delete").kind).toBe("none");
+    expect(resolveShortcut([], "mod+a").kind).toBe("none");
+  });
+
+  it("draws the list keys as key caps", () => {
+    expect(describeKeys([" "], false)).toEqual([["Space"]]);
+    expect(describeKeys(["shift+F10"], false)).toEqual([["Shift", "F10"]]);
+    expect(describeKeys(["mod+Click"], true)).toEqual([["⌘", "Click"]]);
+  });
+});

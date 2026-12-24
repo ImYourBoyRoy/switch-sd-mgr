@@ -80,7 +80,7 @@ describe("one set of empty-folder numbers", () => {
 });
 
 describe("Make room", () => {
-  it("lists the empty folders as a row of the same list, with the one sentence about the ones that stay, and ticking it adds it to the summary", async () => {
+  it("lists the empty folders as a row of the same list, with the one sentence that says where the others are removed, and ticking it adds it to the summary", async () => {
     render(
       <Providers api={mock()}>
         <MakeRoomView />
@@ -88,8 +88,9 @@ describe("Make room", () => {
     );
     const box = (await screen.findByRole("checkbox", { name: t("room.choose.pick", { name: t("room.left.empty_folders") }) })) as HTMLInputElement;
     const row = box.closest("li") as HTMLElement;
-    // 6 found, 4 removed here: the row says so in one sentence and counts the 4.
-    expect(within(row).getByText(t("room.left.partial", { removable: 4, found: 6, rest: 2 }))).toBeTruthy();
+    // 6 found, 4 removed here: the row says so in one sentence and counts the 4. The other 2 are on the memory card, and Card health has their own clean-up: the row never says they "stay".
+    expect(within(row).getByText(t("room.left.partial.card", { removable: 4, found: 6, count: 2 }))).toBeTruthy();
+    expect(within(row).queryByText(/stay/)).toBeNull();
     const sum = () => (document.querySelector(".room-rail-sum") as HTMLElement).textContent;
     expect(sum()).toContain(t("room.rail.none"));
     fireEvent.click(box);
@@ -113,7 +114,9 @@ describe("Make room", () => {
     const rail = () => document.querySelector(".room-rail") as HTMLElement;
     const shape = () => [...rail().children].map((c) => c.tagName + (c.matches("button") ? ":" + c.textContent : ""));
     const before = shape();
-    expect(before).toEqual(["H2", "DIV", `BUTTON:${t("room.rail.action")}`]);
+    // The one line that says "you see exactly what goes before anything is removed" sits above the button, which stays last.
+    expect(before).toEqual(["H2", "DIV", "P", `BUTTON:${t("room.rail.action")}`]);
+    expect(rail().textContent).toContain(t("room.rail.safe"));
     expect(rail().textContent).toContain(t("room.rail.none"));
     expect((within(rail()).getByRole("button") as HTMLButtonElement).disabled).toBe(true);
     fireEvent.click(first);
@@ -146,7 +149,7 @@ describe("Make room", () => {
 });
 
 describe("Card health", () => {
-  it("names the same numbers on its button, says in one sentence that only some can be removed, and leaves the memory card's alone", async () => {
+  it("names the same numbers on its button, and gives the memory card's empty folders their own button instead of saying they stay", async () => {
     render(
       <Providers api={mock()}>
         <CardHealthView />
@@ -156,9 +159,11 @@ describe("Card health", () => {
     const console = screen.getByText("Empty folders on the console storage").closest("li") as HTMLElement;
     expect(within(console).getByText("4 empty folders are left over from removed games.")).toBeTruthy();
     expect(within(console).getByRole("button", { name: t("fix.label.folders", { count: 4 }) })).toBeTruthy();
-    expect(within(console).getByText(t("room.left.partial", { removable: 4, found: 6, rest: 2 }))).toBeTruthy();
+    // Every one of the 6 has a button (4 here, 2 on the memory card), so no sentence about folders that "stay" or are "left alone" appears.
+    expect(screen.queryByText(/stay/)).toBeNull();
+    expect(screen.queryByText(/The clean-ups leave/)).toBeNull();
     const card = screen.getByText("Empty folders on the memory card").closest("li") as HTMLElement;
-    expect(within(card).queryByRole("button", { name: /^Remove/ })).toBeNull();
+    expect(within(card).getByRole("button", { name: t("fix.label.folders", { count: 2 }) })).toBeTruthy();
     expect(within(card).getByText("2 empty folders are left over from removed games.")).toBeTruthy();
   });
 });

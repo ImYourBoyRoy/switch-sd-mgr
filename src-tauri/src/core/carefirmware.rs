@@ -1355,6 +1355,7 @@ mod tests {
                 Op::Remove { .. } => "remove",
                 Op::Put { .. } => "put",
                 Op::Quarantine { .. } => "q",
+                Op::RemoveDir { .. } => "remove_dir",
             })
             .collect();
         assert!(
@@ -1363,7 +1364,7 @@ mod tests {
         assert!(placement.ops.iter().all(|op| match op {
             Op::Put { path, .. } | Op::Remove { path, .. } =>
                 path.starts_with("firmware/") && path.ends_with(".nca"),
-            Op::Quarantine { .. } => false,
+            Op::Quarantine { .. } | Op::RemoveDir { .. } => false,
         }));
         // Running it again on a card that already has the set changes nothing.
         for (name, bytes) in &new_files {

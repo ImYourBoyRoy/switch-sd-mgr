@@ -122,6 +122,19 @@ describe("the list, one game and choosing", () => {
     expect(calls.filter((c) => c.command === "cmd_games_library_list").map((c) => c.args.target)).toEqual([{ image: "card:SWITCHTEST" }, null]);
   });
 
+  it("reads a game the console only remembers as a library game the card does not hold, with the parts an install again would bring and their size", async () => {
+    const archivedRow = { ...row, id: GAME, folders: ["Server", "Old downloads"], card: { on_card: false, extras: 0, new_to_card: true, update_ready: false, extras_to_add: 1, library_missing_update: false, extras_only_on_card: 0, add_title_ids: [GAME, UPDATE, "0100aaaa00001001"], add_bytes: 7_400_000_000 } };
+    const noGame = { ...row, id: "0100bbbb00000000", base: null, card: { on_card: false, extras: 0, new_to_card: false, update_ready: false, extras_to_add: 0, library_missing_update: false, extras_only_on_card: 0, cant_add: "no_game", add_title_ids: [], add_bytes: 0 } };
+    handlers.cmd_games_library_list = () => ({ total: 2, matched: 2, rows: [archivedRow, noGame] });
+    const list = await createRealApi().libraryList({ query: "", filters: ["not_on_card"], sort: "name", group: "none", cardId: "card:SWITCHTEST" });
+    expect(callOf("cmd_games_library_list")?.args).toMatchObject({ target: { image: "card:SWITCHTEST" }, request: { query: "", filters: ["not_on_card"], limit: 5000 } });
+    expect(list.rows[0]).toMatchObject({ folders: ["Server", "Old downloads"], card: { onCard: false, newToCard: true, addTitleIds: [GAME, UPDATE, "0100aaaa00001001"], addBytes: 7_400_000_000 } });
+    expect(list.rows[0].card?.cantAdd).toBeUndefined();
+    expect(list.rows[1].card).toMatchObject({ cantAdd: "no_game", addTitleIds: [], addBytes: 0 });
+    // One question, no per-game selection: nothing was asked of the selection command.
+    expect(callOf("cmd_games_library_select")).toBeUndefined();
+  });
+
   it("remembers what a selection resolved to, so the add flow takes the selection keys: games already on the card keep their storage", async () => {
     handlers.cmd_games_library_select = () => ({
       packages: [{ path: "/srv/Alpha/update.nsp", folder: "Server", application_id: GAME, title_ids: [UPDATE], storage: "nand", size_bytes: 700, whole_file: false }],

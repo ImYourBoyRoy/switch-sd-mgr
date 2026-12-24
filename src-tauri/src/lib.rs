@@ -1746,7 +1746,7 @@ async fn install_single_source(
         .cloned()
         .collect();
     if !removed.is_empty() {
-        let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S").to_string();
+        let stamp = crate::core::clock::stamp_local_now();
         if let Some(folder) =
             crate::core::cleaninstall::snapshot_files(&sd_root, &removed, &id, &stamp)
                 .map_err(|e| e.to_string())?
@@ -2100,7 +2100,6 @@ pub fn run() {
     let startup_settings_path = p_settings_path.clone();
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .plugin(tauri_plugin_opener::init())
         .plugin(
             // Our own code logs at info; every other crate (the FAT library logs every cluster read at
             // trace level) only at warn, so the log stays readable.
@@ -2212,6 +2211,9 @@ pub fn run() {
             commands::games::cmd_games_library_set_config,
             commands::games::cmd_games_library_scan,
             commands::games::cmd_games_library_folders,
+            commands::games::cmd_games_library_folder_contents,
+            commands::games::cmd_games_library_folder_open,
+            commands::games::cmd_games_library_folder_rename,
             commands::games::cmd_games_library_list,
             commands::games::cmd_games_library_game,
             commands::games::cmd_games_library_select,
@@ -2223,6 +2225,7 @@ pub fn run() {
             commands::games::cmd_games_move_repair_plan,
             commands::games::cmd_games_move_repair_build,
             commands::games::cmd_games_card_health,
+            commands::games::cmd_games_check,
             commands::games::cmd_games_firmware_status,
             commands::games::cmd_games_firmware_plan,
             commands::games::cmd_games_undo_files,
