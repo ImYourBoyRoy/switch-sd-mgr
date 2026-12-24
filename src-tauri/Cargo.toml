@@ -1,6 +1,6 @@
 [package]
 name = "switch-sd-mgr"
-version = "7.0.0"
+version = "7.1.0"
 description = "Switch SD Manager"
 authors = ["Roy Dawson IV"]
 edition = "2024"
@@ -11,15 +11,14 @@ name = "switch_sd_mgr_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]
-tauri-build = { version = "2.8.0", features = [] }
+tauri-build = { version = "2.8.1", features = [] }
 
 [dependencies]
-tauri = { version = "2.13.0", features = [] }
-tauri-plugin-opener = "2.7.3"
+tauri = { version = "2.13.1", features = [] }
 tauri-plugin-log = "2.10.2"
-serde = { version = "1.0.229", features = ["derive"] }
-serde_json = "1.0.154"
-tokio = { version = "1.54.1", features = ["full"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+tokio = { version = "1.54.2", features = ["full"] }
 reqwest = { version = "0.13.5", default-features = false, features = [
     "rustls",        # TLS via rustls + rustls-platform-verifier (native cert store, no OpenSSL)
     "json",          # serde_json request/response body helpers
@@ -29,10 +28,10 @@ reqwest = { version = "0.13.5", default-features = false, features = [
 ] }
 scraper = "0.29.0"
 clap = { version = "4.6.10", features = ["derive", "string"] }
-zip = "9.9.0"
+zip = "9.10.0"
 sha2 = "0.11.3"
-chrono = { version = "0.4.45", features = ["serde"] }
-tracing = "0.1.44"
+jiff = { version = "1.1.1", features = ["serde"] }
+tracing = "0.1.45"
 futures-util = "0.3.34"
 walkdir = "2.5.1"
 anyhow = "1.0.105"
@@ -47,7 +46,8 @@ semver = "1.0.28"
 aes = "0.9.4"
 ctr = "0.10.1"
 xts-mode = "0.6.0"
-fatfs = "0.3.6"
+# `chrono` is switched off: the program gives FAT volumes their clock itself (core/clock.rs `fat_options`).
+fatfs = { version = "0.3.6", default-features = false, features = ["std", "alloc"] }
 crc32fast = "1"
 zstd = "0.14.5"
 flate2 = "1.1.11"
