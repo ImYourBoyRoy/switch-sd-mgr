@@ -97,7 +97,6 @@
   gap: var(--space-3);
   min-height: var(--target-min);
   min-width: 0;
-  cursor: pointer;
 }
 
 .step-check input[type="checkbox"] {

@@ -1,0 +1,85 @@
+/* ./src/styles/ion-controls.css */
+/*
+ * The Ion controls (docs/UX.md 8.17): the switch, search fields, the tick box, key caps, disclosure rows and the details box, on the same radii and the same quiet-until-hover edges
+ * as the buttons (buttons.css). Fields (inputs, selects, text areas) get their radius, hover and focus glow in base.css. Tokens only.
+ */
+
+/* ---- Switch: a track that is the accent when on, a thumb with a soft shadow ---- */
+.setting-row input[type="checkbox"],
+.switch-row input[type="checkbox"] {
+  box-shadow: inset 0 1px 2px var(--scrim);
+}
+
+.setting-row input[type="checkbox"]::before,
+.switch-row input[type="checkbox"]::before {
+  box-shadow: var(--shadow-card);
+}
+
+.setting-row input[type="checkbox"]:checked,
+.switch-row input[type="checkbox"]:checked {
+  box-shadow: var(--edge-light);
+}
+
+.setting-row input[type="checkbox"]:focus-visible,
+.switch-row input[type="checkbox"]:focus-visible {
+  box-shadow: var(--focus-ring), var(--glow-focus);
+}
+
+/* ---- Search: the glyph sits in the field, the field is as tall as a button ---- */
+.kit-search svg,
+.search-box svg {
+  color: var(--muted);
+}
+
+.kit-search input:focus-visible ~ svg,
+.search-box input:focus-visible ~ svg {
+  color: var(--accent);
+}
+
+/* ---- The tick box ---- */
+.tick-box-mark {
+  border-width: 1.5px;
+  border-radius: var(--radius-sm);
+  box-shadow: var(--edge-light);
+}
+
+.tick-box[data-checked="true"] .tick-box-mark,
+.tick-box[data-mixed="true"] .tick-box-mark {
+  background-color: var(--accent);
+  box-shadow: var(--edge-light), var(--shadow-card);
+}
+
+/* ---- Key caps and paths ---- */
+.palette kbd,
+.shortcut-help kbd,
+.shortcut-hint kbd {
+  border-color: var(--border);
+  border-bottom-width: 2px;
+  background-color: var(--sunken);
+  color: var(--text);
+}
+
+.path-value,
+.path-code,
+.details-box,
+.raw-diff-view {
+  border-radius: var(--radius);
+  box-shadow: inset 0 1px 2px var(--scrim);
+}
+
+/* ---- Disclosure rows ---- */
+.fold {
+  border-top-color: var(--border);
+}
+
+.fold-toggle,
+.disclosure-toggle {
+  border-radius: var(--radius);
+}
+
+/* ---- Form labels: a small, calm label above its field ---- */
+.form-label,
+.field-label {
+  font-weight: var(--weight-medium);
+  letter-spacing: 0.01em;
+}

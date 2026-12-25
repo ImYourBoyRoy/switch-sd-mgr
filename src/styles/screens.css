@@ -231,7 +231,6 @@
   padding: var(--space-3);
   border: 1px solid var(--control-border);
   border-radius: var(--radius);
-  cursor: pointer;
 }
 
 .choice:hover {

@@ -1,0 +1,164 @@
+/* ./src/styles/motion-overlays.css */
+/*
+ * Motion, part 3: everything that floats (docs/UX.md 8.18). Inside `@media (prefers-reduced-motion: no-preference)` only; transform and opacity only.
+ *
+ *  - Scrim: fades in (the blur is on the scrim itself and does not animate).
+ *  - Dialog (`.kit-dialog`, `.modal`): grows from `--scale-pop` and fades in with a small spring.
+ *  - Drawer: slides in from its edge with the settling curve (no overshoot, so it never pokes past the window).
+ *  - Menus and popovers: grow from the corner they hang from (`transform-origin` is the anchor corner).
+ *  - Command palette: drops in from a little above.
+ *  - Toast: slides in from the corner it sits in and carries a thin countdown bar that runs for its time on screen and pauses while it is read; it leaves with a short fade.
+ * Opening is the only direction animated for dialogs, drawers and menus: closing is immediate (never delayed), because focus and the page behind must be usable at once.
+ */
+.toast {
+  position: relative;
+  overflow: hidden;
+}
+
+/* The countdown bar of a toast that goes away by itself (an error stays, and has none): its length of time is set inline as --toast-ttl. */
+.toast[data-timed="true"]::after {
+  content: "";
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  height: 2px;
+  background-color: var(--accent);
+  opacity: 0.55;
+  transform-origin: left center;
+  transform: scaleX(0);
+}
+
+.toast[data-tone="good"][data-timed="true"]::after {
+  background-color: var(--good);
+}
+
+.ctx-menu,
+.filter-panel,
+.term-tip {
+  transform-origin: top left;
+}
+
+.folder-menu-panel {
+  transform-origin: top right;
+}
+
+@media (forced-colors: active) {
+  .toast[data-timed="true"]::after {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  /* ---- The scrim ---- */
+  .kit-dialog-overlay,
+  .drawer-overlay,
+  .modal-overlay,
+  .palette-overlay,
+  .drop-overlay {
+    animation: scrim-in var(--motion-base) var(--ease) backwards;
+  }
+
+  /* ---- Dialogs ---- */
+  .kit-dialog,
+  .modal {
+    animation: pop-in var(--motion-slow) var(--ease-spring) backwards;
+  }
+
+  /* ---- The side panel ---- */
+  .drawer {
+    animation: drawer-slide var(--motion-slow) var(--ease) backwards;
+  }
+
+  /* ---- Menus, the glossary tip and the filter popover ---- */
+  .ctx-menu[data-placed="true"],
+  .folder-menu-panel,
+  .filter-panel,
+  .term-tip {
+    animation: menu-in var(--motion-base) var(--ease-spring) backwards;
+  }
+
+  /* ---- The command palette ---- */
+  .palette {
+    animation: palette-in var(--motion-base) var(--ease-spring) backwards;
+  }
+
+  .palette-option {
+    transition:
+      background-color var(--motion-fast) var(--ease),
+      box-shadow var(--motion-fast) var(--ease),
+      transform var(--motion-fast) var(--ease);
+  }
+
+  .palette-option[data-active="true"] {
+    transform: translateX(2px);
+  }
+
+  /* ---- Toasts ---- */
+  .toast {
+    animation: toast-in var(--motion-slow) var(--ease-spring) backwards;
+    transition:
+      opacity var(--motion-fast) var(--ease),
+      transform var(--motion-fast) var(--ease);
+  }
+
+  .toast[data-leaving="true"] {
+    opacity: 0;
+    transform: translateX(var(--shift-pop));
+  }
+
+  .toast[data-timed="true"]::after {
+    animation: toast-countdown var(--toast-ttl, 6s) linear forwards;
+  }
+
+  .toast[data-timed="true"][data-paused="true"]::after {
+    animation-play-state: paused;
+  }
+}
+
+@keyframes scrim-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes pop-in {
+  from {
+    opacity: 0;
+    transform: scale(var(--scale-pop)) translateY(var(--shift-pop));
+  }
+}
+
+@keyframes drawer-slide {
+  from {
+    opacity: 0.4;
+    transform: translateX(100%);
+  }
+}
+
+@keyframes menu-in {
+  from {
+    opacity: 0;
+    transform: scale(var(--scale-pop));
+  }
+}
+
+@keyframes palette-in {
+  from {
+    opacity: 0;
+    transform: translateY(calc(var(--shift-pop) * -1.5)) scale(0.98);
+  }
+}
+
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translate(calc(var(--shift-pop) * 3), var(--shift-pop));
+  }
+}
+
+@keyframes toast-countdown {
+  to {
+    transform: scaleX(1);
+  }
+}

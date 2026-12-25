@@ -63,7 +63,7 @@ function ratio(a: string, b: string): number {
   return (hi + 0.05) / (lo + 0.05);
 }
 
-const SURFACES = ["bg", "sidebar", "surface", "raised", "sunken", "tint", "art-bg"];
+const SURFACES = ["bg", "sidebar", "surface", "raised", "sunken", "hover", "tint", "art-bg"];
 const STATUS_TINTS = ["good-tint", "warn-tint", "danger-tint"];
 const STATUS_SURFACES = ["bg", "sidebar", "surface", "raised", "sunken"];
 
@@ -77,7 +77,7 @@ const TEXT: Record<string, string[]> = {
   warn: [...STATUS_SURFACES, "warn-tint", "tint"],
   danger: [...STATUS_SURFACES, "danger-tint"],
   "danger-hover": ["bg", "surface", "danger-tint"],
-  "accent-on": ["accent", "accent-hover"],
+  "accent-on": ["accent", "accent-hover", "accent-2"],
   "good-on": ["good"],
   "warn-on": ["warn"],
   "danger-on": ["danger", "danger-hover"],

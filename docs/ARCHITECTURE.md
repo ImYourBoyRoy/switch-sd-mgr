@@ -567,12 +567,18 @@ ages ("Checked online 4 minutes ago", "The card was read 6 minutes ago"). The en
 | File | What it does |
 | --- | --- |
 | `src/styles/frame.css` | The app frame: the content column with its fixed page bar and the status bar under the window (with the docked loading strip), and their narrow-window rules. |
-| `src/styles/actions.css` | The one button hierarchy as it is drawn on screen (pressed states, the quiet and ghost shapes on hover, the small outlined buttons in tiles and strips, the view switch and the pressed toolbar button); loaded late so it wins over the older rules. |
+| `src/styles/actions.css` | The pressed and in-tile states of the button hierarchy (quiet and ghost shapes on hover, the small secondary buttons in tiles and strips), the view switch (a sunken track with a tinted chosen tab) and the pressed toolbar button; loaded after buttons.css so it wins over the older rules. |
+| `src/styles/buttons.css` | The one button recipe: three sizes with fixed heights, primary (accent gradient, glow, top highlight), secondary (surface fill, quiet edge), quiet and ghost, danger, disabled, icon-only, and the forced-colours borders where a gradient is the only boundary. |
+| `src/styles/ion-surfaces.css` | The Ion depth layer for surfaces (docs/UX.md 8.17): the one card recipe (surface colour, sheen, top highlight, card shadow, radius), interactive tile hover, the list card, the hero of a screen (the summary panel with its gradient icon badge), filter chips, progress fills, game tiles and the Settings group cards. |
+| `src/styles/ion-controls.css` | The Ion controls: the switch, search glyph, tick box, key caps, path and details boxes, disclosure rows and form labels, on the same radii and quiet edges as the buttons. |
+| `src/styles/ion-shell.css` | The Ion frame: the ambient wash behind the main column, the page bar and status bar, the sidebar a step darker than the page, the card tile and its capacity ring gradient, nav rows with a tint and an accent bar, the quiet foot, and the short-window sizing. |
+| `src/styles/ion-overlays.css` | The Ion overlays: the blurred scrim, dialogs (largest radius), the drawer, menus, popovers, toasts and the command palette on the big shadow. |
+| `src/styles/ion-feel.css` | The app-not-website rules: the arrow cursor, no selection on the window's furniture (content stays selectable), no overscroll bounce, no underline on a control. |
 | `src/styles/my-sd.css` | My SD in one window: the tile grid (three, two or one to a row), the compact summary panel and checks strip. |
 | `src/styles/base.css` | Reset, document type scale and native form controls. |
 | `src/styles/clone.css` | Clone card as five steps: the step layout with a summary rail on a wide window, the ruled list of cards to pick from, the erase and preview notices, the review and result lists, and the sticky navigation at the foot. |
 | `src/styles/clone-parts.css` | Clone card, What to copy: the ruled rows of the parts of the card, what is inside each, and the layouts. |
-| `src/styles/controls.css` | Buttons (primary, secondary, quiet, danger; small, normal, large), tags, toggles, segmented control, search, disclosure, empty states, forms. |
+| `src/styles/controls.css` | Tags (pills), toggles, the segmented control, search, disclosure, empty states, forms (the buttons are in buttons.css). |
 | `src/styles/dialogs.css` | Dialogs, the side panel, toasts, three-part errors and the undo bar: the only things that float. |
 | `src/styles/flows.css` | Flows: footer bar (one grammar: outlined choices left, one filled button right, one height), stepper, plan review, space check and space map. |
 | `src/styles/job-progress.css` | The long-job panel as a still picture: the ring (segments, gradient, head dot), the words, the step list, the numbers, the foot with Stop, the check burst of a done screen, a narrow layout and forced colours. |
@@ -588,7 +594,29 @@ ages ("Checked online 4 minutes ago", "The card was read 6 minutes ago"). The en
 | `src/styles/loader-motion.css` | The moving version of the loading scenes: every animation, only inside `prefers-reduced-motion: no-preference` and only for `data-motion="alive"`, transform and opacity only. |
 | `src/styles/loader-scenes.css` | The loading scenes as still pictures: the card and its segments, game tiles and package tiles. |
 | `src/styles/loader.css` | Loading: the LiveLoader frame (meter, counters, chips), the inline ring and the skeleton rows, plus the frame's own motion. |
-| `src/styles/motion.css` | The app's older transitions and entrance animations, all in one place and all behind `prefers-reduced-motion: no-preference`. |
+| `src/lib/motion.ts` | The motion switch: the reduced-motion query, the shared durations in milliseconds, `motionAllowed()` (false with no `matchMedia`, no frames, reduced motion or under the test runner) and `forceMotionForTests`. |
+| `src/lib/motionRoot.ts` | The two window-wide motion listeners: `html[data-hidden]` while the window is hidden (endless animations pause) and one delegated, frame-throttled pointer listener for the tile spotlight (`--mx`/`--my`; fine pointers only). |
+| `src/lib/motionRoot.test.ts` | Tests for the hidden-window switch and the spotlight (once per frame, tiles only, none for touch, coarse pointers or reduced motion). |
+| `src/hooks/useCountUp.ts` | A number that counts up on first show and eases to a later value; the final value at once without motion. |
+| `src/hooks/useCountUp.test.tsx` | Tests for the count-up and `CountUp`: final value under the test runner, with no `matchMedia` and with reduced motion, the count with a hand-driven clock, the screen-reader text. |
+| `src/hooks/useNavIndicator.ts` | Measures the current sidebar row and writes `--nav-y`/`--nav-h` for the sliding pill (layout effect, resize observer, fonts, scroll), with the first placement not animated. |
+| `src/hooks/useNavIndicator.test.tsx` | Tests for measuring and placing the sidebar pill and for the hook following the current row. |
+| `src/hooks/useScreenDirection.ts` | The sidebar order of the screens and which way a new screen travels in (down or up), derived in the render that shows it. |
+| `src/hooks/useScreenDirection.test.ts` | Tests for the direction rule and for the order matching the sidebar. |
+| `src/hooks/useMotionRoot.ts` | Installs the window-wide motion listeners once for the app shell. |
+| `src/hooks/useSlidingThumb.ts` | Measures the chosen option of a segmented control and writes `--thumb-x/y/w/h` for its sliding thumb. |
+| `src/hooks/useSlidingThumb.test.tsx` | Tests for placing the thumb under the chosen option, moving it, and placing nothing without a size. |
+| `src/components/kit/CountUp.tsx` | A number that counts up (aria-hidden moving digits, the final text for a screen reader only while it counts). |
+| `src/components/kit/ScreenArrive.tsx` | The wrapper that plays a screen's arrival once (`data-arriving` for 900 ms gates the stagger). |
+| `src/components/kit/ScreenArrive.test.tsx` | Tests for the one-time arrival, no replay on re-render, and the key per screen in `ScreenSuspense`. |
+| `src/components/kit/Segmented.tsx` | The segmented control wrapper that owns the sliding thumb (`div.segmented`, real buttons inside). |
+| `src/styles/check-controls.css` | The custom checkbox and radio over real inputs (`appearance: none`, a mask check, a dot), sizes, states and forced colours. |
+| `src/styles/motion-screens.css` | Motion, part 1 (docs/UX.md 8.18): screen arrival and direction, the staggered first show of tiles, rows and cards, ambient life (hero drift, badge ring, floating empty states, the spotlight), row feedback, the bar slide-up, the Homebrew filter crossfade and the hidden-window pause. |
+| `src/styles/motion-controls.css` | Motion, part 2: button sheen, press scale, the switch spring, check and radio pops, the sliding segmented thumb and field focus easing. |
+| `src/styles/motion-overlays.css` | Motion, part 3: scrim, dialog, drawer, menus, palette and the toast with its countdown. |
+| `src/styles/motion-shell.css` | Motion, part 4: the sliding sidebar pill, the icon nudge, the badge bump and the capacity ring draw-in. |
+| `src/styles/motion-progress.css` | Motion, part 5: the job panel's moving highlight, comet, completion pulse, check draw and particle colours, step pop and the one error shake. |
+| `src/styles/motion.css` | The shared hover and press transitions (tile, card, chip, row, nav) and the fade-in and spin helpers, behind `prefers-reduced-motion: no-preference`; the rest of the choreography is in the `motion-*.css` sheets (docs/UX.md 8.18). |
 | `src/styles/screens.css` | The game screens: Add lists, card health findings, choices, onboarding. |
 | `src/styles/homebrew.css` | Homebrew and Firmware: section headings with their counts and the where-updates-come-from list (the panels, tiles and item rows are in kit-panels.css and item-rows.css). |
 | `src/styles/games-workspace.css` | Games: the panel that lets the list views fill the content area (the heading and view switch are in the page bar) and the narrow-window rules. |
@@ -599,7 +627,7 @@ ages ("Checked online 4 minutes ago", "The card was read 6 minutes ago"). The en
 | `src/styles/shell.css` | The frame: the main column, page header, toolbar, sections and the narrow-window rules (the sidebar is in sidebar.css). The grid now has the sidebar, the workspace (fixed page bar over the one scroller) and the status bar row. |
 | `src/styles/tokens.css` | Design tokens: the only place a colour, size, radius, shadow or duration is written (a light and a dark palette designed separately, the type scale, space, shape and size scales). Frame sizes (`--bar-h`, `--status-h`, `--content-pad`, `--tile-h`) and the 14 px `--text-small`. |
 | `src/styles/contrast.test.ts` | Parses tokens.css and proves the contrast of both palettes (text 4.5:1, edges, icons and the focus ring 3:1) for every text and surface pair, and that no stylesheet sets a text colour on a background the proof does not cover. |
-| `src/styles/sidebar.css` | The sidebar: brand, the card tile with its picker and capacity ring, navigation rows with icons and the accent tint for the current page, and the top bar with a Menu panel under 800 px. |
+| `src/styles/sidebar.css` | The sidebar's structure: brand, the card tile with its picker and capacity ring, navigation rows with icons, and the top bar with a Menu panel under 800 px (its look is in ion-shell.css). |
 | `src/styles/kit-panels.css` | The card-screen pieces: status pill, version chip, mood icon, summary panel, stat tile, step track, fold and filter chips (light: shadow; dark: lighter surface). Stat tiles are real tiles (surface, edge, hover, pressed, focus). |
 | `src/styles/item-rows.css` | The item row card: one or two columns, and the narrow layout that moves the version and the status under the name. |
 | `src/styles/styles.test.ts` | Tests for the stylesheet rules: no animation or transition outside `prefers-reduced-motion: no-preference`, loader and job-panel keyframes that only move transform and opacity, the still version of every loader, and the one-height rules of the footer buttons and toolbar fields. |

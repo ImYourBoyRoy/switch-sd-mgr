@@ -5,7 +5,8 @@
  *
  * A ring is `segments` arcs (one per step, or a single full ring) filled by `fill` (in segments: 2.5 means two full and half of the third).
  * Without a known fill the single ring shows a calm turning arc and a stepped ring pulses its current segment, so waiting looks alive without
- * claiming a percentage. A finished ring turns green and bursts a check; the same burst opens the done screen of every job (`DoneBurst`).
+ * claiming a percentage. A finished ring turns green, draws its check on, pulses a soft ring twice and scatters a few particles (motion-progress.css); the same
+ * burst opens the done screen of every job (`DoneBurst`).
  */
 import { useId } from "react";
 import type { ReactNode } from "react";
@@ -17,7 +18,10 @@ const CENTRE = SIZE / 2;
 const RADIUS = 58;
 const STROKE = 10;
 const GAP = 6; // degrees between segments
-const RAYS = 10;
+// The burst: twelve particles, each with its own reach (how far it flies) and size, so it reads as a scatter and not as a wheel.
+const RAYS = 12;
+const REACH = [1, 0.74, 1.1, 0.88, 1.04, 0.7, 1.12, 0.82, 0.98, 0.9, 1.08, 0.78];
+const SIZES = [0.5, 0.34, 0.42, 0.3, 0.46, 0.36, 0.5, 0.32, 0.4, 0.34, 0.44, 0.3];
 
 export interface ProgressRingProps {
   segments: number;
@@ -45,7 +49,7 @@ function Rays() {
   return (
     <span className="jp-rays" aria-hidden="true">
       {Array.from({ length: RAYS }, (_, i) => (
-        <i key={i} style={{ ["--a" as string]: `${(360 / RAYS) * i}deg` }} />
+        <i key={i} style={{ ["--a" as string]: `${(360 / RAYS) * i + (i % 2 === 0 ? 0 : 7)}deg`, ["--k" as string]: REACH[i], ["--sz" as string]: `${SIZES[i]}rem` }} />
       ))}
     </span>
   );

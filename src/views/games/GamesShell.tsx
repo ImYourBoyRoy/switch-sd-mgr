@@ -67,7 +67,7 @@ export function GamesRoutes({ tab, setTab }: { tab: GameTab; setTab: (tab: Activ
   // The folders of games need no card: they are the computer's, not the card's.
   if (tab === "games") {
     return (
-      <ScreenSuspense>
+      <ScreenSuspense screen="games">
         <GamesWorkspace view={gamesView} setView={setGamesView} preselected={preselected} setPreselected={setPreselected} openRoom={() => setTab("makeroom")} />
       </ScreenSuspense>
     );
@@ -77,7 +77,7 @@ export function GamesRoutes({ tab, setTab }: { tab: GameTab; setTab: (tab: Activ
   // Keyed by card so each screen starts fresh when the person picks another card.
   const key = card.id;
   return (
-    <ScreenSuspense>
+    <ScreenSuspense screen={tab === "clone" ? tab : `${tab}:${key}`}>
       {tab === "mysd" ? <MySdView key={key} openGames={() => openGames("card")} openLibrary={() => openGames("folders")} openHealth={() => setTab("cardhealth")} openHomebrew={() => setTab("homebrew")} openSystem={() => setTab("system")} /> : null}
       {tab === "homebrew" ? <HomebrewView key={key} openSystem={() => setTab("system")} /> : null}
       {tab === "boot" ? <BootMenuView key={key} openHomebrew={() => setTab("homebrew")} /> : null}

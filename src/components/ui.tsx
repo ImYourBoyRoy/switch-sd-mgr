@@ -6,6 +6,7 @@ import { Monitor, Moon, Sun } from "lucide-react";
 import { t } from "../i18n";
 import type { ThemeChoice } from "../theme";
 import { PageBar } from "./shell/PageBar";
+import { Segmented } from "./kit/Segmented";
 
 /** Light, dark, or follow the computer (the default): three choices that share one edge. */
 export function ThemeChoiceControl({ choice, onChange }: { choice: ThemeChoice; onChange: (choice: ThemeChoice) => void }) {
@@ -15,14 +16,14 @@ export function ThemeChoiceControl({ choice, onChange }: { choice: ThemeChoice; 
     { id: "dark", label: t("theme.dark"), icon: <Moon size={16} aria-hidden="true" /> },
   ];
   return (
-    <div className="segmented" role="radiogroup" aria-label={t("a11y.themeToggle")}>
+    <Segmented role="radiogroup" aria-label={t("a11y.themeToggle")}>
       {options.map((o) => (
         <button key={o.id} type="button" role="radio" aria-checked={choice === o.id} onClick={() => onChange(o.id)}>
           {o.icon}
           {o.label}
         </button>
       ))}
-    </div>
+    </Segmented>
   );
 }
 

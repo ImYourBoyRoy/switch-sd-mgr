@@ -1,0 +1,334 @@
+/* ./src/styles/ion-surfaces.css */
+/*
+ * The Ion depth layer (docs/UX.md 8.17), written after the screens so it has the last word on how a surface looks. One recipe for every card, tile and panel:
+ *   a surface colour, a soft light from above (--sheen, a background IMAGE so the colour stays testable), a one-pixel top highlight (--edge-light) and the card shadow,
+ *   radius --radius-lg. An interactive tile also lifts on hover (--shadow-lift; the 1px rise is in motion.css). No card sits inside another card: a list inside a card is rows
+ *   under hairlines. The hero of a screen (the summary panel) is the one place with the accent gradient on a surface. Layout (grid, padding, gaps) stays in each screen's own sheet.
+ */
+
+/* ---- The card recipe ---- */
+.stat-tile,
+.step-cell,
+.check-strip,
+.care-cards,
+.clone-rail,
+.timeline-card,
+.finding-card,
+.onboarding-step,
+.job-panel,
+.library-overview-stat,
+.names-db,
+.emummc-list,
+.room-rail,
+.help-card,
+.settings-card,
+.activity-list,
+.setup-row,
+.setup-found,
+.starter-choice-card,
+.archived-list,
+.card-tile,
+.item-list,
+.hb-bar {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background-color: var(--surface);
+  background-image: var(--sheen);
+  box-shadow: var(--edge-light), var(--shadow-card);
+}
+
+.care-banner,
+.backup-notice {
+  border-radius: var(--radius-lg);
+  box-shadow: var(--edge-light);
+}
+
+/* An interactive tile: the pointer lifts it (the 1px rise itself is in motion.css), a press settles it back. */
+.stat-tile[data-open="true"]:hover {
+  border-color: var(--tint-border);
+  background-color: var(--surface);
+  box-shadow: var(--edge-light), var(--shadow-lift);
+}
+
+.stat-tile[data-open="true"]:active {
+  border-color: var(--accent);
+  background-color: var(--tint);
+  background-image: none;
+  box-shadow: var(--edge-light);
+}
+
+.stat-tile[data-open="true"]:has(.stat-open:focus-visible) {
+  box-shadow: var(--edge-light), var(--focus-ring), var(--glow-focus);
+}
+
+/* The step cells of a flow: the current and next ones are tinted, an unknown one stays a flat dashed outline. */
+.step-cell[data-state="current"],
+.step-cell[data-state="next"] {
+  border-color: var(--tint-border);
+  background-color: var(--tint);
+  background-image: none;
+}
+
+.step-cell[data-state="unknown"] {
+  background-image: none;
+  box-shadow: none;
+}
+
+/* The quiet track (Firmware: "On the card", "Newest you can use") is a row of small cards too. */
+.step-track[data-quiet="true"] .step-cell {
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background-color: var(--surface);
+  background-image: var(--sheen);
+  box-shadow: var(--edge-light), var(--shadow-card);
+}
+
+.step-track[data-quiet="true"] .step-cell[data-state="next"] {
+  border-color: var(--tint-border);
+  background-color: var(--tint);
+  background-image: none;
+}
+
+/* ---- Lists inside the one list card: rows under hairlines, the card's corners keep their radius ---- */
+.item-list {
+  overflow: hidden;
+  padding: 0 var(--space-3);
+}
+
+.item-list > .item-row:first-child,
+.item-list[data-columns="2"] > .item-row:nth-child(-n + 2) {
+  border-top: 0;
+}
+
+@media (max-width: 62rem) {
+  .item-list[data-columns="2"] > .item-row:nth-child(2) {
+    border-top: 1px solid var(--border);
+  }
+}
+
+.care-card-row[data-chosen="true"] {
+  background-color: var(--tint);
+}
+
+/* ---- The hero of a screen: the summary panel ("3 updates are ready"). The accent, very light (dark: deep), a gradient badge, bigger type, the one button on the right ---- */
+.summary-panel {
+  gap: var(--space-3) var(--space-5);
+  padding: var(--space-5) var(--space-5);
+  border: 1px solid var(--tint-border);
+  border-radius: var(--radius-xl);
+  background-color: var(--tint);
+  background-image: var(--grad-hero);
+  box-shadow: var(--edge-light), var(--shadow-card);
+}
+
+.summary-copy h2 {
+  font-size: var(--text-title);
+  letter-spacing: var(--tracking-title);
+  line-height: var(--leading-heading);
+}
+
+.summary-text {
+  gap: var(--space-1);
+  color: var(--muted);
+}
+
+.summary-panel .mood-icon,
+.summary-panel .mood-icon[data-size="lg"] {
+  width: 3rem;
+  height: 3rem;
+  border-radius: var(--radius);
+  background-color: var(--sunken);
+  box-shadow: var(--edge-light);
+  color: var(--muted);
+}
+
+.summary-panel .mood-icon[data-mood="behind"] {
+  background-color: var(--accent);
+  background-image: var(--grad-accent);
+  box-shadow: var(--edge-light), var(--glow-accent);
+  color: var(--accent-on);
+}
+
+.summary-panel .mood-icon[data-mood="current"] {
+  background-color: var(--good-tint);
+  box-shadow: var(--edge-light), inset 0 0 0 1px var(--good);
+  color: var(--good);
+}
+
+.summary-panel .mood-icon[data-mood="attention"] {
+  background-color: var(--warn-tint);
+  box-shadow: var(--edge-light), inset 0 0 0 1px var(--warn);
+  color: var(--warn);
+}
+
+.summary-panel[data-stale="true"] .mood-icon {
+  background-color: var(--sunken);
+  background-image: none;
+  box-shadow: var(--edge-light);
+  color: var(--muted);
+}
+
+.summary-panel .mood-icon svg {
+  width: 1.5rem;
+  height: 1.5rem;
+}
+
+/* My SD shows its hero, tiles and checks in one window, so its hero is a little tighter. */
+.my-sd .summary-panel {
+  padding: var(--space-4) var(--space-5);
+}
+
+.my-sd .summary-copy h2 {
+  font-size: var(--text-headline);
+}
+
+/* A smaller summary above a list (Games, Card health, Make room): the same idea, lighter: a hairline card with a soft accent edge at the top. */
+.library-overview {
+  border-radius: var(--radius-lg);
+}
+
+/* ---- Tiles: the title, the value and the line ---- */
+.stat-head h3 {
+  font-weight: var(--weight-strong);
+  letter-spacing: var(--tracking-heading);
+}
+
+.stat-value,
+.step-value {
+  font-variant-numeric: tabular-nums;
+}
+
+.stat-line,
+.summary-note,
+.care-sub,
+.item-sub {
+  text-wrap: pretty;
+}
+
+/* ---- Chips (filters): pills with a quiet edge; the chosen one is tinted ---- */
+.chip {
+  min-height: var(--control-h-sm);
+  padding: 0 var(--space-3);
+  border-color: var(--border);
+  border-radius: var(--radius-pill);
+  background-color: var(--surface);
+  background-image: var(--sheen);
+  box-shadow: var(--edge-light);
+}
+
+.chip:hover {
+  border-color: var(--control-border);
+  background-color: var(--sunken);
+}
+
+.chip[aria-checked="true"] {
+  border-color: var(--tint-border);
+  background-color: var(--tint);
+  background-image: none;
+  box-shadow: none;
+}
+
+.chip-count {
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---- The error panel and the undo bar: soft tinted cards, the three parts in a row ---- */
+.error-panel,
+.undo-bar {
+  border-radius: var(--radius-lg);
+  box-shadow: var(--edge-light);
+}
+
+.error-icon {
+  box-shadow: var(--edge-light);
+}
+
+/* ---- Progress: the fill of a meter is the accent gradient on a soft track; the space bar's segments keep their series colours, with softly rounded ends ---- */
+.ll-meter-fill,
+.ls-meter-fill,
+.space-check [data-part="used"] {
+  background-color: var(--accent);
+  background-image: var(--grad-accent);
+}
+
+.ll-meter,
+.ls-meter,
+.space-check .space-bar {
+  border-radius: var(--radius-pill);
+}
+
+.space-bar-track {
+  border-radius: var(--radius-pill);
+}
+
+.space-bar-seg {
+  border-radius: var(--radius-pill);
+}
+
+.section-label,
+.nav-section-label {
+  font-size: var(--text-caption);
+  font-weight: var(--weight-strong);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+/* ---- Game lists and pictures: the list card, and a picture tile that lifts like any other interactive tile ---- */
+.game-scroll:not([data-mode="grid"]),
+.lib-scroll {
+  background-image: var(--sheen);
+  box-shadow: var(--edge-light), var(--shadow-card);
+}
+
+.game-tile {
+  background-color: var(--surface);
+  background-image: var(--sheen);
+  box-shadow: var(--edge-light), var(--shadow-card);
+}
+
+.game-tile:hover,
+.starter-choice-card:hover {
+  border-color: var(--tint-border);
+  box-shadow: var(--edge-light), var(--shadow-lift);
+}
+
+.game-tile[data-selected="true"],
+.game-tile[data-selected="true"]:hover {
+  border-color: var(--accent);
+  background-color: var(--tint);
+  background-image: none;
+  box-shadow: 0 0 0 2px var(--accent);
+}
+
+/* ---- Settings: each group is one card of rows under hairlines; the panels inside it (game names, folders and storage) are flat sections of that card, never cards of their own ---- */
+.settings-group-body {
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background-color: var(--surface);
+  background-image: var(--sheen);
+  box-shadow: var(--edge-light), var(--shadow-card);
+}
+
+.settings-group-body > .setting-row {
+  padding-inline: var(--space-4);
+}
+
+.settings-group-body > .names-db,
+.settings-group-body > .storage-panel {
+  padding: var(--space-4);
+  border: 0;
+  border-top: 1px solid var(--border);
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+}
+
+.settings-group-body > :first-child {
+  border-top: 0;
+}
+
+.settings-group > h2 {
+  letter-spacing: var(--tracking-heading);
+}

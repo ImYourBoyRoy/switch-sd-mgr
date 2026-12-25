@@ -1,0 +1,206 @@
+/* ./src/styles/motion-progress.css */
+/*
+ * Motion, part 5: progress and the completion moment (docs/UX.md 8.18), written after the loaders and the long-job panel so it has the last word on how they move.
+ * Inside `@media (prefers-reduced-motion: no-preference)` only; the moving look needs `data-motion="alive"` (or `data-badge="alive"` for a loader that has settled and
+ * turned its scene still), so the gallery's Reduced motion switch and the person's setting both get the same complete, still panel with the same words and numbers.
+ *
+ *  - Working: the bars are the accent gradient with a light that crosses the active one; an unknown total is a comet (a tail that fades, a head in the second accent) that
+ *    travels with the in-out curve; the long-job panel's name and steps change with a short rise, and a finished step's mark pops with its check drawn on.
+ *  - Completion (the ring of the long-job panel, the check that opens a done screen, a finished loader's badge): the check is drawn on like a pen stroke, a soft ring
+ *    pulses out twice, and for the whole job a small burst of twelve accent-coloured particles of different sizes leaves the centre once (700 to 900 ms,
+ *    `pointer-events: none`). Nothing flashes and nothing repeats.
+ *  - Trouble: the three-part error and a loader that went wrong shake sideways once, gently (about 480 ms, 5 px at most), with no flashing.
+ * Only transform and opacity move, apart from the check's stroke (an SVG dash offset on a path 24 units long).
+ */
+
+/* ---- The rays of a burst: twelve particles of different sizes (the markup sets --a angle, --k reach, --sz size on each; job-progress.css sizes them) ---- */
+.jp-rays i:nth-child(3n + 1) {
+  background: var(--good);
+}
+
+.jp-rays i:nth-child(3n + 2) {
+  background: var(--accent);
+}
+
+.jp-rays i:nth-child(3n) {
+  background: var(--accent-2);
+}
+
+/* Both the ring and the done check hold their pulse rings as pseudo-elements (never in the layout). */
+.jp-ring[data-state="done"]::before,
+.jp-ring[data-state="done"]::after,
+.jp-done::before,
+.jp-donemark::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border: 2px solid var(--good);
+  border-radius: 50%;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.jp-ring[data-state="done"]::after {
+  border-color: var(--accent);
+}
+
+@media (forced-colors: active) {
+  .jp-ring::before,
+  .jp-ring::after,
+  .jp-done::before,
+  .jp-donemark::before {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  /* ---- Working: bars ---- */
+  .ll-meter-fill,
+  .ls-meter-fill {
+    background-color: var(--accent);
+    background-image: var(--grad-accent);
+  }
+
+  .live-loader[data-motion="alive"] .ll-meter-fill,
+  .loading-strip[data-motion="alive"] .ls-meter-fill {
+    transition: transform var(--motion-slow) var(--ease);
+  }
+
+  /* The light that crosses a bar whose total is known. */
+  .live-loader[data-motion="alive"] .ll-meter[data-determinate="true"] .ll-meter-fill::after {
+    background: linear-gradient(90deg, transparent, var(--sweep), transparent);
+    animation: ll-sheen 1.6s var(--ease-sweep) infinite;
+  }
+
+  /* A bar whose total is not known: a comet, tail first, that travels and comes back. */
+  .live-loader[data-motion="alive"] .ll-meter[data-determinate="false"] .ll-meter-fill,
+  .loading-strip[data-motion="alive"] .ls-meter[data-determinate="false"] .ls-meter-fill {
+    width: 40%;
+    background-color: transparent;
+    background-image: linear-gradient(90deg, transparent 0%, var(--accent) 60%, var(--accent-2) 100%);
+    border-radius: var(--radius-pill);
+    opacity: 1;
+    animation: ll-travel 1.6s var(--ease-in-out) infinite;
+  }
+
+  /* ---- Working: the long-job panel ---- */
+  .job-panel[data-motion="alive"] .jp-turn {
+    animation-duration: 1.6s;
+    animation-timing-function: cubic-bezier(0.45, 0.05, 0.55, 0.95);
+  }
+
+  .job-panel[data-motion="alive"] .jp-name {
+    animation: rise-in var(--motion-base) var(--ease) backwards;
+  }
+
+  .job-panel[data-motion="alive"] .jp-step[data-state="done"] .jp-mark {
+    animation: jp-pop var(--motion-slow) var(--ease-spring) backwards;
+  }
+
+  .job-panel[data-motion="alive"] .jp-step[data-state="done"] .jp-mark svg path {
+    stroke-dasharray: 24;
+    animation: stroke-draw var(--motion-base) var(--ease) 80ms backwards;
+  }
+
+  /* ---- Completion: the check is drawn on, a ring pulses out twice, the burst leaves ---- */
+  .job-panel[data-motion="alive"] .jp-ring[data-state="done"] .jp-check path,
+  .jp-done-disc svg path,
+  .jp-donemark > svg path,
+  .live-loader[data-badge="alive"][data-state="done"] .ll-state-badge svg path {
+    stroke-dasharray: 24;
+    animation: stroke-draw 460ms var(--ease) 180ms backwards;
+  }
+
+  .job-panel[data-motion="alive"] .jp-ring[data-state="done"]::before,
+  .jp-done::before,
+  .jp-donemark::before {
+    animation: pulse-out 760ms var(--ease) 80ms both;
+  }
+
+  .job-panel[data-motion="alive"] .jp-ring[data-state="done"]::after {
+    animation: pulse-out 900ms var(--ease) 260ms both;
+  }
+
+  .job-panel[data-motion="alive"] .jp-ring[data-state="done"] .jp-glow {
+    animation: glow-settle 900ms var(--ease) both;
+  }
+
+  .live-loader[data-badge="alive"][data-state="done"] .ll-state-badge {
+    position: relative;
+  }
+
+  .live-loader[data-badge="alive"][data-state="done"] .ll-state-badge::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border: 2px solid var(--good);
+    border-radius: 50%;
+    pointer-events: none;
+    animation: pulse-out 700ms var(--ease) 60ms both;
+  }
+
+  /* ---- Trouble: one gentle shake ---- */
+  .error-panel[data-tone="problem"],
+  .live-loader[data-badge="alive"][data-state="error"] {
+    animation: shake-once 480ms var(--ease) 1;
+  }
+}
+
+@keyframes rise-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+
+@keyframes pulse-out {
+  0% {
+    opacity: 0.55;
+    transform: scale(0.92);
+  }
+
+  100% {
+    opacity: 0;
+    transform: scale(1.5);
+  }
+}
+
+@keyframes glow-settle {
+  0% {
+    opacity: 0.3;
+    transform: scale(0.9);
+  }
+
+  55% {
+    opacity: 1;
+    transform: scale(1.08);
+  }
+
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes shake-once {
+  0%,
+  100% {
+    transform: translateX(0);
+  }
+
+  18% {
+    transform: translateX(-5px);
+  }
+
+  38% {
+    transform: translateX(4px);
+  }
+
+  58% {
+    transform: translateX(-3px);
+  }
+
+  78% {
+    transform: translateX(1.5px);
+  }
+}

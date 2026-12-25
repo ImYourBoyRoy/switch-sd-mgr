@@ -1,5 +1,5 @@
 /* ./src/styles/native.css */
-/* Native behaviours: the context menu, the drop overlay, the keyboard focus on list rows. Tokens only; motion only where the person allows it. */
+/* Native behaviours: the context menu, the drop overlay, the keyboard focus on list rows. Tokens only; its motion is in motion-overlays.css. */
 
 /* ---- Context menu ---- */
 .ctx-menu {
@@ -163,24 +163,4 @@
 
 .drop-dialog .drop-note {
   color: var(--muted);
-}
-
-@media (prefers-reduced-motion: no-preference) {
-  .drop-overlay {
-    animation: native-fade var(--motion-base) var(--ease);
-  }
-
-  .ctx-menu[data-placed="true"] {
-    animation: native-fade var(--motion-fast) var(--ease);
-  }
-}
-
-@keyframes native-fade {
-  from {
-    opacity: 0;
-  }
-
-  to {
-    opacity: 1;
-  }
 }

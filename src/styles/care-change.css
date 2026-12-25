@@ -186,7 +186,6 @@
   color: var(--accent);
   font: inherit;
   text-decoration: underline;
-  cursor: pointer;
 }
 
 /* ---- Firmware: what happens on the console, and the staged progress of a big download ---- */

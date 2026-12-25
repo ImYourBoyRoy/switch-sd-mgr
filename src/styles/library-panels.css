@@ -29,7 +29,6 @@
   min-height: var(--control-h);
   padding: 0 var(--space-2);
   border-radius: var(--radius);
-  cursor: pointer;
 }
 
 .filter-option:hover {
@@ -291,7 +290,6 @@
   background: var(--sunken);
   color: var(--muted);
   font-size: var(--text-caption);
-  cursor: pointer;
 }
 
 .id-chip code {

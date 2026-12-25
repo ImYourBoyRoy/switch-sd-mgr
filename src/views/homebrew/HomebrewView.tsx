@@ -272,24 +272,25 @@ export function HomebrewView({ openSystem }: { openSystem: () => void }) {
           {searching && shownTotal === 0 ? <EmptyState icon={<SearchX size={32} strokeWidth={1.5} aria-hidden="true" />} title={t("homebrew.nomatch.title")} body={t("care.apps.none")} /> : null}
           {!searching && total === 0 && sections.add.length > 0 ? <EmptyState icon={<Sparkles size={32} strokeWidth={1.5} aria-hidden="true" />} title={t("homebrew.empty.none")} body={t("homebrew.empty.none.detail")} /> : null}
           {sections.updates.length > 0 ? (
-            <Section id="hb-updates" title={t("homebrew.section.updates")} count={sections.updates.length} pick={pickOf(sections.updates)}>
+            <Section key={`hb-updates-${activeFilter}`} id="hb-updates" title={t("homebrew.section.updates")} count={sections.updates.length} pick={pickOf(sections.updates)}>
               <Rows rows={sections.updates} ctx={ctx} />
             </Section>
           ) : null}
           {sections.leftAlone.length > 0 ? (
-            <Section id="hb-left" title={t("homebrew.section.leftAlone")} count={sections.leftAlone.length} pick={pickOf(sections.leftAlone)}>
+            <Section key={`hb-left-${activeFilter}`} id="hb-left" title={t("homebrew.section.leftAlone")} count={sections.leftAlone.length} pick={pickOf(sections.leftAlone)}>
               <p className="care-quiet">{t("homebrew.leftAlone.note")}</p>
               <Rows rows={sections.leftAlone} ctx={ctx} />
             </Section>
           ) : null}
           {sections.unclear.length > 0 ? (
-            <Section id="hb-unclear" title={t("homebrew.section.unclear")} count={sections.unclear.length} pick={pickOf(sections.unclear)}>
+            <Section key={`hb-unclear-${activeFilter}`} id="hb-unclear" title={t("homebrew.section.unclear")} count={sections.unclear.length} pick={pickOf(sections.unclear)}>
               <p className="care-quiet">{t("homebrew.unclear.note")}</p>
               <Rows rows={sections.unclear} ctx={ctx} />
             </Section>
           ) : null}
           {sections.installed.length > 0 ? (
             <Section
+              key={`hb-installed-${activeFilter}`}
               id="hb-installed"
               title={t("homebrew.section.installed")}
               count={sections.installed.length}
@@ -305,13 +306,13 @@ export function HomebrewView({ openSystem }: { openSystem: () => void }) {
             </Section>
           ) : null}
           {sections.byHand.length > 0 ? (
-            <Section id="hb-byhand" title={t("homebrew.section.byHand")} count={sections.byHand.length}>
+            <Section key={`hb-byhand-${activeFilter}`} id="hb-byhand" title={t("homebrew.section.byHand")} count={sections.byHand.length}>
               <p className="care-quiet">{t("homebrew.byHand.note")}</p>
               <Rows rows={sections.byHand.map((app) => ({ kind: "app" as const, app }))} ctx={ctx} columns={2} />
             </Section>
           ) : null}
           {sections.add.length > 0 ? (
-            <Section id="hb-add" title={t("homebrew.section.add")} count={sections.add.length} pick={pickOf(shownAdd)}>
+            <Section key={`hb-add-${activeFilter}`} id="hb-add" title={t("homebrew.section.add")} count={sections.add.length} pick={pickOf(shownAdd)}>
               <p className="care-quiet">{t("homebrew.section.add.note")}</p>
               <Rows rows={shownAdd} ctx={ctx} columns={2} />
               {sections.add.length > shownAdd.length ? (

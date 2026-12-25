@@ -87,7 +87,9 @@ export function JobPanel({ title, view, state = "working", doneText, note, stop,
           <h2 className="jp-title" id={titleId}>
             {title}
           </h2>
-          <p className="jp-name">{done ? (doneText ?? t("job.done")) : view.name}</p>
+          <p className="jp-name" key={done ? "done" : view.name}>
+            {done ? (doneText ?? t("job.done")) : view.name}
+          </p>
           {!done && view.description ? <p className="jp-desc">{view.description}</p> : null}
           {view.steps.length > 0 ? (
             <ol className="jp-steps" aria-label={t("loader.stages.label")}>

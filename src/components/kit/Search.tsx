@@ -3,6 +3,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { ChevronDown, LayoutGrid, List, ListFilter, Search } from "lucide-react";
 import { t } from "../../i18n";
 import { withShortcut } from "../../lib/nativeKeys";
+import { Segmented } from "./Segmented";
 
 export function SearchBox({ value, onChange, placeholder }: { value: string; onChange: (value: string) => void; placeholder?: string }) {
   const id = useId();
@@ -98,13 +99,13 @@ export function SortSelect<T extends string>({ value, options, onChange, label }
 
 export function ViewToggle({ mode, onChange }: { mode: "grid" | "list"; onChange: (mode: "grid" | "list") => void }) {
   return (
-    <div className="segmented" role="group" aria-label={t("games.view.label")}>
+    <Segmented role="group" aria-label={t("games.view.label")}>
       <button type="button" aria-pressed={mode === "list"} onClick={() => onChange("list")}>
         <List size={16} aria-hidden="true" /> {t("games.view.list")}
       </button>
       <button type="button" aria-pressed={mode === "grid"} onClick={() => onChange("grid")}>
         <LayoutGrid size={16} aria-hidden="true" /> {t("games.view.grid")}
       </button>
-    </div>
+    </Segmented>
   );
 }

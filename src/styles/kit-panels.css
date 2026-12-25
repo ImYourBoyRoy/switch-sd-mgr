@@ -1,15 +1,18 @@
 /* ./src/styles/kit-panels.css */
 /*
  * The pieces a card screen is built from (src/components/kit): StatusPill, VersionChip, SummaryPanel, StatTile, StepTrack, Fold and FilterChips. The item row
- * is in item-rows.css. Nothing here casts a shadow: the summary panel is the one boxed thing on a page, everything else is a ruled list. The mood of a panel
- * shows in its icon only. Colours are written out per variant (not through a variable) so src/styles/contrast.test.ts can read every pair.
+ * is in item-rows.css. The structure is here; how a surface looks (the layered card recipe, the hero's gradient and badge, the hover lift) is in ion-surfaces.css
+ * (docs/UX.md 8.17). The mood of a panel shows in its icon badge. Colours are written out per variant (not through a variable) so src/styles/contrast.test.ts can read every pair.
  */
 
-/* ---- Status pill and version chip ---- */
+/* ---- Status pill and version chip: a pill with a soft tone fill and a mark (never colour alone) ---- */
 .pill {
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
+  padding: 1px var(--space-2) 1px var(--space-2);
+  border-radius: var(--radius-pill);
+  background-color: var(--sunken);
   color: var(--muted);
   font-size: var(--text-caption);
   font-weight: var(--weight-medium);
@@ -18,18 +21,22 @@
 }
 
 .pill[data-tone="good"] {
+  background-color: var(--good-tint);
   color: var(--good);
 }
 
 .pill[data-tone="accent"] {
+  background-color: var(--tint);
   color: var(--accent);
 }
 
 .pill[data-tone="warn"] {
+  background-color: var(--warn-tint);
   color: var(--warn);
 }
 
 .pill[data-tone="danger"] {
+  background-color: var(--danger-tint);
   color: var(--danger);
 }
 
@@ -203,7 +210,6 @@
   color: inherit;
   font: inherit;
   text-align: left;
-  cursor: pointer;
 }
 
 .stat-open::after {

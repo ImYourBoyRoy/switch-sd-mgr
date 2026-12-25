@@ -2,6 +2,7 @@
 /** The stylesheet rules that keep loading calm: no animation or transition outside the no-preference media query, and a still version of every loader. */
 import { beforeAll, describe, expect, it } from "vitest";
 import { motionOutsideNoPreference } from "../../scripts/check-styles.mjs";
+import { SPOTLIGHT_PARTS } from "../lib/motionRoot";
 
 /** Every stylesheet of the app, as text (the tests read the same files the app ships). Vitest does not hand out CSS as text, so the files are read directly. */
 type NodeFs = { readFileSync(path: URL, encoding: "utf8"): string; readdirSync(path: URL): string[] };
@@ -107,5 +108,16 @@ describe("equal controls (docs/UX.md 8.3): sizes are decided in one place", () =
 
   it("a button in a wizard footer that is outlined keeps its visible edge (the text-only looks get one there)", () => {
     expect(rulesWith(sheet("flows.css"), "border-color: var(--control-border)").join(", ")).toContain(".wizard-footer .btn-ghost");
+  });
+});
+
+describe("the motion language", () => {
+  it("lights the same tiles the pointer listener follows (every part of the spotlight selector has its own rule)", () => {
+    for (const part of SPOTLIGHT_PARTS) expect(sheet("motion-screens.css"), part).toContain(`${part}::after`);
+  });
+
+  it("never staggers a virtualized list: its rows come and go as the person scrolls, so an arrival would replay forever", () => {
+    const css = strip(sheet("motion-screens.css"));
+    expect(css).not.toMatch(/virtual|vlist|windowed/i);
   });
 });

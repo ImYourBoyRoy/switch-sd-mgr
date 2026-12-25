@@ -1,46 +1,55 @@
 /* ./src/styles/motion.css */
 /*
- * The app's older transitions and entrance animations, all in one place and all behind `prefers-reduced-motion: no-preference`
- * (`npm run styles:check` fails on any `animation` or `transition` written outside that media query). The loading system keeps its own motion
- * at the end of loader.css and loader-scenes.css. Durations come from tokens; only opacity and position move.
+ * The base of the motion layer (docs/UX.md 8.18): the hover and focus transitions every row, tile and chip shares, and the older one-off animations that are
+ * still used. Everything is behind `prefers-reduced-motion: no-preference` (`npm run styles:check` fails on any `animation` or `transition` written outside that media
+ * query). The rest of the motion layer is in motion-screens.css (a screen arriving, its items, ambient life), motion-controls.css (buttons and controls),
+ * motion-overlays.css (dialogs, drawers, menus, toasts), motion-shell.css (the sidebar) and motion-progress.css (progress and the completion moment); the loading
+ * system keeps its own motion at the end of loader.css and in loader-motion.css, the long-job panel in job-progress-motion.css. Durations come from tokens.
  */
 @media (prefers-reduced-motion: no-preference) {
-  .btn-primary,
-  .btn-secondary,
-  .btn-danger,
-  .btn-ghost,
-  .btn-accent,
-  .btn {
+  /* A tile or card that can be pressed: the edge and the shadow ease, a hovered one rises a pixel. */
+  .stat-tile[data-open="true"],
+  .game-tile,
+  .starter-choice-card {
     transition:
       background-color var(--motion-fast) var(--ease),
       border-color var(--motion-fast) var(--ease),
+      box-shadow var(--motion-base) var(--ease),
+      transform var(--motion-base) var(--ease);
+  }
+
+  .stat-tile[data-open="true"]:hover,
+  .game-tile:hover,
+  .starter-choice-card:hover {
+    transform: translateY(-1px);
+  }
+
+  .stat-tile[data-open="true"]:active {
+    transform: scale(var(--press-scale));
+  }
+
+  .nav-item,
+  .chip,
+  .pill,
+  .fold-toggle,
+  .ctx-item {
+    transition:
+      background-color var(--motion-fast) var(--ease),
+      border-color var(--motion-fast) var(--ease),
+      box-shadow var(--motion-fast) var(--ease),
       color var(--motion-fast) var(--ease);
   }
 
-  .toggle-slider {
+  .item-row,
+  .lib-row,
+  .game-row {
     transition: background-color var(--motion-fast) var(--ease);
-  }
-
-  .toggle-slider::before {
-    transition: transform var(--motion-fast) var(--ease);
   }
 
   .fade-in,
   .animate-fade-in,
-  .animate-slide-up,
-  .toast {
+  .animate-slide-up {
     animation: fade-in var(--motion-base) var(--ease);
-  }
-
-  .filter-panel,
-  .kit-dialog-overlay,
-  .drawer-overlay,
-  .modal-overlay {
-    animation: fade-in var(--motion-fast) var(--ease);
-  }
-
-  .drawer {
-    animation: drawer-in var(--motion-base) var(--ease);
   }
 
   .spin,

@@ -1,0 +1,215 @@
+/* ./src/styles/buttons.css */
+/*
+ * The one button recipe (docs/UX.md 8.3 and 8.17). Three sizes with fixed heights (small 2, regular 2.5, large 3 rem) and one set of paddings, so buttons side by side
+ * are always equal; four looks:
+ *  - primary: the accent gradient with a soft glow under it, one per section (a section's one next step);
+ *  - secondary: a surface fill with a quiet edge that firms up on hover;
+ *  - quiet / ghost: no fill at rest, a clear shape the moment it is hovered, pressed or focused (never a link);
+ *  - danger: outlined in red, for removing only (solid where removing is the whole point of the bar).
+ * actions.css adds the pressed states, the small buttons inside tiles and the view switch. Colours are written per look (not through a variable) so
+ * src/styles/contrast.test.ts can read every pair; a gradient is always laid over a flat colour of the same family.
+ */
+.btn-primary,
+.btn-secondary,
+.btn-danger,
+.btn-ghost,
+.btn-quiet,
+.btn-accent,
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  min-height: var(--control-h);
+  padding: 0 var(--space-4);
+  border: 1px solid transparent;
+  border-radius: var(--radius);
+  background-color: transparent;
+  color: var(--text);
+  font-weight: var(--weight-medium);
+  line-height: 1.2;
+  text-align: center;
+  text-decoration: none;
+  white-space: nowrap; /* a label is a short verb ("Update", "Update all 3"); the long sentence belongs in the panel text */
+}
+
+.btn-primary svg,
+.btn-secondary svg,
+.btn-danger svg,
+.btn-ghost svg,
+.btn-quiet svg,
+.btn-accent svg {
+  flex: none;
+}
+
+.btn-lg {
+  min-height: var(--control-h-lg);
+  padding-inline: var(--space-5);
+  font-size: var(--text-lead);
+}
+
+.btn-sm {
+  min-height: var(--control-h-sm);
+  padding-inline: var(--space-3);
+  border-radius: var(--radius-sm);
+  font-size: var(--text-small);
+}
+
+/* ---- Primary: the accent gradient, a soft glow, a top highlight ---- */
+.btn-primary,
+.btn-accent {
+  border-color: transparent;
+  background-color: var(--accent);
+  background-image: var(--grad-accent);
+  box-shadow: var(--edge-light), var(--glow-accent);
+  color: var(--accent-on);
+  font-weight: var(--weight-strong);
+}
+
+.btn-primary:hover:not(:disabled),
+.btn-accent:hover:not(:disabled) {
+  filter: brightness(1.07) saturate(1.05);
+}
+
+.btn-primary:active:not(:disabled),
+.btn-accent:active:not(:disabled) {
+  box-shadow: var(--edge-light);
+  filter: brightness(0.9) saturate(1.05);
+}
+
+/* ---- Secondary: a surface fill, an edge that is quiet until the pointer is on it ---- */
+.btn-secondary {
+  border-color: var(--border);
+  background-color: var(--surface);
+  background-image: var(--sheen);
+  box-shadow: var(--edge-light), var(--shadow-card);
+}
+
+.btn-secondary:hover:not(:disabled) {
+  border-color: var(--control-border);
+  background-color: var(--sunken);
+}
+
+.btn-secondary[aria-pressed="true"] {
+  border-color: var(--accent);
+  background-color: var(--tint);
+  background-image: none;
+  color: var(--accent);
+}
+
+/* ---- Quiet and ghost: text with a shape on hover ---- */
+.btn-ghost,
+.btn-quiet {
+  border-color: transparent;
+  font-weight: var(--weight-medium);
+}
+
+.btn-ghost:hover:not(:disabled),
+.btn-quiet:hover:not(:disabled) {
+  background-color: var(--hover);
+}
+
+/* ---- Danger: outlined, red text; solid where removing is the one thing the bar is for ---- */
+.btn-danger {
+  border-color: var(--danger);
+  background-color: var(--surface);
+  background-image: var(--sheen);
+  box-shadow: var(--edge-light);
+  color: var(--danger);
+}
+
+.btn-danger:hover:not(:disabled) {
+  background-color: var(--danger-tint);
+}
+
+.wizard-footer .btn-danger,
+.kit-dialog-actions .btn-danger {
+  background-color: var(--danger);
+  background-image: none;
+  color: var(--danger-on);
+}
+
+.wizard-footer .btn-danger:hover:not(:disabled),
+.kit-dialog-actions .btn-danger:hover:not(:disabled) {
+  border-color: var(--danger-hover);
+  background-color: var(--danger-hover);
+}
+
+/* ---- Disabled: flat and quiet, no glow ---- */
+.btn-primary:disabled,
+.btn-secondary:disabled,
+.btn-danger:disabled,
+.btn-ghost:disabled,
+.btn-quiet:disabled,
+.btn-accent:disabled,
+.btn:disabled {
+  border-color: var(--border);
+  background-color: var(--sunken);
+  background-image: none;
+  box-shadow: none;
+  color: var(--muted);
+  filter: none;
+}
+
+/* ---- Small ones and icon buttons: same grammar, just smaller ---- */
+.btn-xs,
+.compact-btn,
+.btn-icon-small {
+  min-height: var(--control-h-sm);
+  padding: 0 var(--space-3);
+  font-size: var(--text-caption);
+}
+
+.icon-only,
+.btn-icon,
+.btn-icon-small {
+  min-width: var(--control-h);
+  padding: 0;
+}
+
+.btn-sm.icon-only,
+.btn-icon-small {
+  min-width: var(--control-h-sm);
+}
+
+/* Narrow windows: a label may wrap rather than push the page sideways. */
+@media (max-width: 30rem) {
+  .btn-primary,
+  .btn-secondary,
+  .btn-danger,
+  .btn-ghost,
+  .btn-quiet,
+  .btn-accent,
+  .btn {
+    white-space: normal;
+  }
+}
+
+/* Forced colours (Windows High Contrast) drop backgrounds and shadows: every button keeps a real edge, the primary one a heavier one. */
+@media (forced-colors: active) {
+  .btn-primary,
+  .btn-secondary,
+  .btn-danger,
+  .btn-ghost,
+  .btn-quiet,
+  .btn-accent,
+  .btn {
+    border: 1px solid ButtonText;
+    forced-color-adjust: auto;
+  }
+
+  .btn-primary,
+  .btn-accent {
+    border-width: 2px;
+  }
+
+  .btn-primary:disabled,
+  .btn-secondary:disabled,
+  .btn-danger:disabled,
+  .btn-ghost:disabled,
+  .btn-quiet:disabled,
+  .btn-accent:disabled,
+  .btn:disabled {
+    border-color: GrayText;
+  }
+}

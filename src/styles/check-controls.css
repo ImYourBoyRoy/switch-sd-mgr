@@ -1,0 +1,113 @@
+/* ./src/styles/check-controls.css */
+/*
+ * Checkbox and radio, drawn by the app (docs/UX.md 8.18) instead of by the browser, so they look the same in WebView2, WKWebView and WebKitGTK and can move.
+ * They stay real `<input>` elements (a label, the space bar, the arrow keys of a radio group and the screen reader all work as before): `appearance: none`, a
+ * box with the control edge, the accent fill when on, and the mark drawn by a mask on `::after` (a check or a dash for a box, a dot for a radio). The motion is in
+ * motion-controls.css. The switch (`.setting-row` / `.switch-row`) is in settings-help.css and the big tick box (`.tick-box`) in item-rows.css; neither is touched here.
+ * Written after base.css and the screens; tokens only (the mark's colour is the "on accent" token, set as a background so no text colour is involved).
+ */
+input[type="checkbox"]:not(:is(.setting-row, .switch-row, .tick-box) input),
+input[type="radio"] {
+  position: relative;
+  flex: none;
+  width: 1.25rem;
+  height: 1.25rem;
+  margin: 0;
+  border: 1.5px solid var(--control-border);
+  border-radius: calc(var(--radius-sm) - 2px);
+  background-color: var(--surface);
+  box-shadow: var(--edge-light);
+  appearance: none;
+}
+
+input[type="radio"] {
+  border-radius: var(--radius-pill);
+}
+
+input[type="checkbox"]:not(:is(.setting-row, .switch-row, .tick-box) input)::after,
+input[type="radio"]::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background-color: var(--accent-on);
+  opacity: 0;
+  pointer-events: none;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3.6 8.6l2.9 2.9 6-7.2' fill='none' stroke='black' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / 78% no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3.6 8.6l2.9 2.9 6-7.2' fill='none' stroke='black' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / 78% no-repeat;
+}
+
+/* A radio's mark is a dot, not a check. */
+input[type="radio"]::after {
+  inset: 4px;
+  border-radius: var(--radius-pill);
+  -webkit-mask: none;
+  mask: none;
+  transform: scale(0.4);
+}
+
+input[type="checkbox"]:not(:is(.setting-row, .switch-row, .tick-box) input):hover:not(:disabled, :checked, :indeterminate),
+input[type="radio"]:hover:not(:disabled, :checked) {
+  border-color: var(--accent);
+}
+
+/* On: the accent fill (the gradient lies over the flat accent, as on a primary button) with the mark. */
+input[type="checkbox"]:not(:is(.setting-row, .switch-row, .tick-box) input):checked,
+input[type="checkbox"]:not(:is(.setting-row, .switch-row, .tick-box) input):indeterminate {
+  border-color: var(--accent);
+  background-color: var(--accent);
+  background-image: var(--grad-accent);
+}
+
+input[type="checkbox"]:not(:is(.setting-row, .switch-row, .tick-box) input):checked::after,
+input[type="checkbox"]:not(:is(.setting-row, .switch-row, .tick-box) input):indeterminate::after {
+  opacity: 1;
+}
+
+/* A box that is only partly on (some of its children) shows a dash. */
+input[type="checkbox"]:not(:is(.setting-row, .switch-row, .tick-box) input):indeterminate::after {
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4 8h8' fill='none' stroke='black' stroke-width='2.2' stroke-linecap='round'/%3E%3C/svg%3E") center / 78% no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4 8h8' fill='none' stroke='black' stroke-width='2.2' stroke-linecap='round'/%3E%3C/svg%3E") center / 78% no-repeat;
+}
+
+/* A radio that is on: an accent ring around an accent dot. */
+input[type="radio"]:checked {
+  border-color: var(--accent);
+  background-color: var(--tint);
+}
+
+input[type="radio"]:checked::after {
+  background-color: var(--accent);
+  opacity: 1;
+  transform: none;
+}
+
+input[type="checkbox"]:not(:is(.setting-row, .switch-row, .tick-box) input):disabled,
+input[type="radio"]:disabled {
+  border-color: var(--border);
+  background-color: var(--sunken);
+  background-image: none;
+  box-shadow: none;
+  opacity: 0.6;
+}
+
+/* The hit area is the whole label wherever the box sits in one; alone, a box keeps the 44 px touch target through its own margin on coarse pointers. */
+@media (pointer: coarse) {
+  input[type="checkbox"]:not(:is(.setting-row, .switch-row, .tick-box) input),
+  input[type="radio"] {
+    width: 1.5rem;
+    height: 1.5rem;
+  }
+}
+
+/* Forced colours (Windows High Contrast) draw their own boxes: hand the control back to the system. */
+@media (forced-colors: active) {
+  input[type="checkbox"]:not(:is(.setting-row, .switch-row, .tick-box) input),
+  input[type="radio"] {
+    appearance: auto;
+  }
+
+  input[type="checkbox"]:not(:is(.setting-row, .switch-row, .tick-box) input)::after,
+  input[type="radio"]::after {
+    display: none;
+  }
+}

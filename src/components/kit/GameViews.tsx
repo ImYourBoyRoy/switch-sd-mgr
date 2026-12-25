@@ -105,7 +105,7 @@ function SelectBox({ game, selected, onToggleSelect }: Pick<ItemProps, "game" | 
 
 function FavButton({ game, favourite, onToggleFavourite }: Pick<ItemProps, "game" | "favourite" | "onToggleFavourite">) {
   return (
-    <button type="button" className="fav-button" aria-pressed={favourite} aria-label={t(favourite ? "games.favourite.remove" : "games.favourite.add", { name: game.name })} onClick={() => onToggleFavourite(game)}>
+    <button type="button" className="fav-button" aria-pressed={favourite} aria-label={t(favourite ? "games.favourite.remove" : "games.favourite.add", { name: game.name })} title={t(favourite ? "games.favourite.remove" : "games.favourite.add", { name: game.name })} onClick={() => onToggleFavourite(game)}>
       <Star size={17} fill={favourite ? "currentColor" : "none"} aria-hidden="true" />
     </button>
   );

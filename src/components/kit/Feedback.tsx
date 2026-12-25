@@ -5,6 +5,7 @@ import type { ReactNode } from "react";
 import { ArrowRight, CheckCircle2, CircleAlert, OctagonAlert, ShieldCheck, Undo2, X } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { hasString, t } from "../../i18n";
+import { motionAllowed } from "../../lib/motion";
 import type { StringKey } from "../../i18n";
 import type { UiError } from "../../api/types";
 import { Button } from "./Button";
@@ -21,7 +22,12 @@ export interface ToastInput {
 
 interface ToastItem extends ToastInput {
   id: number;
+  /** It is on its way out (a short fade); only ever set where motion is allowed. */
+  leaving?: boolean;
 }
+
+/** How long a toast takes to fade away before it is removed (matches the fade in motion-overlays.css). */
+const TOAST_LEAVE_MS = 160;
 
 const ToastContext = createContext<{ push: (toast: ToastInput) => void } | null>(null);
 
@@ -52,6 +58,10 @@ function ToastCard({ item, onDismiss }: { item: ToastItem; onDismiss: (id: numbe
     <div
       className="toast"
       data-tone={item.tone ?? "neutral"}
+      data-timed={ttl > 0 ? "true" : undefined}
+      data-paused={paused ? "true" : undefined}
+      data-leaving={item.leaving ? "true" : undefined}
+      style={ttl > 0 ? ({ "--toast-ttl": `${ttl}ms` } as React.CSSProperties) : undefined}
       onMouseEnter={() => setPaused(true)}
       onMouseLeave={() => setPaused(false)}
       onFocus={() => setPaused(true)}
@@ -76,7 +86,13 @@ function ToastCard({ item, onDismiss }: { item: ToastItem; onDismiss: (id: numbe
 export function ToastProvider({ children }: { children: ReactNode }) {
   const [items, setItems] = useState<ToastItem[]>([]);
   const counter = useRef(0);
-  const dismiss = useCallback((id: number) => setItems((list) => list.filter((i) => i.id !== id)), []);
+  const dismiss = useCallback((id: number) => {
+    const remove = () => setItems((list) => list.filter((i) => i.id !== id));
+    // With motion a toast fades out first (never longer than a blink); without it, it is simply gone.
+    if (!motionAllowed()) return remove();
+    setItems((list) => list.map((i) => (i.id === id ? { ...i, leaving: true } : i)));
+    window.setTimeout(remove, TOAST_LEAVE_MS);
+  }, []);
   const push = useCallback(
     (toast: ToastInput) => {
       counter.current += 1;

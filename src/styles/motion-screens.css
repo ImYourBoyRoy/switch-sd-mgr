@@ -1,0 +1,268 @@
+/* ./src/styles/motion-screens.css */
+/*
+ * Motion, part 1: how a screen arrives and what lives on it (docs/UX.md 8.18). Every `animation` and `transition` is written inside
+ * `@media (prefers-reduced-motion: no-preference)`; reduced motion gets the same screen, complete and still. Only transform and opacity move (the hero's
+ * slow highlight is the one exception: a background position on a surface about 100 px tall). Durations, distances and curves are tokens.
+ *
+ *  - Screen: the new screen travels `--shift-screen` along the sidebar's axis (down the list it rises, up the list it settles) and fades in (`ScreenArrive`).
+ *  - Items: the tiles, cards and rows of a screen arrive one after another, `--i` set by `:nth-child` (no script per item), for the first moments of a screen
+ *    only (`data-arriving`, removed after 900 ms), so a refresh, a filter or a scroll never replays it. Long, windowed lists are not in the list.
+ *  - Ambient: the hero's highlight drifts, the "updates are ready" badge pulses a ring, an empty state floats 3 px. All repeat at most a few times a minute
+ *    in effect and every repeating animation pauses while the window is hidden (`html[data-hidden]`, set by `lib/motionRoot.ts`).
+ *  - Spotlight: a soft light follows the pointer over a pressable tile and the hero (`--mx`, `--my`, written by one delegated listener); not on touch.
+ *  - Feedback: a row nudges and its icon takes the accent on hover, a chosen row's bar springs in, a selection bar rises from the bottom.
+ */
+
+/* ---- Frame facts that need no motion ---- */
+.screen-arrive {
+  min-width: 0;
+}
+
+/* The tiles that carry the spotlight and the hero are the positioning context of their own light (zero specificity: an explicit position elsewhere wins). */
+:where(.stat-tile, .game-tile, .starter-choice-card, .summary-panel, .item-row) {
+  position: relative;
+}
+
+.stat-tile[data-open="true"],
+.game-tile,
+.starter-choice-card,
+.summary-panel {
+  isolation: isolate;
+}
+
+/* The slow highlight of the hero and the light under the pointer are layers behind the content, in front of the surface. */
+.summary-panel::before,
+.stat-tile[data-open="true"]::after,
+.game-tile::after,
+.starter-choice-card::after,
+.summary-panel::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* A hidden window runs nothing: every animation, one-shot or repeating, is paused (lib/motionRoot.ts sets the attribute). */
+html[data-hidden] *,
+html[data-hidden] *::before,
+html[data-hidden] *::after {
+  animation-play-state: paused !important;
+}
+
+@media (forced-colors: active) {
+  .summary-panel::before,
+  .summary-panel::after,
+  .stat-tile::after,
+  .game-tile::after,
+  .starter-choice-card::after,
+  .nav-indicator {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  /* ---- 1. The screen arrives ---- */
+  .screen-arrive {
+    --from: var(--shift-screen);
+    animation: screen-in var(--motion-slow) var(--ease) backwards;
+  }
+
+  .content-frame[data-direction="up"] .screen-arrive {
+    --from: calc(var(--shift-screen) * -1);
+  }
+
+  /* The older one-line fade on a screen's own root is replaced by this arrival. */
+  .screen-arrive .fade-in {
+    animation: none;
+  }
+
+  /* ---- 2. Its items arrive one after another, once ---- */
+  .screen-arrive[data-arriving="true"] :is(.stat-grid > *, .item-list > *, .finding-cards > *, .help-cards > *, .settings-main > .settings-group, .step-track > *, .boot-templates > *, .care-cards > *, .room-grid > *, .starter-choice-grid > *, .folder-list > *) {
+    --i: 0;
+    animation: item-in var(--motion-base) var(--ease) backwards;
+    animation-delay: calc(var(--i) * var(--motion-stagger));
+  }
+
+  /* Items 8 and later arrive together with the seventh (about 450 ms in all): a long list never makes the screen wait. */
+  .screen-arrive[data-arriving="true"] :is(.stat-grid > *, .item-list > *, .finding-cards > *, .help-cards > *, .settings-main > .settings-group, .step-track > *, .boot-templates > *, .care-cards > *, .room-grid > *, .starter-choice-grid > *, .folder-list > *):nth-child(n + 7) {
+    --i: 6;
+  }
+
+  .screen-arrive[data-arriving="true"] :is(.stat-grid > *, .item-list > *, .finding-cards > *, .help-cards > *, .settings-main > .settings-group, .step-track > *, .boot-templates > *, .care-cards > *, .room-grid > *, .starter-choice-grid > *, .folder-list > *):nth-child(2) {
+    --i: 1;
+  }
+
+  .screen-arrive[data-arriving="true"] :is(.stat-grid > *, .item-list > *, .finding-cards > *, .help-cards > *, .settings-main > .settings-group, .step-track > *, .boot-templates > *, .care-cards > *, .room-grid > *, .starter-choice-grid > *, .folder-list > *):nth-child(3) {
+    --i: 2;
+  }
+
+  .screen-arrive[data-arriving="true"] :is(.stat-grid > *, .item-list > *, .finding-cards > *, .help-cards > *, .settings-main > .settings-group, .step-track > *, .boot-templates > *, .care-cards > *, .room-grid > *, .starter-choice-grid > *, .folder-list > *):nth-child(4) {
+    --i: 3;
+  }
+
+  .screen-arrive[data-arriving="true"] :is(.stat-grid > *, .item-list > *, .finding-cards > *, .help-cards > *, .settings-main > .settings-group, .step-track > *, .boot-templates > *, .care-cards > *, .room-grid > *, .starter-choice-grid > *, .folder-list > *):nth-child(5) {
+    --i: 4;
+  }
+
+  .screen-arrive[data-arriving="true"] :is(.stat-grid > *, .item-list > *, .finding-cards > *, .help-cards > *, .settings-main > .settings-group, .step-track > *, .boot-templates > *, .care-cards > *, .room-grid > *, .starter-choice-grid > *, .folder-list > *):nth-child(6) {
+    --i: 5;
+  }
+
+  /* ---- 3. Ambient life (sparingly): the hero's highlight, the pulsing badge, a floating empty state ---- */
+  .summary-panel::before {
+    opacity: 1;
+    background-image: radial-gradient(ellipse 42% 120% at 50% 0%, var(--spot-hero), transparent 70%);
+    background-repeat: no-repeat;
+    background-size: 220% 100%;
+    background-position: 0% 0;
+    animation: hero-drift calc(var(--motion-long) * 10) var(--ease-in-out) infinite alternate;
+  }
+
+  .summary-panel .mood-icon[data-mood="behind"] {
+    position: relative;
+  }
+
+  .summary-panel .mood-icon[data-mood="behind"]::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    box-shadow: 0 0 0 2px var(--accent);
+    opacity: 0;
+    pointer-events: none;
+    animation: badge-ring calc(var(--motion-long) * 4) var(--ease) infinite;
+  }
+
+  .empty-kit .empty-icon {
+    animation: float calc(var(--motion-long) * 4) var(--ease-in-out) infinite alternate;
+  }
+
+  /* ---- 4. The pointer's light (a fine pointer only; the position is written by one delegated listener) ---- */
+  @media (hover: hover) and (pointer: fine) {
+    .stat-tile[data-open="true"]::after,
+    .game-tile::after,
+    .starter-choice-card::after,
+    .summary-panel::after {
+      background-image: radial-gradient(14rem circle at var(--mx, 50%) var(--my, 50%), var(--spot), transparent 70%);
+      transition: opacity var(--motion-base) var(--ease);
+    }
+
+    .stat-tile[data-open="true"]:hover::after,
+    .game-tile:hover::after,
+    .starter-choice-card:hover::after,
+    .summary-panel:hover::after {
+      opacity: 1;
+    }
+  }
+
+  /* ---- 5. Feedback on rows ---- */
+  .item-row > .care-icon,
+  .item-row > .item-main {
+    transition: transform var(--motion-fast) var(--ease);
+  }
+
+  .item-row:hover > .care-icon,
+  .item-row:hover > .item-main {
+    transform: translateX(var(--shift-item));
+  }
+
+  .item-row > .care-icon svg {
+    transition: color var(--motion-fast) var(--ease);
+  }
+
+  .item-row:hover > .care-icon svg {
+    color: var(--accent);
+  }
+
+  /* The bar of a chosen row springs in from its middle. */
+  .item-row[data-chosen="true"]::before {
+    content: "";
+    position: absolute;
+    top: 22%;
+    bottom: 22%;
+    left: 0;
+    width: 3px;
+    border-radius: 0 var(--radius-pill) var(--radius-pill) 0;
+    background-color: var(--accent);
+    animation: bar-spring var(--motion-base) var(--ease-spring) backwards;
+  }
+
+  /* A selection bar rises from the bottom of the window when something is chosen. */
+  .hb-bar,
+  .select-bar {
+    animation: bar-up var(--motion-base) var(--ease) backwards;
+  }
+
+  /* A list that changes with a filter chip crossfades: its sections are keyed by the filter, so they are new elements and play once (a refresh or a search does not change the key). */
+  .hb-section {
+    animation: fade-in var(--motion-base) var(--ease) backwards;
+  }
+}
+
+/* The chosen row's bar is there without motion (a still bar), so reduced motion keeps the same mark. */
+.item-row[data-chosen="true"]::before {
+  content: "";
+  position: absolute;
+  top: 22%;
+  bottom: 22%;
+  left: 0;
+  width: 3px;
+  border-radius: 0 var(--radius-pill) var(--radius-pill) 0;
+  background-color: var(--accent);
+}
+
+@keyframes screen-in {
+  from {
+    opacity: 0;
+    transform: translateY(var(--from, 12px));
+  }
+}
+
+@keyframes item-in {
+  from {
+    opacity: 0;
+    transform: translateY(var(--shift-item));
+  }
+}
+
+@keyframes bar-up {
+  from {
+    opacity: 0;
+    transform: translateY(calc(var(--shift-pop) * 2));
+  }
+}
+
+@keyframes bar-spring {
+  from {
+    opacity: 0;
+    transform: scaleY(0);
+  }
+}
+
+@keyframes hero-drift {
+  to {
+    background-position: 100% 0;
+  }
+}
+
+@keyframes badge-ring {
+  0% {
+    opacity: 0.55;
+    transform: scale(1);
+  }
+
+  22%,
+  100% {
+    opacity: 0;
+    transform: scale(1.5);
+  }
+}
+
+@keyframes float {
+  to {
+    transform: translateY(-3px);
+  }
+}

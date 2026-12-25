@@ -1,8 +1,9 @@
 /* ./src/App.css */
-/** Global style entrypoint. Order matters: tokens, base, controls, the frame, then the screens, then the button hierarchy (actions.css has the last word on buttons). */
+/** Global style entrypoint. Order matters: tokens, base, controls, the frame, then the screens, then the button recipe (buttons.css) and its pressed states (actions.css), then the Ion depth layer (ion-*.css: surfaces, controls, frame, overlays, app feel), which has the last word on how things look, then the app's own checkbox and radio (check-controls.css) and last the motion layer (motion*.css, docs/UX.md 8.18). */
 @import "./styles/tokens.css";
 @import "./styles/base.css";
 @import "./styles/controls.css";
+@import "./styles/buttons.css";
 @import "./styles/shell.css";
 @import "./styles/frame.css";
 @import "./styles/sidebar.css";
@@ -48,4 +49,15 @@
 @import "./styles/palette.css";
 @import "./styles/actions.css";
 @import "./styles/native.css";
+@import "./styles/ion-surfaces.css";
+@import "./styles/ion-controls.css";
+@import "./styles/ion-shell.css";
+@import "./styles/ion-overlays.css";
+@import "./styles/ion-feel.css";
+@import "./styles/check-controls.css";
 @import "./styles/motion.css";
+@import "./styles/motion-screens.css";
+@import "./styles/motion-controls.css";
+@import "./styles/motion-overlays.css";
+@import "./styles/motion-shell.css";
+@import "./styles/motion-progress.css";

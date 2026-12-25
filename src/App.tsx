@@ -26,6 +26,9 @@ import type { ActiveTab, LogEntry, LogType, ProgressPayload } from "./app-types"
 import { HelpView, ScreenSuspense, SettingsView, useWarmScreens } from "./views/lazyScreens";
 import { useUiSettings } from "./hooks/useUiSettings";
 import { useWorkspace } from "./hooks/useWorkspace";
+import { useMotionRoot } from "./hooks/useMotionRoot";
+import { useNavIndicator } from "./hooks/useNavIndicator";
+import { useScreenDirection } from "./hooks/useScreenDirection";
 import { useSources } from "./hooks/useSources";
 import { useCommandLayers } from "./hooks/useCommandLayers";
 import { ShortcutLayer } from "./components/palette/ShortcutLayer";
@@ -48,6 +51,9 @@ function App() {
   const gamesApi = useGamesApi();
   const { card: selectedCard, cards, selectCard, refreshCards, updateCounts } = useGames();
   usePageTitle(activeTab);
+  // Motion (docs/UX.md 8.18): which way a new screen travels in, the sliding pill behind the current row, the hidden-window switch and the pointer spotlight.
+  useMotionRoot();
+  const direction = useScreenDirection(activeTab);
   const waiting = useQueueCount(activeTab);
   // The Games entry carries the number of updates the games plan found for the chosen card (it appears once that plan has been read).
   const gameUpdates = selectedCard ? (updateCounts[selectedCard.id] ?? 0) : 0;
@@ -56,6 +62,7 @@ function App() {
     setActiveTab(tab);
     setNavOpen(false);
   };
+  const navRef = useNavIndicator<HTMLElement>(activeTab, `${navOpen}:${waiting > 0}`);
   const initializationStarted = useRef(false);
   // Another page starts at its top (the content is the one thing that scrolls, and it is kept between pages).
   useEffect(() => {
@@ -158,12 +165,12 @@ function App() {
         {preview ? <span className="kit-badge">{t("nav.preview")}</span> : null}
       </span>
       {id === "games" && gameUpdates > 0 ? (
-        <span className="count-badge" aria-label={t("nav.update.count", { count: gameUpdates })}>
+        <span key={gameUpdates} className="count-badge" aria-label={t("nav.update.count", { count: gameUpdates })}>
           {gameUpdates}
         </span>
       ) : null}
       {id === "queue" && waiting > 0 ? (
-        <span className="count-badge" aria-label={t("nav.queue.count", { count: waiting })}>
+        <span key={waiting} className="count-badge" aria-label={t("nav.queue.count", { count: waiting })}>
           {waiting}
         </span>
       ) : null}
@@ -214,7 +221,7 @@ function App() {
       ) : null}
 
       {activeTab === "settings" && (
-        <ScreenSuspense>
+        <ScreenSuspense screen="settings">
           <SettingsView
             themeChoice={themeChoice}
             setThemeChoice={(choice) => void setThemeChoice(choice)}
@@ -231,7 +238,7 @@ function App() {
       )}
 
       {activeTab === "help" && (
-        <ScreenSuspense>
+        <ScreenSuspense screen="help">
           <HelpView logs={logs} openWalkthrough={() => openSetupAgain(true)} openSettings={() => setActiveTab("settings")} openExternal={(url) => void openExternal(url)} />
         </ScreenSuspense>
       )}
@@ -259,7 +266,8 @@ function App() {
 
           <div className="sidebar-body" id="sidebar-body">
             <CardSwitcher openHealth={() => { goTo("cardhealth"); focusMainView(); }} />
-            <nav className="sidebar-nav" aria-label={t("nav.main")}>
+            <nav className="sidebar-nav" aria-label={t("nav.main")} ref={navRef}>
+              <span className="nav-indicator" aria-hidden="true" />
               <div className="nav-list">
                 {MAIN_NAV.map(navButton)}
                 <section className="nav-section" role="group" aria-label={t(CARE_NAV.label)}>
@@ -279,7 +287,7 @@ function App() {
         <div className="workspace">
           <div className="page-bar-slot" ref={setPageBarSlot} />
           <main className="main-content" ref={mainRef}>
-            <div className="content-frame">
+            <div className="content-frame" data-direction={direction}>
               <div id="main-view" tabIndex={-1} />
               {slots.pageBar && slots.activity ? content : null}
             </div>

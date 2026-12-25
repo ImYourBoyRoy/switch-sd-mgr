@@ -1,0 +1,107 @@
+/* ./src/styles/ion-feel.css */
+/*
+ * "An app, not a website" (docs/UX.md 8.17), the rules that cost nothing and change how the window feels:
+ *  - the pointer is the arrow over every button, row and tab (only a real link and a text field differ, which the browser already does);
+ *  - the window's furniture (sidebar, bars, buttons, tabs, chips, badges, tile titles) cannot be selected; the content you may want to copy (paths, versions, errors, logs, help text) can;
+ *  - nothing bounces: the window never scrolls as a page, and no pane bounces or passes its scroll on to the one behind it;
+ *  - no link underline on a control, and the highlight a touch screen paints on a tap is off.
+ * Each pane scrolls inside its own region (the content area, a list, a drawer) with the bars fixed; src/styles/shell.css and frame.css set that up. Tokens only.
+ */
+html,
+body {
+  overscroll-behavior: none;
+}
+
+.main-content,
+.drawer-body,
+.palette-list,
+.ctx-menu,
+.kit-dialog,
+.game-scroll,
+.lib-scroll,
+.nav-list {
+  overscroll-behavior: none;
+}
+
+body {
+  -webkit-tap-highlight-color: transparent;
+}
+
+.sidebar,
+.page-bar,
+.status-bar,
+.toolbar,
+.updates-toolbar,
+.btn-primary,
+.btn-secondary,
+.btn-danger,
+.btn-ghost,
+.btn-quiet,
+.btn-accent,
+.btn,
+button,
+[role="tab"],
+[role="menuitem"],
+[role="option"],
+.chip,
+.pill,
+.kit-badge,
+.status-pill,
+.count-badge,
+.version-tag,
+.segmented,
+.view-switch,
+.stat-head,
+.stat-value,
+.step-label,
+.section-label,
+.panel-header h2,
+.section-head h2,
+.summary-copy h2,
+.nav-section-label,
+.card-tile,
+.disclosure-toggle,
+.fold-toggle,
+.switch-row,
+.toggle-row,
+.checkbox-row {
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+/* Content stays selectable, even inside furniture (an error shown in a toast, a path in a tile). */
+input,
+textarea,
+code,
+pre,
+.mono,
+.path-value,
+.path-code,
+.details-box,
+.raw-diff-view,
+.error-panel,
+.error-block p,
+.toast-text,
+.activity-list,
+.help-answers,
+.item-sub,
+.care-sub,
+.stat-line,
+.summary-text,
+.job-panel code {
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+/* A button or a link used as a control is never underlined; only a real hyperlink is (docs/UX.md 8.3). */
+button,
+[role="tab"],
+.nav-item,
+.stat-open {
+  text-decoration: none;
+}
+
+img,
+svg {
+  -webkit-user-drag: none;
+}

@@ -159,9 +159,9 @@
   position: absolute;
   top: 50%;
   left: 50%;
-  width: 0.4rem;
-  height: 0.4rem;
-  margin: -0.2rem;
+  width: var(--sz, 0.4rem);
+  height: var(--sz, 0.4rem);
+  margin: calc(var(--sz, 0.4rem) / -2);
   border-radius: 50%;
   background: var(--good);
   opacity: 0;

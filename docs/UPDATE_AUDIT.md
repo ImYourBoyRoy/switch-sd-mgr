@@ -234,3 +234,7 @@ The test and lab tooling lives in the project and adds no dependency: the lab co
 `src-tauri/tests/repo_policy.rs` is hand-written (no regex crate), and the build and test flow is the `Makefile` plus the Remote_Build
 toolkit documented in `docs/TESTING.md`. They follow the same toolchain and crate versions as the rest of the project, so this audit's holds
 apply to them unchanged.
+
+## 2026-12-24: Rust 1.101
+
+Rust 1.101.0 (2026-12-22) is the latest stable. The laptop and the Remote_Build server (`rustup update stable`, user level, no `sudo`) are on it; `rust-toolchain.toml` still follows `stable`; `rust-version` is now 1.101. GitHub's runner was already on 1.101, which is why a new clippy lint (`needless_borrows_for_generic_args`) showed up there first. `make ci` was run on the server with 1.101.0 to confirm nothing else changed.

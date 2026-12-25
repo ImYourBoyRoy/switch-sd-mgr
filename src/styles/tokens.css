@@ -7,9 +7,11 @@
  * The theme is always one of two complete palettes, light or dark, each designed on its own (not one inverted into the other).
  * src/theme.ts sets data-theme on <html> before the first paint (the person's choice, or the operating system's when they have not chosen).
  *
- * Identity: warm stone and graphite neutrals with ONE restrained blue (primary action, selected, links, focus). Good, watch and problem are a moss
- * green, an amber and a brick red: calm, and told apart by a mark and words as well as by colour.
- * Elevation: a surface is told from the page by a hairline (light) or by being lighter than what is behind it (dark). Only floating things (menus, dialogs, toasts) cast a shadow.
+ * Identity ("Ion", 2026-12-24): cool ink and paper neutrals with ONE electric indigo-blue that carries the whole identity (primary action, selected, focus,
+ * progress). The indigo is also a soft gradient (--grad-accent) used in only four places: the primary button, progress, the hero of a screen and the
+ * capacity ring. Good, watch and problem are a mint, an amber and a coral red, told apart by a mark and words as well as by colour.
+ * Depth: a surface is told from the page by being lighter (dark) or by a soft shadow (light), plus a one-pixel top highlight (--edge-light) so cards
+ * read as objects; floating things (menus, dialogs, toasts) cast the larger shadow. Glow (--glow-accent) exists for focus and the primary button only.
  */
 
 /* ---- Shared by both themes: type, space, shape, size, motion ---- */
@@ -44,11 +46,11 @@
   --space-7: 48px;
   --space-8: 64px;
 
-  /* Shape: two radii. 6 px for everything small (controls, rows, tags, chips), 10 px for what holds them (cards, dialogs, panels). A pill is only for a toggle and a count. */
-  --radius-sm: 6px;
-  --radius: 6px;
-  --radius-lg: 10px;
-  --radius-xl: 10px;
+  /* Shape: 8 px for the smallest things (tags, chips, small buttons), 10 px for controls and rows, 14 px for cards and panels, 18 px for dialogs and the hero. A pill is for a toggle, a count and a status. */
+  --radius-sm: 8px;
+  --radius: 10px;
+  --radius-lg: 14px;
+  --radius-xl: 18px;
   --radius-pill: 999px;
 
   /* Size: in rem, so everything grows with the person's text size setting (200% still fits). */
@@ -73,103 +75,157 @@
   --page-max: 64rem; /* the widest a card screen grows */
   --main-pad-b: 0px; /* the page padding a sticky footer must reach past; the main column sets it */
 
-  /* Motion: 120 to 200 ms, opacity and position only. Zero when the person asks for less motion. */
-  --motion-fast: 120ms;
-  --motion-base: 180ms;
-  --ease: cubic-bezier(0.2, 0, 0, 1);
+  /* Motion: a small set of durations and three curves. A press answers at once (--motion-press), a hover in --motion-fast, a thing that arrives in --motion-base,
+     a screen or dialog in --motion-slow, a celebration or an ambient drift in --motion-long. --ease settles (use it for most things), --ease-spring overshoots a
+     little (things that pop in: dialogs, checks, toggles, toasts), --ease-in-out is for things that travel and come back. Zero when the person asks for less motion. */
+  --motion-press: 90ms;
+  --motion-fast: 140ms;
+  --motion-base: 240ms;
+  --motion-slow: 380ms;
+  --motion-long: 900ms;
+  --motion-stagger: 36ms; /* the delay between the items of a list or a grid arriving one after another */
+  --ease: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+  --ease-glide: cubic-bezier(0.25, 1.15, 0.4, 1); /* a thing that travels a distance (the sidebar pill, a segmented thumb): a hint of spring, about 2% over */
+  --ease-sweep: cubic-bezier(0.4, 0, 0.2, 1); /* a highlight that crosses a surface: starts gently, ends gently */
+  --shift-screen: 12px; /* how far a new screen travels in (shared axis: up or down the sidebar list) */
+  --shift-item: 6px; /* how far a tile, a card or a row travels in as it arrives */
+  --shift-pop: 8px; /* how far a menu, a toast or a bar travels in */
+  --scale-pop: 0.96; /* where a dialog or a menu starts before it grows to full size */
+  --press-scale: 0.97; /* what a pressed button shrinks to */
 }
 
-/* ---- Light (also inside a [data-theme-preview] element: the theme picker shows both palettes side by side): warm paper, near-white cards on a hairline, graphite ink, one blue ---- */
+/* ---- Values the app writes while it runs (script sets them on an element; these are the fallbacks): where the pointer is over a tile, where the sidebar pill and a segmented thumb sit, how long a toast stays, the reach and size of a burst particle ---- */
+:root {
+  --mx: 50%;
+  --my: 50%;
+  --nav-y: 0px;
+  --nav-h: 2.25rem;
+  --thumb-x: 0px;
+  --thumb-y: 0px;
+  --thumb-w: 0px;
+  --thumb-h: 0px;
+  --toast-ttl: 6s;
+  --k: 1; /* how far a particle of the completion burst flies, as a share of the full reach */
+  --sz: 0.4rem; /* the size of a particle */
+}
+
+/* ---- Light (also inside a [data-theme-preview] element: the theme picker shows both palettes side by side): cool paper, white cards lifted by a soft shadow, ink text, one indigo ---- */
 [data-theme-preview="light"],
 :root,
 :root[data-theme="light"] {
   color-scheme: light;
-  --bg: #f4f1ea; /* the page: warm paper */
-  --sidebar: #ebe7de;
-  --surface: #fdfcf9; /* cards, dialogs, inputs */
+  --bg: #f2f3f9; /* the page: cool paper */
+  --sidebar: #e9ebf4;
+  --surface: #ffffff; /* cards, dialogs, inputs */
   --raised: #ffffff; /* menus and floating things (lifted by --elev) */
-  --sunken: #ece8df; /* row hover, table head, quiet fills, the track of a meter */
-  --tint: #e1eaf6; /* the accent's soft fill: selected row, the current nav item */
-  --tint-border: #b9cbe6;
-  --border: #dcd7cb; /* hairlines */
-  --control-border: #857e70; /* edge of a control: 3:1 against the page and every surface */
-  --text: #201e1a;
-  --muted: #4f4b41;
-  --accent: #1b5cab;
-  --accent-hover: #134a8e;
+  --sunken: #eaecf5; /* row hover, table head, quiet fills, the track of a meter */
+  --hover: #dde1f1; /* the pointer is on a quiet thing (a nav row, a ghost button): a step stronger than --sunken, so it shows on the sidebar too */
+  --tint: #e3e7ff; /* the accent's soft fill: selected row, the current nav item */
+  --tint-border: #b7c0f4;
+  --border: #dcdfec; /* hairlines */
+  --control-border: #6c7491; /* edge of a control: 3:1 against the page and every surface */
+  --text: #11131e;
+  --muted: #474d66;
+  --accent: #3a49d8;
+  --accent-2: #2a6fd4; /* where the accent gradient ends (the text on a button, --accent-on, passes on both ends) */
+  --accent-hover: #2a37b8;
   --accent-on: #ffffff;
-  --good: #2b6a3f;
-  --good-tint: #e1eedd;
+  --good: #137040;
+  --good-tint: #ddf3e6;
   --good-on: #ffffff;
-  --warn: #7c5000;
-  --warn-tint: #f5e8c8;
+  --warn: #84500a;
+  --warn-tint: #fbebc9;
   --warn-on: #ffffff;
-  --danger: #ad2f26;
-  --danger-hover: #8f2720;
+  --danger: #bd2a38;
+  --danger-hover: #9c202d;
   --danger-on: #ffffff;
-  --danger-tint: #f8e0db;
-  --scrim: rgba(32, 30, 26, 0.5);
-  --shadow-card: none; /* a card is a hairline, not a shadow */
-  --shadow-lift: 0 4px 14px rgba(32, 30, 26, 0.1);
-  --elev: 0 10px 30px rgba(32, 30, 26, 0.16), 0 1px 4px rgba(32, 30, 26, 0.1);
-  --art-bg: #e6e2d8;
+  --danger-tint: #fde3e3;
+  --scrim: rgba(17, 19, 30, 0.48);
+  --shadow-card: 0 1px 2px rgba(23, 28, 70, 0.06), 0 6px 18px rgba(23, 28, 70, 0.05); /* a card sits on the page */
+  --shadow-lift: 0 6px 18px rgba(23, 28, 70, 0.12), 0 1px 3px rgba(23, 28, 70, 0.08); /* a card or a button the pointer is on */
+  --elev: 0 18px 48px rgba(23, 28, 70, 0.22), 0 2px 8px rgba(23, 28, 70, 0.1);
+  --edge-light: inset 0 1px 0 rgba(255, 255, 255, 0.9); /* the one-pixel top highlight of a card */
+  --sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.7), rgba(255, 255, 255, 0) 55%); /* a soft light from above, over a surface colour */
+  --glow-accent: 0 6px 20px rgba(58, 73, 216, 0.32); /* under the primary button */
+  --glow-focus: 0 0 14px rgba(58, 73, 216, 0.3); /* the soft halo round a focused field, with the focus ring */
+  --spot: rgba(58, 73, 216, 0.09); /* the soft light that follows the pointer over a tile */
+  --spot-hero: rgba(255, 255, 255, 0.55); /* the slow highlight that drifts across the hero of a screen */
+  --sweep: rgba(255, 255, 255, 0.38); /* the sheen that crosses the primary button once */
+  --grad-accent: linear-gradient(135deg, #3a49d8 0%, #2a6fd4 100%);
+  --grad-hero: linear-gradient(135deg, #e6e9ff 0%, #dff0ff 100%); /* the hero of a screen: the accent, very light */
+  --grad-ambient: radial-gradient(60rem 28rem at 12% -8%, rgba(58, 73, 216, 0.1), transparent 60%), radial-gradient(48rem 24rem at 100% 0%, rgba(47, 122, 224, 0.07), transparent 60%); /* a faint wash at the top of the window */
+  --art-bg: #e4e7f3;
   --card-gold: #d9a43a; /* the contacts of the memory card picture */
-  --skeleton: #e8e4da; /* loading placeholders: a bar and the soft band that slides over it */
-  --skeleton-sheen: #f7f5f0;
-  --series-1: #3b6fc2;
+  --skeleton: #e6e9f3; /* loading placeholders: a bar and the soft band that slides over it */
+  --skeleton-sheen: #f7f8fd;
+  --series-1: #3b5fd0;
   --series-2: #b27a1d;
-  --series-3: #b45a3c;
-  --series-4: #5b8a3c;
-  --series-5: #2c8585;
-  --series-6: #8a5a8f;
+  --series-3: #c0503f;
+  --series-4: #3f8a52;
+  --series-5: #1f8590;
+  --series-6: #8a56b8;
   --series-7: #7a6e5c;
-  --series-8: #6b7a8f;
+  --series-8: #5f7390;
 }
 
-/* ---- Dark: warm graphite, each surface lighter than the one behind it, a light blue accent ---- */
+/* ---- Dark: ink, each surface lighter than the one behind it with a thin top highlight, a luminous indigo ---- */
 [data-theme-preview="dark"],
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --bg: #171614; /* warm graphite */
-  --sidebar: #12110f;
-  --surface: #201f1c;
-  --raised: #2a2825;
-  --sunken: #25231f;
-  --tint: #1f3250;
-  --tint-border: #34507c;
-  --border: #302e2a;
-  --control-border: #8d877a;
-  --text: #efebe3;
-  --muted: #bab4a8;
-  --accent: #8db6f2;
-  --accent-hover: #abc9f7;
-  --accent-on: #0b1d38;
-  --good: #7cc795;
-  --good-tint: #1b2f21;
-  --good-on: #07210f;
-  --warn: #e8b659;
-  --warn-tint: #34280f;
-  --warn-on: #2a1b00;
-  --danger: #f4968b;
-  --danger-hover: #f8b2a9;
-  --danger-on: #3a0b07;
-  --danger-tint: #3a1e1b;
-  --scrim: rgba(0, 0, 0, 0.62);
-  --shadow-card: none; /* a lighter surface is the elevation */
-  --shadow-lift: 0 6px 20px rgba(0, 0, 0, 0.45);
-  --elev: 0 12px 32px rgba(0, 0, 0, 0.55), 0 2px 6px rgba(0, 0, 0, 0.4);
-  --art-bg: #2f2d29;
+  --bg: #0a0c13; /* ink */
+  --sidebar: #07090e;
+  --surface: #11141e;
+  --raised: #1a1e2c;
+  --sunken: #151927;
+  --hover: #1a1f2f;
+  --tint: #1a2152;
+  --tint-border: #36419c;
+  --border: #222737;
+  --control-border: #7b85a8;
+  --text: #eceff9;
+  --muted: #a3abc6;
+  --accent: #8a98ff;
+  --accent-2: #5fb3ff; /* where the accent gradient ends (the text on a button, --accent-on, passes on both ends) */
+  --accent-hover: #aab4ff;
+  --accent-on: #070a2a;
+  --good: #5bd89d;
+  --good-tint: #0f2b21;
+  --good-on: #04170e;
+  --warn: #f3bd4f;
+  --warn-tint: #2e2410;
+  --warn-on: #251800;
+  --danger: #ff8f88;
+  --danger-hover: #ffada7;
+  --danger-on: #330a07;
+  --danger-tint: #35161b;
+  --scrim: rgba(2, 3, 8, 0.68);
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.45), 0 8px 24px rgba(0, 0, 0, 0.28); /* a card sits on the page */
+  --shadow-lift: 0 8px 26px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(138, 152, 255, 0.18); /* a card or a button the pointer is on */
+  --elev: 0 22px 60px rgba(0, 0, 0, 0.65), 0 2px 10px rgba(0, 0, 0, 0.45);
+  --edge-light: inset 0 1px 0 rgba(255, 255, 255, 0.06); /* the one-pixel top highlight of a card */
+  --sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.045), rgba(255, 255, 255, 0) 55%); /* a soft light from above, over a surface colour */
+  --glow-accent: 0 6px 28px rgba(110, 125, 255, 0.4); /* under the primary button */
+  --glow-focus: 0 0 16px rgba(110, 125, 255, 0.38); /* the soft halo round a focused field, with the focus ring */
+  --spot: rgba(138, 152, 255, 0.13); /* the soft light that follows the pointer over a tile */
+  --spot-hero: rgba(138, 152, 255, 0.2); /* the slow highlight that drifts across the hero of a screen */
+  --sweep: rgba(255, 255, 255, 0.34); /* the sheen that crosses the primary button once */
+  --grad-accent: linear-gradient(135deg, #8a98ff 0%, #5fb3ff 100%);
+  --grad-hero: linear-gradient(135deg, #1a2152 0%, #10365c 100%); /* the hero of a screen: the accent, deep (accent text stays 4.5:1 on both ends) */
+  --grad-ambient: radial-gradient(60rem 28rem at 12% -8%, rgba(110, 125, 255, 0.16), transparent 60%), radial-gradient(48rem 24rem at 100% 0%, rgba(95, 179, 255, 0.1), transparent 60%); /* a faint wash at the top of the window */
+  --art-bg: #1c2132;
   --card-gold: #e3b552;
-  --skeleton: #2a2824;
-  --skeleton-sheen: #38352f;
-  --series-1: #7fa7e6;
-  --series-2: #d9a84a;
-  --series-3: #e0866a;
-  --series-4: #8dbd6a;
-  --series-5: #5cbdb8;
-  --series-6: #c496c8;
-  --series-7: #b9ab92;
-  --series-8: #9aa8bb;
+  --skeleton: #171b2a;
+  --skeleton-sheen: #262c42;
+  --series-1: #8399ff;
+  --series-2: #e8b550;
+  --series-3: #ff8f6e;
+  --series-4: #6fd49b;
+  --series-5: #4fd0d6;
+  --series-6: #c797f2;
+  --series-7: #d9c79c;
+  --series-8: #9db0d0;
 }
 
 /* The focus ring: always visible, 3:1 against every surface in both themes. */
@@ -179,8 +235,12 @@
 
 @media (prefers-reduced-motion: reduce) {
   :root {
+    --motion-press: 0ms;
     --motion-fast: 0ms;
     --motion-base: 0ms;
+    --motion-slow: 0ms;
+    --motion-long: 0ms;
+    --motion-stagger: 0ms;
   }
 
   *,

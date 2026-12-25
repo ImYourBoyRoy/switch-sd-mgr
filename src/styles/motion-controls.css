@@ -1,0 +1,301 @@
+/* ./src/styles/motion-controls.css */
+/*
+ * Motion, part 2: buttons and controls (docs/UX.md 8.18). Every animation and transition is inside `@media (prefers-reduced-motion: no-preference)`; the still
+ * look of each control is written outside it, so reduced motion is a complete, quiet interface. Only transform and opacity move on a press or a pop; a colour or an edge
+ * eases between states.
+ *
+ *  - Press: a pressed button shrinks to `--press-scale` in `--motion-press` and springs back.
+ *  - The primary button: a light sheen crosses it once when the pointer arrives (a transformed pseudo-element, never the text).
+ *  - Switch: the thumb is a transform (a spring), it stretches while pressed, the track colour eases.
+ *  - Checkbox and radio (check-controls.css): the box pops with a spring, the check is wiped on from the left like a pen stroke, a radio's dot grows in.
+ *  - Segmented controls and the view switch: one thumb slides under the chosen option (`useSlidingThumb` writes where; the thumb is the control's `::before`).
+ *  - Fields: the edge and the focus ring ease in (base.css sets the look).
+ */
+
+/* ---- The primary button carries its own layer for the sheen ---- */
+.btn-primary,
+.btn-accent {
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+}
+
+.btn-primary::after,
+.btn-accent::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background-image: linear-gradient(105deg, transparent 32%, var(--sweep) 50%, transparent 68%);
+  opacity: 0;
+  pointer-events: none;
+  transform: translateX(-110%);
+}
+
+/* ---- The sliding thumb of a segmented control: a quiet tinted pill under the chosen option (when it cannot be measured, the option paints itself as before) ---- */
+.segmented,
+.view-switch {
+  position: relative;
+}
+
+.segmented[data-thumb="ready"]::before,
+.view-switch[data-thumb="ready"]::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: var(--thumb-w);
+  height: var(--thumb-h);
+  border-radius: var(--radius-sm);
+  background-color: var(--tint);
+  box-shadow: inset 0 0 0 1px var(--tint-border);
+  pointer-events: none;
+  transform: translate(var(--thumb-x), var(--thumb-y));
+}
+
+.segmented[data-thumb="ready"] > button,
+.view-switch[data-thumb="ready"] > [role="tab"] {
+  position: relative;
+  z-index: 1;
+}
+
+.segmented[data-thumb="ready"] > button[aria-pressed="true"],
+.segmented[data-thumb="ready"] > button[aria-checked="true"],
+.view-switch[data-thumb="ready"] > [role="tab"][aria-selected="true"] {
+  background-color: transparent;
+  box-shadow: none;
+}
+
+.segmented[data-thumb="ready"] > button[aria-pressed="true"]:focus-visible,
+.segmented[data-thumb="ready"] > button[aria-checked="true"]:focus-visible,
+.view-switch[data-thumb="ready"] > [role="tab"][aria-selected="true"]:focus-visible {
+  box-shadow: var(--focus-ring);
+}
+
+/* The switch: the thumb is moved by a transform (not by `left`), so it can spring. */
+.setting-row input[type="checkbox"]:checked::before,
+.switch-row input[type="checkbox"]:checked::before {
+  transform: translateX(1.25rem);
+}
+
+@media (forced-colors: active) {
+  .segmented::before,
+  .view-switch::before {
+    display: none;
+  }
+
+  .segmented[data-thumb="ready"] > button[aria-pressed="true"],
+  .segmented[data-thumb="ready"] > button[aria-checked="true"],
+  .view-switch[data-thumb="ready"] > [role="tab"][aria-selected="true"] {
+    background-color: Highlight;
+    color: HighlightText;
+    forced-color-adjust: none;
+  }
+
+  .btn-primary::after,
+  .btn-accent::after {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  /* ---- Buttons: press and settle; edges, fills and the glow ease, the label never moves ---- */
+  .btn-primary,
+  .btn-secondary,
+  .btn-danger,
+  .btn-ghost,
+  .btn-quiet,
+  .btn-accent,
+  .btn {
+    transition:
+      background-color var(--motion-fast) var(--ease),
+      border-color var(--motion-fast) var(--ease),
+      box-shadow var(--motion-fast) var(--ease),
+      color var(--motion-fast) var(--ease),
+      transform var(--motion-press) var(--ease);
+  }
+
+  .btn-primary:active:not(:disabled),
+  .btn-secondary:active:not(:disabled),
+  .btn-danger:active:not(:disabled),
+  .btn-ghost:active:not(:disabled),
+  .btn-quiet:active:not(:disabled),
+  .btn-accent:active:not(:disabled),
+  .btn:active:not(:disabled) {
+    transform: scale(var(--press-scale));
+  }
+
+  .chip:active:not(:disabled),
+  .segmented button:active:not(:disabled),
+  .view-switch [role="tab"]:active:not(:disabled) {
+    transform: scale(var(--press-scale));
+  }
+
+  .chip,
+  .segmented button,
+  .view-switch [role="tab"] {
+    transition:
+      background-color var(--motion-fast) var(--ease),
+      border-color var(--motion-fast) var(--ease),
+      box-shadow var(--motion-fast) var(--ease),
+      color var(--motion-fast) var(--ease),
+      transform var(--motion-press) var(--ease);
+  }
+
+  /* The sheen: once, when the pointer arrives (and not while it is pressed or the button is off). */
+  .btn-primary:hover:not(:disabled)::after,
+  .btn-accent:hover:not(:disabled)::after {
+    animation: sheen-sweep calc(var(--motion-long) * 0.75) var(--ease-sweep) 1;
+  }
+
+  /* ---- The switch ---- */
+  .setting-row input[type="checkbox"],
+  .switch-row input[type="checkbox"] {
+    transition:
+      background-color var(--motion-base) var(--ease),
+      border-color var(--motion-base) var(--ease),
+      box-shadow var(--motion-fast) var(--ease);
+  }
+
+  .setting-row input[type="checkbox"]::before,
+  .switch-row input[type="checkbox"]::before {
+    transition:
+      transform var(--motion-base) var(--ease-spring),
+      scale var(--motion-fast) var(--ease),
+      background-color var(--motion-base) var(--ease);
+  }
+
+  /* Pressed, the thumb stretches toward where it is going; it springs to its place on release. */
+  .setting-row input[type="checkbox"]:active:not(:disabled)::before,
+  .switch-row input[type="checkbox"]:active:not(:disabled)::before {
+    scale: 1.22 1;
+    transform-origin: left center;
+  }
+
+  .setting-row input[type="checkbox"]:checked:active:not(:disabled)::before,
+  .switch-row input[type="checkbox"]:checked:active:not(:disabled)::before {
+    transform-origin: right center;
+  }
+
+  /* ---- Checkbox and radio ---- */
+  input[type="checkbox"]:not(:is(.setting-row, .switch-row, .tick-box) input),
+  input[type="radio"] {
+    transition:
+      background-color var(--motion-fast) var(--ease),
+      border-color var(--motion-fast) var(--ease),
+      box-shadow var(--motion-fast) var(--ease),
+      transform var(--motion-press) var(--ease-spring);
+  }
+
+  input[type="checkbox"]:not(:is(.setting-row, .switch-row, .tick-box) input):active:not(:disabled),
+  input[type="radio"]:active:not(:disabled) {
+    transform: scale(0.88);
+  }
+
+  input[type="checkbox"]:not(:is(.setting-row, .switch-row, .tick-box) input)::after,
+  input[type="radio"]::after {
+    transition:
+      opacity var(--motion-fast) var(--ease),
+      transform var(--motion-base) var(--ease-spring);
+  }
+
+  input[type="checkbox"]:not(:is(.setting-row, .switch-row, .tick-box) input):checked,
+  input[type="radio"]:checked {
+    animation: box-pop var(--motion-base) var(--ease-spring);
+  }
+
+  input[type="checkbox"]:not(:is(.setting-row, .switch-row, .tick-box) input):checked::after {
+    animation: check-draw var(--motion-base) var(--ease) 50ms backwards;
+  }
+
+  /* The tick box of a list (item-rows.css): its lucide check is drawn on with the stroke. */
+  .tick-box[data-checked="true"] .tick-box-mark svg path {
+    stroke-dasharray: 24;
+    animation: stroke-draw var(--motion-base) var(--ease) 40ms backwards;
+  }
+
+  .tick-box-mark {
+    transition:
+      background-color var(--motion-fast) var(--ease),
+      border-color var(--motion-fast) var(--ease),
+      transform var(--motion-press) var(--ease-spring);
+  }
+
+  .tick-box:active .tick-box-mark {
+    transform: scale(0.88);
+  }
+
+  .tick-box[data-checked="true"] .tick-box-mark {
+    animation: box-pop var(--motion-base) var(--ease-spring);
+  }
+
+  /* ---- The segmented thumb: slides with a small settle; the first placement is instant (data-settled comes one frame later) ---- */
+  .segmented[data-thumb="ready"][data-settled="true"]::before,
+  .view-switch[data-thumb="ready"][data-settled="true"]::before {
+    transition:
+      transform var(--motion-base) var(--ease-glide),
+      width var(--motion-base) var(--ease),
+      height var(--motion-base) var(--ease);
+  }
+
+  /* ---- Fields: the edge and the focus ring ease in and out ---- */
+  :where(input:not([type="checkbox"], [type="radio"]), textarea, select) {
+    transition:
+      border-color var(--motion-fast) var(--ease),
+      box-shadow var(--motion-base) var(--ease),
+      background-color var(--motion-fast) var(--ease);
+  }
+
+  .kit-search svg,
+  .search-box svg {
+    transition: color var(--motion-fast) var(--ease);
+  }
+
+  .disclosure-toggle svg,
+  .fold-toggle svg,
+  .care-fold svg {
+    transition: transform var(--motion-base) var(--ease);
+  }
+}
+
+@keyframes sheen-sweep {
+  0% {
+    opacity: 1;
+    transform: translateX(-110%);
+  }
+
+  100% {
+    opacity: 1;
+    transform: translateX(110%);
+  }
+}
+
+@keyframes box-pop {
+  0% {
+    transform: scale(0.84);
+  }
+
+  60% {
+    transform: scale(1.1);
+  }
+
+  100% {
+    transform: scale(1);
+  }
+}
+
+@keyframes check-draw {
+  from {
+    clip-path: inset(0 100% 0 0);
+  }
+
+  to {
+    clip-path: inset(0 0 0 0);
+  }
+}
+
+@keyframes stroke-draw {
+  from {
+    stroke-dashoffset: 24;
+  }
+}

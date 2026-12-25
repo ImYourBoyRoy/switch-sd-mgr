@@ -128,7 +128,6 @@
 
 /* A finished step you can go back to is a real button: the whole cell is the target, with a visible hover and focus ring. */
 .wizard-step-back {
-  cursor: pointer;
   border-radius: var(--radius-sm);
 }
 

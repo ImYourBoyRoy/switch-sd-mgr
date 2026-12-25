@@ -1,0 +1,219 @@
+/* ./src/styles/ion-shell.css */
+/*
+ * The Ion frame (docs/UX.md 8.17): the sidebar a step darker than the page with a hairline, the card as an object at its top, nav rows with a tinted active state and a short accent
+ * bar at the left edge, quiet footer rows; a page bar of one height everywhere with a subtle hairline, and a faint ambient wash (--grad-ambient) fixed behind the top of the
+ * main column (on the column, not on any card). Written after sidebar.css, frame.css and shell.css so it has the last word. Tokens only.
+ */
+
+/* ---- The main column: the ambient wash is painted once on the workspace; the bars and the content let it through ---- */
+.workspace {
+  background-color: var(--bg);
+  background-image: var(--grad-ambient);
+  background-repeat: no-repeat;
+}
+
+.page-bar-slot,
+.page-bar {
+  background-color: transparent;
+}
+
+.page-bar-slot {
+  border-bottom-color: var(--border);
+}
+
+.page-bar-title {
+  font-weight: var(--weight-strong);
+  letter-spacing: var(--tracking-title);
+}
+
+.page-bar-context {
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---- The status bar ---- */
+.status-bar {
+  min-height: var(--status-h);
+  background-color: var(--sidebar);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---- The sidebar ---- */
+.sidebar {
+  padding-top: var(--space-4);
+  border-right: 1px solid var(--border);
+  background-color: var(--sidebar);
+}
+
+.brand {
+  font-weight: var(--weight-strong);
+  letter-spacing: var(--tracking-title);
+}
+
+.brand-logo {
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow-card);
+}
+
+/* The card as an object: the one raised thing in the sidebar. */
+.card-tile {
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-3) var(--space-3);
+}
+
+.card-tile-role {
+  font-size: var(--text-caption);
+  font-weight: var(--weight-medium);
+}
+
+.card-tile-name,
+.card-select select {
+  letter-spacing: var(--tracking-heading);
+}
+
+.card-tile-space {
+  font-variant-numeric: tabular-nums;
+}
+
+.card-select select {
+  border-radius: var(--radius-sm);
+}
+
+.card-select select:hover {
+  background-color: var(--sunken);
+}
+
+/* The capacity ring: the accent gradient (the stops are in CardTile.tsx) on a quiet track. */
+.capacity-ring circle {
+  stroke-width: 4.5;
+}
+
+.ring-stop-a {
+  stop-color: var(--accent);
+}
+
+.ring-stop-b {
+  stop-color: var(--accent-2);
+}
+
+.card-art-body {
+  fill: var(--text);
+}
+
+/* ---- Navigation: one row per destination ---- */
+.nav-list {
+  gap: 2px;
+}
+
+.nav-item {
+  position: relative;
+  min-height: 2.25rem;
+  border-radius: var(--radius);
+  color: var(--text);
+  font-size: var(--text-body);
+  font-weight: var(--weight-medium);
+}
+
+.nav-item svg {
+  color: var(--muted);
+}
+
+.nav-item:hover {
+  background-color: var(--hover);
+}
+
+.nav-item:hover svg {
+  color: var(--text);
+}
+
+.nav-item[aria-current="page"] {
+  background-color: var(--tint);
+  box-shadow: inset 0 0 0 1px var(--tint-border);
+  font-weight: var(--weight-strong);
+}
+
+.nav-item[aria-current="page"]::before {
+  content: "";
+  position: absolute;
+  top: 0.625rem;
+  bottom: 0.625rem;
+  left: 0;
+  width: 3px;
+  border-radius: 0 var(--radius-pill) var(--radius-pill) 0;
+  background-color: var(--accent);
+}
+
+.nav-item[aria-current="page"] svg {
+  color: var(--accent);
+}
+
+.nav-item:focus-visible {
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+
+.nav-item .count-badge {
+  background-color: var(--accent);
+  color: var(--accent-on);
+}
+
+.nav-item .kit-badge {
+  background-color: var(--surface);
+  box-shadow: inset 0 0 0 1px var(--border);
+}
+
+.nav-section {
+  gap: 2px;
+  margin-top: var(--space-2);
+}
+
+.nav-section-label {
+  margin: 0 var(--space-3) var(--space-1);
+  color: var(--muted);
+}
+
+/* The foot: Settings and Help, quiet. */
+.sidebar-foot {
+  gap: 2px;
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--border);
+}
+
+.sidebar-foot .nav-item {
+  color: var(--muted);
+  font-weight: var(--weight-regular);
+}
+
+.sidebar-foot .nav-item:hover,
+.sidebar-foot .nav-item[aria-current="page"] {
+  color: var(--text);
+}
+
+@media (max-width: 800px) {
+  .sidebar {
+    gap: 0;
+    padding: var(--space-2) var(--space-4);
+  }
+
+  .sidebar[data-open="true"] .sidebar-body {
+    background-color: var(--sidebar);
+    box-shadow: var(--elev);
+  }
+}
+
+/* A short window (about 700 px tall): the whole list, Settings and Help included, still fits without the sidebar scrolling. */
+@media (min-width: 801px) and (max-height: 46rem) {
+  .sidebar {
+    gap: var(--space-2);
+  }
+
+  .nav-item {
+    min-height: 2rem;
+  }
+
+  .nav-section {
+    margin-top: var(--space-1);
+  }
+
+  .card-tile {
+    padding-block: var(--space-2);
+  }
+}

@@ -11,6 +11,7 @@ import type { LucideIcon } from "lucide-react";
 import { t } from "../../i18n";
 import type { ThemeChoice } from "../../theme";
 import { IconTile } from "./Care";
+import { Segmented } from "./Segmented";
 
 export function SettingsCard({ icon, title, help, children, id }: { icon: LucideIcon; title: string; help?: ReactNode; children: ReactNode; id?: string }) {
   const auto = useId();
@@ -106,13 +107,13 @@ const OPTIONS: Array<{ id: ThemeChoice; label: "theme.system" | "theme.light" | 
 /** The theme as one segmented choice on the row's own line. "Match my computer" follows the computer's light or dark setting. */
 export function ThemePicker({ choice, onChange }: { choice: ThemeChoice; onChange: (choice: ThemeChoice) => void }) {
   return (
-    <div className="segmented" role="radiogroup" aria-label={t("a11y.themeToggle")}>
+    <Segmented role="radiogroup" aria-label={t("a11y.themeToggle")}>
       {OPTIONS.map(({ id, label, icon: Icon }) => (
         <button key={id} type="button" role="radio" aria-checked={choice === id} onClick={() => onChange(id)}>
           <Icon size={16} aria-hidden="true" />
           {t(label)}
         </button>
       ))}
-    </div>
+    </Segmented>
   );
 }

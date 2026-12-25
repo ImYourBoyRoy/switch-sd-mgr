@@ -5,6 +5,7 @@
  * view then holds the tab stop, so the keyboard can still reach the control.
  */
 import type { ReactNode } from "react";
+import { useSlidingThumb } from "../../hooks/useSlidingThumb";
 
 export interface ViewChoice<T extends string> {
   id: T;
@@ -14,8 +15,9 @@ export interface ViewChoice<T extends string> {
 
 export function ViewSwitch<T extends string>({ choices, value, onChange, label, idPrefix, panelId }: { choices: Array<ViewChoice<T>>; value: T | null; onChange: (id: T) => void; label: string; idPrefix: string; /** The `id` of the panel the chosen view fills. */ panelId: string }) {
   const stop = value ?? choices[0]?.id;
+  const ref = useSlidingThumb<HTMLDivElement>();
   return (
-    <div className="view-switch" role="tablist" aria-label={label}>
+    <div className="view-switch" role="tablist" aria-label={label} ref={ref}>
       {choices.map(({ id, label: text, icon }, index) => (
         <button
           key={id}

@@ -188,12 +188,12 @@
     grid-template-rows: auto minmax(0, 1fr) auto;
   }
 
-  .workspace {
+  .app-shell > .workspace {
     grid-column: 1;
     grid-row: 2;
   }
 
-  .status-bar {
+  .app-shell > .status-bar {
     grid-row: 3;
   }
 

@@ -1,7 +1,7 @@
 /* ./src/styles/sidebar.css */
 /*
  * The sidebar: the brand, the card tile (the chosen card as an object, with its picker), one row per destination with an icon, and Settings and Help at the foot.
- * The current page is a lifted row (the page colour with a hairline) with an accent icon (never colour alone: the row is also bold, and aria-current marks it). Under 800 px it is a top bar with a
+ * The current page is a tinted row with an accent bar and icon (never colour alone: the row is also bold, and aria-current marks it); the look is finished in ion-shell.css. Under 800 px it is a top bar with a
  * Menu button that opens the same list as a panel over the page. Tokens only.
  */
 .sidebar {
@@ -137,7 +137,6 @@
   font-weight: var(--weight-strong);
   text-overflow: ellipsis;
   appearance: none;
-  cursor: pointer;
 }
 
 .card-select svg {
@@ -180,8 +179,7 @@
 }
 
 .ring-fill {
-  stroke: var(--accent);
-  stroke-linecap: round;
+  stroke-linecap: round; /* the stroke is the accent gradient, set as an attribute in CardTile.tsx (a full card turns it warn below) */
 }
 
 .capacity-ring[data-full="true"] .ring-fill {
@@ -353,5 +351,4 @@
   background: none;
   color: inherit;
   font: inherit;
-  cursor: pointer;
 }

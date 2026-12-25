@@ -8,7 +8,7 @@ import { t } from "../../i18n";
 import type { StringKey } from "../../i18n";
 import { formatBytes } from "../../api/format";
 import type { CardInfo, Health } from "../../api/types";
-import { CardTile, StatusPill } from "../../components/kit";
+import { CardTile, CountUp, StatusPill } from "../../components/kit";
 import type { PillTone } from "../../components/kit";
 import { useGames } from "./GamesContext";
 
@@ -63,7 +63,8 @@ export function CardSwitcher({ openHealth }: { openHealth?: () => void } = {}) {
   }
   const used = card && card.freeBytes !== null && card.sizeBytes > 0 ? Math.round(((card.sizeBytes - card.freeBytes) / card.sizeBytes) * 100) : null;
   const reason = card ? cardReasonText(card) : null;
-  const space = card ? (card.freeBytes === null ? t("card.switcher.total", { total: formatBytes(card.sizeBytes) }) : t("card.switcher.freeOf", { free: formatBytes(card.freeBytes), total: formatBytes(card.sizeBytes) })) : "";
+  // The free space counts to its value the first time the card is shown and eases when it changes (a plain text wherever motion is off).
+  const space = card ? (card.freeBytes === null ? t("card.switcher.total", { total: formatBytes(card.sizeBytes) }) : <CountUp value={card.freeBytes} format={(free) => t("card.switcher.freeOf", { free: formatBytes(free), total: formatBytes(card.sizeBytes) })} />) : "";
   const picker = (
     <div className="card-picker">
       <label htmlFor={id} className="sr-only">

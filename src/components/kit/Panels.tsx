@@ -8,6 +8,7 @@ import { createContext, useContext, useId, useState } from "react";
 import type { ReactNode } from "react";
 import { ArrowRight, ChevronDown, ChevronRight, CircleAlert, CircleArrowUp, CircleCheck, Info, OctagonAlert } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
+import { CountUp } from "./CountUp";
 
 /** How a panel feels: `behind` (something can be updated), `current` (all good), `attention` (something needs a look), `danger` (something is wrong), `neutral` (information only). */
 export type Mood = "behind" | "current" | "attention" | "danger" | "neutral";
@@ -106,7 +107,7 @@ export function StatTile({ icon: Icon, title, status, line, value, action, tone 
         </h3>
         {status ? <span className="stat-status">{status}</span> : null}
       </header>
-      {value ? <p className="stat-value">{value}</p> : null}
+      {value ? <p className="stat-value">{typeof value === "string" && /^\d{1,6}$/.test(value) ? <CountUp value={Number(value)} /> : value}</p> : null}
       <p className="stat-line">{line}</p>
       {action ? <div className="stat-action">{action}</div> : null}
     </article>

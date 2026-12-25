@@ -8,6 +8,7 @@ import { lazy, Suspense, useEffect, useState } from "react";
 import type { ReactNode } from "react";
 import { t } from "../i18n";
 import { SkeletonRows } from "../components/kit/Skeletons";
+import { ScreenArrive } from "../components/kit/ScreenArrive";
 
 const loaders = {
   homebrew: () => import("./homebrew/HomebrewView"),
@@ -73,8 +74,17 @@ function ScreenFallback() {
   ) : null;
 }
 
-export function ScreenSuspense({ children }: { children: ReactNode }) {
-  return <Suspense fallback={<ScreenFallback />}>{children}</Suspense>;
+/**
+ * The boundary of a screen. `screen` names what is on show (the tab, and the card for a card screen): the screen arrives with a short slide and its items arrive
+ * one after another when this changes, and not otherwise (a refresh inside the screen never replays it). It sits inside the boundary, so a screen that is still being
+ * fetched never shows an empty animated box (docs/UX.md 8.18).
+ */
+export function ScreenSuspense({ children, screen }: { children: ReactNode; screen: string }) {
+  return (
+    <Suspense fallback={<ScreenFallback />}>
+      <ScreenArrive key={screen}>{children}</ScreenArrive>
+    </Suspense>
+  );
 }
 
 /**

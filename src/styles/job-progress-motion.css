@@ -57,14 +57,13 @@
   .job-panel[data-motion="alive"] .jp-rays i,
   .jp-done .jp-rays i,
   .jp-donemark .jp-rays i {
-    animation: jp-ray 760ms var(--ease) 120ms both;
+    animation: jp-ray 840ms var(--ease) 140ms both;
   }
 
   .job-panel[data-motion="alive"] .jp-ring .jp-rays i:nth-child(even),
   .jp-done .jp-rays i:nth-child(even),
   .jp-donemark .jp-rays i:nth-child(even) {
-    animation-delay: 200ms;
-    background: var(--accent);
+    animation-delay: 220ms;
   }
 }
 
@@ -129,12 +128,17 @@
 
 @keyframes jp-ray {
   0% {
+    opacity: 0;
+    transform: rotate(var(--a)) translateY(calc(var(--r0) * -1)) scale(0.4);
+  }
+
+  18% {
     opacity: 1;
-    transform: rotate(var(--a)) translateY(calc(var(--r0) * -1)) scale(0.6);
+    transform: rotate(var(--a)) translateY(calc((var(--r0) + (var(--r1) - var(--r0)) * 0.3) * var(--k, 1) * -1)) scale(1);
   }
 
   100% {
     opacity: 0;
-    transform: rotate(var(--a)) translateY(calc(var(--r1) * -1)) scale(1.1);
+    transform: rotate(var(--a)) translateY(calc(var(--r1) * var(--k, 1) * -1)) scale(0.3);
   }
 }

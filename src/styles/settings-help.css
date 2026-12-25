@@ -344,20 +344,12 @@
 
 .setting-row input[type="checkbox"]:checked::before,
 .switch-row input[type="checkbox"]:checked::before {
-  left: 1.375rem;
-  background: var(--accent-on);
+  background: var(--accent-on); /* the thumb moves by a transform: motion-controls.css */
 }
 
 .setting-row input[type="checkbox"]:disabled,
 .switch-row input[type="checkbox"]:disabled {
   opacity: 0.5;
-}
-
-@media (prefers-reduced-motion: no-preference) {
-  .setting-row input[type="checkbox"]::before,
-  .switch-row input[type="checkbox"]::before {
-    transition: left var(--motion-fast) var(--ease);
-  }
 }
 
 @media (forced-colors: active) {

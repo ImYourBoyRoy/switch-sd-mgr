@@ -1,30 +1,20 @@
 /* ./src/styles/actions.css */
 /*
- * One button hierarchy for the whole app (docs/UX.md 8.3), written after controls.css so it has the last word:
- *  - primary: filled, one per screen (a section's one next step);
- *  - secondary: outlined, for everything else you press;
+ * The pressed and in-tile states of the button hierarchy (the recipe itself is in buttons.css, docs/UX.md 8.3 and 8.17), written after it so it has the last word:
+ *  - secondary: pressed turns the edge and the fill accent;
  *  - quiet / ghost: no edge at rest (an icon or a short word), but a clear shape the moment it is hovered, pressed or focused: it never looks like a link;
- *  - danger: outlined in red, for removing only.
+ *  - in a tile or a check strip every short action is the same small secondary.
  * A real hyperlink (an external web address) is the only thing that is underlined and accent coloured. This sheet also holds the segmented view switch
  * and the pressed states.
  */
-.btn-sm {
-  font-size: var(--text-small);
-}
-
-.btn-primary:active:not(:disabled),
-.btn-accent:active:not(:disabled) {
-  background: var(--accent-hover);
-  border-color: var(--accent-hover);
-}
-
 .btn-secondary:active:not(:disabled) {
   border-color: var(--accent);
-  background: var(--tint);
+  background-color: var(--tint);
+  background-image: none;
 }
 
 .btn-danger:active:not(:disabled) {
-  background: var(--danger-tint);
+  background-color: var(--danger-tint);
 }
 
 .btn-quiet,
@@ -36,22 +26,22 @@
 .btn-quiet:hover:not(:disabled),
 .btn-ghost:hover:not(:disabled) {
   border-color: var(--border);
-  background: var(--sunken);
+  background-color: var(--hover);
 }
 
 .btn-quiet:active:not(:disabled),
 .btn-ghost:active:not(:disabled) {
   border-color: var(--tint-border);
-  background: var(--tint);
+  background-color: var(--tint);
 }
 
 .btn-quiet:disabled,
 .btn-ghost:disabled {
   border-color: transparent;
-  background: transparent;
+  background-color: transparent;
 }
 
-/* In a tile or a row a short action is an outlined button, not a word: the same small secondary everywhere. */
+/* In a tile or a row a short action is a small secondary button, not a word: the same small secondary everywhere. */
 .stat-action .btn-quiet,
 .stat-action .btn-ghost,
 .stat-action .btn-secondary,
@@ -59,8 +49,11 @@
 .check-strip .btn-ghost {
   min-height: var(--control-h-sm);
   padding-inline: var(--space-3);
-  border-color: var(--control-border);
-  background: var(--surface);
+  border-color: var(--border);
+  border-radius: var(--radius-sm);
+  background-color: var(--surface);
+  background-image: var(--sheen);
+  box-shadow: var(--edge-light);
   color: var(--text);
   font-size: var(--text-small);
 }
@@ -71,7 +64,7 @@
 .check-strip .btn-quiet:hover:not(:disabled),
 .check-strip .btn-ghost:hover:not(:disabled) {
   border-color: var(--control-border);
-  background: var(--sunken);
+  background-color: var(--sunken);
 }
 
 .stat-action .btn-quiet:active:not(:disabled),
@@ -80,7 +73,8 @@
 .check-strip .btn-quiet:active:not(:disabled),
 .check-strip .btn-ghost:active:not(:disabled) {
   border-color: var(--accent);
-  background: var(--tint);
+  background-color: var(--tint);
+  background-image: none;
 }
 
 /* A toggle, a small step inside a sentence and the "leave this alone" line are quiet buttons with a shape on hover, never links. */
@@ -89,7 +83,7 @@
 .step-extra .btn-quiet {
   border: 1px solid transparent;
   border-radius: var(--radius);
-  background: transparent;
+  background-color: transparent;
   color: var(--text);
   font-weight: var(--weight-medium);
   text-decoration: none;
@@ -125,16 +119,16 @@
   padding-inline: var(--space-2);
 }
 
-/* ---- The view switch: the views of one page as one segmented group (Games: On your card | In your folders) ---- */
+/* ---- The view switch: the views of one page as one segmented group (Games: On your card | In your folders): a sunken track, the chosen view a tinted pill ---- */
 .view-switch {
   display: inline-flex;
   align-items: center;
   gap: 2px;
   height: var(--control-h);
-  padding: 2px;
-  border: 1px solid var(--control-border);
+  padding: 3px;
+  border: 1px solid var(--border);
   border-radius: var(--radius);
-  background: var(--surface);
+  background-color: var(--sunken);
 }
 
 .view-switch [role="tab"] {
@@ -145,22 +139,24 @@
   padding: 0 var(--space-3);
   border: 0;
   border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--text);
+  background-color: transparent;
+  color: var(--muted);
   font-weight: var(--weight-medium);
   white-space: nowrap;
 }
 
 .view-switch [role="tab"]:hover {
-  background: var(--sunken);
+  background-color: var(--surface);
+  color: var(--text);
 }
 
 .view-switch [role="tab"]:active {
-  background: var(--tint);
+  background-color: var(--tint);
 }
 
 .view-switch [role="tab"][aria-selected="true"] {
-  background: var(--tint);
+  background-color: var(--tint);
+  box-shadow: inset 0 0 0 1px var(--tint-border);
   color: var(--accent);
   font-weight: var(--weight-strong);
 }
@@ -172,6 +168,6 @@
 /* A page's toolbar buttons (Games: Add games, Update my games) that stand for the view being shown are pressed. */
 .page-bar-actions .btn-secondary[aria-pressed="true"] {
   border-color: var(--accent);
-  background: var(--tint);
+  background-color: var(--tint);
   color: var(--accent);
 }

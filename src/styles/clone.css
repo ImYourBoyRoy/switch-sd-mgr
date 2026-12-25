@@ -124,7 +124,6 @@
   gap: var(--space-3);
   min-height: var(--target-min);
   padding: var(--space-2) var(--space-1);
-  cursor: pointer;
 }
 
 .clone-card[data-checked="true"] {

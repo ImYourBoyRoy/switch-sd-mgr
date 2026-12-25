@@ -9,7 +9,7 @@ import { Lock, TriangleAlert } from "lucide-react";
 import { t } from "../../i18n";
 import { formatBytes } from "../../api/format";
 import type { CardInfo, ClonePlan, SpaceCheck } from "../../api/types";
-import { SpaceCheckBar } from "../../components/kit";
+import { Segmented, SpaceCheckBar } from "../../components/kit";
 import { cloneDestination, destinationChoices, isMainCard } from "./cloneState";
 import type { CloneChoices } from "./cloneState";
 
@@ -70,14 +70,14 @@ export function TargetStep({ cards, choices, sourceLabel, space, edit }: { cards
     <section className="clone-step" aria-labelledby="clone-step-title">
       <h2 id="clone-step-title">{t("clone.step.to")}</h2>
       <p className="clone-line">{t("clone.dest.line", { source: sourceLabel })}</p>
-      <div className="segmented" role="group" aria-label={t("clone.dest.mode")}>
+      <Segmented role="group" aria-label={t("clone.dest.mode")}>
         <button type="button" aria-pressed={choices.destMode === "card"} onClick={() => edit((c) => ({ ...c, destMode: "card" }))}>
           {t("clone.dest.mode.card")}
         </button>
         <button type="button" aria-pressed={choices.destMode === "size"} onClick={() => edit((c) => ({ ...c, destMode: "size" }))}>
           {t("clone.dest.mode.size")}
         </button>
-      </div>
+      </Segmented>
       {choices.destMode === "card" ? (
         <>
           {offered.length === 0 ? <p className="clone-line">{t("clone.dest.card.none")}</p> : null}
@@ -99,13 +99,13 @@ export function TargetStep({ cards, choices, sourceLabel, space, edit }: { cards
         <div className="clone-size">
           <label htmlFor={sizeId}>{t("clone.dest.size.label")}</label>
           <input id={sizeId} type="number" inputMode="numeric" min={1} max={2000} step={1} value={choices.destGb ?? ""} aria-invalid={destination.kind === "none"} onChange={(e) => edit((c) => ({ ...c, destGb: e.target.value === "" ? null : Number(e.target.value) }))} />
-          <div className="segmented" role="group" aria-label={t("clone.dest.size.group")}>
+          <Segmented role="group" aria-label={t("clone.dest.size.group")}>
             {PRESETS_GB.map((gb) => (
               <button key={gb} type="button" aria-pressed={choices.destGb === gb} onClick={() => edit((c) => ({ ...c, destGb: gb }))}>
                 {t("clone.dest.size.preset", { gb })}
               </button>
             ))}
-          </div>
+          </Segmented>
           <p className="clone-facts">{destination.kind === "none" ? t("clone.dest.size.invalid") : t("clone.dest.size.hint")}</p>
         </div>
       )}

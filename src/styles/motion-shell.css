@@ -1,0 +1,111 @@
+/* ./src/styles/motion-shell.css */
+/*
+ * Motion, part 4: the sidebar (docs/UX.md 8.18).
+ *  - One pill (`.nav-indicator`) stands behind the current row and SLIDES to the row you choose, with a hint of spring (`--ease-glide`). `useNavIndicator` measures and writes
+ *    `--nav-y` and `--nav-h`; until it has, and in a narrow window (the menu is a panel there), the current row paints its own tint and bar exactly as in ion-shell.css.
+ *  - A row nudges its icon one pixel toward the label on hover; a count badge bumps when its number changes (the badge is keyed by the number); the card's capacity ring draws in
+ *    from nothing the first time it is shown and eases when the amount changes.
+ * The slide and the animations are inside `@media (prefers-reduced-motion: no-preference)`; with reduced motion (or in a window with forced colours) the pill is drawn in place or not at all. Transform and opacity only, bar the ring's SVG stroke.
+ */
+.sidebar-nav {
+  position: relative;
+}
+
+.nav-indicator {
+  display: none;
+}
+
+@media (min-width: 801px) and (forced-colors: none) {
+  .sidebar-nav[data-indicator="ready"] .nav-indicator {
+    position: absolute;
+    top: 0;
+    right: 0;
+    left: 0;
+    display: block;
+    height: var(--nav-h);
+    border-radius: var(--radius);
+    background-color: var(--tint);
+    box-shadow: inset 0 0 0 1px var(--tint-border);
+    pointer-events: none;
+    transform: translateY(var(--nav-y));
+  }
+
+  /* The accent bar travels with the pill. */
+  .sidebar-nav[data-indicator="ready"] .nav-indicator::before {
+    content: "";
+    position: absolute;
+    top: 0.625rem;
+    bottom: 0.625rem;
+    left: 0;
+    width: 3px;
+    border-radius: 0 var(--radius-pill) var(--radius-pill) 0;
+    background-color: var(--accent);
+  }
+
+  /* The current row hands its tint and its bar to the pill. */
+  .sidebar-nav[data-indicator="ready"] .nav-item[aria-current="page"],
+  .sidebar-nav[data-indicator="ready"] .nav-item[aria-current="page"]:hover {
+    background-color: transparent;
+    box-shadow: none;
+  }
+
+  .sidebar-nav[data-indicator="ready"] .nav-item[aria-current="page"]::before {
+    display: none;
+  }
+
+  .sidebar-nav[data-indicator="ready"] .nav-item[aria-current="page"]:focus-visible {
+    box-shadow: inset 0 0 0 2px var(--accent);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .sidebar-nav[data-indicator="ready"][data-settled="true"] .nav-indicator {
+    transition: transform var(--motion-slow) var(--ease-glide);
+  }
+
+  .nav-item svg {
+    transition:
+      color var(--motion-fast) var(--ease),
+      transform var(--motion-fast) var(--ease);
+  }
+
+  .nav-item:hover:not([aria-current="page"]) svg {
+    transform: translateX(1px);
+  }
+
+  .nav-item .count-badge {
+    animation: badge-bump var(--motion-slow) var(--ease-spring) backwards;
+  }
+
+  .ring-fill {
+    animation: ring-draw var(--motion-long) var(--ease) backwards;
+    transition: stroke-dasharray var(--motion-slow) var(--ease);
+  }
+
+  @media (max-width: 800px) {
+    .sidebar[data-open="true"] .sidebar-body {
+      animation: menu-in var(--motion-base) var(--ease) backwards;
+      transform-origin: top center;
+    }
+  }
+}
+
+@keyframes badge-bump {
+  0% {
+    transform: scale(0.5);
+  }
+
+  55% {
+    transform: scale(1.22);
+  }
+
+  100% {
+    transform: scale(1);
+  }
+}
+
+@keyframes ring-draw {
+  from {
+    stroke-dasharray: 0 100;
+  }
+}

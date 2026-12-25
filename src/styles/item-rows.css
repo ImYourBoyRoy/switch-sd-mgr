@@ -1,6 +1,6 @@
 /* ./src/styles/item-rows.css */
 /*
- * The item row (src/components/kit/ItemRow.tsx): a thing you can look after, as a ruled row (a hairline above it, no box, no shadow). One column, or two for the long lists; the picture, the name and the
+ * The item row (src/components/kit/ItemRow.tsx): a thing you can look after, as a ruled row (a hairline above it; the rows of one list sit together in one list card, see ion-surfaces.css). One column, or two for the long lists; the picture, the name and the
  * action stay on top and the version and the status move under the name when the row is narrow. Tokens only.
  */
 /* ---- Item row: a thing you can look after, as a ruled row ---- */
@@ -296,7 +296,6 @@
   height: 100%;
   margin: 0;
   opacity: 0;
-  cursor: pointer;
 }
 
 .tick-box input[type="checkbox"]:focus-visible {
