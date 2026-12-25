@@ -1,10 +1,10 @@
 [package]
 name = "switch-sd-mgr"
-version = "7.1.0"
+version = "7.2.0"
 description = "Switch SD Manager"
 authors = ["Roy Dawson IV"]
 edition = "2024"
-rust-version = "1.100"
+rust-version = "1.101"
 
 [lib]
 name = "switch_sd_mgr_lib"

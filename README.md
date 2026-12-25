@@ -1,4 +1,4 @@
-# Switch SD Manager (v7.1.0)
+# Switch SD Manager (v7.2.0)
 
 Switch SD Manager is a portable Windows, macOS, and Linux desktop application for managing Switch games and caring for a memory card, with less-used custom-firmware tools under Advanced. It plans local game installs and updates from NSP, NSZ, XCI and XCZ files, compares a game folder with card contents, and applies supported card changes through guarded, reviewable steps.
 
@@ -203,7 +203,7 @@ The same functions back the GUI's `cmd_games_*` Tauri commands (`commands/games.
 This tree is currently verified with:
 
 - Node.js `>=26` (Node 26.13.1 LTS, CI uses 26) and npm 12.
-- Rust minimum `1.100` (Cargo edition `2024`); `rust-toolchain.toml` tracks the current stable channel.
+- Rust minimum `1.101` (Cargo edition `2024`); `rust-toolchain.toml` tracks the current stable channel.
 - React `19.3.x`, Vite `8.4.0`, Vitest `5.1.2`, TypeScript `6.0.3` (the manifests are the reference: `package.json`, `src-tauri/Cargo.toml`, `rust-toolchain.toml`).
 - Tauri `2.13.0` everywhere: the Rust crate (`tauri` 2.13.0, `tauri-build` 2.8.0, `tauri-plugin-dialog` 2.9.0, `tauri-plugin-log` 2.10.2) and the npm packages (`@tauri-apps/api` and `cli` 2.13.0, `plugin-dialog` 2.9.0) are on the same minors and on stable releases (no Tauri 3 alpha); see [the update audit](docs/UPDATE_AUDIT.md).
 - `reqwest 0.13.5` with rustls, JSON, streaming, HTTP/2, and system-proxy support; SSH uses `ssh2 0.9.7`.
@@ -283,7 +283,7 @@ The smoke verifier launches the packaged executable from the OS temporary direct
 The metadata checker is deterministic:
 
 ```text
-{"status":"ok","version":"7.1.0"}
+{"status":"ok","version":"7.2.0"}
 ```
 
 Run it with:
